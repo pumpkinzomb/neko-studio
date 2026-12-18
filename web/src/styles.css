@@ -365,9 +365,12 @@ a:focus-visible {
 }
 
 /* The grid stays still. Only the light behind its perforations moves:
-   two soft colour washes drift past each other inside the dots. */
+   a wavy crest of light flows diagonally through the dots while a slower
+   colour wash crosses it. The crest tile is 480px wide, so translating it
+   by exactly one tile loops without a jump. */
 .chat-dot-field {
   --dot-tone: 48 62 79;
+  container-type: size;
   --dot-base: .07;
   --dot-blue: 64 116 238;
   --dot-indigo: 92 96 214;
@@ -395,16 +398,29 @@ a:focus-visible {
   will-change: transform;
 }
 .chat-dot-field::before {
+  /* Cover the rotated viewport plus half a tile of horizontal travel. */
+  inset: calc(-30vw - 2px) calc(-30vh - 242px);
+  @supports (width: 1cqw) {
+    inset: calc(9% - 29cqw - 2px) calc(9% - 29cqh - 242px);
+  }
   background:
-    radial-gradient(42% 34% at 24% 30%, rgb(var(--dot-blue)) 0%, rgb(var(--dot-blue) / 0) 70%),
-    radial-gradient(38% 30% at 72% 64%, rgb(var(--dot-violet) / .85) 0%, rgb(var(--dot-violet) / 0) 70%),
-    radial-gradient(30% 26% at 46% 88%, rgb(var(--dot-indigo) / .7) 0%, rgb(var(--dot-indigo) / 0) 70%);
+    radial-gradient(130px 62px at 240px 0px, rgb(var(--dot-blue) / .95), rgb(var(--dot-blue) / .3) 50%, rgb(var(--dot-blue) / 0) 100%),
+    radial-gradient(130px 62px at 283px 70px, rgb(var(--dot-indigo) / .85), rgb(var(--dot-indigo) / .3) 50%, rgb(var(--dot-indigo) / 0) 100%),
+    radial-gradient(130px 62px at 283px 140px, rgb(var(--dot-violet) / .8), rgb(var(--dot-violet) / .3) 50%, rgb(var(--dot-violet) / 0) 100%),
+    radial-gradient(130px 62px at 240px 210px, rgb(var(--dot-blue) / .95), rgb(var(--dot-blue) / .3) 50%, rgb(var(--dot-blue) / 0) 100%),
+    radial-gradient(130px 62px at 197px 280px, rgb(var(--dot-teal) / .75), rgb(var(--dot-teal) / .3) 50%, rgb(var(--dot-teal) / 0) 100%),
+    radial-gradient(130px 62px at 197px 350px, rgb(var(--dot-indigo) / .85), rgb(var(--dot-indigo) / .3) 50%, rgb(var(--dot-indigo) / 0) 100%),
+    radial-gradient(130px 62px at 240px 420px, rgb(var(--dot-blue) / .95), rgb(var(--dot-blue) / .3) 50%, rgb(var(--dot-blue) / 0) 100%);
+  background-size: 480px 420px;
+  background-repeat: repeat;
+  opacity: calc(var(--dot-glow) * 1.5);
+  transform: rotate(-35deg);
 }
 .chat-dot-field::after {
   background:
     radial-gradient(36% 30% at 70% 22%, rgb(var(--dot-teal) / .75) 0%, rgb(var(--dot-teal) / 0) 70%),
     radial-gradient(40% 32% at 28% 72%, rgb(var(--dot-indigo) / .8) 0%, rgb(var(--dot-indigo) / 0) 70%);
-  opacity: calc(var(--dot-glow) * .85);
+  opacity: calc(var(--dot-glow) * .7);
 }
 .chat-dot-field.is-reading { opacity: .65; }
 .chat-dot-field[data-mode='experimental'] { --dot-base: .09; --dot-glow: .38; }
@@ -423,14 +439,14 @@ html[data-theme='dark'] .chat-dot-field[data-mode='experimental'] { --dot-base: 
 html[data-theme='dark'] .workspace-main:has(.composer:focus-within) .chat-dot-field { --dot-glow: .31; }
 html[data-theme='dark'] .workspace-main:has(.composer.is-busy) .chat-dot-field { --dot-glow: .34; }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-dot-field::before { animation: chat-dot-drift-a 31s ease-in-out -9s infinite alternate; }
-  .chat-dot-field::after { animation: chat-dot-drift-b 27s ease-in-out -14s infinite alternate; }
-  .workspace-main:has(.composer.is-busy) .chat-dot-field::before { animation-duration: 25s; }
+  .chat-dot-field::before { animation: chat-dot-flow 12s linear infinite; }
+  .chat-dot-field::after { animation: chat-dot-drift-b 22s ease-in-out -8s infinite alternate; }
+  .workspace-main:has(.composer.is-busy) .chat-dot-field::before { animation-duration: 10s; }
 }
-@keyframes chat-dot-drift-a {
-  0% { transform: translate3d(-9%, 4%, 0) rotate(-6deg) scale(1); }
-  50% { transform: translate3d(3%, -5%, 0) rotate(2deg) scale(1.06); }
-  100% { transform: translate3d(10%, 3%, 0) rotate(7deg) scale(1.02); }
+/* One full tile per cycle: 480px / 12s = 40px/s (48px/s while busy). */
+@keyframes chat-dot-flow {
+  from { transform: rotate(-35deg) translate3d(-240px, 0, 0); }
+  to { transform: rotate(-35deg) translate3d(240px, 0, 0); }
 }
 @keyframes chat-dot-drift-b {
   0% { transform: translate3d(8%, -3%, 0) rotate(5deg) scale(1.04); }
