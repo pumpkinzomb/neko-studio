@@ -1,15 +1,17 @@
 import {useEffect, useRef} from 'react';
-import {GRID, sampleDunes, type DuneSample} from './windField';
+import {GRID, sampleLight, type LightSample} from './windField';
 
 const FRAME_MS = 1000 / 30;
 const MAX_DPR = 2;
 const DOT_RADIUS = 1;
 const STYLE_REFRESH_MS = 400;
 const HUE_STEPS = 32;
+const LIGHT_STEPS = 6;
 
 interface Look {
   base: string;
-  hues: string[];
+  /** [light step][hue step]: dim dots lean to the neutral tone, lit ones to the palette. */
+  hues: string[][];
   glow: number;
   liveliness: number;
 }
@@ -23,13 +25,19 @@ function readLook(el: Element): Look {
   };
   const tone = rgb('--dot-tone', '48 62 79');
   const stops = [rgb('--dot-teal', '62 172 176'), rgb('--dot-blue', '64 116 238'), rgb('--dot-violet', '140 104 226')];
-  const hues: string[] = [];
-  for (let i = 0; i < HUE_STEPS; i++) {
-    const p = (i / (HUE_STEPS - 1)) * (stops.length - 1);
-    const a = stops[Math.floor(p)];
-    const b = stops[Math.min(stops.length - 1, Math.floor(p) + 1)];
-    const f = p - Math.floor(p);
-    hues.push(`rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(' ')})`);
+  const hues: string[][] = [];
+  for (let l = 0; l < LIGHT_STEPS; l++) {
+    // Shadows keep a neutral tint; only lit dots carry the palette colour.
+    const tint = 0.35 + (0.65 * l) / (LIGHT_STEPS - 1);
+    const row: string[] = [];
+    for (let i = 0; i < HUE_STEPS; i++) {
+      const p = (i / (HUE_STEPS - 1)) * (stops.length - 1);
+      const a = stops[Math.floor(p)];
+      const b = stops[Math.min(stops.length - 1, Math.floor(p) + 1)];
+      const f = p - Math.floor(p);
+      row.push(`rgb(${a.map((v, k) => Math.round(tone[k] + (v + (b[k] - v) * f - tone[k]) * tint)).join(' ')})`);
+    }
+    hues.push(row);
   }
   return {
     base: `rgb(${tone.join(' ')} / ${num('--dot-base', 0.07)})`,
@@ -40,7 +48,7 @@ function readLook(el: Element): Look {
 }
 
 /**
- * Fixed dots on a 21px grid that catch shifting light from a slow dune field.
+ * Fixed dots on a 21px grid that catch a slow, fluid afterglow.
  * Dots never move or resize; only their colour and brightness change. Runs
  * entirely outside React state: one rAF loop at ~30fps, paused when hidden or
  * when the user prefers reduced motion.
@@ -54,7 +62,7 @@ export function DotField({className, mode}: {className: string; mode: string}) {
     if (!canvas || !ctx) return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sample: DuneSample = {light: 0, hue: 0};
+    const sample: LightSample = {light: 0, hue: 0};
     let width = 0;
     let height = 0;
     let cols = 0;
@@ -62,7 +70,7 @@ export function DotField({className, mode}: {className: string; mode: string}) {
     let basePath = new Path2D();
     let look = readLook(canvas);
     let lookAt = 0;
-    // Random start so each visit opens on a different stretch of sand.
+    // Random start so each visit opens on a different stretch of light.
     let simTime = Math.random() * 600;
     let lastFrame = 0;
     let raf = 0;
@@ -97,10 +105,10 @@ export function DotField({className, mode}: {className: string; mode: string}) {
         const y = r * GRID + GRID / 2;
         for (let c = 0; c < cols; c++) {
           const x = c * GRID + GRID / 2;
-          sampleDunes(x, y, simTime, sample);
+          sampleLight(x, y, simTime, sample);
           const alpha = Math.min(1, look.glow * (0.3 + 1.7 * sample.light));
           if (alpha < 0.02) continue;
-          ctx.fillStyle = look.hues[Math.round(sample.hue * (HUE_STEPS - 1))];
+          ctx.fillStyle = look.hues[Math.round(sample.light * (LIGHT_STEPS - 1))][Math.round(sample.hue * (HUE_STEPS - 1))];
           ctx.globalAlpha = alpha;
           ctx.beginPath();
           ctx.arc(x, y, DOT_RADIUS, 0, Math.PI * 2);

@@ -1,80 +1,110 @@
-// Pure dune-light model for the chat dot field. No DOM: the canvas component
+// Pure afterglow model for the chat dot field. No DOM: the canvas component
 // only samples it, so the motion can be tested without a browser.
 //
-// Dots never move or change size. Each dot only reads the light of an
-// imagined sand surface beneath it: long, gentle lit slopes that rise to a thin
-// crest, then fall into a soft shadowed trough. The surface is a warped phase
-// field, so ridges bend, thicken, thin, drift apart and run together by place
-// and over time instead of marching as even stripes.
+// Dots never move or change size. Each dot only reads the light of a soft,
+// fluid sheen, like low light lying on slow water. The sheen is smooth 3D
+// gradient noise sliced through time, so patches gather and fade where they
+// are instead of travelling as one wave. A slow, bounded flow field bends the
+// sheen differently in every region, so light hands itself on to neighbours in
+// many local directions at once. A third, very broad field decides where the
+// light thins into narrow threads and where it spreads into wide pools.
 
 export const GRID = 21;
 
-/** Mean crest spacing in px along the ridge normal. */
-export const DUNE_WAVELENGTH = 330;
-
-export interface DuneSample {
-  /** 0..1 light on the sand at this point. */
+export interface LightSample {
+  /** 0..1 light at this point. */
   light: number;
-  /** 0..1 position in the teal → blue → violet palette. */
+  /** 0..1 position in the teal → blue → violet palette; stays near blue. */
   hue: number;
 }
 
-const TAU = Math.PI * 2;
+// Orthonormal rotation that tips time onto the lattice diagonal. Slicing an
+// axis-aligned lattice along z would flatten the whole field every time z
+// crosses an integer: a field-wide pulse.
+const SKEW_XY = -0.211324865405187;
+const ROOT3_INV = 0.577350269189626;
 
-/** Smooth, low-cost pseudo-noise in [-1, 1]: three incommensurate waves bent by a fourth. */
-function swell(x: number, y: number, t: number, seed: number): number {
-  const bend = Math.sin(x * 0.0037 - y * 0.0029 + t * 0.11 + seed * 1.7);
-  return (
-    Math.sin(x * 0.0071 + y * 0.0042 + t * 0.23 + seed + bend * 1.3) * 0.45 +
-    Math.sin(-x * 0.0049 + y * 0.0083 - t * 0.17 + seed * 2.3) * 0.35 +
-    Math.sin(x * 0.0113 - y * 0.0061 + t * 0.29 + seed * 3.1 + bend) * 0.2
+function fade(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function hash(i: number, j: number, k: number, seed: number): number {
+  let h = Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1) ^ Math.imul(k, 0x1b873593) ^ Math.imul(seed, 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) & 15;
+}
+
+/** Perlin's twelve cube-edge gradients (four repeated). */
+function grad(h: number, x: number, y: number, z: number): number {
+  const u = h < 8 ? x : y;
+  const v = h < 4 ? y : h === 12 || h === 14 ? x : z;
+  return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+}
+
+function lattice(x: number, y: number, z: number, seed: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const zi = Math.floor(z);
+  const xf = x - xi;
+  const yf = y - yi;
+  const zf = z - zi;
+  const u = fade(xf);
+  const v = fade(yf);
+  const w = fade(zf);
+  const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
+  const x00 = lerp(grad(hash(xi, yi, zi, seed), xf, yf, zf), grad(hash(xi + 1, yi, zi, seed), xf - 1, yf, zf), u);
+  const x10 = lerp(grad(hash(xi, yi + 1, zi, seed), xf, yf - 1, zf), grad(hash(xi + 1, yi + 1, zi, seed), xf - 1, yf - 1, zf), u);
+  const x01 = lerp(grad(hash(xi, yi, zi + 1, seed), xf, yf, zf - 1), grad(hash(xi + 1, yi, zi + 1, seed), xf - 1, yf, zf - 1), u);
+  const x11 = lerp(
+    grad(hash(xi, yi + 1, zi + 1, seed), xf, yf - 1, zf - 1),
+    grad(hash(xi + 1, yi + 1, zi + 1, seed), xf - 1, yf - 1, zf - 1),
+    u,
   );
-}
-
-/** Ridge-normal heading: oblique, veering slowly. */
-export function duneHeading(t: number): number {
-  return 0.62 + 0.1 * Math.sin(t * 0.041);
+  return lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
 }
 
 /**
- * Light profile of one dune ridge at phase `s` (one cycle per crest).
- * `skew` stretches the lit windward slope and steepens the lee; `sharp`
- * narrows the crest highlight.
+ * Smooth noise in roughly [-1, 1] over the screen plane (x, y) and time z.
+ * Moving z never translates the pattern on screen; it only reshapes it.
  */
-export function duneProfile(s: number, skew: number, sharp: number): number {
-  const f = s - Math.floor(s);
-  // Monotone remap: slow through the windward half, fast down the lee.
-  const g = f - (skew / TAU) * (1 - Math.cos(TAU * f));
-  const height = 0.5 - 0.5 * Math.cos(TAU * g);
-  return 0.5 * height ** 1.4 + 0.5 * height ** sharp;
+export function noise(x: number, y: number, z: number, seed: number): number {
+  const s2 = (x + y) * SKEW_XY;
+  const zz = z * ROOT3_INV;
+  return lattice(x + s2 + zz, y + s2 + zz, (x + y) * -ROOT3_INV + zz, seed);
 }
 
-/** One warped dune family. Returns light in 0..1. */
-function duneLayer(x: number, y: number, t: number, heading: number, wavelength: number, seed: number): number {
-  // Domain warp at two scales, evolving at different rates.
-  const wx = x + 62 * swell(x, y, t * 0.9, seed) + 18 * swell(x * 2.3, y * 2.3, t * 1.6, seed + 4);
-  const wy = y + 62 * swell(y, -x, t * 0.8, seed + 2) + 18 * swell(y * 2.1, x * 2.1, t * 1.4, seed + 6);
-  const along = wx * Math.cos(heading) + wy * Math.sin(heading);
-  // Local spacing varies by ±~50% and breathes; the slow drift is a small share of the motion.
-  const s = along / wavelength + 0.22 * swell(wx * 0.45, wy * 0.45, t * 0.5, seed + 8) - t * 0.045;
-  const skew = 0.62 + 0.22 * swell(wx * 0.6, wy * 0.6, t * 0.7, seed + 10);
-  const sharp = 15 + 11 * swell(wx * 0.8, wy * 0.8, t * 0.9, seed + 12);
-  return duneProfile(s, skew, sharp);
+/** Hermite step from 0 at `a` to 1 at `b`. */
+function smoothstep(a: number, b: number, v: number): number {
+  const f = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return f * f * (3 - 2 * f);
 }
 
 /**
- * Samples dune light at a point. A second, finer family with a different
- * heading surfaces in patches, so crests split off and rejoin the main ridges.
+ * Samples afterglow light at a point. Same (x, y, t) always gives the same
+ * light. One call costs six noise lookups.
  */
-export function sampleDunes(x: number, y: number, t: number, out: DuneSample): DuneSample {
-  const heading = duneHeading(t);
-  const main = duneLayer(x, y, t, heading, DUNE_WAVELENGTH, 0);
-  const patch = Math.max(0, swell(x * 0.55, y * 0.55, t * 0.6, 20) + 0.15);
-  const branch = patch * 0.85 * duneLayer(x, y, t, heading + 0.38, DUNE_WAVELENGTH * 0.62, 30);
-  // Screen blend keeps overlaps bright without clipping into flat white.
-  const light = 1 - (1 - main) * (1 - Math.min(1, branch));
+export function sampleLight(x: number, y: number, t: number, out: LightSample): LightSample {
+  // Bounded local drift: each region sways its own way and back, so light is
+  // carried to neighbours without the field ever sliding as a whole.
+  const fx = noise(x * 0.0024, y * 0.0024, t * 0.04, 1);
+  const fy = noise(x * 0.0024, y * 0.0024, t * 0.04 + 17.3, 2);
+  const wx = x + 90 * fx;
+  const wy = y + 90 * fy;
+  // Broad pools that swell and ebb slowly, and smaller patches that come and
+  // go faster, folded by the pools so their edges curl.
+  const pool = noise(wx / 260, wy / 260, t * 0.075, 3);
+  const patch = noise(wx / 150 + pool * 0.35, wy / 150 - pool * 0.3, t * 0.17, 4);
+  const v = pool * 0.6 + patch * 0.42;
+  // Where `spread` is high the light widens into soft pools; where it is low
+  // only the strongest patches show, as thinner, crisper threads.
+  const spread = noise(x / 470, y / 470, t * 0.04, 5);
+  const width = 0.4 + 0.14 * Math.max(-0.5, spread);
+  const centre = 0.1 - 0.12 * spread;
+  const light = smoothstep(centre - width, centre + width, v);
   out.light = 0.08 + 0.92 * light;
-  const drift = 0.5 + 0.32 * swell(x * 0.4, y * 0.4, t * 0.35, 40);
-  out.hue = Math.min(1, Math.max(0, drift - 0.18 * (light - 0.5)));
+  // Colour wanders very slowly and independently of brightness, so no
+  // coloured rims or bands form around the light.
+  out.hue = Math.min(1, Math.max(0, 0.5 + 0.45 * noise(x / 640, y / 640, t * 0.025, 6)));
   return out;
 }
