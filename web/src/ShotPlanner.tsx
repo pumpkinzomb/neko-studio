@@ -1,0 +1,566 @@
+import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
+import {AlertCircle, ArrowDown, ArrowUp, Check, Clapperboard, Copy, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
+import {useI18n} from './LocaleContext';
+import {ShotDirector} from './ShotDirector';
+import type {MessageKey, Translate} from './i18n';
+import {
+  appendBeat,
+  buildPrompt,
+  clearDraft,
+  distributeBeats,
+  hasErrors,
+  MAX_BEATS,
+  MAX_DURATION,
+  MAX_FIELD_LENGTH,
+  MIN_DURATION,
+  moveBeat,
+  openDraft,
+  PRESET_IDS,
+  PROMPT_TARGETS,
+  presetPlan,
+  samePlan,
+  validatePlan,
+  writeDraft,
+  type DraftStorage,
+  type PlanIssue,
+  type PresetId,
+  type PromptTarget,
+  type ShotBeat,
+  type ShotPlan,
+} from './shotPlan';
+
+const TARGET_STORAGE_KEY = 'neko-studio.shot-plan.target';
+const PERSIST_DELAY = 400;
+
+type Confirm =
+  | {kind: 'close'}
+  | {kind: 'preset'; preset: PresetId}
+  | {kind: 'revert'}
+  | {kind: 'director'; plan: ShotPlan};
+
+function browserStorage(): DraftStorage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readTarget(): PromptTarget {
+  try {
+    const stored = window.localStorage.getItem(TARGET_STORAGE_KEY);
+    return (PROMPT_TARGETS as readonly string[]).includes(stored ?? '') ? stored as PromptTarget : 'magi';
+  } catch {
+    return 'magi';
+  }
+}
+
+/**
+ * Mount only while open and key it by project: unmounting is how interrupted
+ * edits get parked in the project's `unsaved` slot.
+ */
+export function ShotPlanner({projectId, projectName, onClose}: {projectId: string; projectName?: string; onClose: () => void}) {
+  const {t, locale} = useI18n();
+  const storage = useMemo(browserStorage, []);
+  const [initial] = useState(() => openDraft(storage, projectId, locale));
+  const [plan, setPlan] = useState<ShotPlan>(initial.plan);
+  const [baseline, setBaseline] = useState<ShotPlan>(initial.baseline);
+  const [hasSaved, setHasSaved] = useState(initial.hasSaved);
+  const [restored, setRestored] = useState(initial.restored);
+  const [target, setTarget] = useState<PromptTarget>(readTarget);
+  const [confirm, setConfirm] = useState<Confirm>();
+  const [notice, setNotice] = useState<{text: string; tone: 'ok' | 'error'}>();
+  // The editor content before the last AI plan was applied, for one-step undo.
+  const [beforeDirector, setBeforeDirector] = useState<ShotPlan>();
+  const dirty = !samePlan(plan, baseline);
+  const issues = useMemo(() => validatePlan(plan), [plan]);
+  const blocked = hasErrors(issues);
+  const prompt = useMemo(() => buildPrompt(target, plan, locale), [target, plan, locale]);
+
+  const dialogRef = useRef<HTMLElement>(null);
+  const previewRef = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef({plan, dirty});
+  latest.current = {plan, dirty};
+  const settled = useRef(false);
+  const titleId = useId();
+  const subtitleId = useId();
+
+  // Park unsaved edits shortly after typing stops, on page hide and on unmount.
+  useEffect(() => {
+    const timer = window.setTimeout(() => park(), PERSIST_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [plan, baseline]);
+
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    const onPageHide = () => park();
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      park();
+      if (!latest.current.dirty) return;
+      event.preventDefault();
+      event.returnValue = t('planner.leaveWarning');
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      park();
+      opener?.focus();
+    };
+    // Mount-only: the listeners read the latest state through refs.
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  function park() {
+    if (settled.current) return;
+    if (latest.current.dirty) writeDraft(storage, projectId, 'unsaved', latest.current.plan);
+    else clearDraft(storage, projectId, 'unsaved');
+  }
+
+  function update(change: Partial<ShotPlan> | ((current: ShotPlan) => ShotPlan)) {
+    setPlan((current) => typeof change === 'function' ? change(current) : {...current, ...change});
+  }
+
+  function updateBeat(id: string, change: Partial<ShotBeat>) {
+    update((current) => ({...current, beats: current.beats.map((beat) => beat.id === id ? {...beat, ...change} : beat)}));
+  }
+
+  function save(): boolean {
+    if (!writeDraft(storage, projectId, 'saved', plan)) {
+      setNotice({text: t('planner.saveFailed'), tone: 'error'});
+      return false;
+    }
+    clearDraft(storage, projectId, 'unsaved');
+    latest.current = {plan, dirty: false};
+    setBaseline(plan);
+    setHasSaved(true);
+    setRestored(false);
+    setBeforeDirector(undefined);
+    setNotice({text: t('planner.saved'), tone: 'ok'});
+    return true;
+  }
+
+  function revert() {
+    setPlan(baseline);
+    setRestored(false);
+    setBeforeDirector(undefined);
+    clearDraft(storage, projectId, 'unsaved');
+  }
+
+  function closeNow(discard: boolean) {
+    if (discard) {
+      settled.current = true;
+      clearDraft(storage, projectId, 'unsaved');
+    }
+    onClose();
+  }
+
+  function requestClose() {
+    if (dirty) setConfirm({kind: 'close'});
+    else closeNow(false);
+  }
+
+  function choosePreset(preset: PresetId) {
+    if (dirty) setConfirm({kind: 'preset', preset});
+    else setPlan(presetPlan(preset, locale));
+  }
+
+  /** Only reached from the candidate's Apply button. Never saves. */
+  function applyDirector(next: ShotPlan) {
+    if (dirty) setConfirm({kind: 'director', plan: next});
+    else commitDirector(next);
+  }
+
+  function commitDirector(next: ShotPlan) {
+    setBeforeDirector(plan);
+    setPlan(next);
+    setRestored(false);
+    setNotice({text: t('director.applied'), tone: 'ok'});
+  }
+
+  function undoDirector() {
+    if (!beforeDirector) return;
+    setPlan(beforeDirector);
+    setBeforeDirector(undefined);
+  }
+
+  function chooseTarget(next: PromptTarget) {
+    setTarget(next);
+    try { window.localStorage.setItem(TARGET_STORAGE_KEY, next); } catch { /* storage unavailable */ }
+  }
+
+  async function copy() {
+    if (blocked) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(prompt);
+      setNotice({text: t('planner.copied'), tone: 'ok'});
+    } catch {
+      const area = previewRef.current;
+      area?.focus();
+      area?.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      setNotice(copied ? {text: t('planner.copied'), tone: 'ok'} : {text: t('planner.copyFailed'), tone: 'error'});
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirm) setConfirm(undefined);
+      else requestClose();
+      return;
+    }
+    if (event.key === 'Tab') trapFocus(event, dialogRef.current);
+  }
+
+  const presetName = (preset: PresetId) => t(`planner.preset.${preset}` as MessageKey);
+  const beatIssues = (index: number) => issues.filter((issue) => issue.beat === index && issue.severity === 'error');
+  const fieldError = (field: PlanIssue['field']) => issues.some((issue) => issue.field === field && issue.beat === undefined && issue.severity === 'error');
+  const durationError = issues.some((issue) => issue.code === 'durationInvalid');
+  const statusText = dirty ? t('planner.unsaved') : hasSaved ? t('planner.upToDate') : t('planner.notSavedYet');
+
+  return (
+    <div className="planner-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
+      <section ref={dialogRef} className="shot-planner" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={subtitleId} onKeyDown={onKeyDown}>
+        <header className="planner-header">
+          <span className="planner-header-icon" aria-hidden="true"><Clapperboard size={18} /></span>
+          <div className="planner-heading">
+            <h2 id={titleId}>{t('planner.title')}</h2>
+            <p id={subtitleId}>{t('planner.subtitle')}</p>
+            <p className="planner-scope">
+              {projectId ? t('planner.projectScope', {name: projectName || projectId}) : t('planner.scratchScope')}
+              {' · '}<span className={'planner-status' + (dirty ? ' is-dirty' : '')}>{statusText}</span>
+            </p>
+          </div>
+          <div className="planner-header-actions">
+            {dirty && (
+              <button type="button" className="planner-button" onClick={() => setConfirm({kind: 'revert'})}>
+                <RotateCcw size={14} aria-hidden="true" /><span>{t('planner.revert')}</span>
+              </button>
+            )}
+            <button type="button" className="planner-button is-primary" onClick={() => save()} disabled={!dirty && hasSaved}>
+              <Save size={14} aria-hidden="true" /><span>{t('planner.save')}</span>
+            </button>
+            <button type="button" className="icon-button" onClick={requestClose} aria-label={t('planner.close')} title={t('planner.close')}>
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+
+        {restored && (
+          <div className="planner-banner" role="status">
+            <AlertCircle size={15} aria-hidden="true" />
+            <span>{t('planner.restored')}</span>
+            <button type="button" onClick={revert}>{t('planner.discardRestored')}</button>
+          </div>
+        )}
+
+        {beforeDirector && (
+          <div className="planner-banner" role="status">
+            <AlertCircle size={15} aria-hidden="true" />
+            <span>{t('director.appliedBanner')}</span>
+            <button type="button" onClick={undoDirector}>{t('director.undo')}</button>
+          </div>
+        )}
+
+        <div className="planner-body">
+          <form className="planner-editor" onSubmit={(event) => { event.preventDefault(); save(); }}>
+            <fieldset className="planner-presets">
+              <legend>{t('planner.preset')}</legend>
+              <div className="planner-preset-options">
+                {PRESET_IDS.map((preset) => (
+                  <label key={preset} className="planner-preset">
+                    <input type="radio" name="planner-preset" value={preset} checked={plan.preset === preset}
+                      onChange={() => choosePreset(preset)} data-autofocus={plan.preset === preset ? '' : undefined} />
+                    <span className="planner-preset-copy">
+                      <strong>{presetName(preset)}</strong>
+                      <small>{t(`planner.preset.${preset}.hint` as MessageKey)}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <ShotDirector plan={plan} target={target} onApply={applyDirector} />
+
+            <PlannerSection title={t('planner.section.shot')}>
+              <TextField label={t('planner.field.scene')} value={plan.scene} rows={2} invalid={fieldError('scene')} required
+                onChange={(scene) => update({scene})} />
+              <div className="planner-row">
+                <NumberField label={t('planner.field.duration')} value={plan.duration} min={MIN_DURATION} max={MAX_DURATION} step={1}
+                  invalid={durationError} hint={t('planner.field.durationHint', {min: MIN_DURATION, max: MAX_DURATION})}
+                  onChange={(duration) => update({duration})} />
+                <TextField label={t('planner.field.style')} value={plan.style} rows={2} onChange={(style) => update({style})} />
+              </div>
+            </PlannerSection>
+
+            <PlannerSection title={t('planner.section.continuity')}>
+              <TextField label={t('planner.field.subject')} hint={t('planner.field.subjectHint')} value={plan.subject} rows={2}
+                onChange={(subject) => update({subject})} />
+              <TextField label={t('planner.field.background')} value={plan.background} rows={2} onChange={(background) => update({background})} />
+            </PlannerSection>
+
+            <PlannerSection title={t('planner.section.timeline')} actions={
+              <button type="button" className="planner-button" onClick={() => update(distributeBeats)}
+                disabled={plan.beats.length < 2 || durationError}>{t('planner.beat.distribute')}</button>
+            }>
+              <ol className="planner-beats">
+                {plan.beats.map((beat, index) => {
+                  const n = index + 1;
+                  const errors = beatIssues(index);
+                  const errorId = `beat-${beat.id}-errors`;
+                  const rangeError = errors.some((issue) => issue.code === 'beatRange' || issue.code === 'beatOverlap');
+                  return (
+                    <li key={beat.id} className={'planner-beat' + (errors.length ? ' has-error' : '')}>
+                      <div className="planner-beat-head">
+                        <strong>{t('planner.beat', {n})}</strong>
+                        <div className="planner-beat-times">
+                          <NumberField compact label={t('planner.beat.start')} value={beat.start} min={0} step={0.5} invalid={rangeError}
+                            describedBy={errors.length ? errorId : undefined} onChange={(start) => updateBeat(beat.id, {start})} />
+                          <span aria-hidden="true">–</span>
+                          <NumberField compact label={t('planner.beat.end')} value={beat.end} min={0} step={0.5} invalid={rangeError}
+                            describedBy={errors.length ? errorId : undefined} onChange={(end) => updateBeat(beat.id, {end})} />
+                        </div>
+                        <div className="planner-beat-tools">
+                          <button type="button" className="icon-button" onClick={() => update((p) => moveBeat(p, index, -1))} disabled={index === 0}
+                            aria-label={t('planner.beat.up', {n})} title={t('planner.beat.up', {n})}><ArrowUp size={14} /></button>
+                          <button type="button" className="icon-button" onClick={() => update((p) => moveBeat(p, index, 1))} disabled={index === plan.beats.length - 1}
+                            aria-label={t('planner.beat.down', {n})} title={t('planner.beat.down', {n})}><ArrowDown size={14} /></button>
+                          <button type="button" className="icon-button" onClick={() => update((p) => ({...p, beats: p.beats.filter((item) => item.id !== beat.id)}))}
+                            aria-label={t('planner.beat.remove', {n})} title={t('planner.beat.remove', {n})}><Trash2 size={14} /></button>
+                        </div>
+                      </div>
+                      <div className="planner-row">
+                        <TextField label={t('planner.beat.camera')} value={beat.camera} rows={2} onChange={(camera) => updateBeat(beat.id, {camera})} />
+                        <TextField label={t('planner.beat.action')} value={beat.action} rows={2} onChange={(action) => updateBeat(beat.id, {action})} />
+                      </div>
+                      {errors.length > 0 && (
+                        <ul id={errorId} className="planner-beat-errors">
+                          {errors.map((issue) => <li key={issue.code + (issue.field ?? '')}>{issueText(issue, t)}</li>)}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              <button type="button" className="planner-add" onClick={() => update((p) => appendBeat(p))} disabled={plan.beats.length >= MAX_BEATS}>
+                <Plus size={15} aria-hidden="true" /><span>{t('planner.beat.add')}</span>
+                {plan.beats.length >= MAX_BEATS && <small>{t('planner.beat.max', {max: MAX_BEATS})}</small>}
+              </button>
+            </PlannerSection>
+
+            <PlannerSection title={t('planner.section.sound')}>
+              <TextField label={t('planner.field.sound')} value={plan.sound} rows={2} onChange={(sound) => update({sound})} />
+              <TextField label={t('planner.field.avoid')} hint={t('planner.field.avoidHint')} value={plan.avoid} rows={2}
+                onChange={(avoid) => update({avoid})} />
+            </PlannerSection>
+            <p className="planner-footnote">{t('planner.localOnly')}</p>
+          </form>
+
+          <aside className="planner-preview" aria-label={t('planner.preview')}>
+            <div className="planner-preview-head">
+              <h3>{t('planner.preview')}</h3>
+              <div className="planner-targets" role="radiogroup" aria-label={t('planner.target')}>
+                {PROMPT_TARGETS.map((option) => (
+                  <label key={option}>
+                    <input type="radio" name="planner-target" value={option} checked={target === option} onChange={() => chooseTarget(option)} />
+                    <span>{t(`planner.target.${option}` as MessageKey)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <p className="planner-target-hint">{t(`planner.target.${target}.hint` as MessageKey)}</p>
+
+            {issues.length > 0 && (
+              <div className="planner-issues" aria-labelledby={titleId + '-issues'}>
+                <strong id={titleId + '-issues'}>{t('planner.issues')}</strong>
+                <ul>
+                  {dedupeIssues(issues).map((issue) => (
+                    <li key={issue.code + ':' + (issue.beat ?? '') + ':' + (issue.field ?? '')} className={'is-' + issue.severity}>
+                      <AlertCircle size={13} aria-hidden="true" />
+                      <span>{issueText(issue, t)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <textarea ref={previewRef} className="planner-prompt" readOnly value={prompt} aria-label={t('planner.preview') + ' — ' + t(`planner.target.${target}` as MessageKey)}
+              spellCheck={false} lang={locale} />
+            <div className="planner-copy-row">
+              <small>{t('planner.characters', {n: prompt.length})}</small>
+              <button type="button" className="planner-button is-primary" onClick={() => void copy()} disabled={blocked}
+                aria-describedby={blocked ? titleId + '-blocked' : undefined}>
+                <Copy size={14} aria-hidden="true" /><span>{t('planner.copy')}</span>
+              </button>
+            </div>
+            {blocked && <p id={titleId + '-blocked'} className="planner-blocked">{t('planner.copyBlocked')}</p>}
+          </aside>
+        </div>
+
+        <div className={'planner-toast' + (notice ? ' is-visible is-' + notice.tone : '')} role="status" aria-live="polite">
+          {notice && <>{notice.tone === 'ok' ? <Check size={14} aria-hidden="true" /> : <AlertCircle size={14} aria-hidden="true" />}<span>{notice.text}</span></>}
+        </div>
+
+        {confirm && (
+          <PlannerConfirm
+            title={confirm.kind === 'close' ? t('planner.confirm.closeTitle')
+              : confirm.kind === 'director' ? t('director.confirmTitle')
+              : confirm.kind === 'preset' ? t('planner.confirm.presetTitle', {name: presetName(confirm.preset)})
+              : t(hasSaved ? 'planner.confirm.revertTitle' : 'planner.confirm.revertTitleBlank')}
+            body={confirm.kind === 'close' ? t('planner.confirm.closeBody') : confirm.kind === 'director' ? t('director.confirmBody') : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
+            onCancel={() => setConfirm(undefined)}
+            cancelLabel={t('planner.confirm.keep')}
+            actions={confirm.kind === 'close' ? [
+              {label: t('planner.confirm.discardClose'), tone: 'danger', run: () => closeNow(true)},
+              {label: t('planner.confirm.saveClose'), tone: 'primary', run: () => { if (save()) closeNow(false); else setConfirm(undefined); }},
+            ] : confirm.kind === 'director' ? [
+              {label: t('director.apply'), tone: 'primary', run: () => { commitDirector(confirm.plan); setConfirm(undefined); }},
+            ] : confirm.kind === 'preset' ? [
+              {label: t('planner.confirm.replace'), tone: 'danger', run: () => { setPlan(presetPlan(confirm.preset, locale)); setRestored(false); setBeforeDirector(undefined); setConfirm(undefined); }},
+            ] : [
+              {label: t('planner.confirm.revert'), tone: 'danger', run: () => { revert(); setConfirm(undefined); }},
+            ]}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function issueText(issue: PlanIssue, t: Translate) {
+  return t(`planner.issue.${issue.code}` as MessageKey, {
+    n: (issue.beat ?? 0) + 1,
+    min: MIN_DURATION,
+    max: issue.code === 'tooManyBeats' ? MAX_BEATS : issue.code === 'fieldTooLong' ? MAX_FIELD_LENGTH : MAX_DURATION,
+  });
+}
+
+/** Field-length errors repeat per field; one line in the summary is enough. */
+function dedupeIssues(issues: PlanIssue[]) {
+  const seen = new Set<string>();
+  return issues.filter((issue) => {
+    const key = issue.code === 'fieldTooLong' ? issue.code : issue.code + ':' + (issue.beat ?? '');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function trapFocus(event: KeyboardEvent<HTMLElement>, root: HTMLElement | null) {
+  if (!root) return;
+  const scope = root.querySelector<HTMLElement>('.planner-confirm') ?? root;
+  const focusable = Array.from(scope.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+  )).filter((element) => element.offsetParent !== null || element === document.activeElement);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !scope.contains(active))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !scope.contains(active))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function PlannerSection({title, actions, children}: {title: string; actions?: ReactNode; children: ReactNode}) {
+  const id = useId();
+  return (
+    <section className="planner-section" aria-labelledby={id}>
+      <div className="planner-section-head">
+        <h3 id={id}>{title}</h3>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function TextField({label, hint, value, rows, invalid, required, onChange}: {
+  label: string;
+  hint?: string;
+  value: string;
+  rows: number;
+  invalid?: boolean;
+  required?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <label className="planner-field" htmlFor={id}>
+      <span className="planner-label">{label}{required && <span aria-hidden="true"> *</span>}</span>
+      <textarea id={id} value={value} rows={rows} maxLength={MAX_FIELD_LENGTH} aria-invalid={invalid || undefined} required={required}
+        aria-describedby={hint ? id + '-hint' : undefined} onChange={(event) => onChange(event.target.value)} />
+      {hint && <small id={id + '-hint'}>{hint}</small>}
+    </label>
+  );
+}
+
+function NumberField({label, hint, value, min, max, step, invalid, compact, describedBy, onChange}: {
+  label: string;
+  hint?: string;
+  value: number;
+  min: number;
+  max?: number;
+  step: number;
+  invalid?: boolean;
+  compact?: boolean;
+  describedBy?: string;
+  onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const described = [hint ? id + '-hint' : '', describedBy ?? ''].filter(Boolean).join(' ') || undefined;
+  return (
+    <label className={'planner-field is-number' + (compact ? ' is-compact' : '')} htmlFor={id}>
+      <span className="planner-label">{label}</span>
+      <input id={id} type="number" inputMode="decimal" value={Number.isFinite(value) ? value : ''} min={min} max={max} step={step}
+        aria-invalid={invalid || undefined} aria-describedby={described}
+        onChange={(event) => onChange(event.target.value === '' ? Number.NaN : Number(event.target.value))} />
+      {hint && <small id={id + '-hint'}>{hint}</small>}
+    </label>
+  );
+}
+
+function PlannerConfirm({title, body, actions, cancelLabel, onCancel}: {
+  title: string;
+  body: string;
+  cancelLabel: string;
+  actions: Array<{label: string; tone: 'primary' | 'danger'; run: () => void}>;
+  onCancel: () => void;
+}) {
+  const titleId = useId();
+  const bodyId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus();
+    return () => { if (opener?.isConnected) opener.focus(); };
+  }, []);
+  return (
+    <div className="planner-confirm-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}>
+      <div className="planner-confirm" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId}>
+        <h3 id={titleId}>{title}</h3>
+        <p id={bodyId}>{body}</p>
+        <div className="dialog-actions">
+          <button type="button" ref={cancelRef} onClick={onCancel}>{cancelLabel}</button>
+          {actions.map((action) => (
+            <button type="button" key={action.label} className={action.tone} onClick={action.run}>{action.label}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
