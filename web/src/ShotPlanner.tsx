@@ -1,7 +1,21 @@
 import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
-import {AlertCircle, ArrowDown, ArrowUp, Check, Clapperboard, Copy, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
+import {AlertCircle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {ShotDirector} from './ShotDirector';
+import {ProductionPanel} from './ProductionPanel';
+import {
+  clearShotEdits,
+  findShot,
+  formatTimecode,
+  openShot,
+  readProduction,
+  readShotEdits,
+  replaceShot,
+  shotTimeline,
+  writeProduction,
+  writeShotEdit,
+  type Production,
+} from './production';
 import type {MessageKey, Translate} from './i18n';
 import {
   appendBeat,
@@ -36,7 +50,10 @@ type Confirm =
   | {kind: 'close'}
   | {kind: 'preset'; preset: PresetId}
   | {kind: 'revert'}
-  | {kind: 'director'; plan: ShotPlan};
+  | {kind: 'director'; plan: ShotPlan}
+  | {kind: 'production'; production: Production};
+
+export type PlannerTab = 'shot' | 'production';
 
 function browserStorage(): DraftStorage | undefined {
   try {
@@ -59,10 +76,19 @@ function readTarget(): PromptTarget {
  * Mount only while open and key it by project: unmounting is how interrupted
  * edits get parked in the project's `unsaved` slot.
  */
-export function ShotPlanner({projectId, projectName, onClose}: {projectId: string; projectName?: string; onClose: () => void}) {
+export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClose}: {
+  projectId: string;
+  projectName?: string;
+  initialTab?: PlannerTab;
+  onClose: () => void;
+}) {
   const {t, locale} = useI18n();
   const storage = useMemo(browserStorage, []);
   const [initial] = useState(() => openDraft(storage, projectId, locale));
+  const [tab, setTab] = useState<PlannerTab>(initialTab);
+  const [production, setProduction] = useState<Production | null>(() => readProduction(storage, projectId));
+  // The production shot in the editor, or undefined for the standalone draft.
+  const [editing, setEditing] = useState<string>();
   const [plan, setPlan] = useState<ShotPlan>(initial.plan);
   const [baseline, setBaseline] = useState<ShotPlan>(initial.baseline);
   const [hasSaved, setHasSaved] = useState(initial.hasSaved);
@@ -79,8 +105,12 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
 
   const dialogRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef({plan, dirty});
-  latest.current = {plan, dirty};
+  const latest = useRef<{plan: ShotPlan; dirty: boolean; editing?: string}>({plan, dirty});
+  latest.current = {plan, dirty, editing};
+  const editingEntry = editing ? findShot(production, editing) : undefined;
+  const timeline = useMemo(() => production ? shotTimeline(production) : [], [production]);
+  // Read on each relevant change; parking happens outside React state.
+  const parkedShotIds = useMemo(() => new Set(Object.keys(readShotEdits(storage, projectId))), [storage, projectId, tab, editing, production]);
   const settled = useRef(false);
   const titleId = useId();
   const subtitleId = useId();
@@ -120,8 +150,58 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
 
   function park() {
     if (settled.current) return;
-    if (latest.current.dirty) writeDraft(storage, projectId, 'unsaved', latest.current.plan);
+    const {plan: current, dirty: changed, editing: shotId} = latest.current;
+    if (shotId) writeShotEdit(storage, projectId, shotId, changed ? current : null);
+    else if (changed) writeDraft(storage, projectId, 'unsaved', current);
     else clearDraft(storage, projectId, 'unsaved');
+  }
+
+  function clearParked() {
+    if (editing) writeShotEdit(storage, projectId, editing, null);
+    else clearDraft(storage, projectId, 'unsaved');
+  }
+
+  /** Shows another edit target. Edits in the current one stay parked. */
+  function load(shotId: string | undefined, source: Production | null) {
+    const opened = shotId && source ? openShot(storage, projectId, source, shotId) : openDraft(storage, projectId, locale);
+    if (!opened) return;
+    const target = shotId && source ? shotId : undefined;
+    latest.current = {plan: opened.plan, dirty: !samePlan(opened.plan, opened.baseline), editing: target};
+    setEditing(target);
+    setPlan(opened.plan);
+    setBaseline(opened.baseline);
+    setHasSaved(opened.hasSaved);
+    setRestored(opened.restored);
+    setBeforeDirector(undefined);
+  }
+
+  function editShot(shotId: string | undefined) {
+    park();
+    load(shotId, production);
+    setTab('shot');
+  }
+
+  function chooseTab(next: PlannerTab) {
+    park();
+    setTab(next);
+  }
+
+  /** Only reached from the candidate's Apply button. Replacing asks first. */
+  function applyProduction(next: Production) {
+    if (production) setConfirm({kind: 'production', production: next});
+    else commitProduction(next);
+  }
+
+  function commitProduction(next: Production) {
+    if (!writeProduction(storage, projectId, next)) {
+      setNotice({text: t('planner.saveFailed'), tone: 'error'});
+      return;
+    }
+    // Shot edits belonged to the replaced production; the standalone draft stays.
+    clearShotEdits(storage, projectId);
+    if (editing) load(undefined, next);
+    setProduction(next);
+    setNotice({text: t('production.applied'), tone: 'ok'});
   }
 
   function update(change: Partial<ShotPlan> | ((current: ShotPlan) => ShotPlan)) {
@@ -133,17 +213,27 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
   }
 
   function save(): boolean {
-    if (!writeDraft(storage, projectId, 'saved', plan)) {
-      setNotice({text: t('planner.saveFailed'), tone: 'error'});
-      return false;
+    if (editing) {
+      const next = production && replaceShot(production, editing, plan);
+      if (!next || !writeProduction(storage, projectId, next)) {
+        setNotice({text: t('planner.saveFailed'), tone: 'error'});
+        return false;
+      }
+      writeShotEdit(storage, projectId, editing, null);
+      setProduction(next);
+    } else {
+      if (!writeDraft(storage, projectId, 'saved', plan)) {
+        setNotice({text: t('planner.saveFailed'), tone: 'error'});
+        return false;
+      }
+      clearDraft(storage, projectId, 'unsaved');
     }
-    clearDraft(storage, projectId, 'unsaved');
-    latest.current = {plan, dirty: false};
+    latest.current = {plan, dirty: false, editing};
     setBaseline(plan);
     setHasSaved(true);
     setRestored(false);
     setBeforeDirector(undefined);
-    setNotice({text: t('planner.saved'), tone: 'ok'});
+    setNotice({text: t(editing ? 'production.shotSaved' : 'planner.saved'), tone: 'ok'});
     return true;
   }
 
@@ -151,13 +241,13 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
     setPlan(baseline);
     setRestored(false);
     setBeforeDirector(undefined);
-    clearDraft(storage, projectId, 'unsaved');
+    clearParked();
   }
 
   function closeNow(discard: boolean) {
     if (discard) {
       settled.current = true;
-      clearDraft(storage, projectId, 'unsaved');
+      clearParked();
     }
     onClose();
   }
@@ -228,6 +318,12 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
   const fieldError = (field: PlanIssue['field']) => issues.some((issue) => issue.field === field && issue.beat === undefined && issue.severity === 'error');
   const durationError = issues.some((issue) => issue.code === 'durationInvalid');
   const statusText = dirty ? t('planner.unsaved') : hasSaved ? t('planner.upToDate') : t('planner.notSavedYet');
+  const scopeText = editingEntry && production
+    ? t('production.shotScope', {n: editingEntry.number, title: production.title})
+    : projectId ? t('planner.projectScope', {name: projectName || projectId}) : t('planner.scratchScope');
+  const neighbor = (offset: -1 | 1) => editingEntry ? timeline[editingEntry.number - 1 + offset]?.shot.id : undefined;
+  const previousShot = neighbor(-1);
+  const nextShot = neighbor(1);
 
   return (
     <div className="planner-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
@@ -238,7 +334,7 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
             <h2 id={titleId}>{t('planner.title')}</h2>
             <p id={subtitleId}>{t('planner.subtitle')}</p>
             <p className="planner-scope">
-              {projectId ? t('planner.projectScope', {name: projectName || projectId}) : t('planner.scratchScope')}
+              {scopeText}
               {' · '}<span className={'planner-status' + (dirty ? ' is-dirty' : '')}>{statusText}</span>
             </p>
           </div>
@@ -249,7 +345,7 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
               </button>
             )}
             <button type="button" className="planner-button is-primary" onClick={() => save()} disabled={!dirty && hasSaved}>
-              <Save size={14} aria-hidden="true" /><span>{t('planner.save')}</span>
+              <Save size={14} aria-hidden="true" /><span>{t(editing ? 'production.saveShot' : 'planner.save')}</span>
             </button>
             <button type="button" className="icon-button" onClick={requestClose} aria-label={t('planner.close')} title={t('planner.close')}>
               <X size={18} />
@@ -257,7 +353,19 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
           </div>
         </header>
 
-        {restored && (
+        <div className="planner-tabs" role="tablist" aria-label={t('production.tabs')}>
+          {(['shot', 'production'] as const).map((option) => (
+            <button key={option} type="button" role="tab" id={titleId + '-tab-' + option} aria-selected={tab === option}
+              aria-controls={titleId + '-panel'} className={'planner-tab' + (tab === option ? ' is-active' : '')}
+              onClick={() => chooseTab(option)}>
+              {option === 'shot' ? <Clapperboard size={14} aria-hidden="true" /> : <Film size={14} aria-hidden="true" />}
+              <span>{t(option === 'shot' ? 'production.tab.shot' : 'production.tab.production')}</span>
+              {option === 'production' && production && <small>{production.title}</small>}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'shot' && restored && (
           <div className="planner-banner" role="status">
             <AlertCircle size={15} aria-hidden="true" />
             <span>{t('planner.restored')}</span>
@@ -265,7 +373,7 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
           </div>
         )}
 
-        {beforeDirector && (
+        {tab === 'shot' && beforeDirector && (
           <div className="planner-banner" role="status">
             <AlertCircle size={15} aria-hidden="true" />
             <span>{t('director.appliedBanner')}</span>
@@ -273,8 +381,33 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
           </div>
         )}
 
-        <div className="planner-body">
+        {tab === 'production' ? (
+          <div className="planner-body is-production" role="tabpanel" id={titleId + '-panel'} aria-labelledby={titleId + '-tab-production'}>
+            <ProductionPanel projectId={projectId} production={production} activeShotId={editing} parkedShotIds={parkedShotIds}
+              onApply={applyProduction} onEditShot={editShot} />
+          </div>
+        ) : (
+        <div className="planner-body" role="tabpanel" id={titleId + '-panel'} aria-labelledby={titleId + '-tab-shot'}>
           <form className="planner-editor" onSubmit={(event) => { event.preventDefault(); save(); }}>
+            {editingEntry && production && (
+              <div className="planner-shot-context">
+                <div className="planner-shot-context-copy">
+                  <strong>{production.title}</strong>
+                  <span>
+                    {t('production.scene', {n: editingEntry.sceneIndex + 1})} · {editingEntry.scene.title}
+                    {' · '}{t('production.shot', {n: editingEntry.number})} · {formatTimecode(editingEntry.start)}–{formatTimecode(editingEntry.end)}
+                  </span>
+                </div>
+                <div className="planner-shot-context-tools">
+                  <button type="button" className="icon-button" disabled={!previousShot} onClick={() => editShot(previousShot)}
+                    aria-label={t('production.previousShot')} title={t('production.previousShot')}><ChevronLeft size={15} /></button>
+                  <button type="button" className="icon-button" disabled={!nextShot} onClick={() => editShot(nextShot)}
+                    aria-label={t('production.nextShot')} title={t('production.nextShot')}><ChevronRight size={15} /></button>
+                  <button type="button" className="planner-button" onClick={() => editShot(undefined)}>{t('production.backToDraft')}</button>
+                </div>
+              </div>
+            )}
+            {!editing && (
             <fieldset className="planner-presets">
               <legend>{t('planner.preset')}</legend>
               <div className="planner-preset-options">
@@ -290,6 +423,7 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
                 ))}
               </div>
             </fieldset>
+            )}
 
             <ShotDirector plan={plan} target={target} onApply={applyDirector} />
 
@@ -407,6 +541,7 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
             {blocked && <p id={titleId + '-blocked'} className="planner-blocked">{t('planner.copyBlocked')}</p>}
           </aside>
         </div>
+        )}
 
         <div className={'planner-toast' + (notice ? ' is-visible is-' + notice.tone : '')} role="status" aria-live="polite">
           {notice && <>{notice.tone === 'ok' ? <Check size={14} aria-hidden="true" /> : <AlertCircle size={14} aria-hidden="true" />}<span>{notice.text}</span></>}
@@ -416,9 +551,12 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
           <PlannerConfirm
             title={confirm.kind === 'close' ? t('planner.confirm.closeTitle')
               : confirm.kind === 'director' ? t('director.confirmTitle')
+              : confirm.kind === 'production' ? t('production.confirmTitle', {title: production?.title ?? ''})
+              : confirm.kind === 'revert' && editing ? t('production.confirmRevertShot')
               : confirm.kind === 'preset' ? t('planner.confirm.presetTitle', {name: presetName(confirm.preset)})
               : t(hasSaved ? 'planner.confirm.revertTitle' : 'planner.confirm.revertTitleBlank')}
-            body={confirm.kind === 'close' ? t('planner.confirm.closeBody') : confirm.kind === 'director' ? t('director.confirmBody') : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
+            body={confirm.kind === 'close' ? t('planner.confirm.closeBody') : confirm.kind === 'director' ? t('director.confirmBody')
+              : confirm.kind === 'production' ? t('production.confirmBody') : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
             onCancel={() => setConfirm(undefined)}
             cancelLabel={t('planner.confirm.keep')}
             actions={confirm.kind === 'close' ? [
@@ -426,6 +564,8 @@ export function ShotPlanner({projectId, projectName, onClose}: {projectId: strin
               {label: t('planner.confirm.saveClose'), tone: 'primary', run: () => { if (save()) closeNow(false); else setConfirm(undefined); }},
             ] : confirm.kind === 'director' ? [
               {label: t('director.apply'), tone: 'primary', run: () => { commitDirector(confirm.plan); setConfirm(undefined); }},
+            ] : confirm.kind === 'production' ? [
+              {label: t('planner.confirm.replace'), tone: 'danger', run: () => { commitProduction(confirm.production); setConfirm(undefined); }},
             ] : confirm.kind === 'preset' ? [
               {label: t('planner.confirm.replace'), tone: 'danger', run: () => { setPlan(presetPlan(confirm.preset, locale)); setRestored(false); setBeforeDirector(undefined); setConfirm(undefined); }},
             ] : [

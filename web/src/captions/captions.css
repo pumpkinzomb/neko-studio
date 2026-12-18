@@ -1,0 +1,422 @@
+/* Subtitle editor. Sized for a 360–680px panel; colors come from the app
+   theme variables so light and dark follow the app. */
+
+.cap-editor {
+  --cap-gap: 8px;
+  --cap-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cap-gap);
+  min-width: 0;
+  container: cap-editor / inline-size;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cap-editor button {
+  font: inherit;
+  color: inherit;
+}
+
+.cap-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cap-gap);
+}
+
+.cap-title {
+  min-width: 0;
+}
+
+.cap-title h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cap-title p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cap-count.is-error { color: var(--red); }
+.cap-count.is-warning { color: var(--amber); }
+
+.cap-export {
+  display: flex;
+  gap: 4px;
+}
+
+.cap-export button,
+.cap-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cap-export button:hover,
+.cap-add:hover {
+  background: var(--surface-soft);
+  border-color: var(--faint);
+}
+
+.cap-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted) !important;
+  cursor: pointer;
+}
+
+.cap-icon:hover {
+  background: var(--surface-soft);
+  color: var(--ink) !important;
+}
+
+.cap-icon.is-danger:hover { color: var(--red) !important; }
+
+.cap-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue) !important;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cap-link:hover { text-decoration: underline; }
+
+.cap-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cap-gap);
+  margin: 0;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+
+.cap-notice.is-error {
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  color: var(--red);
+}
+
+/* --- preview ---------------------------------------------------------- */
+
+.cap-choose {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--cap-radius);
+  background: var(--surface-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cap-choose:hover { border-color: var(--faint); }
+.cap-choose svg { flex: none; color: var(--muted); }
+
+.cap-choose span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cap-choose strong { font-size: 13px; font-weight: 500; }
+.cap-choose small { color: var(--muted); font-size: 12px; }
+
+.cap-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--cap-radius);
+  background: #000;
+}
+
+.cap-stage video {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  background: #000;
+}
+
+/* Kept above the native control bar, readable on any frame. */
+.cap-overlay {
+  position: absolute;
+  inset: auto 6% 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  text-align: center;
+}
+
+.cap-overlay span {
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / .72);
+  color: #fff;
+  font-size: clamp(13px, 3.6cqi, 20px);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .8);
+}
+
+.cap-stage { container-type: inline-size; }
+
+.cap-video-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cap-video-bar svg { flex: none; }
+
+.cap-file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cap-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.cap-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cap-hint.is-error { color: var(--red); }
+.cap-hint.is-warning { color: var(--amber); }
+
+.cap-empty,
+.cap-footnote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* --- shots and cues ---------------------------------------------------- */
+
+.cap-shots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cap-shot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.cap-shot-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.cap-shot-range {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cap-add {
+  height: 26px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.cap-shot.is-orphan .cap-shot-label { color: var(--red); }
+
+.cap-shot-empty {
+  margin: 2px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.cap-cues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cap-cue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.cap-cue.is-selected { border-color: var(--line-strong); border-left-color: var(--blue); }
+.cap-cue.is-showing { border-left-color: var(--cyan); background: color-mix(in srgb, var(--cyan) 7%, var(--surface)); }
+.cap-cue.is-warning { border-left-color: var(--amber); }
+.cap-cue.is-error { border-left-color: var(--red); }
+
+.cap-cue-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cap-jump {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.cap-jump:hover { background: var(--surface-soft); }
+.cap-num { font-weight: 600; font-size: 12px; }
+.cap-abs { color: var(--muted); font-size: 11px; }
+
+.cap-time-input {
+  width: 64px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cap-time-input:focus { outline: 2px solid color-mix(in srgb, var(--blue) 45%, transparent); outline-offset: -1px; }
+.cap-time-input[aria-invalid='true'] { border-color: var(--red); color: var(--red); }
+
+.cap-dash { color: var(--faint); }
+
+.cap-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.cap-text {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.cap-text:focus { outline: 2px solid color-mix(in srgb, var(--blue) 45%, transparent); outline-offset: -1px; }
+.cap-text[aria-invalid='true'] { border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+
+.cap-move {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cap-move select {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font: inherit;
+}
+
+.cap-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.cap-issues li {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.cap-issues svg { flex: none; transform: translateY(1px); }
+.cap-issues .is-error { color: var(--red); }
+.cap-issues .is-warning { color: var(--amber); }
+
+@container cap-editor (max-width: 420px) {
+  .cap-abs { display: none; }
+  .cap-time-input { width: 56px; }
+}

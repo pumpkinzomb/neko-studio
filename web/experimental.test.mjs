@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {existsSync} from 'node:fs';
-import {copyFile, mkdir, mkdtemp, readFile, rm, symlink} from 'node:fs/promises';
+import {cp, copyFile, mkdir, mkdtemp, readFile, rm, symlink} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -43,9 +43,10 @@ it.runIf(piAvailable).each(['source', 'installed'])('uses project tools and resu
   const client = layout === 'installed' ? path.join(root, '.vimax/clients/test/web') : source;
   if (layout === 'installed') {
     await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs']) {
+    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs', 'production-core.mjs']) {
       await copyFile(path.join(source, file), path.join(client, file));
     }
+    await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});
     await symlink(path.join(source, 'node_modules'), path.join(client, 'node_modules'), 'junction');
   }
   const server = spawn(process.execPath, [path.join(client, 'server.mjs')], {

@@ -74,3 +74,17 @@ Agent credentials continue to come from ViMax environment variables or `configs/
 In the **Shot planner**, open **AI director**, describe the shot in one line and pick the answer language. The genre and length come from the editor. **Ask AI director** shows what will be sent (only the idea, genre, length and language) and to which model and host before it calls the configured LLM. The call can be billed by your provider. It is one chat completion without tools or retries; it never generates images or video. `VIMAX_DIRECTOR_TIMEOUT_MS` sets the timeout (default 90 seconds).
 
 Without an LLM, use **Copy brief**, paste it into any chat agent and paste its JSON answer under **Paste result**. Both routes go through the same strict check: known fields only, length limits, and moments that run from 0 to the shot length without gaps. A passing answer appears as a read-only candidate with the selected MAGI or Seedance layout. The editor changes only when you choose **Apply to editor**, and **Undo** restores the previous content. Applying never saves the draft.
+
+## Full production
+
+Choose **Plan a full production** on the welcome screen, or the **Production** tab in the Shot planner. Enter an idea for the whole work, its type (film, animation or commercial), the total length (5–300 seconds) and the answer language. The result has a synopsis, a fixed look and fixed characters, and ordered scenes with timed shots (camera, action, sound).
+
+**Plan with AI** uses the same `/api/director` route, confirmation and configured LLM as the AI director, with its own whole-work request and answer check. **Copy brief** and **Paste result** work without an LLM. The check accepts known fields only and enforces length limits, at most 12 scenes and 40 shots, and whole-second shots of 1–15 seconds that add up to exactly the total length. **Load sample** loads the local 74-second sample 《옆집의 바다》 (*The Sea Next Door*) through the same check, without a network call.
+
+A passing answer appears as a read-only candidate. **Apply production** saves it in this browser for the current project. If the project already has a production, you are asked before it is replaced. The standalone shot draft is never changed. Select **Edit** on a shot to open it in the shot editor with the MAGI and Seedance previews, then use **Save shot** to write it back to that shot. Unsaved shot edits are kept per shot when you switch shots, tabs or projects. If edited shot lengths no longer match the total, the production view shows a warning.
+
+### Captions and upload
+
+In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Export SRT or WebVTT before replacing a production. These files are separate: previewing subtitles does not burn them into the MP4.
+
+**Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for private YouTube uploads and TikTok inbox drafts. Connections are optional and posting is never automatic.

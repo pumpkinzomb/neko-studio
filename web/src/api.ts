@@ -138,3 +138,29 @@ export async function askDirector(body: {idea: string; preset: string; duration:
   }
   return payload.plan;
 }
+
+/** One billable whole-work call. Only the idea and its three settings are sent. */
+export async function askProduction(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal) {
+  let response: Response;
+  try {
+    response = await fetch('/api/director', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({kind: 'production', idea: body.idea, preset: body.preset, duration: body.duration, language: body.language, consent: true}),
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) throw new DirectorRequestError('cancelled', 'Cancelled');
+    throw new DirectorRequestError('network', error instanceof Error ? error.message : String(error));
+  }
+  let payload: {production?: unknown; error?: string; code?: string} | null = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok || !payload || !('production' in payload)) {
+    throw new DirectorRequestError(payload?.code || 'network', payload?.error || `HTTP ${response.status}`, response.status);
+  }
+  return payload.production;
+}

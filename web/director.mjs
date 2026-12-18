@@ -8,10 +8,19 @@ import {
   normalizeDirectorRequest,
   parseDirectorAnswer,
 } from './director-core.mjs';
+import {
+  buildProductionMessages,
+  checkProductionRequest,
+  normalizeProductionRequest,
+  parseProductionAnswer,
+} from './production-core.mjs';
 
-export const DIRECTOR_REQUEST_MAX_BYTES = 4_096;
+export const DIRECTOR_REQUEST_MAX_BYTES = 8_192;
 export const DIRECTOR_RESPONSE_MAX_BYTES = 256_000;
 export const DIRECTOR_MAX_TOKENS = 2_000;
+// A whole work is one answer with every scene and shot in it.
+export const PRODUCTION_RESPONSE_MAX_BYTES = 768_000;
+export const PRODUCTION_MAX_TOKENS = 12_000;
 const DEFAULT_TIMEOUT_MS = 90_000;
 
 export class DirectorError extends Error {
@@ -60,23 +69,44 @@ export function sameOriginJson(headers, origin) {
 }
 
 /**
- * Runs one director call. `body` is the parsed browser JSON.
- * Resolves to {plan}; rejects with DirectorError.
+ * Runs one director call. `body` is the parsed browser JSON. `kind` selects a
+ * single shot (default) or a whole work ('production'); each has its own
+ * request check and answer check. Resolves to {plan} or {production}; rejects
+ * with DirectorError.
  */
 export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, signal} = {}) {
   if (!body || typeof body !== 'object' || body.consent !== true) {
     throw new DirectorError(400, 'consent', 'Confirm the request before sending it.');
   }
-  const issue = checkDirectorRequest(body);
+  const kind = body.kind ?? 'shot';
+  if (kind !== 'shot' && kind !== 'production') throw new DirectorError(400, 'request', 'Invalid director request.', 'kind');
+  const production = kind === 'production';
+  const issue = production ? checkProductionRequest(body) : checkDirectorRequest(body);
   if (issue) throw new DirectorError(400, 'request', 'Invalid director request.', issue);
-  const request = normalizeDirectorRequest(body);
+  const request = production ? normalizeProductionRequest(body) : normalizeDirectorRequest(body);
   const url = endpointUrl(endpoint?.baseUrl);
   if (!url || !endpoint.apiKey || !endpoint.model) {
     throw new DirectorError(409, 'notConfigured', 'No LLM is configured. Add one in Settings or use the copy and paste route.');
   }
-  const target = url.href.replace(/\/+$/, '') + '/chat/completions';
-  const {system, user} = buildDirectorMessages(request);
+  const messages = production ? buildProductionMessages(request) : buildDirectorMessages(request);
+  const content = await completeOnce(url, endpoint, messages, {
+    fetchImpl, timeoutMs, signal,
+    maxTokens: production ? PRODUCTION_MAX_TOKENS : DIRECTOR_MAX_TOKENS,
+    maxBytes: production ? PRODUCTION_RESPONSE_MAX_BYTES : DIRECTOR_RESPONSE_MAX_BYTES,
+  });
+  if (production) {
+    const answer = parseProductionAnswer(content, request);
+    if (!answer.ok) throw new DirectorError(422, 'invalidPlan', 'The LLM answer did not pass the production check.', {code: answer.code, path: answer.path});
+    return {production: answer.production};
+  }
+  const answer = parseDirectorAnswer(content, request);
+  if (!answer.ok) throw new DirectorError(422, 'invalidPlan', 'The LLM answer did not pass the plan check.', {code: answer.code, path: answer.path});
+  return {plan: answer.plan};
+}
 
+/** One plain chat completion. Resolves to the assistant text. */
+async function completeOnce(url, endpoint, {system, user}, {fetchImpl, timeoutMs, signal, maxTokens, maxBytes}) {
+  const target = url.href.replace(/\/+$/, '') + '/chat/completions';
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -94,7 +124,7 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
         body: JSON.stringify({
           model: endpoint.model,
           messages: [{role: 'system', content: system}, {role: 'user', content: user}],
-          max_tokens: DIRECTOR_MAX_TOKENS,
+          max_tokens: maxTokens,
           temperature: 0.7,
           stream: false,
         }),
@@ -110,7 +140,7 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
       throw providerStatusError(response.status);
     }
     try {
-      text = await readLimited(response, DIRECTOR_RESPONSE_MAX_BYTES);
+      text = await readLimited(response, maxBytes);
     } catch (error) {
       if (error instanceof DirectorError) throw error;
       throw abortOr(timedOut, signal) ?? new DirectorError(502, 'unreachable', 'The LLM response was interrupted.');
@@ -130,9 +160,7 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
   if (typeof content !== 'string' || !content.trim()) {
     throw new DirectorError(502, 'badResponse', 'The LLM returned no usable answer.');
   }
-  const answer = parseDirectorAnswer(content, request);
-  if (!answer.ok) throw new DirectorError(422, 'invalidPlan', 'The LLM answer did not pass the plan check.', {code: answer.code, path: answer.path});
-  return {plan: answer.plan};
+  return content;
 }
 
 function abortOr(timedOut, signal) {

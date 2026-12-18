@@ -31,7 +31,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {deleteSession, getAgentConfig, getArtifacts, getSessions, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ProjectArtifactsPanel} from './ArtifactViews';
-import {ShotPlanner} from './ShotPlanner';
+import {ShotPlanner, type PlannerTab} from './ShotPlanner';
 import {ShotActions} from './ShotControls';
 import {runShotAction, type CreationMode} from './api';
 import {ComposerModels} from './ComposerModels';
@@ -84,6 +84,7 @@ export default function App() {
   const [pendingDelete, setPendingDelete] = useState<SessionSummary>();
   const [deleting, setDeleting] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -392,7 +393,7 @@ export default function App() {
               </label>
             </div>
             <div className="workspace-utility-actions">
-              <button type="button" className="planner-toggle" onClick={() => setPlannerOpen(true)} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
+              <button type="button" className="planner-toggle" onClick={() => { setPlannerTab('shot'); setPlannerOpen(true); }} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
                 <Clapperboard size={16} aria-hidden="true" /><span>{t('planner.open')}</span>
               </button>
               <button className="library-toggle" onClick={() => setPanelPreference(!panelOpen)} aria-label={t('artifacts.title')} title={t('artifacts.title')} aria-expanded={panelOpen} aria-controls="storyboard-panel">
@@ -422,7 +423,7 @@ export default function App() {
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
             {!hasConversation ? (
-              <EmptyState experimental={experimental} onPlanShot={() => setPlannerOpen(true)}/>
+              <EmptyState experimental={experimental} onPlan={(tab) => { setPlannerTab(tab); setPlannerOpen(true); }}/>
             ) : (
               <div className="message-stream">
                 {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
@@ -538,6 +539,7 @@ export default function App() {
         <ShotPlanner
           key={selectedSessionId}
           projectId={selectedSessionId}
+          initialTab={plannerTab}
           projectName={selectedSessionId ? sessionTitle(sessions.find((s) => s.sessionId === selectedSessionId), t) : undefined}
           onClose={() => setPlannerOpen(false)}
         />
@@ -627,17 +629,23 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
   );
 }
 
-function EmptyState({experimental, onPlanShot}: {experimental: boolean; onPlanShot: () => void}) {
+function EmptyState({experimental, onPlan}: {experimental: boolean; onPlan: (tab: PlannerTab) => void}) {
   const {t} = useI18n();
   return (
     <section className="empty-state">
       <NekoMark className="empty-state-logo" size={58} label={t('brand.name')} />
       <Wordmark className="empty-state-wordmark" />
       <h1>{t(experimental ? 'welcome.animate' : 'welcome.create')}</h1>
-      <button type="button" className="empty-state-planner" onClick={onPlanShot} aria-haspopup="dialog">
-        <Clapperboard size={16} aria-hidden="true" />
-        <span><strong>{t('planner.open')}</strong><small>{t('planner.openHint')}</small></span>
-      </button>
+      <div className="empty-state-planners">
+        <button type="button" className="empty-state-planner" onClick={() => onPlan('production')} aria-haspopup="dialog">
+          <Film size={16} aria-hidden="true" />
+          <span><strong>{t('production.open')}</strong><small>{t('production.openHint')}</small></span>
+        </button>
+        <button type="button" className="empty-state-planner" onClick={() => onPlan('shot')} aria-haspopup="dialog">
+          <Clapperboard size={16} aria-hidden="true" />
+          <span><strong>{t('planner.open')}</strong><small>{t('planner.openHint')}</small></span>
+        </button>
+      </div>
     </section>
   );
 }

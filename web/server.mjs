@@ -8,6 +8,7 @@ import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
+import {createPublishingRoute} from './publishing/index.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {
   appRoot,
@@ -53,11 +54,13 @@ let shotWorker = null;
 const steerReplies = new Map();
 
 let vite = null;
+const publishing = createPublishingRoute();
 const director = createDirectorRoute({loadEndpoint: () => readLlmEndpoint(repoRoot)});
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || `${host}:${port}`}`);
   try {
+    if (await publishing.handle(request, response, url)) return;
     if (url.pathname === '/api/events' && request.method === 'GET') {
       return await openEventStream(request, response, url.searchParams.get('session') || '');
     }
