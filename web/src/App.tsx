@@ -38,6 +38,7 @@ import {runShotAction, type CreationMode} from './api';
 import {ComposerModels} from './ComposerModels';
 import {ComposerSkills} from './ComposerSkills';
 import {ResizablePanel} from './ResizablePanel';
+import {DotField} from './DotField';
 import {applyAgentEvent, composeAgentPrompt, createChatState, humanize} from './events';
 import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} from './slashCommands';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
@@ -360,7 +361,7 @@ export default function App() {
       />
 
       <main className={`workspace-main${workspaceView === 'workspace' && !hasConversation ? ' is-welcome' : ''}`}>
-        {workspaceView === 'workspace' && <div aria-hidden="true" data-mode={mode} className={'chat-dot-field' + (hasConversation ? ' is-reading' : '')}/>}
+        {workspaceView === 'workspace' && <DotField mode={mode} className={'chat-dot-field' + (hasConversation ? ' is-reading' : '')}/>}
         {workspaceView === 'workspace' ? (
           <div className="workspace-utility-bar">
             <div className="workspace-utility-nav">
