@@ -1,0 +1,9 @@
+.cap-looks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;font-size:12px}
+.cap-looks label{display:grid;gap:4px;min-width:0}
+.cap-looks select{font:inherit;color:var(--ink);border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);padding:6px;min-width:0}
+.look-sample{grid-column:1/-1;background:#16181f;text-align:center;color:white;border-radius:8px;white-space:pre-line;overflow:hidden;padding:10px;font-weight:700;font-size:15px}
+.look-sample span{display:inline-block}
+.cap-overlay span.look-lyric,.look-sample span.look-lyric{color:#ffd5e8;font-size:.85em}
+@keyframes cap-up{from{opacity:.25;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes cap-bump{from{transform:scale(.8)}60%{transform:scale(1.06)}to{transform:none}}
+@media(prefers-reduced-motion:no-preference){.intro-rise{animation:cap-up .2s ease-out}.intro-pop{animation:cap-bump .2s ease-out}}

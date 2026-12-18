@@ -1,3 +1,4 @@
+import {cutStorageKey,readSavedTransitions,transitionKey,clampTransition} from '../cut/cutModel';
 import {useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent} from 'react';
 import {AlertCircle, ArrowLeftToLine, ArrowRightToLine, Download, Film, Plus, Trash2, X} from 'lucide-react';
 import {useI18n} from '../LocaleContext';
@@ -29,6 +30,7 @@ import {
 } from './captionModel';
 import {captionTranslator, issueKey, type CaptionTranslate} from './captionText';
 import './captions.css';
+import {CaptionLooks,LookWords,lookKey,readLook} from './CaptionLooks';
 
 export type CaptionEditorProps = {
   projectId: string;
@@ -60,6 +62,8 @@ type Notice = {text: string; tone: 'ok' | 'error'};
 export function CaptionEditor({projectId, productionId, shots, title}: CaptionEditorProps) {
   const {locale} = useI18n();
   const t = useMemo(() => captionTranslator(locale), [locale]);
+  const appearance=lookKey(projectId,productionId);
+  const [look,setLook]=useState(()=>readLook(appearance));
   const headingId = useId();
   const storage = useMemo(browserStorage, []);
   const storageKey = `${projectId}\u0000${productionId}`;
@@ -116,7 +120,14 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   }, [flush]);
 
   // --- derived timing ----------------------------------------------------
-  const shotList = useMemo<CaptionShot[]>(() => shots.map(({id, label, seconds}) => ({id, label, seconds})), [shots]);
+  const shotList = useMemo<CaptionShot[]>(() => {
+    const saved=readSavedTransitions(storage,cutStorageKey(projectId,productionId));
+    return shots.map(({id,label,seconds},idx)=>{
+      const next=shots[idx+1];
+      const overlapMs=next ? clampTransition(saved[transitionKey(id,next.id)],seconds*1000,next.seconds*1000).durationMs : 0;
+      return {id,label,seconds,overlapMs};
+    });
+  }, [shots,storage,projectId,productionId]);
   const spans = useMemo(() => layoutShots(shotList), [shotList]);
   const orderedSpans = useMemo(() => [...spans.values()].sort((a, b) => a.index - b.index), [spans]);
   const issues = useMemo(() => validateCues(cues, shotList), [cues, shotList]);
@@ -315,6 +326,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
         </p>
       )}
 
+      <CaptionLooks key={appearance} storageKey={appearance} sample={cues[0]?.text} onChange={setLook}/>
       <div className="cap-preview">
         <input
           ref={fileRef}
@@ -355,7 +367,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
               {showing.length > 0 && (
                 <div className="cap-overlay" aria-live="off">
                   {showing.map((cue) => (
-                    <span key={cue.id}>{cueLines(cue.text).join('\n')}</span>
+                    <span key={cue.id} className={'look-'+look.style+' intro-'+look.effect}><LookWords look={look} text={cueLines(cue.text).join('\n')}/></span>
                   ))}
                 </div>
               )}

@@ -1,0 +1,290 @@
+import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react';
+import {ArrowRight, Clapperboard, Film, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
+import {CutOutput} from '../CutOutput';
+import {useI18n} from '../LocaleContext';
+import type {Production} from '../production';
+import {shotThumbnail, type ShotMedia} from '../shotGraphMedia';
+import type {Artifact} from '../types';
+import {mediaUrl} from '../useArtifactDocuments';
+import {
+  clampTransition,
+  cutLayout,
+  cutProductionId,
+  cutShots,
+  cutStorageKey,
+  DEFAULT_TRANSITION_MS,
+  formatCutTime,
+  MIN_TRANSITION_MS,
+  readSavedTransitions,
+  resolveTransitions,
+  rulerTicks,
+  setTransition,
+  TRANSITION_TYPES,
+  transitionCap,
+  writeSavedTransitions,
+  type SavedTransitions,
+  type Transition,
+  type TransitionType,
+} from './cutModel';
+import './cutTimeline.css';
+
+const TEXT = {
+  en: {
+    title: 'Cut', strip: 'Cut timeline', shots: '{n} shots', shot: 'Shot {n}', original: 'Original {time}',
+    trimmed: '−{time} in transitions', hint: 'Select a join between two shots to set its transition.',
+    join: 'Transition from shot {a} to shot {b}: {type}', editor: 'Shot {a} → Shot {b}', duration: 'Duration',
+    max: 'Up to {ms} ms, half the shorter shot', tooShort: 'These shots are too short for a transition.',
+    close: 'Close transition editor', noMedia: 'No frame yet', edit: 'Edit shot',
+    type: {cut: 'Cut', dissolve: 'Dissolve', black: 'Through black', wipeleft: 'Wipe left', slideright: 'Slide right'},
+  },
+  ko: {
+    title: '컷 편집', strip: '컷 타임라인', shots: '샷 {n}개', shot: '샷 {n}', original: '원래 {time}',
+    trimmed: '트랜지션 −{time}', hint: '샷 사이 이음점을 눌러 트랜지션을 정하세요.',
+    join: '샷 {a}에서 샷 {b}로 넘어가는 트랜지션: {type}', editor: '샷 {a} → 샷 {b}', duration: '길이',
+    max: '최대 {ms}ms (짧은 샷의 절반)', tooShort: '샷이 너무 짧아 트랜지션을 넣을 수 없습니다.',
+    close: '트랜지션 편집 닫기', noMedia: '아직 프레임 없음', edit: '샷 편집',
+    type: {cut: '컷', dissolve: '디졸브', black: '블랙 페이드', wipeleft: '왼쪽 와이프', slideright: '오른쪽 슬라이드'},
+  },
+};
+
+function fill(template: string, params: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(params[key] ?? ''));
+}
+
+function localStore() {
+  try { return window.localStorage; } catch { return undefined; }
+}
+
+const MIN_CLIP_PX = 76;
+const BASE_PX_PER_MS = 0.03; // 30 px per second
+const MAX_PX_PER_MS = 0.2;
+const TRACK_PAD = 12;
+
+function tickLabel(ms: number, step: number) {
+  if (step < 1000) return formatCutTime(ms);
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export default function CutTimeline({production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
+  production: Production; projectId: string; files: Artifact[];
+  /** shotMediaIndex(files), keyed by shot directory. */
+  media: Map<string, ShotMedia>;
+  /** Production shot id → graph node id (shot directory). */
+  nodeForShot: Map<string, string>;
+  selectedShotId?: string;
+  onSelectShot: (shotId: string) => void;
+  /** Shown for a selected shot the graph has no node for, so it stays editable. */
+  onEditShot?: (shotId: string) => void;
+}) {
+  const {locale} = useI18n();
+  const text = locale === 'ko' ? TEXT.ko : TEXT.en;
+  const shots = useMemo(() => cutShots(production), [production]);
+  const storageKey = cutStorageKey(projectId, cutProductionId(production));
+  const [saved, setSaved] = useState<SavedTransitions>(() => readSavedTransitions(localStore(), storageKey));
+  const [loadedKey, setLoadedKey] = useState(storageKey);
+  if (loadedKey !== storageKey) { // another project or production: reload during render, no stale frame
+    setLoadedKey(storageKey);
+    setSaved(readSavedTransitions(localStore(), storageKey));
+  }
+  const transitions = useMemo(() => resolveTransitions(shots, saved), [shots, saved]);
+  const layout = useMemo(() => cutLayout(shots, transitions), [shots, transitions]);
+  const [editing, setEditing] = useState<number | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const clipRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [viewport, setViewport] = useState(0);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setViewport(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const pxPerMs = useMemo(() => {
+    const shortest = Math.min(...shots.map((s) => s.durationMs).filter((ms) => ms > 0), Infinity);
+    let scale = Math.max(BASE_PX_PER_MS, Number.isFinite(shortest) ? MIN_CLIP_PX / shortest : BASE_PX_PER_MS);
+    if (layout.totalMs > 0 && viewport > 0) scale = Math.max(scale, (viewport - TRACK_PAD * 2) / layout.totalMs);
+    return Math.min(MAX_PX_PER_MS, scale);
+  }, [shots, layout.totalMs, viewport]);
+  const x = (ms: number) => TRACK_PAD + ms * pxPerMs;
+  const trackWidth = x(layout.totalMs) + TRACK_PAD;
+  const ruler = useMemo(() => rulerTicks(layout.totalMs, pxPerMs), [layout.totalMs, pxPerMs]);
+
+  const scenes = useMemo(() => {
+    const bands: {id: string; title: string; index: number; start: number; end: number}[] = [];
+    for (const clip of layout.clips) {
+      const last = bands[bands.length - 1];
+      if (last && last.id === clip.shot.sceneId) last.end = clip.endMs;
+      else bands.push({id: clip.shot.sceneId, title: clip.shot.sceneTitle, index: clip.shot.sceneIndex, start: clip.startMs, end: clip.endMs});
+    }
+    return bands;
+  }, [layout]);
+
+  const selectedIndex = shots.findIndex((s) => s.id === selectedShotId);
+
+  // Bring the selected shot into view without moving the page.
+  useEffect(() => {
+    const el = scroller.current, clip = layout.clips[selectedIndex];
+    if (!el || !clip) return;
+    const left = x(clip.startMs), right = x(clip.endMs);
+    if (left >= el.scrollLeft + 8 && right <= el.scrollLeft + el.clientWidth - 8) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({left: Math.max(0, (left + right) / 2 - el.clientWidth / 2), behavior: reduce ? 'auto' : 'smooth'});
+  }, [selectedIndex, pxPerMs, layout]);
+
+  // A join that no longer exists (shots removed) closes its editor.
+  useEffect(() => { if (editing !== null && editing >= transitions.length) setEditing(null); }, [editing, transitions.length]);
+
+  function update(index: number, value: Transition) {
+    const a = shots[index], b = shots[index + 1];
+    if (!a || !b) return;
+    const next = setTransition(saved, a.id, b.id, clampTransition(value, a.durationMs, b.durationMs));
+    setSaved(next);
+    writeSavedTransitions(localStore(), storageKey, next);
+  }
+
+  function selectAt(index: number) {
+    const shot = shots[Math.max(0, Math.min(shots.length - 1, index))];
+    if (!shot) return;
+    onSelectShot(shot.id);
+    clipRefs.current.get(shot.id)?.focus({preventScroll: true});
+  }
+
+  function onStripKey(event: KeyboardEvent) {
+    if ((event.target as HTMLElement).getAttribute('role') !== 'option') return;
+    const from = selectedIndex < 0 ? 0 : selectedIndex;
+    const to = event.key === 'ArrowRight' ? from + (selectedIndex < 0 ? 0 : 1) : event.key === 'ArrowLeft' ? from - 1
+      : event.key === 'Home' ? 0 : event.key === 'End' ? shots.length - 1 : null;
+    if (to === null) return;
+    event.preventDefault();
+    selectAt(to);
+  }
+
+  const savedMs = layout.rawMs - layout.totalMs;
+  const selectedShot = shots[selectedIndex];
+  const editShot = selectedShot && onEditShot && !nodeForShot.has(selectedShot.id) ? selectedShot : undefined;
+  const active = editing !== null ? transitions[editing] : undefined;
+  const activeCap = editing !== null && shots[editing + 1] ? transitionCap(shots[editing].durationMs, shots[editing + 1].durationMs) : 0;
+
+  return <section className="cut-timeline" aria-label={text.strip}>
+    <header className="cut-head">
+      <div className="cut-title">
+        <Clapperboard size={15} aria-hidden="true"/>
+        <strong>{text.title}</strong>
+        <span className="cut-total" aria-live="polite"><b>{formatCutTime(layout.totalMs)}</b>
+          <span>{fill(text.shots, {n: shots.length})}</span>
+          {savedMs > 0 && <span title={fill(text.original, {time: formatCutTime(layout.rawMs)})}>{fill(text.trimmed, {time: formatCutTime(savedMs)})}</span>}
+        </span>
+      </div>
+      <div className="cut-actions">
+        {editShot && <button type="button" className="cut-edit" onClick={() => onEditShot?.(editShot.id)}><Pencil size={13} aria-hidden="true"/>{text.edit}</button>}
+        <CutOutput production={production} projectId={projectId} files={files} transitions={transitions} selectedIndex={Math.max(0, selectedIndex)}/>
+      </div>
+    </header>
+
+    <div className="cut-scroll" ref={scroller}>
+      <div className="cut-track" style={{width: trackWidth}}>
+        <div className="cut-ruler" aria-hidden="true">
+          {ruler.ticks.map((ms) => <span key={ms} style={{left: x(ms)}}>{tickLabel(ms, ruler.step)}</span>)}
+        </div>
+        <div className="cut-scenes" aria-hidden="true">
+          {scenes.map((band) => <span key={band.id + band.start} className={band.index % 2 ? 'is-alt' : ''}
+            style={{left: x(band.start), width: Math.max(0, (band.end - band.start) * pxPerMs)}} title={band.title}>
+            <b>{band.index + 1}</b>{band.title}</span>)}
+        </div>
+        <div className="cut-clips" role="listbox" aria-label={text.strip} aria-orientation="horizontal" onKeyDown={onStripKey}>
+          {layout.clips.map(({shot, startMs, endMs}, i) => {
+            const m = media.get(nodeForShot.get(shot.id) ?? shot.boardDir) ?? media.get(shot.boardDir);
+            const thumb = shotThumbnail(m);
+            const selected = i === selectedIndex;
+            const label = fill(text.shot, {n: shot.number}) + ' · ' + shot.sceneTitle + ' · ' + formatCutTime(shot.durationMs);
+            return <button key={shot.id} type="button" role="option" aria-selected={selected} aria-label={label} title={label}
+              tabIndex={selected || (selectedIndex < 0 && i === 0) ? 0 : -1}
+              ref={(el) => { if (el) clipRefs.current.set(shot.id, el); else clipRefs.current.delete(shot.id); }}
+              className={'cut-clip' + (selected ? ' is-selected' : '') + (shot.sceneIndex % 2 ? ' is-alt' : '')}
+              style={{left: x(startMs), width: Math.max(2, (endMs - startMs) * pxPerMs), zIndex: i + 1}}
+              onClick={() => onSelectShot(shot.id)}>
+              {thumb ? <img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async" draggable={false}/>
+                : <span className="cut-clip-empty" aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}<small>{text.noMedia}</small></span>}
+              <span className="cut-clip-meta" aria-hidden="true">
+                <b>{String(shot.number).padStart(2, '0')}</b>{m?.clip && <Play size={10}/>}<span>{(shot.durationMs / 1000).toFixed(1)}s</span>
+              </span>
+            </button>;
+          })}
+          {transitions.map((transition, i) => {
+            const a = layout.clips[i], b = layout.clips[i + 1];
+            const mid = (b.startMs + a.endMs) / 2;
+            const open = editing === i;
+            return <div key={a.shot.id + '>' + b.shot.id} className="cut-join-wrap">
+              {transition.durationMs > 0 && <span className={'cut-overlap is-' + transition.type} aria-hidden="true"
+                style={{left: x(b.startMs), width: transition.durationMs * pxPerMs}}/>}
+              <button type="button" className={'cut-join is-' + transition.type + (open ? ' is-open' : '')} style={{left: x(mid)}}
+                aria-expanded={open} aria-haspopup="dialog"
+                aria-label={fill(text.join, {a: a.shot.number, b: b.shot.number, type: text.type[transition.type]})}
+                title={text.type[transition.type] + (transition.durationMs ? ` · ${transition.durationMs} ms` : '')}
+                onClick={() => {if(!open)selectAt(i); setEditing(open ? null : i)}}>
+                <TransitionGlyph type={transition.type}/>
+              </button>
+            </div>;
+          })}
+        </div>
+      </div>
+    </div>
+
+    {editing !== null && active && shots[editing + 1]
+      ? <TransitionEditor key={editing} text={text} from={shots[editing].number} to={shots[editing + 1].number}
+        value={active} cap={activeCap} onChange={(value) => update(editing, value)} onClose={() => setEditing(null)}/>
+      : shots.length > 1 && <p className="cut-hint">{text.hint}</p>}
+  </section>;
+}
+
+function TransitionGlyph({type}: {type: TransitionType}) {
+  // Small CSS-drawn marks keep the five types distinguishable at 22px.
+  return <span className={'cut-glyph is-' + type} aria-hidden="true"/>;
+}
+
+function TransitionEditor({text, from, to, value, cap, onChange, onClose}: {
+  text: typeof TEXT.en; from: number; to: number; value: Transition; cap: number;
+  onChange: (value: Transition) => void; onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(String(value.durationMs));
+  useEffect(() => setDraft(String(value.durationMs)), [value.durationMs]);
+  const fits = cap >= MIN_TRANSITION_MS;
+  const isCut = value.type === 'cut';
+  const commit = () => {
+    const ms = Number(draft);
+    if (!isCut && Number.isFinite(ms)) onChange({type: value.type, durationMs: ms});
+    else setDraft(String(value.durationMs));
+  };
+  return <div className="cut-editor" role="dialog" aria-label={fill(text.editor, {a: from, b: to})}
+    onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+    <header>
+      <strong>{fill(text.shot, {n: from})}<ArrowRight size={12} aria-hidden="true"/>{fill(text.shot, {n: to})}</strong>
+      <button type="button" className="icon-button" aria-label={text.close} title={text.close} onClick={onClose}><X size={14}/></button>
+    </header>
+    <div className="cut-types" role="radiogroup" aria-label={fill(text.editor, {a: from, b: to})}>
+      {TRANSITION_TYPES.map((type) => <button key={type} type="button" role="radio" aria-checked={value.type === type}
+        disabled={type !== 'cut' && !fits}
+        onClick={() => onChange({type, durationMs: type === 'cut' ? 0 : value.durationMs || DEFAULT_TRANSITION_MS})}>
+        <TransitionGlyph type={type}/>{text.type[type]}
+      </button>)}
+    </div>
+    {fits ? <div className="cut-duration">
+      <label>
+        <span>{text.duration}</span>
+        <input type="range" min={MIN_TRANSITION_MS} max={cap} step={10} disabled={isCut}
+          value={isCut ? MIN_TRANSITION_MS : value.durationMs}
+          onChange={(event) => onChange({type: value.type, durationMs: Number(event.target.value)})}/>
+      </label>
+      <label className="cut-ms">
+        <input type="number" inputMode="numeric" min={MIN_TRANSITION_MS} max={cap} step={10} disabled={isCut}
+          aria-label={text.duration} value={isCut ? 0 : draft}
+          onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+          onKeyDown={(event) => { if (event.key === 'Enter') commit(); }}/>ms
+      </label>
+      <small>{fill(text.max, {ms: cap})}</small>
+    </div> : <p className="cut-hint">{text.tooShort}</p>}
+  </div>;
+}

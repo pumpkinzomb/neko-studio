@@ -265,3 +265,11 @@ describe('storage', () => {
     expect(writeCues(undefined, 'p', 'w', [])).toBe(false);
   });
 });
+
+it('keeps the clip duration but subtracts the dissolve from following captions',()=>{
+  const shots=[{id:'a',label:'A',seconds:3,overlapMs:400},{id:'b',label:'B',seconds:2}];
+  expect(layoutShots(shots).get('a')?.durationMs).toBe(3000);
+  expect(layoutShots(shots).get('b')?.offsetMs).toBe(2600);
+  const result=buildSubtitles('srt',[{id:'c',shotId:'b',startMs:200,endMs:1500,text:'빛'}],shots);
+  expect(result.ok && result.text).toContain('00:00:02,800 --> 00:00:04,100');
+});

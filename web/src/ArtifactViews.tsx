@@ -1,4 +1,5 @@
-import {lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
+import {CompareCuts} from './CompareCuts';
+import {useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import {ChevronRight, FileCode2, FileText, Film, FolderOpen, GalleryHorizontalEnd, GitFork, Image as ImageIcon, Maximize2, Minimize2, Pencil, Play, X} from 'lucide-react';
 import {castGroups, castMembers} from './characters';
@@ -23,8 +24,8 @@ const ShotGraph = lazy(() => import('./ShotGraph'));
 
 export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph';
 
-export function ProjectArtifactsPanel({open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
-  experimental?: boolean;
+export function ProjectArtifactsPanel({projectId, open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
+  projectId?: string; experimental?: boolean;
   open: boolean; artifacts: Artifact[]; generating: string[]; onClose: () => void;
   /** Selects a tab when the user opens a board from elsewhere; n changes per click. */
   request?: {tab: LibraryTab; n: number};
@@ -51,6 +52,8 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
   }, [allFiles, experimental]);
   // A production's own board replaces, never interleaves with, other boards.
   const boardFiles = useMemo(() => experimental ? files : preferProductionBoards(files), [files, experimental]);
+  const graphFiles = useMemo(()=>boardFiles===files ? files : [...boardFiles,...files.filter(f=>f.path.startsWith('uploads/'))],[boardFiles,files]);
+  const mapPlanShot = useCallback((dir:string)=>productionShotForBoardPath(production,dir),[production]);
   const planBoards = boardFiles.some(f => isProductionBoardPath(f.path));
   const boards = boardFiles.filter(isStoryboardArtifact);
   const cast = useMemo(() => castGroups(files), [files]);
@@ -87,14 +90,14 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
   useEffect(() => {
     if (!expanded || preview) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.planner-backdrop')) { setExpanded(false); toggle.current?.focus(); }
+      if (e.key === 'Escape' && !document.querySelector('.planner-backdrop, .cut-dialog[open]')) { setExpanded(false); toggle.current?.focus(); }
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [expanded, preview]);
   return <ResizablePanel side="storyboard" showGrip={open && !expanded} className={'storyboard-panel project-library' + (open ? ' is-open' : '') + (open && expanded ? ' is-expanded' : '')}>
     {open && <>
-      <header><strong>{t('artifacts.title')}</strong><div className="library-actions">
+      <header><strong>{t('artifacts.title')}</strong><div className="library-actions"><CompareCuts projectId={projectId}/>
         <button type="button" ref={toggle} className="icon-button" aria-pressed={expanded}
           aria-label={t(expanded ? 'artifacts.restore' : 'artifacts.expand')} title={t(expanded ? 'artifacts.restore' : 'artifacts.expand')}
           onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
@@ -106,11 +109,12 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
         <button aria-pressed={tab === 'files'} onClick={() => setPreferred('files')}><FolderOpen size={15}/>{t('tab.files')}</button>
         {showGraph && <button aria-pressed={tab === 'graph'} onClick={() => setPreferred('graph')}><GitFork size={15}/>{t('tab.graph')}</button>}
       </div>
-      {planBoards && (tab === 'graph' || tab === 'storyboard') && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
+      {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
       {tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
-        <ShotGraph files={boardFiles} docs={docs} loading={loading} onPreview={setPreview}
-          planShotId={production ? dir => productionShotForBoardPath(production, dir) : undefined} onEditPlanShot={onEditPlanShot}/>
+        <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
+          files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
+          planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>
       </Suspense> : <div className="library-scroll" key={tab}>
         {tab === 'story' ? <StoryLibrary files={files} experimental={experimental}/> : tab === 'storyboard' ? <>
           {scenes.some(s => s.shots.length) && <nav className="contact-sheet" aria-label={t('storyboard.overview')}>

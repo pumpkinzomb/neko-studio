@@ -635,7 +635,7 @@ export default function App() {
       <ShotActions.Provider value={{experimental, busy: chat.busy || !!shotAction, run: async (shot, action, details) => {
         await runShotAction(selectedSessionId, shot, action, details);
         await refreshArtifacts(selectedSessionId);
-      }}}><ProjectArtifactsPanel
+      }}}><ProjectArtifactsPanel projectId={selectedSessionId}
         key={selectedSessionId + ':' + mode}
         experimental={experimental}
         open={panelOpen && workspaceView === 'workspace'}

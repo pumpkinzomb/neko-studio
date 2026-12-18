@@ -2,7 +2,7 @@
 // they follow that shot when upstream shot lengths or order change. Times are
 // integer milliseconds everywhere to keep exports exact.
 
-export type CaptionShot = {id: string; label: string; seconds: number};
+export type CaptionShot = {id: string; label: string; seconds: number; overlapMs?: number};
 export type Cue = {id: string; shotId: string; startMs: number; endMs: number; text: string};
 
 export const CAPTION_STORAGE_VERSION = 1;
@@ -21,7 +21,7 @@ export function layoutShots(shots: readonly CaptionShot[]): Map<string, ShotSpan
     const durationMs = shotMs(shot.seconds);
     // A duplicated id keeps its first position; later copies only add time.
     if (!spans.has(shot.id)) spans.set(shot.id, {id: shot.id, label: shot.label, index, offsetMs, durationMs});
-    offsetMs += durationMs;
+    offsetMs += durationMs - Math.min(durationMs / 2, Math.max(0,shot.overlapMs || 0));
   });
   return spans;
 }
@@ -31,7 +31,7 @@ export function shotMs(seconds: number) {
 }
 
 export function totalMs(shots: readonly CaptionShot[]) {
-  return shots.reduce((sum, shot) => sum + shotMs(shot.seconds), 0);
+  return shots.reduce((sum, shot) => sum + shotMs(shot.seconds) - Math.min(shotMs(shot.seconds) / 2, Math.max(0,shot.overlapMs || 0)), 0);
 }
 
 // ---------------------------------------------------------------------------

@@ -24,6 +24,8 @@ import {
   storeWorkspaceUpload,
 } from './server-lib.mjs';
 
+import {validateCut, renderCut} from './cut-route.mjs';
+
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(process.env.VIMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
 const skillPreference = path.join(repoRoot, '.vimax', 'web-skills.json');
@@ -75,6 +77,23 @@ const storyboards = createProductionStoryboardRoute({
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || `${host}:${port}`}`);
   try {
+    if (url.pathname === '/api/cut' && request.method === 'POST') {
+      if (request.headers.origin !== url.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')
+        return sendJson(response,403,{error:'Expected same-origin JSON.'});
+      let body;
+      try { body = JSON.parse((await readBinaryBody(request, 512000)).toString()); }
+      catch { return sendJson(response,400,{error:'Invalid edit request.'}); }
+      if (!body || !validateCut(body)) return sendJson(response,400,{error:'Check clip and caption durations.'});
+      if (!(await readSessionState(repoRoot)).sessions.some(s => s.sessionId === body.sessionId))
+        return sendJson(response,404,{error:'Project not found.'});
+      if (productions.busy() || pending || opening || shotAction || savingConfig) return sendJson(response,409,{error:'Studio busy.'});
+      return await productions.serialize(async () => {
+        try {
+          const result = await renderCut(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath));
+          return sendJson(response,200,result);
+        } catch { return sendJson(response,422,{error:'Render failed. Check the selected files, FFmpeg and caption font.'}); }
+      });
+    }
     if (await publishing.handle(request, response, url)) return;
     if (await productions.handle(request, response, url)) return;
     if (await storyboards.handle(request, response, url)) return;

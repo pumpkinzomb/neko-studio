@@ -1,3 +1,4 @@
+import {hooks,shortIdea,type Hook} from './shortFocus';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {AlertCircle, ClipboardPaste, Copy, Film, FolderPlus, Loader2, PencilLine, Plus, Sparkles, X} from 'lucide-react';
 import {CaptionEditor} from './captions/CaptionEditor';
@@ -168,6 +169,7 @@ export function failureText(failure: unknown) {
 
 function ProductionComposer({onApply}: {onApply: (production: Production) => Promise<void>}) {
   const {t, locale} = useI18n();
+  const [hook,setHook]=useState<Hook|''>('');
   const [idea, setIdea] = useState('');
   const [preset, setPreset] = useState<PresetId>('film');
   const [seconds, setSeconds] = useState<number>(DEFAULT_PRODUCTION_SECONDS);
@@ -190,7 +192,7 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
   const applyPending = useRef(false);
   const ids = {idea: useId(), seconds: useId(), language: useId(), paste: useId(), body: useId()};
 
-  const request = useMemo(() => productionRequest(idea, preset, seconds, language), [idea, preset, seconds, language]);
+  const request = useMemo(() => productionRequest(shortIdea(idea,hook,language), preset, seconds, language), [idea, hook, preset, seconds, language]);
   const requestReady = checkProductionRequest(request) === null;
   const secondsInvalid = checkProductionRequest({...request, idea: 'x'}) === 'duration';
   const genre = t(`planner.preset.${preset}` as MessageKey);
@@ -287,6 +289,7 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
 
   function loadSample() {
     const sample = sampleRequest(locale);
+    setHook('');
     setIdea(sample.idea);
     setPreset(sample.preset);
     setSeconds(sample.duration);
@@ -317,6 +320,14 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
           disabled={running} onChange={(event) => setIdea(event.target.value)} data-autofocus="" />
       </label>
 
+      <label className="planner-field">
+        <span className="planner-label">{locale==='ko'?'숏폼 · 시선을 잡을 포인트':'Shorts · focal point'}</span>
+        <select value={hook} disabled={running} onChange={e=>setHook(e.target.value as Hook|'')}>
+          <option value="">{locale==='ko'?'기본 기획':'Standard planning'}</option>
+          {(Object.keys(hooks) as Hook[]).map(k=><option key={k} value={k}>{hooks[k][locale][0]}</option>)}
+        </select>
+        {hook&&<small>{hooks[hook][locale][1]} · {request.idea.length}/{PRODUCTION_MAX_IDEA}</small>}
+      </label>
       <fieldset className="planner-presets">
         <legend>{t('production.type')}</legend>
         <div className="planner-preset-options">
