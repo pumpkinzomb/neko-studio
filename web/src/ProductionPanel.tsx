@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {AlertCircle, ClipboardPaste, Copy, Film, Loader2, PencilLine, Plus, Sparkles, X} from 'lucide-react';
 import {CaptionEditor} from './captions/CaptionEditor';
 import {PublishPanel} from './publishing/PublishPanel';
@@ -53,8 +53,25 @@ export function ProductionPanel({projectId, production, activeShotId, parkedShot
   })) : [], [production, t]);
   const [composing, setComposing] = useState(!production);
   const headingId = useId();
-  // A newly applied production (or a saved shot) shows the overview.
-  useEffect(() => { if (production) { setComposing(false); setStage('scenes'); } }, [production]);
+  // Only applying a new work changes its first scene ID. Saving a shot must
+  // not dismiss another draft or move focus away from the shot editor.
+  const workId = production?.scenes[0]?.id;
+  const previousWork = useRef(workId);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusOverview = useRef(false);
+  useLayoutEffect(() => {
+    if (!workId || workId === previousWork.current) return;
+    previousWork.current = workId;
+    focusOverview.current = true;
+    setComposing(false);
+    setStage('scenes');
+  }, [workId]);
+  useLayoutEffect(() => {
+    if (!composing && focusOverview.current) {
+      headingRef.current?.focus({preventScroll: true});
+      focusOverview.current = false;
+    }
+  }, [composing, workId]);
 
   if (!production || composing) {
     return (
@@ -75,7 +92,7 @@ export function ProductionPanel({projectId, production, activeShotId, parkedShot
     <div className="production-panel">
       <section className="production-current" aria-labelledby={headingId}>
         <div className="production-current-head">
-          <h3 id={headingId}>{t('production.current')}</h3>
+          <h3 id={headingId} ref={headingRef} tabIndex={-1}>{t('production.current')}</h3>
           <button type="button" className="planner-button" onClick={() => setComposing(true)}>
             <Plus size={14} aria-hidden="true" /><span>{t('production.new')}</span>
           </button>

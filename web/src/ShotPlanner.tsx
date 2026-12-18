@@ -213,6 +213,9 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
     // Shot edits belonged to the replaced production; the standalone draft stays.
     clearShotEdits(storage, projectId);
     if (editing) load(undefined, next);
+    // The candidate's Apply button is at the bottom. Start the saved work at its controls.
+    productionScroll.current = 0;
+    if (productionRef.current) productionRef.current.scrollTop = 0;
     setProduction(next);
     setNotice({text: t('production.applied'), tone: 'ok'});
   }
