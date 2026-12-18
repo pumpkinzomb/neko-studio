@@ -43,7 +43,7 @@ it.runIf(piAvailable).each(['source', 'installed'])('uses project tools and resu
   const client = layout === 'installed' ? path.join(root, '.vimax/clients/test/web') : source;
   if (layout === 'installed') {
     await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs', 'production-core.mjs']) {
+    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs']) {
       await copyFile(path.join(source, file), path.join(client, file));
     }
     await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});

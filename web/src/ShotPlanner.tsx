@@ -4,7 +4,6 @@ import {useI18n} from './LocaleContext';
 import {ShotDirector} from './ShotDirector';
 import {ProductionPanel} from './ProductionPanel';
 import {
-  clearShotEdits,
   findShot,
   formatTimecode,
   openShot,
@@ -50,8 +49,7 @@ type Confirm =
   | {kind: 'close'}
   | {kind: 'preset'; preset: PresetId}
   | {kind: 'revert'}
-  | {kind: 'director'; plan: ShotPlan}
-  | {kind: 'production'; production: Production};
+  | {kind: 'director'; plan: ShotPlan};
 
 export type PlannerTab = 'shot' | 'production';
 
@@ -76,21 +74,36 @@ function readTarget(): PromptTarget {
  * Mount only while open and key it by project: unmounting is how interrupted
  * edits get parked in the project's `unsaved` slot.
  */
-export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClose}: {
+export function ShotPlanner({projectId, projectName, initialTab = 'shot', initialShotId, serverProduction, onSaveProduction, onCreateProject, onClose}: {
   projectId: string;
   projectName?: string;
   initialTab?: PlannerTab;
+  /** A shot of the production to open in the editor. */
+  initialShotId?: string;
+  /** The project's saved plan on the server; null or undefined when it has none (yet). */
+  serverProduction?: Production | null;
+  /** Persists shot edits of the server plan. Rejects with a readable error. */
+  onSaveProduction: (production: Production) => Promise<void>;
+  /** Registers a production as a separate project and closes the planner on success. */
+  onCreateProject: (production: Production) => Promise<void>;
   onClose: () => void;
 }) {
   const {t, locale} = useI18n();
   const storage = useMemo(browserStorage, []);
-  const [initial] = useState(() => openDraft(storage, projectId, locale));
+  // The server plan wins; a plan kept only in this browser stays usable until it is registered.
+  const remote = !!serverProduction;
+  const [production, setProduction] = useState<Production | null>(() => serverProduction ?? readProduction(storage, projectId));
+  const [initial] = useState(() => {
+    const shot = initialShotId && production ? openShot(storage, projectId, production, initialShotId) : null;
+    return shot ? {...shot, editing: initialShotId} : {...openDraft(storage, projectId, locale), editing: undefined};
+  });
   const [tab, setTab] = useState<PlannerTab>(initialTab);
   // Production stays mounted after its first visit so an unapplied candidate, idea and scroll survive tab switches.
   const [productionVisited, setProductionVisited] = useState(initialTab === 'production');
-  const [production, setProduction] = useState<Production | null>(() => readProduction(storage, projectId));
   // The production shot in the editor, or undefined for the standalone draft.
-  const [editing, setEditing] = useState<string>();
+  const [editing, setEditing] = useState<string | undefined>(initial.editing);
+  const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
   const [plan, setPlan] = useState<ShotPlan>(initial.plan);
   const [baseline, setBaseline] = useState<ShotPlan>(initial.baseline);
   const [hasSaved, setHasSaved] = useState(initial.hasSaved);
@@ -107,7 +120,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
 
   const dialogRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef<{plan: ShotPlan; dirty: boolean; editing?: string}>({plan, dirty});
+  const latest = useRef<{plan: ShotPlan; dirty: boolean; editing?: string}>({plan, dirty, editing});
   latest.current = {plan, dirty, editing};
   const editingEntry = editing ? findShot(production, editing) : undefined;
   const timeline = useMemo(() => production ? shotTimeline(production) : [], [production]);
@@ -126,6 +139,11 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
     if (tab === 'production') panel.scrollTop = productionScroll.current;
     else panel.querySelectorAll('video, audio').forEach((media) => (media as HTMLMediaElement).pause());
   }, [tab]);
+
+  // A plan that arrives from the server after opening (or after our own save) is the saved state.
+  useEffect(() => {
+    if (serverProduction) setProduction(serverProduction);
+  }, [serverProduction]);
 
   // Park unsaved edits shortly after typing stops, on page hide and on unmount.
   useEffect(() => {
@@ -199,27 +217,6 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
     setTab(next);
   }
 
-  /** Only reached from the candidate's Apply button. Replacing asks first. */
-  function applyProduction(next: Production) {
-    if (production) setConfirm({kind: 'production', production: next});
-    else commitProduction(next);
-  }
-
-  function commitProduction(next: Production) {
-    if (!writeProduction(storage, projectId, next)) {
-      setNotice({text: t('planner.saveFailed'), tone: 'error'});
-      return;
-    }
-    // Shot edits belonged to the replaced production; the standalone draft stays.
-    clearShotEdits(storage, projectId);
-    if (editing) load(undefined, next);
-    // The candidate's Apply button is at the bottom. Start the saved work at its controls.
-    productionScroll.current = 0;
-    if (productionRef.current) productionRef.current.scrollTop = 0;
-    setProduction(next);
-    setNotice({text: t('production.applied'), tone: 'ok'});
-  }
-
   function update(change: Partial<ShotPlan> | ((current: ShotPlan) => ShotPlan)) {
     setPlan((current) => typeof change === 'function' ? change(current) : {...current, ...change});
   }
@@ -228,28 +225,54 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
     update((current) => ({...current, beats: current.beats.map((beat) => beat.id === id ? {...beat, ...change} : beat)}));
   }
 
-  function save(): boolean {
-    if (editing) {
-      const next = production && replaceShot(production, editing, plan);
-      if (!next || !writeProduction(storage, projectId, next)) {
+  /** Saves the open shot or the standalone draft. A server plan saves one request at a time. */
+  async function save(): Promise<boolean> {
+    if (savePending.current) return false;
+    const shotId = editing;
+    const sent = plan;
+    if (shotId) {
+      const next = production && replaceShot(production, shotId, sent);
+      if (!next) {
         setNotice({text: t('planner.saveFailed'), tone: 'error'});
         return false;
       }
-      writeShotEdit(storage, projectId, editing, null);
+      if (remote) {
+        savePending.current = true;
+        setSaving(true);
+        try {
+          await onSaveProduction(next);
+        } catch (failure) {
+          setNotice({text: t('production.saveFailed', {reason: failure instanceof Error ? failure.message : String(failure)}), tone: 'error'});
+          return false;
+        } finally {
+          savePending.current = false;
+          setSaving(false);
+        }
+      } else if (!writeProduction(storage, projectId, next)) {
+        setNotice({text: t('planner.saveFailed'), tone: 'error'});
+        return false;
+      }
       setProduction(next);
+      // Typing may have continued, or another shot opened, while the request ran. Keep newer edits parked.
+      const parked = readShotEdits(storage, projectId)[shotId];
+      if (!parked || samePlan(parked, sent)) writeShotEdit(storage, projectId, shotId, null);
+      if (latest.current.editing !== shotId) {
+        setNotice({text: t('production.shotSaved'), tone: 'ok'});
+        return true;
+      }
     } else {
-      if (!writeDraft(storage, projectId, 'saved', plan)) {
+      if (!writeDraft(storage, projectId, 'saved', sent)) {
         setNotice({text: t('planner.saveFailed'), tone: 'error'});
         return false;
       }
       clearDraft(storage, projectId, 'unsaved');
     }
-    latest.current = {plan, dirty: false, editing};
-    setBaseline(plan);
+    latest.current = {...latest.current, dirty: !samePlan(latest.current.plan, sent)};
+    setBaseline(sent);
     setHasSaved(true);
     setRestored(false);
     setBeforeDirector(undefined);
-    setNotice({text: t(editing ? 'production.shotSaved' : 'planner.saved'), tone: 'ok'});
+    setNotice({text: t(shotId ? 'production.shotSaved' : 'planner.saved'), tone: 'ok'});
     return true;
   }
 
@@ -360,7 +383,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
                 <RotateCcw size={14} aria-hidden="true" /><span>{t('planner.revert')}</span>
               </button>
             )}
-            <button type="button" className="planner-button is-primary" onClick={() => save()} disabled={!dirty && hasSaved}>
+            <button type="button" className="planner-button is-primary" onClick={() => void save()} disabled={(!dirty && hasSaved) || saving} aria-busy={saving || undefined}>
               <Save size={14} aria-hidden="true" /><span>{t(editing ? 'production.saveShot' : 'planner.save')}</span>
             </button>
             <button type="button" className="icon-button" onClick={requestClose} aria-label={t('planner.close')} title={t('planner.close')}>
@@ -402,13 +425,13 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
             aria-labelledby={titleId + '-tab-production'} hidden={tab !== 'production'}
             style={tab === 'production' ? undefined : {display: 'none'}} {...(tab === 'production' ? {} : {inert: ''})}
             onScroll={(event) => { if (tab === 'production') productionScroll.current = event.currentTarget.scrollTop; }}>
-            <ProductionPanel projectId={projectId} production={production} activeShotId={editing} parkedShotIds={parkedShotIds}
-              onApply={applyProduction} onEditShot={editShot} />
+            <ProductionPanel projectId={projectId} production={production} remote={remote} activeShotId={editing} parkedShotIds={parkedShotIds}
+              onApply={onCreateProject} onRegister={onCreateProject} onEditShot={editShot} />
           </div>
         )}
         {tab === 'shot' && (
         <div className="planner-body" role="tabpanel" id={titleId + '-panel-shot'} aria-labelledby={titleId + '-tab-shot'}>
-          <form className="planner-editor" onSubmit={(event) => { event.preventDefault(); save(); }}>
+          <form className="planner-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
             {editingEntry && production && (
               <div className="planner-shot-context">
                 <div className="planner-shot-context-copy">
@@ -571,21 +594,18 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
           <PlannerConfirm
             title={confirm.kind === 'close' ? t('planner.confirm.closeTitle')
               : confirm.kind === 'director' ? t('director.confirmTitle')
-              : confirm.kind === 'production' ? t('production.confirmTitle', {title: production?.title ?? ''})
               : confirm.kind === 'revert' && editing ? t('production.confirmRevertShot')
               : confirm.kind === 'preset' ? t('planner.confirm.presetTitle', {name: presetName(confirm.preset)})
               : t(hasSaved ? 'planner.confirm.revertTitle' : 'planner.confirm.revertTitleBlank')}
             body={confirm.kind === 'close' ? t('planner.confirm.closeBody') : confirm.kind === 'director' ? t('director.confirmBody')
-              : confirm.kind === 'production' ? t('production.confirmBody') : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
+              : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
             onCancel={() => setConfirm(undefined)}
             cancelLabel={t('planner.confirm.keep')}
             actions={confirm.kind === 'close' ? [
               {label: t('planner.confirm.discardClose'), tone: 'danger', run: () => closeNow(true)},
-              {label: t('planner.confirm.saveClose'), tone: 'primary', run: () => { if (save()) closeNow(false); else setConfirm(undefined); }},
+              {label: t('planner.confirm.saveClose'), tone: 'primary', run: () => { void save().then((ok) => { if (ok) closeNow(false); else setConfirm(undefined); }); }},
             ] : confirm.kind === 'director' ? [
               {label: t('director.apply'), tone: 'primary', run: () => { commitDirector(confirm.plan); setConfirm(undefined); }},
-            ] : confirm.kind === 'production' ? [
-              {label: t('planner.confirm.replace'), tone: 'danger', run: () => { commitProduction(confirm.production); setConfirm(undefined); }},
             ] : confirm.kind === 'preset' ? [
               {label: t('planner.confirm.replace'), tone: 'danger', run: () => { setPlan(presetPlan(confirm.preset, locale)); setRestored(false); setBeforeDirector(undefined); setConfirm(undefined); }},
             ] : [

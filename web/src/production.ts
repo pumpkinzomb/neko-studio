@@ -456,3 +456,18 @@ export {PRODUCTION_MAX_SECONDS, PRODUCTION_MIN_SECONDS, PRODUCTION_MAX_SHOT_SECO
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/**
+ * Reads the `production` field of a project payload from the server. `null` is a
+ * project without a plan; `undefined` means the payload is not a valid production.
+ */
+export function productionFromServer(value: unknown): Production | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) return undefined;
+  return parseProduction(JSON.stringify(value)) ?? undefined;
+}
+
+/** The project identity the server keys a production by. */
+export function productionIdentity(production: Production) {
+  return production.scenes[0].id;
+}

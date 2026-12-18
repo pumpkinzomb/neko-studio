@@ -5021,3 +5021,139 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
   background: var(--surface);
   box-shadow: 0 1px 4px #0002;
 }
+
+/* Project plan: the selected project's saved production as its main view. */
+.project-plan,
+.local-plan-notice,
+.project-plan-loading {
+  position: relative;
+  z-index: 1;
+  width: min(860px, calc(100% - 40px));
+  margin: 0 auto;
+}
+
+.project-plan {
+  /* Reuse the planner's narrow-width rules for the production view. */
+  container: planner / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 0 28px;
+}
+
+.project-plan:last-child,
+.local-plan-notice:last-child,
+.project-plan-loading:last-child {
+  padding-bottom: 156px;
+}
+
+.project-plan-head {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-plan-head h1 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-plan-switch {
+  display: none;
+  align-self: flex-start;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.project-plan-error {
+  margin: 0;
+}
+
+.message-stream.follows-plan {
+  padding-top: 8px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.project-plan-loading {
+  padding-top: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.local-plan-notice {
+  padding-top: 16px;
+}
+
+.is-welcome .local-plan-notice {
+  padding: 0 0 20px;
+}
+
+.production-register {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--blue) 24%, var(--line-strong));
+  border-radius: 8px;
+}
+
+.production-register-copy {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.production-register-copy strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13px;
+}
+
+.production-register-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.production-register > .planner-director-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .project-plan,
+  .local-plan-notice,
+  .project-plan-loading {
+    width: calc(100% - 28px);
+  }
+
+  .project-plan {
+    padding-top: 12px;
+  }
+
+  .project-plan-switch {
+    display: inline-flex;
+  }
+
+  .project-plan-head h1 {
+    font-size: 19px;
+  }
+}

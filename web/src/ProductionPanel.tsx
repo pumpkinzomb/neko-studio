@@ -1,5 +1,5 @@
-import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {AlertCircle, ClipboardPaste, Copy, Film, Loader2, PencilLine, Plus, Sparkles, X} from 'lucide-react';
+import {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {AlertCircle, ClipboardPaste, Copy, Film, FolderPlus, Loader2, PencilLine, Plus, Sparkles, X} from 'lucide-react';
 import {CaptionEditor} from './captions/CaptionEditor';
 import {PublishPanel} from './publishing/PublishPanel';
 import {useI18n} from './LocaleContext';
@@ -35,43 +35,25 @@ const SERVER_ERRORS = new Set([
 
 /**
  * The whole-work view of the planner: plan a production from an idea, review
- * it read-only, apply it explicitly, then pick a shot to edit.
+ * it read-only, then apply it as a new project. A plan kept only in this
+ * browser can be registered as its own project; the local copy stays.
  */
-export function ProductionPanel({projectId, production, activeShotId, parkedShotIds, onApply, onEditShot}: {
+export function ProductionPanel({projectId, production, remote, activeShotId, parkedShotIds, onApply, onRegister, onEditShot}: {
   projectId: string;
   production: Production | null;
+  /** True when `production` is the project's saved plan on the server. */
+  remote: boolean;
   activeShotId?: string;
   parkedShotIds: ReadonlySet<string>;
-  /** Only reached from the candidate's Apply button. The planner confirms replacing. */
-  onApply: (production: Production) => void;
+  /** Only reached from the candidate's button. Creates a separate project; rejects with a readable error. */
+  onApply: (production: Production) => Promise<void>;
+  /** Registers a browser-only plan as its own project. */
+  onRegister: (production: Production) => Promise<void>;
   onEditShot: (shotId: string) => void;
 }) {
   const {t} = useI18n();
-  const [stage, setStage] = useState<'scenes' | 'captions' | 'publish'>('scenes');
-  const shots = useMemo(() => production ? shotTimeline(production).map(({shot, scene, number}) => ({
-    id: shot.id, label: t('production.shot', {n: number}) + ' · ' + scene.title, seconds: shot.plan.duration,
-  })) : [], [production, t]);
   const [composing, setComposing] = useState(!production);
   const headingId = useId();
-  // Only applying a new work changes its first scene ID. Saving a shot must
-  // not dismiss another draft or move focus away from the shot editor.
-  const workId = production?.scenes[0]?.id;
-  const previousWork = useRef(workId);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const focusOverview = useRef(false);
-  useLayoutEffect(() => {
-    if (!workId || workId === previousWork.current) return;
-    previousWork.current = workId;
-    focusOverview.current = true;
-    setComposing(false);
-    setStage('scenes');
-  }, [workId]);
-  useLayoutEffect(() => {
-    if (!composing && focusOverview.current) {
-      headingRef.current?.focus({preventScroll: true});
-      focusOverview.current = false;
-    }
-  }, [composing, workId]);
 
   if (!production || composing) {
     return (
@@ -83,7 +65,7 @@ export function ProductionPanel({projectId, production, activeShotId, parkedShot
             </button>
           </div>
         )}
-        <ProductionComposer onApply={onApply} hasCurrent={!!production} />
+        <ProductionComposer onApply={onApply} />
       </div>
     );
   }
@@ -92,30 +74,99 @@ export function ProductionPanel({projectId, production, activeShotId, parkedShot
     <div className="production-panel">
       <section className="production-current" aria-labelledby={headingId}>
         <div className="production-current-head">
-          <h3 id={headingId} ref={headingRef} tabIndex={-1}>{t('production.current')}</h3>
+          <h3 id={headingId} tabIndex={-1}>{t('production.current')}</h3>
           <button type="button" className="planner-button" onClick={() => setComposing(true)}>
             <Plus size={14} aria-hidden="true" /><span>{t('production.new')}</span>
           </button>
         </div>
-        <div className="production-stages" role="group" aria-label={production.title}>
-          {(['scenes', 'captions', 'publish'] as const).map((option) => (
-            <button type="button" key={option} aria-pressed={stage === option} onClick={() => setStage(option)}>
-              {t(`production.stage.${option}`)}
-            </button>
-          ))}
-        </div>
-        {stage === 'scenes' && <ProductionView production={production} activeShotId={activeShotId} parkedShotIds={parkedShotIds} onEditShot={onEditShot} />}
-        {stage === 'captions' && <CaptionEditor key={production.scenes[0].id} projectId={projectId} productionId={production.scenes[0].id} shots={shots} title={production.title} />}
-        {stage === 'publish' && <>
-          <p className="planner-director-note">{t('production.publishHint')}</p>
-          <PublishPanel title={production.title} />
-        </>}
+        {!remote && <RegisterProduction production={production} onRegister={onRegister} />}
+        <ProductionStages projectId={projectId} production={production} activeShotId={activeShotId} parkedShotIds={parkedShotIds} onEditShot={onEditShot} />
       </section>
     </div>
   );
 }
 
-function ProductionComposer({onApply, hasCurrent}: {onApply: (production: Production) => void; hasCurrent: boolean}) {
+/** Scenes, Captions and Upload for one production. Used in the planner and the project's main view. */
+export function ProductionStages({projectId, production, activeShotId, parkedShotIds, onEditShot}: {
+  projectId: string;
+  production: Production;
+  activeShotId?: string;
+  parkedShotIds?: ReadonlySet<string>;
+  onEditShot?: (shotId: string) => void;
+}) {
+  const {t} = useI18n();
+  const [stage, setStage] = useState<'scenes' | 'captions' | 'publish'>('scenes');
+  const shots = useMemo(() => shotTimeline(production).map(({shot, scene, number}) => ({
+    id: shot.id, label: t('production.shot', {n: number}) + ' · ' + scene.title, seconds: shot.plan.duration,
+  })), [production, t]);
+  const workId = production.scenes[0].id;
+  return (
+    <>
+      <div className="production-stages" role="group" aria-label={production.title}>
+        {(['scenes', 'captions', 'publish'] as const).map((option) => (
+          <button type="button" key={option} aria-pressed={stage === option} onClick={() => setStage(option)}>
+            {t(`production.stage.${option}`)}
+          </button>
+        ))}
+      </div>
+      {stage === 'scenes' && <ProductionView production={production} activeShotId={activeShotId} parkedShotIds={parkedShotIds} onEditShot={onEditShot} />}
+      {stage === 'captions' && <CaptionEditor key={workId} projectId={projectId} productionId={workId} shots={shots} title={production.title} />}
+      {stage === 'publish' && <>
+        <p className="planner-director-note">{t('production.publishHint')}</p>
+        <PublishPanel title={production.title} />
+      </>}
+    </>
+  );
+}
+
+/**
+ * A plan applied before projects were saved on the server lives only in this
+ * browser. Registering it is explicit and repeatable (the server dedupes by
+ * plan identity) and makes a separate project; the local copy stays.
+ */
+export function RegisterProduction({production, showTitle, onRegister}: {
+  production: Production;
+  showTitle?: boolean;
+  onRegister: (production: Production) => Promise<void>;
+}) {
+  const {t} = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const pending = useRef(false);
+  async function register() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onRegister(production);
+    } catch (failure) {
+      setError(t('production.createFailed', {reason: failureText(failure)}));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="production-register" role="group" aria-label={t('production.register')}>
+      <div className="production-register-copy">
+        {showTitle && <strong>{production.title}</strong>}
+        <p>{t('production.localOnly')}</p>
+      </div>
+      <button type="button" className="planner-button is-primary" onClick={() => void register()} disabled={busy} aria-busy={busy || undefined}>
+        {busy ? <Loader2 size={14} aria-hidden="true" className="planner-director-spin" /> : <FolderPlus size={14} aria-hidden="true" />}
+        <span>{t(busy ? 'production.creating' : 'production.register')}</span>
+      </button>
+      {error && <p className="planner-director-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
+    </div>
+  );
+}
+
+export function failureText(failure: unknown) {
+  return failure instanceof Error ? failure.message : String(failure);
+}
+
+function ProductionComposer({onApply}: {onApply: (production: Production) => Promise<void>}) {
   const {t, locale} = useI18n();
   const [idea, setIdea] = useState('');
   const [preset, setPreset] = useState<PresetId>('film');
@@ -133,6 +184,10 @@ function ProductionComposer({onApply, hasCurrent}: {onApply: (production: Produc
   const [checkedFor, setCheckedFor] = useState<ProductionRequest>();
   const controller = useRef<AbortController>();
   const sequence = useRef(0);
+  // Creating the project is one request at a time; a double click must not send two.
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string>();
+  const applyPending = useRef(false);
   const ids = {idea: useId(), seconds: useId(), language: useId(), paste: useId(), body: useId()};
 
   const request = useMemo(() => productionRequest(idea, preset, seconds, language), [idea, preset, seconds, language]);
@@ -183,9 +238,25 @@ function ProductionComposer({onApply, hasCurrent}: {onApply: (production: Produc
     }
   }
 
+  async function apply(production: Production) {
+    if (applyPending.current) return;
+    applyPending.current = true;
+    setApplying(true);
+    setApplyError(undefined);
+    try {
+      await onApply(production);
+    } catch (failure) {
+      setApplyError(t('production.createFailed', {reason: failureText(failure)}));
+    } finally {
+      applyPending.current = false;
+      setApplying(false);
+    }
+  }
+
   function show(result: ProductionResult, source: Candidate['source']) {
     if (result.ok) {
       setCandidate({production: result.production, source});
+      setApplyError(undefined);
       setError(undefined);
     } else {
       setError(invalidText(result, t));
@@ -348,15 +419,19 @@ function ProductionComposer({onApply, hasCurrent}: {onApply: (production: Produc
               {candidate.source === 'llm' && typeof status === 'object' ? t('director.fromModel', {model: status.model})
                 : candidate.source === 'sample' ? t('production.fromSample') : t('director.fromPaste')}
             </small>
-            <button type="button" className="icon-button" onClick={() => setCandidate(undefined)} aria-label={t('director.discard')} title={t('director.discard')}>
+            <button type="button" className="icon-button" onClick={() => setCandidate(undefined)} disabled={applying} aria-label={t('director.discard')} title={t('director.discard')}>
               <X size={14} />
             </button>
           </div>
-          <p className="planner-director-note">{t(hasCurrent ? 'production.candidateHintReplace' : 'production.candidateHint')}</p>
+          <p className="planner-director-note">{t('production.candidateHint')}</p>
           <ProductionView production={candidate.production} />
+          {applyError && <p className="planner-director-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{applyError}</p>}
           <div className="planner-director-actions">
-            <button type="button" className="planner-button" onClick={() => setCandidate(undefined)}>{t('director.discard')}</button>
-            <button type="button" className="planner-button is-primary" onClick={() => onApply(candidate.production)}>{t('production.apply')}</button>
+            <button type="button" className="planner-button" onClick={() => setCandidate(undefined)} disabled={applying}>{t('director.discard')}</button>
+            <button type="button" className="planner-button is-primary" onClick={() => void apply(candidate.production)} disabled={applying} aria-busy={applying || undefined}>
+              {applying && <Loader2 size={14} aria-hidden="true" className="planner-director-spin" />}
+              <span>{t(applying ? 'production.creating' : 'production.apply')}</span>
+            </button>
           </div>
         </div>
       )}

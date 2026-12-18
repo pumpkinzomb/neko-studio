@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
 import {createPublishingRoute} from './publishing/index.mjs';
 import {createDirectorRoute} from './director.mjs';
+import {createProductionProjectsRoute} from './production-projects.mjs';
 import {
   appRoot,
   artifactContentType,
@@ -56,11 +57,18 @@ const steerReplies = new Map();
 let vite = null;
 const publishing = createPublishingRoute();
 const director = createDirectorRoute({loadEndpoint: () => readLlmEndpoint(repoRoot)});
+const productions = createProductionProjectsRoute({
+  repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},
+  sessionExists: async (id) => (await readSessionState(repoRoot)).sessions.some((s) => s.sessionId === id),
+  isBusy: () => Boolean(pending || opening || savingConfig || shotAction),
+  onCreated: () => void readSessionState(repoRoot).then((state) => broadcast({type: 'sessions_changed', ...state})),
+});
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || `${host}:${port}`}`);
   try {
     if (await publishing.handle(request, response, url)) return;
+    if (await productions.handle(request, response, url)) return;
     if (url.pathname === '/api/events' && request.method === 'GET') {
       return await openEventStream(request, response, url.searchParams.get('session') || '');
     }
@@ -92,7 +100,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/config' && request.method === 'PUT') {
       const body = await readJsonBody(request);
-      if (savingConfig || pending || opening || shotAction) return sendJson(response, 409, {error: 'Wait for the active project before changing settings'});
+      if (savingConfig || pending || opening || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before changing settings'});
       savingConfig = true;
       try {
         const config = await saveAgentConfig(repoRoot, body);
@@ -108,7 +116,7 @@ const server = createServer(async (request, response) => {
       if (!current.sessions.some((session) => session.sessionId === sessionId)) {
         return sendJson(response, 404, {error: 'Project not found'});
       }
-      if (opening || pending || shotAction) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
+      if (opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
@@ -134,7 +142,7 @@ const server = createServer(async (request, response) => {
           !['edit', 'image', 'video'].includes(action)) return sendJson(response, 400, {error: 'Invalid shot action.'});
       const state = await readSessionState(repoRoot);
       if (!state.sessions.some(s => s.sessionId === sessionId)) return sendJson(response, 404, {error: 'Project not found.'});
-      if (pending || opening || savingConfig || shotAction) return sendJson(response, 409, {error: 'Wait for the current operation to finish.'});
+      if (pending || opening || savingConfig || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the current operation to finish.'});
       shotAction = {sessionId, shot, action};
       const notify = () => broadcast({type: 'shot_action', shotAction}, sessionId);
       notify();
@@ -198,7 +206,7 @@ const server = createServer(async (request, response) => {
         return sendJson(response, 202, {ok: true});
       }
       const skills = await skillsEnabled();
-      if (!body.sessionId || body.sessionId !== activeSessionId || savingConfig || opening || shotAction || !agentProcess?.stdin.writable || pending) {
+      if (!body.sessionId || body.sessionId !== activeSessionId || savingConfig || opening || shotAction || productions.busy() || !agentProcess?.stdin.writable || pending) {
         return sendJson(response, 409, {error: 'The project is busy or not connected'});
       }
       pending = {sessionId: activeSessionId, mode: activeMode, text: String(body.displayText || text), events: []};
@@ -252,6 +260,7 @@ process.on('SIGTERM', shutdown);
 async function startAgent({newSession, sessionId, projectName = '', mode}) {
   if (shotAction) throw Object.assign(new Error('Wait for the shot action to finish.'), {statusCode: 409});
   if (savingConfig) throw Object.assign(new Error('Settings are being saved'), {statusCode: 409});
+  if (productions.busy()) throw Object.assign(new Error('Wait for the project to finish saving.'), {statusCode: 409});
   if (newSession && sessionId) throw new Error('Choose either a new or existing session');
   if (!newSession && !sessionId) throw Object.assign(new Error('A project is required'), {statusCode: 400});
   if (!newSession && agentProcess && activeSessionId === sessionId && mode === activeMode) return opening?.promise ?? sessionId;

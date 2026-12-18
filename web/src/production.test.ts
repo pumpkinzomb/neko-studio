@@ -7,6 +7,8 @@ import {
   formatTimecode,
   openShot,
   parseProduction,
+  productionFromServer,
+  productionIdentity,
   productionKey,
   readProduction,
   readShotEdits,
@@ -181,5 +183,25 @@ describe('production storage', () => {
     writeShotEdit(storage, 'p1', b.id, null);
     expect([...storage.data.keys()].some((key) => key.includes('unsaved-shots'))).toBe(false);
     expect(openShot(storage, 'p1', production, 'missing')).toBeNull();
+  });
+});
+
+describe('server production payload', () => {
+  it('accepts a saved plan, a project without one, and rejects anything else', () => {
+    const production = sample();
+    const fromWire = productionFromServer(JSON.parse(serializeProduction(production)));
+    expect(fromWire).toEqual(production);
+    expect(productionIdentity(fromWire!)).toBe(production.scenes[0].id);
+    expect(productionFromServer(null)).toBeNull();
+    expect(productionFromServer(undefined)).toBeUndefined();
+    expect(productionFromServer('x')).toBeUndefined();
+    expect(productionFromServer({...production, scenes: []})).toBeUndefined();
+  });
+
+  it('keeps the identity when a shot is saved, so updates address the same project', () => {
+    const production = sample();
+    const shot = shotTimeline(production)[2].shot;
+    const edited = replaceShot(production, shot.id, {...shot.plan, sound: 'Gulls'});
+    expect(productionIdentity(edited)).toBe(productionIdentity(production));
   });
 });

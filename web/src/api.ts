@@ -1,3 +1,4 @@
+import {productionFromServer, type Production} from './production';
 import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, WorkspaceUpload} from './types';
 
 export async function getSessions() {
@@ -98,6 +99,27 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || `Request failed with HTTP ${response.status}`);
   return payload as T;
+}
+
+/**
+ * Registers a reviewed production as its own project. The server answers the
+ * same session for the same production identity, so a retry never duplicates.
+ */
+export function createProductionProject(production: Production) {
+  return request<{sessionId: string}>('/api/production-projects', {method: 'POST', body: JSON.stringify({production})});
+}
+
+/** The saved plan of a project, or null when the project has none. */
+export async function getProductionProject(sessionId: string, signal?: AbortSignal) {
+  const payload = await request<{production?: unknown}>(`/api/production-projects?sessionId=${encodeURIComponent(sessionId)}`, {signal});
+  const production = productionFromServer(payload.production ?? null);
+  if (production === undefined) throw new Error('The saved production plan could not be read.');
+  return production;
+}
+
+/** Saves shot edits of a project's plan. The production keeps its identity. */
+export function updateProductionProject(sessionId: string, production: Production) {
+  return request<{sessionId: string}>('/api/production-projects', {method: 'PUT', body: JSON.stringify({sessionId, production})});
 }
 
 export type DirectorStatus = {configured: boolean; model: string; host: string};

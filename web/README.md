@@ -81,10 +81,10 @@ Choose **Plan a full production** on the welcome screen, or the **Production** t
 
 **Plan with AI** uses the same `/api/director` route, confirmation and configured LLM as the AI director, with its own whole-work request and answer check. **Copy brief** and **Paste result** work without an LLM. The check accepts known fields only and enforces length limits, at most 12 scenes and 40 shots, and whole-second shots of 1–15 seconds that add up to exactly the total length. **Load sample** loads the local 74-second sample 《옆집의 바다》 (*The Sea Next Door*) through the same check, without a network call.
 
-A passing answer appears as a read-only candidate. **Apply production** saves it in this browser for the current project. If the project already has a production, you are asked before it is replaced. The standalone shot draft is never changed. Select **Edit** on a shot to open it in the shot editor with the MAGI and Seedance previews, then use **Save shot** to write it back to that shot. Unsaved shot edits are kept per shot when you switch shots, tabs or projects. If edited shot lengths no longer match the total, the production view shows a warning.
+Review the candidate, then choose **Apply as new project**. Studio creates a project in the session index and saves the plan under its working directory. The planner closes and the selected project opens in the main workspace. Reopen it from Projects. An existing browser-only plan can be registered with **Create project** without replacing its original workspace. Select **Edit** on a shot for MAGI and Seedance previews, then **Save shot** to update the project's saved plan. Unsaved shot edits remain local to this browser.
 
 ### Captions and upload
 
-In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Export SRT or WebVTT before replacing a production. These files are separate: previewing subtitles does not burn them into the MP4.
+In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Captions remain local to this browser. Export them as SRT or WebVTT. These files are separate: previewing subtitles does not burn them into the MP4.
 
 **Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for private YouTube uploads and TikTok inbox drafts. Connections are optional and posting is never automatic.

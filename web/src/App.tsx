@@ -29,8 +29,11 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {deleteSession, getAgentConfig, getArtifacts, getSessions, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
+import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ProjectArtifactsPanel} from './ArtifactViews';
+import {ProjectPlan, type PlanState} from './ProjectPlan';
+import {RegisterProduction} from './ProductionPanel';
+import {readProduction, type Production} from './production';
 import {ShotPlanner, type PlannerTab} from './ShotPlanner';
 import {ShotActions} from './ShotControls';
 import {runShotAction, type CreationMode} from './api';
@@ -85,6 +88,10 @@ export default function App() {
   const [deleting, setDeleting] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
+  const [plannerShot, setPlannerShot] = useState<string>();
+  // The selected project's saved production plan, fetched from the server.
+  const [projectPlan, setProjectPlan] = useState<PlanState>({sessionId: '', status: 'idle', production: null});
+  const planRequest = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -114,6 +121,26 @@ export default function App() {
     return state;
   }, []);
 
+  const loadPlan = useCallback(async (sessionId: string) => {
+    const request = ++planRequest.current;
+    setProjectPlan((current) => current.sessionId === sessionId && current.production
+      ? {...current, status: 'ready', error: undefined}
+      : {sessionId, status: 'loading', production: null});
+    try {
+      const production = await getProductionProject(sessionId);
+      if (request === planRequest.current && selectedRef.current === sessionId) setProjectPlan({sessionId, status: 'ready', production});
+    } catch (error) {
+      if (request !== planRequest.current || selectedRef.current !== sessionId) return;
+      // Keep a plan already shown; the error says the refresh failed.
+      setProjectPlan((current) => ({
+        sessionId,
+        status: 'error',
+        production: current.sessionId === sessionId ? current.production : null,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }, []);
+
   const refreshArtifacts = useCallback(async (sessionId: string) => {
     if (!sessionId || selectedRef.current !== sessionId) return;
     const request = ++artifactRequest.current;
@@ -128,6 +155,7 @@ export default function App() {
   const selectProject = useCallback((id: string) => {
     if (selectedRef.current === id) return;
     selectedRef.current = id;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     ++artifactRequest.current;
     try { window.sessionStorage.setItem('vimax.project', id); } catch { /* storage unavailable */ }
     setSelectedSessionId(id);
@@ -196,6 +224,8 @@ export default function App() {
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
+    // Empty chat snapshots must not scroll an opened production past its title.
+    if (!chat.busy && !chat.messages.length) return;
     element.scrollTo({top: element.scrollHeight, behavior: chat.busy ? 'smooth' : 'auto'});
   }, [chat.messages, chat.busy]);
 
@@ -205,6 +235,14 @@ export default function App() {
     textarea.style.height = '0px';
     textarea.style.height = `${Math.min(168, Math.max(28, textarea.scrollHeight))}px`;
   }, [draft]);
+
+  useEffect(() => {
+    if (selectedSessionId) void loadPlan(selectedSessionId);
+    else {
+      ++planRequest.current;
+      setProjectPlan({sessionId: '', status: 'idle', production: null});
+    }
+  }, [loadPlan, selectedSessionId]);
 
   useEffect(() => {
     setWorkspaceUploads([]);
@@ -310,6 +348,40 @@ export default function App() {
     }
   }
 
+  /** Registers a production as its own project, then shows it. The caller shows failures; the planner stays open. */
+  async function createProjectFromProduction(production: Production) {
+    const {sessionId} = await createProductionProject(production);
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error(t('production.createNoSession'));
+    setPlannerOpen(false);
+    setPlannerShot(undefined);
+    setWorkspaceView('workspace');
+    selectProject(sessionId);
+    // Show the reviewed plan at once; the GET started by selection confirms it.
+    setProjectPlan((current) => current.sessionId === sessionId && current.production ? current : {sessionId, status: 'loading', production});
+    setSidebarOpen(true);
+    setMobileSidebarOpen(false);
+    try {
+      await refreshSessions();
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Persists shot edits of the selected project's plan. */
+  async function saveProjectProduction(sessionId: string, production: Production) {
+    await updateProductionProject(sessionId, production);
+    if (selectedRef.current !== sessionId) return;
+    // A refresh still in flight would bring back the plan before this save.
+    ++planRequest.current;
+    if (selectedRef.current === sessionId) setProjectPlan({sessionId, status: 'ready', production});
+  }
+
+  function openPlanner(tab: PlannerTab, shotId?: string) {
+    setPlannerTab(tab);
+    setPlannerShot(shotId);
+    setPlannerOpen(true);
+  }
+
   async function stop() {
     try { await stopAgent(selectedSessionId, chat.turnId); }
     catch (error) { setLoadError(String(error)); }
@@ -337,6 +409,16 @@ export default function App() {
 
   const contextPercent = Math.min(100, Math.round((chat.promptTokens / CONTEXT_TARGET) * 100));
   const hasConversation = chat.messages.length > 0 || chat.busy;
+  const plan = projectPlan.sessionId === selectedSessionId && selectedSessionId ? projectPlan : undefined;
+  const selectedTitle = selectedSessionId ? sessionTitle(sessions.find((s) => s.sessionId === selectedSessionId), t) : '';
+  const showPlan = !!plan && (!!plan.production || plan.status === 'error');
+  const planLoading = plan?.status === 'loading' && !hasConversation;
+  const welcome = !hasConversation && !showPlan && !planLoading;
+  // A plan applied before server projects existed: offer to register it, never migrate it implicitly.
+  const localProduction = useMemo(() => {
+    if (!plan || plan.status !== 'ready' || plan.production) return null;
+    try { return readProduction(window.localStorage, plan.sessionId); } catch { return null; }
+  }, [plan, plannerOpen]);
 
   return (
     <div className="app-shell">
@@ -361,8 +443,8 @@ export default function App() {
         onDelete={setPendingDelete}
       />
 
-      <main className={`workspace-main${workspaceView === 'workspace' && !hasConversation ? ' is-welcome' : ''}`}>
-        {workspaceView === 'workspace' && <DotField mode={mode} className={'chat-dot-field' + (hasConversation ? ' is-reading' : '')}/>}
+      <main className={`workspace-main${workspaceView === 'workspace' && welcome ? ' is-welcome' : ''}`}>
+        {workspaceView === 'workspace' && <DotField mode={mode} className={'chat-dot-field' + (!welcome ? ' is-reading' : '')}/>}
         {workspaceView === 'workspace' ? (
           <div className="workspace-utility-bar">
             <div className="workspace-utility-nav">
@@ -393,7 +475,7 @@ export default function App() {
               </label>
             </div>
             <div className="workspace-utility-actions">
-              <button type="button" className="planner-toggle" onClick={() => { setPlannerTab('shot'); setPlannerOpen(true); }} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
+              <button type="button" className="planner-toggle" onClick={() => openPlanner('shot')} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
                 <Clapperboard size={16} aria-hidden="true" /><span>{t('planner.open')}</span>
               </button>
               <button className="library-toggle" onClick={() => setPanelPreference(!panelOpen)} aria-label={t('artifacts.title')} title={t('artifacts.title')} aria-expanded={panelOpen} aria-controls="storyboard-panel">
@@ -422,10 +504,28 @@ export default function App() {
 
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
-            {!hasConversation ? (
-              <EmptyState experimental={experimental} onPlan={(tab) => { setPlannerTab(tab); setPlannerOpen(true); }}/>
-            ) : (
-              <div className="message-stream">
+            {showPlan && plan && (
+              <ProjectPlan
+                key={plan.sessionId}
+                state={plan}
+                title={selectedTitle}
+                plannerOpen={plannerOpen}
+                onRetry={() => void loadPlan(plan.sessionId)}
+                onEditShot={(shotId) => openPlanner('shot', shotId)}
+                onOpenNavigation={() => setMobileSidebarOpen(true)}
+              />
+            )}
+            {localProduction && (
+              <div className="local-plan-notice">
+                <RegisterProduction production={localProduction} showTitle onRegister={createProjectFromProduction} />
+              </div>
+            )}
+            {welcome ? (
+              <EmptyState experimental={experimental} onPlan={(tab) => openPlanner(tab)}/>
+            ) : planLoading ? (
+              <p className="project-plan-loading" role="status">{t('projectPlan.loading')}</p>
+            ) : hasConversation && (
+              <div className={'message-stream' + (showPlan ? ' follows-plan' : '')}>
                 {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
                 {chat.busy && <ThinkingRow messages={chat.messages} />}
               </div>
@@ -540,8 +640,12 @@ export default function App() {
           key={selectedSessionId}
           projectId={selectedSessionId}
           initialTab={plannerTab}
-          projectName={selectedSessionId ? sessionTitle(sessions.find((s) => s.sessionId === selectedSessionId), t) : undefined}
-          onClose={() => setPlannerOpen(false)}
+          initialShotId={plannerShot}
+          projectName={selectedSessionId ? selectedTitle : undefined}
+          serverProduction={plan?.production}
+          onSaveProduction={(production) => saveProjectProduction(selectedSessionId, production)}
+          onCreateProject={createProjectFromProduction}
+          onClose={() => { setPlannerOpen(false); setPlannerShot(undefined); }}
         />
       )}
       <DeleteProjectDialog
