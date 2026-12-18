@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {AlertCircle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {ShotDirector} from './ShotDirector';
@@ -86,6 +86,8 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
   const storage = useMemo(browserStorage, []);
   const [initial] = useState(() => openDraft(storage, projectId, locale));
   const [tab, setTab] = useState<PlannerTab>(initialTab);
+  // Production stays mounted after its first visit so an unapplied candidate, idea and scroll survive tab switches.
+  const [productionVisited, setProductionVisited] = useState(initialTab === 'production');
   const [production, setProduction] = useState<Production | null>(() => readProduction(storage, projectId));
   // The production shot in the editor, or undefined for the standalone draft.
   const [editing, setEditing] = useState<string>();
@@ -114,6 +116,16 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
   const settled = useRef(false);
   const titleId = useId();
   const subtitleId = useId();
+  const productionRef = useRef<HTMLDivElement>(null);
+  const productionScroll = useRef(0);
+
+  // display:none drops scroll position and leaves media playing; restore and pause around tab switches.
+  useLayoutEffect(() => {
+    const panel = productionRef.current;
+    if (!panel) return;
+    if (tab === 'production') panel.scrollTop = productionScroll.current;
+    else panel.querySelectorAll('video, audio').forEach((media) => (media as HTMLMediaElement).pause());
+  }, [tab]);
 
   // Park unsaved edits shortly after typing stops, on page hide and on unmount.
   useEffect(() => {
@@ -183,6 +195,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
 
   function chooseTab(next: PlannerTab) {
     park();
+    if (next === 'production') setProductionVisited(true);
     setTab(next);
   }
 
@@ -356,7 +369,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
         <div className="planner-tabs" role="tablist" aria-label={t('production.tabs')}>
           {(['shot', 'production'] as const).map((option) => (
             <button key={option} type="button" role="tab" id={titleId + '-tab-' + option} aria-selected={tab === option}
-              aria-controls={titleId + '-panel'} className={'planner-tab' + (tab === option ? ' is-active' : '')}
+              aria-controls={titleId + '-panel-' + option} className={'planner-tab' + (tab === option ? ' is-active' : '')}
               onClick={() => chooseTab(option)}>
               {option === 'shot' ? <Clapperboard size={14} aria-hidden="true" /> : <Film size={14} aria-hidden="true" />}
               <span>{t(option === 'shot' ? 'production.tab.shot' : 'production.tab.production')}</span>
@@ -381,13 +394,17 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', onClos
           </div>
         )}
 
-        {tab === 'production' ? (
-          <div className="planner-body is-production" role="tabpanel" id={titleId + '-panel'} aria-labelledby={titleId + '-tab-production'}>
+        {productionVisited && (
+          <div ref={productionRef} className="planner-body is-production" role="tabpanel" id={titleId + '-panel-production'}
+            aria-labelledby={titleId + '-tab-production'} hidden={tab !== 'production'}
+            style={tab === 'production' ? undefined : {display: 'none'}} {...(tab === 'production' ? {} : {inert: ''})}
+            onScroll={(event) => { if (tab === 'production') productionScroll.current = event.currentTarget.scrollTop; }}>
             <ProductionPanel projectId={projectId} production={production} activeShotId={editing} parkedShotIds={parkedShotIds}
               onApply={applyProduction} onEditShot={editShot} />
           </div>
-        ) : (
-        <div className="planner-body" role="tabpanel" id={titleId + '-panel'} aria-labelledby={titleId + '-tab-shot'}>
+        )}
+        {tab === 'shot' && (
+        <div className="planner-body" role="tabpanel" id={titleId + '-panel-shot'} aria-labelledby={titleId + '-tab-shot'}>
           <form className="planner-editor" onSubmit={(event) => { event.preventDefault(); save(); }}>
             {editingEntry && production && (
               <div className="planner-shot-context">
@@ -602,7 +619,7 @@ function trapFocus(event: KeyboardEvent<HTMLElement>, root: HTMLElement | null) 
   const scope = root.querySelector<HTMLElement>('.planner-confirm') ?? root;
   const focusable = Array.from(scope.querySelectorAll<HTMLElement>(
     'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
-  )).filter((element) => element.offsetParent !== null || element === document.activeElement);
+  )).filter((element) => !element.closest('[inert], [hidden]') && (element.offsetParent !== null || element === document.activeElement));
   if (!focusable.length) return;
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
