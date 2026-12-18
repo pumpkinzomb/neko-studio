@@ -87,3 +87,12 @@ describe('agent config store', () => {
     expect(result.sections.llm).toMatchObject({base_url: 'https://example.test/v1', has_api_key: true});
   });
 });
+
+it('requires a new key on endpoint change and never echoes it',async()=>{
+  const root=await fixture();
+  const llm={base_url:'https://openrouter.ai/api/v1'};
+  await expect(saveAgentConfig(root,{sections:{llm}})).rejects.toThrow(/new API key/);
+  const config=await saveAgentConfig(root,{sections:{llm:{...llm,api_key:'test-only-key'}}});
+  expect(config.models.llm.openRouter).toBe(true);
+  expect(JSON.stringify(config)).not.toContain('test-only-key');
+});

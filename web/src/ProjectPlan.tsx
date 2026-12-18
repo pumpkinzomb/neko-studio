@@ -1,3 +1,6 @@
+import {EditBackup} from './EditBackup';
+import {EditMonitor,type RenderStage} from './EditMonitor';
+import type {Artifact} from './types';
 import {useMemo} from 'react';
 import {ChevronDown, RotateCcw} from 'lucide-react';
 import {ProductionStages} from './ProductionPanel';
@@ -24,7 +27,8 @@ function browserStorage() {
  * The selected project's saved production plan, shown as the project's main
  * view above its conversation. Shots open in the planner's shot editor.
  */
-export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onOpenNavigation, onOpenBoard, onBoardBuilt}: {
+export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRetry, onEditShot, onOpenNavigation, onOpenBoard, onBoardBuilt}: {
+  files:Artifact[];stage?:RenderStage;refresh:()=>void;
   state: PlanState;
   title: string;
   /** Parked shot edits change while the planner is open; re-read them when it closes. */
@@ -52,15 +56,17 @@ export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onO
         </button>
         <h1 id="project-plan-title" title={title}>{title}</h1>
       </header>
+      {production&&state.sessionId&&<EditBackup key={state.sessionId+productionIdentity(production)} session={state.sessionId} work={productionIdentity(production)}/>}
+      {production && (
+        <StoryboardControl key={state.sessionId} sessionId={state.sessionId} production={production}
+          onOpen={onOpenBoard} onBuilt={onBoardBuilt} />
+      )}
+      {production&&<EditMonitor key={state.sessionId} projectId={state.sessionId} files={files} production={production} stage={stage} refresh={refresh}/>}
       {state.status === 'error' && (
         <div className="inline-error project-plan-error" role="alert">
           <span>{t('projectPlan.loadFailed', {reason: state.error ?? ''})}</span>
           <button type="button" onClick={onRetry} aria-label={t('projectPlan.retry')} title={t('projectPlan.retry')}><RotateCcw size={15} /></button>
         </div>
-      )}
-      {production && (
-        <StoryboardControl key={state.sessionId} sessionId={state.sessionId} production={production}
-          onOpen={onOpenBoard} onBuilt={onBoardBuilt} />
       )}
       {production && (
         <ProductionStages key={productionIdentity(production)} projectId={state.sessionId} production={production}

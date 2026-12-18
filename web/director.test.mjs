@@ -327,3 +327,15 @@ describe('LLM endpoint from server config', () => {
     expect((await readLlmEndpoint(root, {VIMAX_LLM_API_KEY: 'a', VIMAX_API_KEY: 'b'})).apiKey).toBe('a');
   });
 });
+
+it('passes bounded public examples as data only and rejects oversized research',async()=>{
+  const copy={title:'A title',description:'A description',headline:'Cover'};
+  const {fetchImpl,calls}=mockFetch(()=>completion(JSON.stringify(copy)));
+  const ref={title:'Example',excerpt:'A scene',views:9000,other:'ignore me'};
+  const payload={kind:'release',language:'ko',title:'Film',brief:'An edit',consent:true,references:[ref]};
+  expect(await runDirector(payload,{endpoint,fetchImpl})).toEqual({release:copy});
+  const messages=calls[0].body.messages;
+  expect(JSON.parse(messages[1].content).references).toEqual([{title:'Example',excerpt:'A scene',views:9000}]);
+  await expect(runDirector({...payload,references:Array(4).fill(ref)},{endpoint,fetchImpl})).rejects.toMatchObject({status:400});
+  expect(calls).toHaveLength(1);
+});

@@ -49,11 +49,28 @@ export function disconnectChannel(channel: Channel): Promise<{connected: false; 
   return postJson('/api/publishing/disconnect', {channel});
 }
 
-export async function uploadVideo(channel: Channel, title: string, file: File): Promise<PublishResult> {
+export async function uploadVideo(channel: Channel, title: string, file: File,binding?:string): Promise<PublishResult> {
   const {result} = await send<{result: PublishResult}>('/api/publishing/upload', {
     method: 'POST',
-    headers: {'Content-Type': 'video/mp4', 'X-Publish-Request': uploadHeader(channel, title)},
+    headers: {'Content-Type': 'video/mp4', 'X-Publish-Request': uploadHeader(channel,title,binding)},
     body: file,
   });
   return result;
+}
+
+export type Visibility='private'|'unlisted'|'public';
+export type Release={visibility:Visibility;description:string;cover:File|null};
+export function releaseRequest(file:File,title:string,binding:string,release:Release){
+  const text=new TextEncoder().encode(release.description);
+  const type='application/x-neko-youtube-v2';
+  const meta={channel:'youtube',title:title.trim(),binding,confirmed:true,visibilityConfirmed:true,
+    destination:'youtube:'+release.visibility,visibility:release.visibility,textBytes:text.length,imageBytes:release.cover?.size??0};
+  return {method:'POST',headers:{'Content-Type':type,'X-Publish-Request':encodeURIComponent(JSON.stringify(meta))},
+    body:new Blob([text,...(release.cover?[release.cover]:[]),file],{type})};
+}
+export async function releaseYoutube(file:File,title:string,binding:string,release:Release){
+  return (await send<{result:PublishResult}>('/api/publishing/upload',releaseRequest(file,title,binding,release))).result;
+}
+export function verifyChannel(channel:Channel){
+ return postJson<{binding:string;label:string}>('/api/publishing/verify',{channel});
 }

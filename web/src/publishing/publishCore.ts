@@ -2,13 +2,13 @@
 // every rule again; these checks only give earlier feedback.
 import type {Locale} from '../i18n';
 
-export type Channel = 'youtube' | 'tiktok';
-export const CHANNELS: Channel[] = ['youtube', 'tiktok'];
+export type Channel = 'youtube' | 'tiktok' | 'instagram';
+export const CHANNELS: Channel[] = ['youtube','instagram','tiktok'];
 export const TITLE_MAX = 100;
 export const MIN_VIDEO_BYTES = 1024;
 /** Echoed to the server to prove the confirmation showed this destination. */
-export const DESTINATIONS: Record<Channel, string> = {youtube: 'youtube:private', tiktok: 'tiktok:inbox'};
-const AUTHORIZE_ORIGINS: Record<Channel, string> = {youtube: 'https://accounts.google.com', tiktok: 'https://www.tiktok.com'};
+export const DESTINATIONS: Record<Channel, string> = {youtube: 'youtube:private', tiktok: 'tiktok:inbox', instagram:'instagram:publish-reel'};
+const AUTHORIZE_ORIGINS: Record<Channel, string> = {youtube: 'https://accounts.google.com', tiktok: 'https://www.tiktok.com', instagram:'https://www.facebook.com'};
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,32}$/;
 
 export type ChannelStatus = {
@@ -18,10 +18,12 @@ export type ChannelStatus = {
   reason?: string;
   openAt?: string;
   expiresAt?: number;
+  binding?:string; label?:string;
 };
 export type PublishStatus = {channels: Record<Channel, ChannelStatus>};
 export type PublishResult =
-  | {channel: 'youtube'; videoId: string; privacy: string; uploadStatus: string; title: string}
+  | {channel: 'youtube'; videoId: string; requested?:string;cover?:'none'|'saved'|'failed'; privacy: string; uploadStatus: string; title: string}
+  | {channel:'instagram';mediaId:string;title:string}
   | {channel: 'tiktok'; publishId: string; destination: 'inbox'; title: string};
 
 /** Trims, drops control characters and angle brackets, and caps the length. */
@@ -65,13 +67,13 @@ export function youtubeStudioUrl(videoId: string): string {
   return YOUTUBE_ID.test(videoId) ? `https://studio.youtube.com/video/${videoId}/edit` : '';
 }
 
-export function uploadHeader(channel: Channel, title: string): string {
-  return encodeURIComponent(JSON.stringify({channel, title: title.trim(), confirmed: true, destination: DESTINATIONS[channel]}));
+export function uploadHeader(channel: Channel, title: string, binding?:string): string {
+  return encodeURIComponent(JSON.stringify({channel,binding, title: title.trim(), confirmed: true, destination: DESTINATIONS[channel]}));
 }
 
 const en = {
   'panel.title': 'Upload to a channel',
-  'panel.summary': 'Optional. YouTube private or TikTok inbox draft',
+  'panel.summary': 'YouTube · Instagram Reels · TikTok draft',
   'file.label': 'Video file (MP4)',
   'file.choose': 'Choose MP4',
   'file.change': 'Change',
@@ -81,6 +83,13 @@ const en = {
   'file.tooLarge': 'This file is larger than {limit}, the limit for this channel.',
   'file.preview': 'Preview of {name}',
   'channel.label': 'Channel',
+  'channel.instagram':'Instagram',
+  'confirm.instagram':'Instagram · Publish Reel now',
+  'confirm.instagramNote':'This publishes a Reel, not a draft. Confirm the account and video.',
+  'result.instagram':'Instagram Reel published. Media ID {id}',
+  'error.instagramUnconfirmed':'Publication not confirmed. Check Instagram before retrying.',
+  'error.connectionChanged':'Channel changed. Check the destination again.',
+  'error.processingTimeout':'Instagram is still processing. No publish request was sent.',
   'channel.youtube': 'YouTube',
   'channel.tiktok': 'TikTok',
   'channel.loading': 'Checking channels…',
@@ -114,7 +123,7 @@ const en = {
   'confirm.send': 'Upload now',
   'cancel': 'Cancel',
   'uploading': 'Uploading {size}… Keep this page open.',
-  'result.youtube': 'Uploaded to YouTube as a private video.',
+  'result.youtube': 'YouTube received the upload.',
   'result.youtubeId': 'Video ID {id}. YouTube may still be processing it.',
   'result.youtubeOpen': 'Open in YouTube Studio',
   'result.privacyWarning': 'YouTube reports the visibility as “{privacy}”. Check it in YouTube Studio now.',
@@ -140,7 +149,7 @@ export type PublishKey = keyof typeof en;
 
 const ko: Record<PublishKey, string> = {
   'panel.title': '채널에 업로드',
-  'panel.summary': '선택 사항. 유튜브 비공개 또는 틱톡 받은편지함 초안',
+  'panel.summary': '유튜브 · 인스타 릴스 게시 · 틱톡 초안',
   'file.label': '영상 파일 (MP4)',
   'file.choose': 'MP4 선택',
   'file.change': '변경',
@@ -150,6 +159,13 @@ const ko: Record<PublishKey, string> = {
   'file.tooLarge': '이 채널의 한도인 {limit}보다 큰 파일입니다.',
   'file.preview': '{name} 미리보기',
   'channel.label': '채널',
+  'channel.instagram':'인스타그램',
+  'confirm.instagram':'인스타그램 · 릴스 바로 게시',
+  'confirm.instagramNote':'초안이 아니라 실제 게시됩니다. 계정과 영상을 확인하세요.',
+  'result.instagram':'릴스를 게시했습니다. 미디어 ID {id}',
+  'error.instagramUnconfirmed':'게시 여부를 확인하지 못했습니다. 다시 보내기 전에 인스타그램을 확인하세요.',
+  'error.connectionChanged':'연결이 바뀌었습니다. 대상을 다시 확인하세요.',
+  'error.processingTimeout':'처리 대기 시간이 지났습니다. 게시 요청은 보내지 않았습니다.',
   'channel.youtube': '유튜브',
   'channel.tiktok': '틱톡',
   'channel.loading': '채널 확인 중…',
@@ -183,7 +199,7 @@ const ko: Record<PublishKey, string> = {
   'confirm.send': '지금 업로드',
   'cancel': '취소',
   'uploading': '{size} 업로드 중… 이 페이지를 열어 두세요.',
-  'result.youtube': '유튜브에 비공개 동영상으로 업로드했습니다.',
+  'result.youtube': '유튜브에서 업로드를 접수했습니다.',
   'result.youtubeId': '동영상 ID {id}. 유튜브에서 아직 처리 중일 수 있습니다.',
   'result.youtubeOpen': 'YouTube Studio에서 열기',
   'result.privacyWarning': '유튜브가 공개 범위를 “{privacy}”(으)로 알려 왔습니다. 지금 YouTube Studio에서 확인하세요.',
@@ -217,7 +233,7 @@ export function publishTranslator(locale: Locale): PublishTranslate {
 
 const KNOWN_ERRORS = new Set([
   'network', 'expired', 'notConnected', 'forbidden', 'rateLimited', 'pendingLimit', 'tooLarge', 'notMp4', 'busy', 'origin',
-  'uploadUnconfirmed', 'uploadFailed',
+  'uploadUnconfirmed', 'uploadFailed','connectionChanged','instagramUnconfirmed','processingTimeout',
 ]);
 
 export function errorMessage(t: PublishTranslate, code: string): string {

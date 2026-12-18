@@ -1,3 +1,4 @@
+import {initPreviewVolume} from '../previewVolume';
 import {cutStorageKey,readSavedTransitions,transitionKey,clampTransition} from '../cut/cutModel';
 import {useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent} from 'react';
 import {AlertCircle, ArrowLeftToLine, ArrowRightToLine, Download, Film, Plus, Trash2, X} from 'lucide-react';
@@ -112,8 +113,10 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   }, [storageKey, storage, projectId, productionId, flush]);
 
   useEffect(() => {
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('studio:flush', flush);
+      window.addEventListener('pagehide', flush);
     return () => {
+      window.removeEventListener('studio:flush', flush);
       window.removeEventListener('pagehide', flush);
       flush();
     };
@@ -138,6 +141,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   const orphans = ordered.filter((cue) => !cue.shot);
 
   // --- video preview -----------------------------------------------------
+  const [portraitRatio, setPortraitRatio] = useState<number>();
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [video, setVideo] = useState<{url: string; name: string}>();
@@ -154,6 +158,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
     if (!file) return;
     setVideo({url: URL.createObjectURL(file), name: file.name});
     setVideoError(false);
+    setPortraitRatio(undefined);
     setVideoMs(undefined);
     setPlayheadMs(0);
   };
@@ -161,6 +166,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   const closeVideo = () => {
     setVideo(undefined);
     setVideoError(false);
+    setPortraitRatio(undefined);
     setVideoMs(undefined);
   };
 
@@ -340,8 +346,8 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
         />
         {video ? (
           <>
-            <div className="cap-stage">
-              <video
+            <div className={portraitRatio ? "cap-stage cap-portrait" : "cap-stage"} style={portraitRatio ? {width: `min(100%, ${portraitRatio * 460}px)`} : undefined}>
+              <video onLoadStart={initPreviewVolume}
                 ref={videoRef}
                 src={video.url}
                 controls
@@ -349,6 +355,8 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
                 preload="metadata"
                 aria-label={t('videoLabel', {name: video.name})}
                 onLoadedMetadata={(event) => {
+                  const {videoWidth,videoHeight} = event.currentTarget;
+                  setPortraitRatio(videoWidth && videoHeight > videoWidth ? videoWidth/videoHeight : undefined);
                   const seconds = event.currentTarget.duration;
                   setVideoMs(Number.isFinite(seconds) ? Math.round(seconds * 1000) : undefined);
                 }}

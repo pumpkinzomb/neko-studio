@@ -188,7 +188,7 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
       let output = '';
       worker.stdout.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-4096); });
       worker.stdin.on('error', () => {});
-      worker.once('error', () => reject(new Error('Could not start the ViMax Python runtime.')));
+      worker.once('error', () => reject(new Error('Could not start the Neko Studio Python runtime.')));
       worker.once('close', (code) => {
         const done = output.match(/^PRODUCTION_PROJECT (\{.*\})$/m);
         const failed = output.match(/^PRODUCTION_PROJECT_ERROR (".*")$/m);

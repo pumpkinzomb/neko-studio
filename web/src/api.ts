@@ -158,7 +158,7 @@ export async function askDirector(body: {idea: string; preset: string; duration:
   try {
     response = await fetch('/api/director', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok'},
       body: JSON.stringify({idea: body.idea, preset: body.preset, duration: body.duration, language: body.language, consent: true}),
       signal,
     });
@@ -184,7 +184,7 @@ export async function askProduction(body: {idea: string; preset: string; duratio
   try {
     response = await fetch('/api/director', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok'},
       body: JSON.stringify({kind: 'production', idea: body.idea, preset: body.preset, duration: body.duration, language: body.language, consent: true}),
       signal,
     });

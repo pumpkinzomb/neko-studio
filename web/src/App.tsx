@@ -1,3 +1,4 @@
+import {PublishPanel} from './publishing/PublishPanel';
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
   ArrowUp,
@@ -59,6 +60,7 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [chat, setChat] = useState<ChatState>(() => createChatState());
+  const [renderStage,setRenderStage]=useState<{id:string;value:import('./types').AgentEvent['stage']}>();
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [shotAction, setShotAction] = useState<{shot: string; action: string} | null>(null);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
@@ -68,6 +70,7 @@ export default function App() {
   const selectedRef = useRef('');
   const submitting = useRef(false);
   const artifactRequest = useRef(0);
+  const [railExpanded,setRailExpanded]=useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [panelPreference, setPanelPreference] = useState<boolean>();
@@ -96,6 +99,16 @@ export default function App() {
   const [libraryRequest, setLibraryRequest] = useState<{tab: LibraryTab; n: number}>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(()=>{
+    function discuss(event:Event){
+      const {id,text}=(event as CustomEvent).detail;
+      if(id!==selectedSessionId||!textareaRef.current||textareaRef.current.readOnly)return;
+      setDraft(d=>d+(d?'\n':'')+text+' ');
+      textareaRef.current.focus({preventScroll:true});
+    }
+    window.addEventListener('neko-scene-message',discuss);
+    return()=>window.removeEventListener('neko-scene-message',discuss);
+  },[selectedSessionId]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesAwaitingProject = useRef<File[]>([]);
 
@@ -195,6 +208,15 @@ export default function App() {
     if (!selectedSessionId) return;
     return subscribeToEvents(selectedSessionId, (event) => {
       if (selectedRef.current !== selectedSessionId) return;
+      if(event.type==='generated_media'){void refreshArtifacts(selectedSessionId);return}
+      if(event.type==='render_stage'||event.type==='workspace_snapshot'){
+        setRenderStage({id:selectedSessionId,value:event.stage});
+        if(event.type==='render_stage'){
+          window.dispatchEvent(new CustomEvent('studio-render',{detail:{id:selectedSessionId,stage:event.stage}}));
+          if(!event.stage)void refreshArtifacts(selectedSessionId);
+          return;
+        }
+      }
       if (event.type === 'shot_action' || event.type === 'workspace_snapshot') {
         if (event.live?.mode) setMode(event.live.mode);
         setShotAction(event.shotAction ?? null);
@@ -423,14 +445,17 @@ export default function App() {
   }, [plan, plannerOpen]);
 
   return (
-    <div className="app-shell">
+    <div className={railExpanded?"app-shell rail-expanded":"app-shell"}>
       <Sidebar
         open={sidebarOpen}
         mobileOpen={mobileSidebarOpen}
         sessions={sessions}
         selectedSessionId={selectedSessionId}
         activeView={workspaceView}
-        onToggle={() => setSidebarOpen((value) => !value)}
+        onToggle={() => {
+          if(window.matchMedia('(min-width:761px)').matches && document.querySelector('.edit-monitor[data-editing=true]'))setRailExpanded(v=>!v);
+          else setSidebarOpen(v=>!v);
+        }}
         onMobileClose={() => setMobileSidebarOpen(false)}
         onNew={openNewProjectDialog}
         onSelect={(sessionId) => void openSession(sessionId)}
@@ -509,7 +534,8 @@ export default function App() {
             {showPlan && plan && (
               <ProjectPlan
                 key={plan.sessionId}
-                state={plan}
+                state={plan} files={artifacts} stage={renderStage?.id===plan.sessionId?renderStage.value??undefined:undefined}
+                refresh={()=>void refreshArtifacts(plan.sessionId)}
                 title={selectedTitle}
                 plannerOpen={plannerOpen}
                 onRetry={() => void loadPlan(plan.sessionId)}
@@ -555,7 +581,7 @@ export default function App() {
             textareaRef.current?.focus();
           }} />}
           <div className={`composer ${chat.busy ? 'is-busy' : ''}`}>
-            <textarea
+            <textarea readOnly={(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))}
               ref={textareaRef}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -571,7 +597,7 @@ export default function App() {
                   void submit();
                 }
               }}
-              placeholder={t(chat.busy ? 'composer.placeholderBusy' : experimental ? 'composer.placeholderCode' : 'composer.placeholder')}
+              placeholder={(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))?(document.documentElement.lang==='ko'?'계정 모드 · 샷 기획에서 AI 감독을 이용하세요.':'Account mode · Open Shot planner to use AI Director.'):t(chat.busy ? 'composer.placeholderBusy' : experimental ? 'composer.placeholderCode' : 'composer.placeholder')}
               aria-label={t('composer.label')}
               rows={1}
             />
@@ -617,7 +643,7 @@ export default function App() {
               >
                 <Plus size={20} />
               </button>
-              <ComposerModels experimental={experimental} key={mode} busy={chat.busy} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
+              <ComposerModels onSettings={()=>setWorkspaceView('settings')} experimental={experimental} key={mode} busy={chat.busy} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
                 onRatio={setDraftRatio} onNewProject={openNewProjectDialog} />
               {!experimental && <ComposerSkills busy={chat.busy}/>}
               <div className="composer-spacer" />
@@ -708,14 +734,14 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
         <div className="sidebar-brand">
           <span className="brand-lockup"><NekoMark size={22} className="brand-mark" /><Wordmark /></span>
           <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label={t('nav.collapse')}>
-            <PanelLeftClose size={17} />
+            <PanelLeftClose size={17} /><PanelLeftOpen className="rail-open" size={17}/>
           </button>
           <button className="icon-button mobile-only" onClick={onMobileClose} aria-label={t('nav.close')}><X size={18} /></button>
         </div>
         <nav className="primary-nav" aria-label={t('nav.primary')}>
-          <button onClick={onNew}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
-          <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
-          <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings}><Settings size={17} /><span>{t('nav.settings')}</span></button>
+          <button onClick={onNew} title={t('nav.newProject')} aria-label={t('nav.newProject')}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
+          <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace} title={t('nav.workspace')} aria-label={t('nav.workspace')}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
+          <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings} title={t('nav.settings')} aria-label={t('nav.settings')}><Settings size={17} /><span>{t('nav.settings')}</span></button>
         </nav>
         <div className="session-section">
           <div className="section-label"><span>{t('nav.projects')}</span></div>
@@ -908,9 +934,12 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
     <section className="settings-view">
       <header>
         <div><span>{t('settings.eyebrow')}</span><h1>{t('settings.title')}</h1></div>
+        {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&<form method="post" action="/auth/logout"><button type="submit">@{location.hostname.split('.')[0]} · {document.documentElement.lang==='ko'?'로그아웃':'Sign out'}</button></form>}
       </header>
       <div className="settings-sections">
+        {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&<section className="config-section"><header><h2>BYOK · Bring your own key</h2><p>{document.documentElement.lang==='ko'?'AI 감독은 이 계정에 저장한 LLM 키로만 호출합니다. 사용료는 제공자가 청구하며 Studio 크레딧으로 자동 전환하지 않습니다. 샷 영상 생성은 전용 키와 별도 승인이 필요합니다.':'AI Director only uses your own LLM key. Your provider bills usage. No Studio credit fallback. Shot generation uses separate keys and explicit approval.'}</p></header></section>}
         <GeneralSettings theme={theme} onTheme={onTheme} />
+        <PublishPanel title="" settings/>
       </div>
       <div className="settings-subheader">
         <h2>{t('settings.providers')}</h2>
@@ -928,6 +957,7 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
         : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
         : (
           <div className="settings-sections">
+            <MotionKeys config={config} update={next=>{setConfig(next);setSaved(false)}}/>
             {CONFIG_SECTIONS.map((definition) => (
               <ConfigSectionEditor
                 key={definition.key}
@@ -943,23 +973,41 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
 }
 
 function ConfigSectionEditor({definition, value, onChange}: {
-  definition: {title: MessageKey; description: MessageKey};
+  definition: {key:keyof AgentConfig['sections']; title: MessageKey; description: MessageKey};
   value: ConfigSection;
   onChange: (field: keyof ConfigSection, value: string) => void;
 }) {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
+  const ko=locale==='ko';
+  const kind=definition.key;
+  const presets:Record<string,[string,string]>={OpenRouter:['https://openrouter.ai/api/v1',kind==='llm'?'openai/gpt-4o':kind==='image'?'openai/gpt-image-2':'google/veo-3.1-lite']};
+  if(kind==='llm')presets.OpenAI=['https://api.openai.com/v1','gpt-4o'];
+  else presets['Google Gemini']=['https://generativelanguage.googleapis.com/v1beta',kind==='image'?'gemini-2.5-flash-image':'veo-3.1-fast-generate-preview'];
+  const selected=Object.keys(presets).find(name=>presets[name][0]===value.base_url.replace(/\/+$/,''))||'';
   return (
     <section className="config-section">
       <header><h2>{t(definition.title)}</h2><p>{t(definition.description)}</p></header>
       <div className="config-fields">
+        {['llm','image','video'].includes(kind)&&<label className="config-field-wide"><span>{ko?'연결 서비스 · 용도별 API 키':'Connection · separate key per role'}</span>
+          <select value={selected} onChange={e=>{
+            const preset=presets[e.target.value];
+            onChange('base_url',preset?.[0]||'');onChange('model',preset?.[1]||'');onChange('api_key','');
+            if(kind==='llm')onChange('model_provider','openai');
+          }}>
+            {Object.keys(presets).map(name=><option key={name}>{name}</option>)}
+            <option value="">{ko?'직접 입력 (지원 형식만)':'Custom (compatible APIs only)'}</option>
+          </select>
+          <small>{ko?'주소를 바꾸면 기존 키는 이전되지 않습니다. 새 키를 입력하고 저장하세요.':'Keys do not transfer between endpoints. Enter a new key before saving.'}</small>
+        </label>}
         {value.model_provider !== undefined && (
           <label><span>{t('config.provider')}</span><input value={value.model_provider} onChange={(event) => onChange('model_provider', event.target.value)} /></label>
         )}
         <label><span>{t('config.model')}</span><input value={value.model} onChange={(event) => onChange('model', event.target.value)} /></label>
-        <label className="config-field-wide"><span>{t('config.baseUrl')}</span><input value={value.base_url} onChange={(event) => onChange('base_url', event.target.value)} inputMode="url" /></label>
+        <label className="config-field-wide"><span>{t('config.baseUrl')}</span><input value={value.base_url} onChange={(event) => {onChange('base_url', event.target.value);onChange('api_key','')}} inputMode="url" /></label>
         <label className="config-field-wide">
           <span>{t('config.apiKey')} <i className={value.has_api_key ? 'is-configured' : ''}>{t(value.has_api_key ? 'config.configured' : 'config.notConfigured')}</i></span>
-          <input type="password" value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={t(value.has_api_key ? 'config.keepKey' : 'config.enterKey')} autoComplete="off" />
+          {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&value.has_api_key&&<button type="button" onClick={()=>{onChange('api_key','');onChange('remove_key',value.remove_key==='yes'?'':'yes')}}>{value.remove_key==='yes'?(ko?'키 삭제 취소':'Undo removal'):(ko?'저장 시 키 삭제':'Remove key on save')}</button>}
+          <input type="password" disabled={value.remove_key==='yes'} value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={t(value.has_api_key ? 'config.keepKey' : 'config.enterKey')} autoComplete="off" />
         </label>
       </div>
     </section>
@@ -1092,4 +1140,23 @@ function relativeTime(value: string, t: Translate) {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return t('time.hours', {n: hours});
   return t('time.days', {n: Math.floor(hours / 24)});
+}
+
+
+function MotionKeys({config,update}:{config:AgentConfig;update:(value:AgentConfig)=>void}){
+  const ko=useI18n().locale==='ko';
+  const motion=config.motion;
+  return <section className="config-section">
+    <h3>{ko?'샷 영상 생성 · 개인 키':'Shot generation · BYOK'}</h3>
+    {!motion?<small>{ko?'영상 생성 서버 업데이트가 필요해요.':'Update the Studio server to enable generation.'}</small>:
+    <div className="config-fields">{(['magi','seedance'] as const).map(provider=>{
+      const entry=motion[provider];
+      function edit(key:string,remove=false){update({...config,motion:{...motion!,[provider]:{...entry,key,remove}}})}
+      return <label key={provider}><span>{provider==='magi'?'MAGI-2 · SandBase':'Seedance 2.0 · BytePlus'}</span>
+        <input type="password" autoComplete="new-password" value={entry.key??''} disabled={entry.remove}
+          placeholder={entry.configured?(ko?'연결 키 저장됨':'Key saved'):'API key'} onChange={e=>edit(e.target.value)}/>
+        {entry.configured&&<button type="button" onClick={()=>edit('',!entry.remove)}>{entry.remove?(ko?'삭제 취소':'Undo removal'):(ko?'저장 시 키 삭제':'Remove on save')}</button>}
+      </label>
+    })}</div>}
+  </section>
 }

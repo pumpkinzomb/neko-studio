@@ -1,6 +1,7 @@
 import {createReadStream, existsSync} from 'node:fs';
 import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
+import {openRouterCatalog,unlockAccount,fundingPlan} from './config-store.mjs';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
 import {createPublishingRoute} from './publishing/index.mjs';
+import {createTrendSearch,createReleaseSearch} from './trends.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, storyboardEnv} from './production-storyboard.mjs';
@@ -24,6 +26,7 @@ import {
   storeWorkspaceUpload,
 } from './server-lib.mjs';
 
+import {createMotion} from './motion.mjs';
 import {validateCut, renderCut} from './cut-route.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -45,6 +48,7 @@ const uploadMaxBytes = Number.isFinite(configuredUploadLimit) && configuredUploa
   ? configuredUploadLimit
   : 100 * 1024 * 1024;
 const subscribers = new Set();
+const renderStages=new Map();
 let agentProcess = null;
 let activeSessionId = '';
 let activeMode = 'chat';
@@ -59,6 +63,8 @@ const steerReplies = new Map();
 
 let vite = null;
 const publishing = createPublishingRoute();
+const searchTrends = createTrendSearch();
+const searchReleases = createReleaseSearch();
 const director = createDirectorRoute({loadEndpoint: () => readLlmEndpoint(repoRoot)});
 const productions = createProductionProjectsRoute({
   repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},
@@ -74,9 +80,34 @@ const storyboards = createProductionStoryboardRoute({
   serialize: productions.serialize,
 });
 
+let studioTools;
+const motion=createMotion({root:repoRoot,readBody:readBinaryBody,send:sendJson,
+  exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id),
+  busy:()=>Boolean(savingConfig),notify:id=>broadcast({type:'generated_media'},id)});
 const server = createServer(async (request, response) => {
-  const url = new URL(request.url || '/', `http://${request.headers.host || `${host}:${port}`}`);
+  const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
   try {
+    if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
+    if(url.pathname==='/api/director' && request.method==='POST'){
+      const source=request.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok');
+      try { fundingPlan('llm',source); }
+      catch { return sendJson(response,409,{error:'Explicit BYOK required; Studio credits are not enabled.'}); }
+    }
+    if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits') {
+      const {createStudioTools}=await import('./studio-tools.mjs');
+      studioTools??=createStudioTools({root:repoRoot,appRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
+        readBody:readBinaryBody,send:sendJson,exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)});
+      return await studioTools(request,response,url);
+    }
+    if (['/api/trends','/api/release-research'].includes(url.pathname) && request.method === 'POST') {
+      if (request.headers.origin !== url.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')
+        return sendJson(response,403,{error:'origin'});
+      let body;
+      try { body = JSON.parse((await readBinaryBody(request, 1024)).toString()); }
+      catch { return sendJson(response,400,{error:'query'}); }
+      const [status,data] = await (url.pathname==='/api/release-research'?searchReleases:searchTrends)(body??{});
+      return sendJson(response,status,data);
+    }
     if (url.pathname === '/api/cut' && request.method === 'POST') {
       if (request.headers.origin !== url.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')
         return sendJson(response,403,{error:'Expected same-origin JSON.'});
@@ -89,9 +120,19 @@ const server = createServer(async (request, response) => {
       if (productions.busy() || pending || opening || shotAction || savingConfig) return sendJson(response,409,{error:'Studio busy.'});
       return await productions.serialize(async () => {
         try {
-          const result = await renderCut(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath));
+          const notify=(phase,index=0)=>{
+            const stage={phase,index,total:body.shots.length,preview:body.preview};
+            renderStages.set(body.sessionId,stage);
+            broadcast({type:'render_stage',stage},body.sessionId);
+          };
+          notify('start');
+          const result = await renderCut(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath),i=>notify(i?'shot':'encode',i));
+          broadcast({type:'render_stage',stage:null},body.sessionId);
           return sendJson(response,200,result);
-        } catch { return sendJson(response,422,{error:'Render failed. Check the selected files, FFmpeg and caption font.'}); }
+        } catch {
+          broadcast({type:'render_stage',stage:{phase:'error',index:0,total:body.shots.length,preview:body.preview}},body.sessionId);
+          return sendJson(response,422,{error:'Render failed. Check the selected files, FFmpeg and caption font.'});
+        } finally { renderStages.delete(body.sessionId); }
       });
     }
     if (await publishing.handle(request, response, url)) return;
@@ -123,12 +164,17 @@ const server = createServer(async (request, response) => {
       await rename(temp, skillPreference);
       return sendJson(response, 200, {enabled});
     }
+    if (url.pathname === '/api/openrouter-catalog' && request.method === 'POST') {
+      if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Expected same origin'});
+      return sendJson(response,200,await openRouterCatalog());
+    }
     if (url.pathname === '/api/config' && request.method === 'GET') {
       return sendJson(response, 200, await readAgentConfig(repoRoot));
     }
     if (url.pathname === '/api/config' && request.method === 'PUT') {
       const body = await readJsonBody(request);
-      if (savingConfig || pending || opening || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before changing settings'});
+      if(body.motion&&request.headers.origin!==url.origin)return sendJson(response,403,{error:'Expected same-origin settings.'});
+      if (motion.active() || savingConfig || pending || opening || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before changing settings'});
       savingConfig = true;
       try {
         const config = await saveAgentConfig(repoRoot, body);
@@ -144,7 +190,7 @@ const server = createServer(async (request, response) => {
       if (!current.sessions.some((session) => session.sessionId === sessionId)) {
         return sendJson(response, 404, {error: 'Project not found'});
       }
-      if (opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
+      if (motion.active() || opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
@@ -196,6 +242,20 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/agent/start' && request.method === 'POST') {
       const body = await readJsonBody(request);
+      if (process.env.NEKO_SOCKET) {
+        const label = typeof body.projectName==='string' ? body.projectName.trim() : '';
+        if(body.newSession!==true || !label || label.length>64 || body.sessionId || body.mode==='experimental')
+          return sendJson(response,403,{error:'Account mode: use the production planner, not the local shell agent.'});
+        return await productions.serialize(async()=>{
+          const {command,args}=pythonCommand();
+          const {stdout}=await execFileAsync(command,[...args,'-c',
+            'from agent_runtime.session_index import SessionIndex; import sys; print(SessionIndex(".").create(project_name=sys.argv[1])["session_id"])',label],
+            {cwd:repoRoot,env:storyboardEnv(process.env,pythonPath),timeout:15000});
+          const state=await readSessionState(repoRoot);
+          broadcast({type:'sessions_changed',...state});
+          return sendJson(response,200,{ok:true,sessionId:stdout.trim()});
+        });
+      }
       const mode = body.mode ?? 'chat';
       if (!['chat', 'experimental'].includes(mode)) return sendJson(response, 400, {error: 'Invalid creation mode.'});
       if (mode === 'experimental') {
@@ -278,8 +338,14 @@ if (isDev) {
   });
 }
 
-server.listen(port, host, () => {
-  console.log(`ViMax Web: http://${host}:${server.address().port}`);
+if (process.env.NEKO_SOCKET && process.send) {
+  process.once('disconnect', shutdown);
+  process.once('message',({vault})=>{
+    unlockAccount(vault);
+    server.listen(process.env.NEKO_SOCKET,()=>process.send?.('ready'));
+  });
+} else server.listen(port, host, () => {
+  console.log(`Neko Studio: http://${host}:${server.address().port}`);
 });
 
 process.on('SIGINT', shutdown);
@@ -450,7 +516,7 @@ async function openEventStream(request, response, sessionId) {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-  response.write(`data: ${JSON.stringify({type: 'workspace_snapshot', messages, live, shotAction: shotAction?.sessionId === sessionId ? shotAction : null})}\n\n`);
+  response.write(`data: ${JSON.stringify({type: 'workspace_snapshot', messages, live, stage:renderStages.get(sessionId)??null, shotAction: shotAction?.sessionId === sessionId ? shotAction : null})}\n\n`);
   const subscriber = {response, sessionId};
   subscribers.add(subscriber);
   const heartbeat = setInterval(() => response.write(': keepalive\n\n'), 15_000);
@@ -508,7 +574,7 @@ function runShotAction(body) {
     let tail = '';
     worker.stdout.setEncoding('utf8').on('data', chunk => { tail = (tail + chunk).slice(-2048); });
     worker.stdin.on('error', () => {});
-    worker.once('error', () => reject(new Error('Could not start the ViMax Python runtime.')));
+    worker.once('error', () => reject(new Error('Could not start the Neko Studio Python runtime.')));
     worker.once('close', code => {
       if (shotWorker === worker) shotWorker = null;
       if (code === 0) return resolve();
@@ -610,7 +676,10 @@ async function serveProductionApp(response, pathname) {
   const distRoot = path.resolve(webRoot, 'dist');
   const safeCandidate = candidate.startsWith(`${distRoot}${path.sep}`) ? candidate : path.join(distRoot, 'index.html');
   const filePath = existsSync(safeCandidate) ? safeCandidate : path.join(distRoot, 'index.html');
-  const body = await readFile(filePath);
+  let body = await readFile(filePath);
+  if(process.env.NEKO_SOCKET && filePath===path.join(distRoot,'index.html')){
+    body=Buffer.from(body.toString().replace('<head>','<head><meta name="neko-account" content="1">'));
+  }
   response.writeHead(200, {'Content-Type': artifactContentType(filePath)});
   response.end(body);
 }

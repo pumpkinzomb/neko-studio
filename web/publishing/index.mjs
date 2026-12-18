@@ -1,4 +1,5 @@
-// Opt-in channel upload for the local Studio: YouTube (private) and TikTok
+import {createInstagramAdapter,readInstagramConfig} from './instagram.mjs';
+// Opt-in channel upload for the local Studio: YouTube (private by default) and TikTok
 // (inbox draft). Mount once in server.mjs:
 //
 //   const publishing = createPublishingRoute();
@@ -32,15 +33,16 @@ const MAX_SESSIONS = 32;
 const PENDING_TTL_MS = 10 * 60_000;
 const SESSION_ID = /^[A-Za-z0-9_-]{43}$/;
 /** What the browser must echo back to prove it showed the destination. */
-export const DESTINATIONS = {youtube: 'youtube:private', tiktok: 'tiktok:inbox'};
+export const DESTINATIONS = {youtube: 'youtube:private', tiktok: 'tiktok:inbox', instagram:'instagram:publish-reel'};
 
 const CLOSE_SCRIPT = 'window.opener&&window.opener.postMessage("vimax-publishing","*");setTimeout(function(){window.close()},400);';
 const CLOSE_SCRIPT_HASH = createHash('sha256').update(CLOSE_SCRIPT).digest('base64');
 
-export function createPublishingRoute({env = process.env, fetchImpl = fetch, now = Date.now} = {}) {
+export function createPublishingRoute({env = process.env, fetchImpl = fetch, now = Date.now, account} = {}) {
   const maxBytes = publishMaxBytes(env);
-  const configs = {youtube: readYoutubeConfig(env), tiktok: readTiktokConfig(env)};
+  const configs = {youtube: readYoutubeConfig(env), tiktok: readTiktokConfig(env), instagram:readInstagramConfig(env)};
   const adapters = {
+    instagram:configs.instagram.available?createInstagramAdapter(configs.instagram,{fetchImpl,now}):null,
     youtube: configs.youtube.available ? createYoutubeAdapter(configs.youtube, {fetchImpl, now}) : null,
     tiktok: configs.tiktok.available ? createTiktokAdapter(configs.tiktok, {fetchImpl, now}) : null,
   };
@@ -49,6 +51,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
   let uploading = false;
 
   function sessionFor(request) {
+    if(account)return account;
     const id = parseCookies(request.headers.cookie).get(PUBLISH_COOKIE);
     if (!id || !SESSION_ID.test(id)) return null;
     const session = sessions.get(id);
@@ -83,9 +86,9 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     const config = configs[channel];
     const limit = channel === 'tiktok' ? Math.min(maxBytes, TIKTOK_MAX_BYTES) : maxBytes;
     if (!config.available) return {available: false, reason: config.reason, connected: false, maxBytes: limit};
-    if (!sameHost(url, config.origin)) return {available: false, reason: 'originMismatch', openAt: config.origin, connected: false, maxBytes: limit};
+    if (!sameHost(url, account?.origin||config.origin)) return {available: false, reason: 'originMismatch', openAt: config.origin, connected: false, maxBytes: limit};
     const token = liveToken(session, channel);
-    return {available: true, connected: Boolean(token), ...(token ? {expiresAt: token.expiresAt} : {}), maxBytes: limit};
+    return {available: true, connected: Boolean(token), ...(token ? {expiresAt: token.expiresAt, binding:token.binding,label:token.label} : {}), maxBytes: limit};
   }
 
   async function status(request, response, url) {
@@ -114,7 +117,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     if (!CHANNELS.includes(channel)) throw new PublishError(400, 'request', 'Unknown channel.');
     const adapter = adapters[channel];
     if (!adapter) throw new PublishError(409, configs[channel].reason, 'This channel is not set up.');
-    if (!sameOrigin(request.headers, adapter.origin)) {
+    if (!sameOrigin(request.headers, account?.origin||adapter.origin)) {
       request.resume();
       throw new PublishError(403, 'origin', 'Open the Studio at the address registered for this channel.');
     }
@@ -129,6 +132,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     const verifier = randomBytes(48).toString('base64url');
     const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
     session.pending[adapter.id] = {state, verifier, expiresAt: now() + PENDING_TTL_MS};
+    if(account)account.onState(state,configs[adapter.id].redirectUri,request.studioSession);
     const headers = existing ? {} : {'Set-Cookie': sessionCookie(session.id, adapter.origin)};
     sendJson(response, 200, {authorizeUrl: adapter.authorizeUrl({state, codeChallenge})}, headers);
   }
@@ -136,10 +140,11 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
   async function callback(request, response, url, channel) {
     const adapter = adapters[channel];
     const locale = String(request.headers['accept-language'] || '').toLowerCase().startsWith('ko') ? 'ko' : 'en';
-    if (!adapter || !sameHost(url, adapter.origin)) return sendPage(response, 404, locale, false);
+    if (!adapter || !sameHost(url, account?.origin||adapter.origin)) return sendPage(response, 404, locale, false);
     const session = sessionFor(request);
     const pending = session?.pending[channel];
-    if (session) delete session.pending[channel];
+    if(session)delete session.pending[channel];
+
     const state = url.searchParams.get('state') || '';
     const code = url.searchParams.get('code') || '';
     if (!pending || pending.expiresAt <= now() || !sameSecret(state, pending.state) ||
@@ -147,11 +152,24 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       return sendPage(response, 400, locale, false);
     }
     try {
-      session.tokens[channel] = await adapter.exchangeCode(code, pending.verifier);
+      const token=await adapter.exchangeCode(code, pending.verifier);
+      token.binding=randomBytes(16).toString('hex');
+      session.tokens[channel]=token;
+      try{account?.save()}catch{delete session.tokens[channel];throw Error('store')}
     } catch {
       return sendPage(response, 502, locale, false);
     }
     sendPage(response, 200, locale, true);
+  }
+
+  async function verify(request,response){
+    const adapter=await readChannelRequest(request);
+    const session=sessionFor(request);
+    const token=liveToken(session,adapter.id);
+    if(!token)throw new PublishError(401,'notConnected','Connect first.');
+    if(!await adapter.verify(token)||liveToken(session,adapter.id)!==token)
+      throw new PublishError(409,'connectionChanged','Reconnect the account.');
+    sendJson(response,200,{binding:token.binding,label:token.label});
   }
 
   async function disconnect(request, response) {
@@ -161,9 +179,26 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     if (session) {
       delete session.tokens[adapter.id];
       delete session.pending[adapter.id];
+      account?.save();
     }
     const revoked = token ? await adapter.revoke(token.accessToken) : false;
     sendJson(response, 200, {connected: false, revoked});
+  }
+
+  // V2 packs UTF-8 description, optional image and MP4 into one bounded request.
+  // v1 requests cannot opt into public uploads, even with extra header fields.
+  function unpackRelease(body,meta){
+    const {textBytes:t,imageBytes:i}=meta;
+    if(!Number.isInteger(t)||t<0||t>5000||!Number.isInteger(i)||i<0||i>2097152||t+i>=body.length)
+      throw new PublishError(400,'request','Invalid release lengths.');
+    let description;
+    try{description=new TextDecoder('utf-8',{fatal:true}).decode(body.subarray(0,t))}catch{}
+    if(description===undefined||/[<>\x00]/.test(description))throw new PublishError(400,'request','Invalid description.');
+    const image=body.subarray(t,t+i);
+    const mime=image.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'image/png':
+      image.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':'';
+    if(i&&!mime)throw new PublishError(415,'request','Expected JPG or PNG.');
+    return {description,image,mime,visibility:meta.visibility,video:body.subarray(t+i)};
   }
 
   async function upload(request, response) {
@@ -177,11 +212,15 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       throw new PublishError(400, 'request', 'Missing upload details.');
     }
     const adapter = adapterFor(request, meta?.channel);
-    if (String(request.headers['content-type'] || '') !== 'video/mp4') {
+    const v2=adapter.id==='youtube'&&request.headers['content-type']==='application/x-neko-youtube-v2';
+    if (!v2 && String(request.headers['content-type'] || '') !== 'video/mp4') {
       request.resume();
       throw new PublishError(415, 'notMp4', 'Only MP4 files can be uploaded.');
     }
-    if (meta.confirmed !== true || meta.destination !== DESTINATIONS[adapter.id]) {
+    const destination=v2?'youtube:'+meta.visibility:DESTINATIONS[adapter.id];
+    if (meta.confirmed !== true || meta.destination !== destination ||
+        (v2&&(!['private','unlisted','public'].includes(meta.visibility)||
+          (meta.visibility!=='private'&&meta.visibilityConfirmed!==true)))) {
       request.resume();
       throw new PublishError(400, 'confirm', 'Confirm the destination before uploading.');
     }
@@ -195,20 +234,30 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       request.resume();
       throw new PublishError(401, 'notConnected', 'Connect the channel first.');
     }
+    if ((v2||account||adapter.id==='instagram'||meta.binding) && (!token.binding||meta.binding!==token.binding)) {
+      request.resume();
+      throw new PublishError(409,'connectionChanged','Review the current channel again.');
+    }
     if (uploading) {
       request.resume();
       throw new PublishError(409, 'busy', 'Another upload is running.');
     }
     uploading = true;
     try {
-      const video = await readBody(request, Math.min(maxBytes, adapter.maxBytes ?? maxBytes));
+      if(v2&&(!token.accountId||!token.label))throw new PublishError(409,'connectionChanged','Reconnect YouTube.');
+      const limit=Math.min(maxBytes,adapter.maxBytes??maxBytes);
+      const body=await readBody(request,limit+(v2?2097152+5000:0));
+      const release=v2?unpackRelease(body,meta):undefined;
+      const video=release?.video??body;
+      if(video.length>limit)throw new PublishError(413,'tooLarge','File too large.');
       if (!looksLikeMp4(video)) throw new PublishError(415, 'notMp4', 'The file is not an MP4 video.');
       const title = meta.title.trim();
       let result;
       try {
-        result = await adapter.upload({accessToken: token.accessToken, title, video});
+        if (liveToken(session,adapter.id)!==token)throw new PublishError(409,'connectionChanged','Review the channel again.');
+        result = await adapter.upload({accessToken: token.accessToken,accountId:token.accountId,title,video,release});
       } catch (error) {
-        if (error instanceof PublishError && error.code === 'expired') delete session.tokens[adapter.id];
+        if (error instanceof PublishError && error.code === 'expired'&&session.tokens[adapter.id]===token){delete session.tokens[adapter.id]; account?.save()}
         throw error;
       }
       sendJson(response, 201, {result: {...result, title}});
@@ -224,9 +273,11 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     try {
       if (route === 'status' && method === 'GET') await status(request, response, url);
       else if (route === 'connect' && method === 'POST') await connect(request, response);
+      else if (route === 'verify' && method === 'POST') await verify(request,response);
       else if (route === 'disconnect' && method === 'POST') await disconnect(request, response);
       else if (route === 'upload' && method === 'POST') await upload(request, response);
       else if (route === 'youtube/callback' && method === 'GET') await callback(request, response, url, 'youtube');
+      else if (route === 'instagram/callback' && method === 'GET') await callback(request,response,url,'instagram');
       else if (route === 'tiktok/callback' && method === 'GET') await callback(request, response, url, 'tiktok');
       else {
         request.resume();

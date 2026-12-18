@@ -12,7 +12,7 @@ export const TIKTOK_AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
 export const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 export const TIKTOK_REVOKE_URL = 'https://open.tiktokapis.com/v2/oauth/revoke/';
 export const TIKTOK_INBOX_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/';
-export const TIKTOK_SCOPE = 'video.upload';
+export const TIKTOK_SCOPE = 'video.upload,user.info.basic';
 export const TIKTOK_CALLBACK_PATH = '/api/publishing/tiktok/callback';
 /** One chunk carries the whole file; TikTok caps a chunk at 64 MB. */
 export const TIKTOK_MAX_BYTES = 64 * 1024 * 1024;
@@ -42,8 +42,16 @@ export function readTiktokConfig(env = process.env) {
 }
 
 export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} = {}) {
+  async function profile(accessToken){
+    const response=await providerFetch(fetchImpl,'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name',
+      {headers:{Authorization:'Bearer '+accessToken}},30000,'tokenFailed');
+    const user=(await readProviderJson(response))?.data?.user;
+    if(!response.ok||!user?.open_id||!user.display_name)throw new PublishError(409,'tokenFailed','Check TikTok account.');
+    return user;
+  }
   return {
     id: 'tiktok',
+    async verify(token){return (await profile(token.accessToken)).open_id===token.accountId},
     origin: config.origin,
     callbackPath: TIKTOK_CALLBACK_PATH,
     maxBytes: TIKTOK_MAX_BYTES,
@@ -81,10 +89,12 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
         throw new PublishError(502, 'tokenFailed', 'TikTok did not return an access token.');
       }
       const scopes = String(token.scope || '').split(/[,\s]+/);
-      if (!scopes.includes(TIKTOK_SCOPE)) throw new PublishError(403, 'scopeDenied', 'The TikTok upload permission was not granted.');
+      if (!TIKTOK_SCOPE.split(',').every(scope=>scopes.includes(scope))) throw new PublishError(403, 'scopeDenied', 'The TikTok upload permission was not granted.');
+      const user=await profile(token.access_token);
+      if(user.open_id!==token.open_id)throw new PublishError(409,'connectionChanged','Check TikTok account.');
       const seconds = Number(token.expires_in);
       return {
-        accessToken: token.access_token,
+        accessToken: token.access_token,accountId:user.open_id,label:user.display_name,
         expiresAt: now() + (Number.isFinite(seconds) && seconds > 60 ? seconds - 60 : 60) * 1000,
       };
     },

@@ -1,0 +1,13 @@
+.manual .mx-lanes .trim-edge{z-index:2;cursor:ew-resize;touch-action:none;user-select:none;display:grid;place-items:center}
+.manual .mx-lanes .trim-out{transform:translateX(-100%)}
+.trim-edge::before{content:'';width:2px;height:54%;border-radius:3px;background:currentColor;opacity:.45}
+.manual .mx-lanes .trim-edge:is(:hover,:focus-visible,:active){background:#f3ca77;color:#272219;outline:none;border-radius:3px}
+.manual .mx-lanes .trim-edge:is(:hover,:focus-visible,:active)::before{opacity:1}
+.manual .mx-lanes .trim-guide{z-index:4;background:#f3ca77}
+.manual .mx-lanes .trim-guide[data-snapped=true]{background:#65d9bc;box-shadow:0 0 5px #65d9bc88}
+.manual .mx-tools .trim-toggle{display:flex;gap:4px;align-items:center}
+.manual .trim-readout{font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
+.manual .mx-lanes .main-lane button,.manual .mx-lanes .insert-lane button{padding-inline:8px}
+.manual .insert-lane .drop-marker[data-snapped=true]{background:#65d9bc}
+.mx-lanes{isolation:isolate}
+.manual .mx-lanes>i:not(.trim-guide){z-index:5;pointer-events:none}

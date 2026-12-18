@@ -9,7 +9,7 @@ export const appRoot = path.isAbsolute(entry) && existsSync(path.join(path.dirna
   ? path.dirname(entry) : path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
-const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov']);
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov','.m4v']);
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.cpp', '.py', '.sh', '.glsl', '.h', '.svg']);
 
 // Keep active slots separately from the bounded chat replay, which coalesces progress messages.
@@ -218,7 +218,7 @@ export async function listSessionArtifacts(repoRoot, sessionId) {
       }
       if (!entry.isFile()) continue;
       const extension = path.extname(entry.name).toLowerCase();
-      const kind = IMAGE_EXTENSIONS.has(extension)
+      const kind = relativePath.startsWith('uploads/') && /^\.(mp3|wav|m4a|aac|flac|ogg)$/.test(extension) ? 'audio' : IMAGE_EXTENSIONS.has(extension)
         ? 'image'
         : VIDEO_EXTENSIONS.has(extension)
           ? 'video'
@@ -284,6 +284,7 @@ export function artifactContentType(filePath) {
     '.gif': 'image/gif',
     '.mp4': 'video/mp4',
     '.webm': 'video/webm',
+    '.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac',
     '.mov': 'video/quicktime',
     '.json': 'application/json; charset=utf-8',
     '.txt': 'text/plain; charset=utf-8',

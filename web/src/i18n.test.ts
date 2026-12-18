@@ -73,3 +73,9 @@ describe('localized artifact labels', () => {
     expect(dependencyReasonLabel('unknown reason', ko)).toBe('unknown reason');
   });
 });
+
+it('keeps legacy branding out of display copy in every locale', () => {
+  for (const locale of LOCALES) {
+    for (const key of keys) expect(translator(locale)(key)).not.toMatch(/\bvimax\b/i);
+  }
+});

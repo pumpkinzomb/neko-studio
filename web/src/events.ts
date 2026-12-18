@@ -158,7 +158,7 @@ export function humanize(value: string) {
   return value
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
-    .replace(/\bVimax\b/g, 'ViMax');
+    .replace(/^Vimax\b/i, 'Neko Studio');
 }
 
 function cleanError(value: string) {

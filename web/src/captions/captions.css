@@ -420,3 +420,10 @@
   .cap-abs { display: none; }
   .cap-time-input { width: 56px; }
 }
+
+/* Use the portrait image, not the width of the surrounding inspector. */
+.cap-stage.cap-portrait { margin-inline: auto; }
+.cap-stage.cap-portrait video { max-height: 460px; }
+.cap-portrait .cap-overlay { inset: auto 8% 22.5%; }
+.cap-portrait .cap-overlay span { font-size: 6.94cqi; font-weight: 700; line-height: 1.2; text-wrap: balance; word-break: keep-all; padding: 0; background: transparent; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+.cap-portrait .cap-overlay span.look-lyric { font-size: 5.21cqi; }

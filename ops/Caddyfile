@@ -1,0 +1,5 @@
+# Example: NEKO_DOMAIN=studio.example.com. Supply a certificate with both DNS names.
+{$NEKO_DOMAIN}, *.{$NEKO_DOMAIN} {
+    tls /etc/neko/fullchain.pem /etc/neko/key.pem
+    reverse_proxy 127.0.0.1:4174
+}

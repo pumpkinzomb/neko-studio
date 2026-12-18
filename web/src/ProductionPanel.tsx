@@ -1,3 +1,7 @@
+import {CreativePanel} from './CreativePanel';
+import {directionBrief,initialDirection} from './creativeDirection';
+import {TrendScout} from './TrendScout';
+import {strategies} from './shortStrategy';
 import {hooks,shortIdea,type Hook} from './shortFocus';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {AlertCircle, ClipboardPaste, Copy, Film, FolderPlus, Loader2, PencilLine, Plus, Sparkles, X} from 'lucide-react';
@@ -114,7 +118,7 @@ export function ProductionStages({projectId, production, activeShotId, parkedSho
       {stage === 'captions' && <CaptionEditor key={workId} projectId={projectId} productionId={workId} shots={shots} title={production.title} />}
       {stage === 'publish' && <>
         <p className="planner-director-note">{t('production.publishHint')}</p>
-        <PublishPanel title={production.title} />
+        <PublishPanel key={projectId} projectId={projectId} title={production.title} brief={production.synopsis} />
       </>}
     </>
   );
@@ -192,7 +196,10 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
   const applyPending = useRef(false);
   const ids = {idea: useId(), seconds: useId(), language: useId(), paste: useId(), body: useId()};
 
-  const request = useMemo(() => productionRequest(shortIdea(idea,hook,language), preset, seconds, language), [idea, hook, preset, seconds, language]);
+  const [direction,setDirection]=useState(initialDirection);
+  const compose=(text:string)=>shortIdea([text.trim(),directionBrief(text,hook,direction,language)].filter(Boolean).join('\n'),hook,language);
+  const composed=compose(idea);
+  const request = useMemo(() => productionRequest(composed,preset,seconds,language), [composed,preset,seconds,language]);
   const requestReady = checkProductionRequest(request) === null;
   const secondsInvalid = checkProductionRequest({...request, idea: 'x'}) === 'duration';
   const genre = t(`planner.preset.${preset}` as MessageKey);
@@ -289,6 +296,7 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
 
   function loadSample() {
     const sample = sampleRequest(locale);
+    setDirection(initialDirection);
     setHook('');
     setIdea(sample.idea);
     setPreset(sample.preset);
@@ -314,6 +322,8 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
         </button>
       </div>
 
+      <TrendScout disabled={phase!=='idle'||applying} remaining={PRODUCTION_MAX_IDEA-request.idea.length-(idea.trim()?1:compose('x').length-1)}
+        append={brief=>setIdea(previous=>[previous.trimEnd(),brief].filter(Boolean).join('\n'))}/>
       <label className="planner-field" htmlFor={ids.idea}>
         <span className="planner-label">{t('production.idea')}</span>
         <textarea id={ids.idea} value={idea} rows={3} maxLength={PRODUCTION_MAX_IDEA} placeholder={t('production.ideaPlaceholder')}
@@ -326,7 +336,7 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
           <option value="">{locale==='ko'?'기본 기획':'Standard planning'}</option>
           {(Object.keys(hooks) as Hook[]).map(k=><option key={k} value={k}>{hooks[k][locale][0]}</option>)}
         </select>
-        {hook&&<small>{hooks[hook][locale][1]} · {request.idea.length}/{PRODUCTION_MAX_IDEA}</small>}
+        {hook&&<small>{hooks[hook][locale][1]} {strategies[hook][locale].title} · {request.idea.length}/{PRODUCTION_MAX_IDEA}</small>}
       </label>
       <fieldset className="planner-presets">
         <legend>{t('production.type')}</legend>
@@ -362,13 +372,15 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
         </label>
       </div>
 
+      <CreativePanel idea={idea} hook={hook} value={direction} change={setDirection} disabled={phase!=='idle'||applying}/>
+      {composed.length>PRODUCTION_MAX_IDEA&&<p role="alert">{locale==='ko'?'연출 지시 포함 글자 수 초과':'Brief too long'} · {composed.length}/{PRODUCTION_MAX_IDEA}</p>}
       {phase === 'confirm' && typeof status === 'object' ? (
         <div className="planner-director-consent" role="group" aria-labelledby={ids.body + '-consent'}>
           <strong id={ids.body + '-consent'}>{t('director.consentTitle', {model: status.model})}</strong>
           <p>{t('production.consentBody', {genre, duration: request.duration, host: status.host})}</p>
           <div className="planner-director-actions">
             <button type="button" className="planner-button" onClick={() => setPhase('idle')}>{t('director.cancel')}</button>
-            <button type="button" className="planner-button is-primary" onClick={() => void send()} autoFocus>{t('director.send')}</button>
+            <button type="button" className="planner-button is-primary" disabled={!requestReady} onClick={() => void send()} autoFocus>{t('director.send')}</button>
           </div>
         </div>
       ) : (

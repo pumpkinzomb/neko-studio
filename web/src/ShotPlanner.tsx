@@ -1,3 +1,4 @@
+import {ShotMotion} from './ShotMotion';
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {AlertCircle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
@@ -602,6 +603,8 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
                 <Copy size={14} aria-hidden="true" /><span>{t('planner.copy')}</span>
               </button>
             </div>
+            <ShotMotion key={projectId} session={projectId} shot={editing} provider={target} prompt={basePrompt}
+              duration={plan.duration} blocked={blocked} ko={locale==='ko'} references={basePrompt!==prompt}/>
             {blocked && <p id={titleId + '-blocked'} className="planner-blocked">{t('planner.copyBlocked')}</p>}
           </aside>
         </div>

@@ -1,3 +1,8 @@
+import {getArtifacts} from '../api';
+import type {Artifact} from '../types';
+import {releaseYoutube,verifyChannel,type Release} from './publishApi';
+import {ReleaseFields,visibilityName,validCopy} from './ReleaseFields';
+import {initPreviewVolume} from '../previewVolume';
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Link2, Link2Off, Loader2, Upload} from 'lucide-react';
 import {useI18n} from '../LocaleContext';
@@ -33,7 +38,7 @@ function codeOf(error: unknown): string {
  * the user confirms the destination and title; YouTube uploads are private and
  * TikTok uploads land in the inbox as drafts.
  */
-export function PublishPanel({title}: {title: string}) {
+export function PublishPanel({title,settings=false,projectId,brief=''}: {title:string;settings?:boolean;projectId?:string;brief?:string}) {
   const {locale} = useI18n();
   const t = useMemo(() => publishTranslator(locale), [locale]);
   const bodyId = useId();
@@ -41,6 +46,19 @@ export function PublishPanel({title}: {title: string}) {
   const titleInputId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
 
+  const ko=locale==='ko';
+  const [release,setRelease]=useState<Release>({visibility:'private',description:'',cover:null});
+  const [headline,setHeadline]=useState('');
+  const [files,setFiles]=useState<Artifact[]>([]);
+  const [checked,verified]=useState('');
+  const player=useRef<HTMLVideoElement>(null);
+  const sending=useRef(false);
+  useEffect(()=>{
+    if(!projectId)return;
+    let live=true;
+    getArtifacts(projectId).then(r=>{if(live)setFiles(r.artifacts)}).catch(()=>{if(live)setError(ko?'완성본 목록을 불러오지 못했어요.':'Could not load exports.')});
+    return ()=>{live=false};
+  },[projectId,ko]);
   const [open, setOpen] = useState(true);
   const [status, setStatus] = useState<PublishStatus | 'loading' | 'error'>('loading');
   const [channel, setChannel] = useState<Channel>('youtube');
@@ -48,6 +66,7 @@ export function PublishPanel({title}: {title: string}) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [videoTitle, setVideoTitle] = useState(() => cleanTitle(title));
   const [titleEdited, setTitleEdited] = useState(false);
+  const [reviewed,setReviewed]=useState<string>();
   const [phase, setPhase] = useState<Phase>('idle');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -97,20 +116,66 @@ export function PublishPanel({title}: {title: string}) {
   const channelStatus = typeof status === 'object' ? status.channels[channel] : undefined;
   const problem = file && channelStatus ? fileIssue(file, channelStatus.maxBytes) : '';
   const badTitle = titleIssue(videoTitle);
-  const ready = Boolean(file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
+  const releaseIssue=channel!=='youtube'?'':new TextEncoder().encode(release.description).length>5000||/[<>\0]/.test(release.description)
+    ?(ko?'설명은 5,000바이트 이내, 꺾쇠 없이 작성하세요.':'Use up to 5,000 bytes without angle brackets.')
+    :release.cover&&(!release.cover.size||release.cover.size>2097152||!['image/jpeg','image/png'].includes(release.cover.type))
+      ?(ko?'썸네일은 2MB 이하의 JPG 또는 PNG여야 해요.':'Use a JPEG or PNG up to 2 MB.'):'';
+  const visible=visibilityName(release.visibility,ko);
+  const [failedChecks,setFailedChecks]=useState<string[]>([]);
+  const ready = Boolean(!failedChecks.includes(channelStatus?.binding??"")&&!releaseIssue&&channelStatus?.binding&&channelStatus.label&&file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
   const uploading = phase === 'uploading';
 
   function chooseFile(next: File | null) {
     if (!next && fileInput.current) fileInput.current.value = '';
     setFile(next);
+    setRelease(r=>({...r,cover:null,visibility:'private'}));
     setResult(null);
     setError('');
     setPhase('idle');
   }
 
+  async function loadCut(path:string){
+    const cut=files.find(f=>f.path===path);
+    if(!cut||busy||uploading)return;
+    setBusy(true);setPhase('idle');setError('');
+    try{
+      const response=await fetch(cut.url);
+      if(!response.ok)throw Error();
+      const blob=await response.blob();
+      if(blob.size!==cut.size)throw Error();
+      chooseFile(new File([blob],cut.name,{type:'video/mp4'}));
+      setHeadline('');setTitleEdited(false);setVideoTitle(cleanTitle(title));
+      setRelease({visibility:'private',description:'',cover:null});
+      const pack=files.find(f=>f.path===path.replace(/\.mp4$/,'.youtube.json')&&f.size<15000);
+      if(pack&&channel==='youtube'){
+        const copy=await (await fetch(pack.url)).json();
+        if(validCopy(copy)){
+          setTitleEdited(true);setVideoTitle(copy.title);setHeadline(copy.headline);
+          const pic=files.find(f=>f.path===path.replace(/\.mp4$/,'.youtube.jpg')&&f.size<=2097152);
+          let cover=null;
+          if(pic){
+            const photo=await fetch(pic.url);
+            if(photo.ok)cover=new File([await photo.blob()],pic.name,{type:'image/jpeg'});
+          }
+          setRelease({visibility:'private',description:copy.description,cover});
+        }
+      }
+    }catch{setError(ko?'영상 또는 게시 문안을 확인하세요.':'Check the export or release notes.')}finally{setBusy(false)}
+  }
+
+  async function verify(){
+    setBusy(true);verified('');setPhase('idle');setError('');setNotice('');
+    try{
+      const info=await verifyChannel(channel);
+      if(!info.binding||info.binding!==channelStatus?.binding)throw Error();
+      verified(info.binding);setFailedChecks(prev=>prev.filter(b=>b!==info.binding));
+    }catch{if(channelStatus?.binding)setFailedChecks(prev=>[...new Set([...prev,channelStatus.binding!])]);setError(ko?'계정을 확인할 수 없어요. 다시 연결하세요.':'Cannot verify account. Please reconnect.')}
+    finally{await refresh();setBusy(false)}
+  }
+
   function chooseChannel(next: Channel) {
-    if (uploading) return;
-    setChannel(next);
+    if (uploading || busy) return;
+    setResult(null);setChannel(next);
     setPhase('idle');
     setError('');
     setNotice('');
@@ -120,13 +185,16 @@ export function PublishPanel({title}: {title: string}) {
     setError('');
     setNotice('');
     setBusy(true);
+    const popup = window.open('about:blank', '_blank', 'popup,width=520,height=720');
+    if(!popup){setNotice(t('channel.popupBlocked'));setBusy(false);return}
     try {
       const {authorizeUrl} = await startConnect(channel);
       const target = trustedAuthorizeUrl(channel, authorizeUrl);
       if (!target) throw new PublishRequestError('uploadFailed');
-      const popup = window.open(target, 'vimax-publishing', 'popup,width=520,height=720');
-      setNotice(popup ? t('channel.connecting') : t('channel.popupBlocked'));
+      popup.location.replace(target);
+      setNotice(t('channel.connecting'));
     } catch (failure) {
+      popup.close();
       setError(errorMessage(t, codeOf(failure)));
     } finally {
       setBusy(false);
@@ -138,7 +206,8 @@ export function PublishPanel({title}: {title: string}) {
     setNotice('');
     setBusy(true);
     try {
-      await disconnectChannel(channel);
+      const {revoked}=await disconnectChannel(channel);
+      if(!revoked)setNotice(locale==='ko'?'Studio 연결을 해제했어요. 앱 권한 취소는 해당 서비스의 설정에서 확인하세요.':'Disconnected locally. Check app permissions with the provider.');
     } catch (failure) {
       setError(errorMessage(t, codeOf(failure)));
     } finally {
@@ -149,55 +218,61 @@ export function PublishPanel({title}: {title: string}) {
   }
 
   async function submit() {
-    if (!file || !ready) return;
+    if (sending.current||phase!=='confirm'||!file||!ready||!reviewed||reviewed!==channelStatus?.binding)return;
+    sending.current=true;
     setPhase('uploading');
     setError('');
     setNotice('');
     try {
-      setResult(await uploadVideo(channel, videoTitle, file));
+      setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed,release):await uploadVideo(channel, videoTitle, file,reviewed));
       setPhase('idle');
     } catch (failure) {
       const code = codeOf(failure);
       setError(errorMessage(t, code));
       setPhase('idle');
-      if (code === 'expired' || code === 'notConnected') void refresh();
-    }
+      if (code === 'expired' || code === 'notConnected'||code==='connectionChanged') void refresh();
+    } finally {sending.current=false}
   }
 
   return (
     <section className={'publish-panel' + (open ? ' is-open' : '')} aria-labelledby={bodyId + '-title'}>
       <button type="button" className="publish-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
         <Upload size={15} aria-hidden="true" />
-        <span id={bodyId + '-title'}>{t('panel.title')}</span>
+        <span id={bodyId + '-title'}>{settings?(locale==='ko'?'연결된 채널':'Connected channels'):t('panel.title')}</span>
         <small>{t('panel.summary')}</small>
         <ChevronDown size={15} aria-hidden="true" className="publish-chevron" />
       </button>
       {open && (
         <div id={bodyId} className="publish-body">
-          <div className="publish-field">
+          {!settings&&<div className="publish-field">
+            {files.some(f=>/^exports\/.*\.mp4$/i.test(f.path))&&<select className="publish-input" aria-label={ko?'프로젝트 완성본':'Project export'} disabled={busy||uploading} value="" onChange={e=>void loadCut(e.target.value)}>
+              <option value="">{ko?'프로젝트 완성본 선택':'Select project export'}</option>
+              {files.filter(f=>/^exports\/.*\.mp4$/i.test(f.path)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(f=><option key={f.path} value={f.path}>{f.name} · {formatBytes(f.size)}</option>)}
+            </select>}
             <label className="publish-label" htmlFor={fileInputId}>{t('file.label')}</label>
             <div className="publish-row">
-              <input ref={fileInput} id={fileInputId} className="publish-file-input" type="file" accept="video/mp4,.mp4" disabled={uploading}
+              <input ref={fileInput} id={fileInputId} className="publish-file-input" type="file" accept="video/mp4,.mp4" disabled={uploading||busy}
                 onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
-              <button type="button" className="publish-button" disabled={uploading} onClick={() => fileInput.current?.click()}>
+              <button type="button" className="publish-button" disabled={uploading||busy} onClick={() => fileInput.current?.click()}>
                 {file ? t('file.change') : t('file.choose')}
               </button>
               <span className="publish-file-name">{file ? `${file.name} · ${formatBytes(file.size)}` : t('file.none')}</span>
             </div>
             {previewUrl && file && (
-              <video className="publish-preview" src={previewUrl} controls muted playsInline preload="metadata" aria-label={t('file.preview', {name: file.name})} />
+              <video ref={player} onLoadStart={initPreviewVolume} className="publish-preview" src={previewUrl} controls playsInline preload="metadata" aria-label={t('file.preview', {name: file.name})} />
             )}
             {problem && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />
               {t(`file.${problem}` as PublishKey, {limit: formatBytes(channelStatus?.maxBytes ?? 0)})}</p>}
-          </div>
+          </div>}
 
           <div className="publish-field" role="radiogroup" aria-label={t('channel.label')}>
             <span className="publish-label">{t('channel.label')}</span>
             <div className="publish-channels">
               {CHANNELS.map((option) => (
-                <button key={option} type="button" role="radio" aria-checked={channel === option} disabled={uploading}
+                <button key={option} type="button" role="radio" aria-checked={channel === option} disabled={uploading||busy}
                   className={'publish-channel' + (channel === option ? ' is-selected' : '')} onClick={() => chooseChannel(option)}>
                   {t(`channel.${option}` as PublishKey)}
+                  {typeof status==='object'&&<small>{status.channels[option].connected?status.channels[option].label||(ko?'재연결':'Reconnect'):status.channels[option].available?(ko?'미연결':'Connect'):(ko?'설정 필요':'Setup')}</small>}
                 </button>
               ))}
             </div>
@@ -206,8 +281,13 @@ export function PublishPanel({title}: {title: string}) {
             {channelStatus && (channelStatus.available ? (
               <div className="publish-row">
                 <span className={'publish-badge' + (channelStatus.connected ? ' is-connected' : '')}>
-                  {channelStatus.connected ? t('channel.connected') : t('channel.disconnected')}
+                  {channelStatus.connected ? t('channel.connected') : t('channel.disconnected')} {channelStatus.label}
                 </span>
+                {channelStatus.connected&&<>
+                  <button type="button" className="publish-button" disabled={busy||uploading} onClick={verify}>{ko?'계정 확인':'Verify account'}</button>
+                  <button type="button" className="publish-button" disabled={busy||uploading} onClick={()=>{setPhase('idle');void connect()}}>{ko?'계정 변경':'Switch account'}</button>
+                  {checked&&checked===channelStatus.binding&&<small>{ko?'확인 완료':'Verified'}</small>}
+                </>}
                 {channelStatus.connected ? (
                   <button type="button" className="publish-button" disabled={busy || uploading} onClick={() => void disconnect()}>
                     <Link2Off size={14} aria-hidden="true" /><span>{t('channel.disconnect')}</span>
@@ -219,9 +299,17 @@ export function PublishPanel({title}: {title: string}) {
                 )}
               </div>
             ) : (
-              <p className="publish-note">{reasonMessage(t, channelStatus)}</p>
+              <div className="publish-note">{reasonMessage(t, channelStatus)}
+               {channelStatus.reason==='notConfigured'&&<details>
+                <summary>{ko?'계정 연동 준비':'Set up account linking'}</summary>
+                <p>{ko?'서버에 아래 항목을 설정하고 재시작한 뒤 연결을 눌러 주세요.':'Configure these server variables, restart Studio, then select Connect.'}</p>
+                <code style={{overflowWrap:'anywhere'}}>{channel==='youtube'?'VIMAX_YOUTUBE_CLIENT_ID · VIMAX_YOUTUBE_CLIENT_SECRET · VIMAX_YOUTUBE_REDIRECT_URI':channel==='tiktok'?'VIMAX_TIKTOK_CLIENT_KEY · VIMAX_TIKTOK_CLIENT_SECRET · VIMAX_TIKTOK_REDIRECT_URI':'NEKO_META_APP_ID · NEKO_META_APP_SECRET · NEKO_META_CONFIG_ID · NEKO_INSTAGRAM_REDIRECT_URI'}</code>
+                <p style={{overflowWrap:'anywhere'}}>Callback: {channel==='youtube'||location.protocol==='https:'?location.origin:'https://your-domain.example'}/api/publishing/{channel}/callback</p>
+               </details>}</div>
             ))}
-            {channelStatus?.available && <p className="publish-note">{t('channel.memoryOnly')}</p>}
+            {reviewed&&phase==='confirm'&&reviewed!==channelStatus?.binding&&<p role="alert">{t('error.connectionChanged')}</p>}
+            {channel==='instagram'&&<p className="publish-note">{locale==='ko'?'Facebook 페이지에 연결된 프로페셔널 계정 한 개를 선택하세요.':'Select one professional account linked to a Facebook Page.'}</p>}
+            {channelStatus?.available && <p className="publish-note">{(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))?(locale==='ko'?'이 계정에 암호화해 저장합니다. 만료되면 다시 연결하세요.':'Encrypted for this account. Reconnect after expiry.'):t('channel.memoryOnly')}</p>}
             {channel === 'tiktok' && channelStatus && !channelStatus.available && (
               <div className="publish-manual">
                 <strong>{t('manual.title')}</strong>
@@ -234,30 +322,38 @@ export function PublishPanel({title}: {title: string}) {
             )}
           </div>
 
-          <div className="publish-field">
+          {!settings&&<> <div className="publish-field">
             <label className="publish-label" htmlFor={titleInputId}>{t('title.label')}</label>
-            <input id={titleInputId} className="publish-input" value={videoTitle} maxLength={TITLE_MAX} disabled={uploading}
+            <input id={titleInputId} className="publish-input" value={videoTitle} maxLength={TITLE_MAX} disabled={uploading||busy}
               aria-invalid={badTitle}
               onChange={(event) => { setTitleEdited(true); setVideoTitle(event.target.value); setPhase('idle'); }} />
             {badTitle && videoTitle && <p className="publish-error"><AlertCircle size={13} aria-hidden="true" />{t('title.invalid')}</p>}
           </div>
 
+          {channel==='youtube'&&<>
+           <ReleaseFields key={file?.name} ko={ko} release={release} change={r=>{setPhase('idle');setRelease(r)}} disabled={busy||uploading}
+            headline={headline} setHeadline={setHeadline} video={player} title={videoTitle||title} brief={brief}
+            useCopy={p=>{setPhase('idle');setTitleEdited(true);setVideoTitle(p.title);setHeadline(p.headline);setRelease(r=>({...r,description:p.description}))}}/>
+           {releaseIssue&&<p role="alert">{releaseIssue}</p>}
+          </>}
           {phase === 'confirm' && file ? (
             <div className="publish-confirm" role="group" aria-labelledby={bodyId + '-confirm'}>
               <strong id={bodyId + '-confirm'}>{t('confirm.title')}</strong>
               <dl>
                 <dt>{t('confirm.destination')}</dt>
-                <dd>{channel === 'youtube' ? t('confirm.youtube') : t('confirm.tiktok')}</dd>
+                <dd>{channel==='instagram'?t('confirm.instagram'):channel === 'youtube' ? 'YouTube · '+visible+' · ' : t('confirm.tiktok')} {channelStatus?.label}</dd>
                 <dt>{t('confirm.videoTitle')}</dt>
                 <dd>{videoTitle.trim()}</dd>
+                {channel==='youtube'&&<><dt>{ko?'설명':'Description'}</dt><dd>{release.description||'—'}</dd>
+                 <dt>{ko?'썸네일':'Thumbnail'}</dt><dd>{release.cover?.name??(ko?'자동':'Auto')}</dd></>}
                 <dt>{t('confirm.file')}</dt>
                 <dd>{`${file.name} · ${formatBytes(file.size)}`}</dd>
               </dl>
-              <p className="publish-note">{channel === 'youtube' ? t('confirm.youtubeNote') : t('confirm.tiktokTitle')}</p>
+              <p className="publish-note">{channel==='instagram'?t('confirm.instagramNote'):channel === 'youtube' ? (release.visibility==='private'?t('confirm.youtubeNote'):ko?'즉시 공유될 수 있어요. 처리 후 실제 공개 범위와 저작권 제한을 확인하세요.':'May be shared immediately. Check visibility and restrictions after processing.') : t('confirm.tiktokTitle')}</p>
               <div className="publish-actions">
                 <button type="button" className="publish-button" onClick={() => setPhase('idle')}>{t('cancel')}</button>
-                <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => void submit()} autoFocus>
-                  <Upload size={14} aria-hidden="true" /><span>{t('confirm.send')}</span>
+                <button type="button" className="publish-button is-primary" disabled={!ready||reviewed!==channelStatus?.binding} onClick={() => void submit()}>
+                  <Upload size={14} aria-hidden="true" /><span>{channel==='instagram'?t('confirm.instagram'):channel==='youtube'?visible+(ko?'로 업로드':' · Upload'):t('confirm.send')}</span>
                 </button>
               </div>
             </div>
@@ -266,12 +362,13 @@ export function PublishPanel({title}: {title: string}) {
               {t('uploading', {size: formatBytes(file.size)})}</p>
           ) : !result && (
             <div className="publish-actions">
-              <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => { setError(''); setPhase('confirm'); }}>
+              <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => { setError(''); setReviewed(channelStatus?.binding); setPhase('confirm'); }}>
                 {t('review')}
               </button>
             </div>
           )}
 
+          </>}
           {notice && <p className="publish-note" role="status">{notice}</p>}
           {error && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
           {result && <PublishOutcome result={result} t={t} onAgain={() => chooseFile(null)} />}
@@ -282,6 +379,8 @@ export function PublishPanel({title}: {title: string}) {
 }
 
 function PublishOutcome({result, t, onAgain}: {result: PublishResult; t: PublishTranslate; onAgain: () => void}) {
+  const {locale}=useI18n();
+  if(result.channel==='instagram')return <div role="status">{t('result.instagram',{id:result.mediaId})} <button type="button" onClick={onAgain}>{t('result.again')}</button></div>;
   const studio = result.channel === 'youtube' ? youtubeStudioUrl(result.videoId) : '';
   return (
     <div className="publish-result" role="status">
@@ -289,7 +388,10 @@ function PublishOutcome({result, t, onAgain}: {result: PublishResult; t: Publish
       {result.channel === 'youtube' ? (
         <>
           <p>{t('result.youtubeId', {id: result.videoId})}</p>
-          {result.privacy !== 'private' && <p className="publish-error">{t('result.privacyWarning', {privacy: result.privacy})}</p>}
+          <p>{locale==='ko'?'유튜브 응답':'YouTube status'} · {result.privacy} · {result.uploadStatus}</p>
+          {result.cover==='saved'&&<p>{locale==='ko'?'썸네일 적용됨':'Thumbnail saved'}</p>}
+          {result.cover==='failed'&&<p role="alert">{locale==='ko'?'영상은 접수됐지만 썸네일은 미확인입니다. 재업로드하지 말고 YouTube Studio에서 설정하세요.':'Check the thumbnail in YouTube Studio. Do not upload the video again.'}</p>}
+          {result.privacy !== (result.requested??'private') && <p className="publish-error">{t('result.privacyWarning', {privacy: result.privacy})}</p>}
           {studio && <a href={studio} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden="true" />{t('result.youtubeOpen')}</a>}
         </>
       ) : (

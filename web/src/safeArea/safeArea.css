@@ -1,0 +1,41 @@
+/* Safe-area preview. Everything here is DOM chrome over the player; it never
+   reaches the rendered MP4. The overlay ignores the pointer so the native
+   video controls underneath keep working. */
+.safe-area{display:flex;flex-direction:column;gap:6px;min-width:0}
+.safe-area-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12px}
+.safe-area-bar label{opacity:.75}
+.safe-area-bar select{font:inherit}
+.safe-area-bar input[type=range]{width:96px}
+.safe-area-bar output{min-width:3ch;font-variant-numeric:tabular-nums}
+.safe-area-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.safe-area-stage{position:relative;min-width:0}
+.safe-area-stage>video{display:block}
+
+.safe-area-frame{position:absolute;pointer-events:none;overflow:hidden;container-type:size;--sa-ink:rgba(255,255,255,.62);--sa-dim:rgba(8,9,12,.34)}
+.safe-area-frame i{display:block;flex:none}
+.safe-area-safe{position:absolute;box-shadow:0 0 0 100vmax var(--sa-dim);outline:1.5px dashed rgba(255,255,255,.85);outline-offset:-1px;border-radius:4px}
+
+.safe-area-top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:0 6%}
+.safe-area-top .sa-pill{width:34%;height:12%;min-height:4px;border-radius:99px;background:var(--sa-ink)}
+.safe-area-top .sa-dot{width:6.5cqw;aspect-ratio:1;border-radius:50%;background:var(--sa-ink)}
+.safe-area-frame[data-platform=tiktok] .safe-area-top{justify-content:center}
+.safe-area-frame[data-platform=tiktok] .sa-dot{position:absolute;right:6%}
+.safe-area-frame[data-platform=reels] .sa-pill{width:22%}
+
+.safe-area-rail{position:absolute;right:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4.5cqw;padding-bottom:3cqw}
+.sa-icon{width:9cqw;max-width:72%;aspect-ratio:1;border-radius:50%;background:var(--sa-ink)}
+.sa-icon.sa-small{width:6cqw}
+.safe-area-frame[data-platform=tiktok] .safe-area-rail .sa-icon:first-child{border-radius:50% 50% 50% 0}
+
+.safe-area-bottom{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:2.6cqw;padding:0 6%}
+.sa-handle{display:flex;align-items:center;gap:2.5cqw}
+.sa-avatar{width:7cqw;aspect-ratio:1;border-radius:50%;background:var(--sa-ink)}
+.sa-line{display:block;height:2.4cqw;min-height:3px;width:62%;border-radius:99px;background:var(--sa-ink)}
+.sa-line.sa-mid{width:46%}
+.sa-line.sa-short{width:28cqw}
+.sa-progress{position:absolute;left:0;right:0;bottom:1.5%;height:.7cqw;min-height:2px;background:var(--sa-ink)}
+
+.safe-area-tag{position:absolute;left:4px;top:4px;max-width:calc(100% - 8px);font-size:clamp(9px,3.2cqw,12px);line-height:1.3;padding:3px 7px;border-radius:6px;color:#fff;background:rgba(8,9,12,.55)}
+
+@media (prefers-reduced-transparency:reduce){.safe-area-frame{--sa-dim:rgba(8,9,12,.5)}}
+@media (forced-colors:active){.safe-area-safe{outline-color:CanvasText}.sa-icon,.sa-avatar,.sa-line,.sa-pill,.sa-dot,.sa-progress{background:CanvasText}}

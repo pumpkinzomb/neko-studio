@@ -1,3 +1,23 @@
+import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+let vaultKey;
+export function unlockAccount(key){
+  if(vaultKey||!process.env.NEKO_SOCKET||!key||!/^[0-9a-f]{64}$/.test(key))throw Error('Invalid account vault');
+  vaultKey=Buffer.from(key,'hex');
+}
+function seal(text){
+  if(!vaultKey)return text;
+  const nonce=randomBytes(12);
+  const cipher=createCipheriv('aes-256-gcm',vaultKey,nonce);
+  const data=Buffer.concat([cipher.update(text,'utf8'),cipher.final()]);
+  return Buffer.concat([nonce,cipher.getAuthTag(),data]).toString('base64');
+}
+function unseal(text){
+  if(!vaultKey)return text;
+  const raw=Buffer.from(text,'base64');
+  const cipher=createDecipheriv('aes-256-gcm',vaultKey,raw.subarray(0,12));
+  cipher.setAuthTag(raw.subarray(12,28));
+  return Buffer.concat([cipher.update(raw.subarray(28)),cipher.final()]).toString('utf8');
+}
 import {readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {parse, stringify} from 'yaml';
@@ -22,18 +42,42 @@ export async function readAgentConfig(repoRoot) {
 // talks to the LLM the agent uses. Server-side only: the key never leaves.
 const LLM_DEFAULTS = {model: 'gpt-5.5', base_url: 'https://yunwu.ai/v1'};
 
-export async function readLlmEndpoint(repoRoot, env = process.env) {
+// Resolve credentials only after validating the payer. No implicit switch of provider,
+// key role or funding source. Estimates are unknown, not zero, until a provider quotes.
+export function fundingPlan(role, source) {
+  if (!['llm','image','video'].includes(role)) throw new Error('Unknown model role');
+  if (source !== 'byok') throw Object.assign(new Error('Studio credits are not enabled'), {statusCode:409});
+  return {role, source, billedBy:'provider', studioCredits:0, estimatedProviderCost:null};
+}
+
+export async function resolveModelCall(repoRoot, role, source, env=process.env) {
+  const funding = fundingPlan(role,source);
   const {payload} = await loadConfig(repoRoot);
-  const section = payload.llm && typeof payload.llm === 'object' ? payload.llm : {};
-  const pick = (names, field, fallback = '') => {
-    for (const name of names) if (env[name]) return env[name];
-    return typeof section[field] === 'string' && section[field] ? section[field] : fallback;
+  const section = payload[role] || {};
+  const prefix='VIMAX_'+role.toUpperCase()+'_';
+  // The single-user app keeps its legacy LLM env override. Account workers never inherit it.
+  const variables = vaultKey ? {} : env;
+  const pick = (name, field, fallback='') => variables[prefix+name] ||
+    (typeof section[field] === 'string' && section[field] ? section[field] : fallback);
+  const defaults = role==='llm' && !vaultKey ? LLM_DEFAULTS : {};
+  const endpoint = {
+    baseUrl:pick('BASE_URL','base_url',defaults.base_url),
+    model:pick('MODEL','model',defaults.model),
+    apiKey:variables[prefix+'API_KEY'] || (role==='llm' && variables.VIMAX_API_KEY) || section.api_key || '',
   };
-  return {
-    baseUrl: pick(['VIMAX_LLM_BASE_URL'], 'base_url', LLM_DEFAULTS.base_url),
-    model: pick(['VIMAX_LLM_MODEL'], 'model', LLM_DEFAULTS.model),
-    apiKey: pick(['VIMAX_LLM_API_KEY', 'VIMAX_API_KEY'], 'api_key'),
-  };
+  if (vaultKey && endpoint.apiKey && !/^https:\/\//i.test(endpoint.baseUrl)) throw new Error('Configure a secure provider endpoint');
+  return {funding, endpoint};
+}
+
+export async function readLlmEndpoint(repoRoot, env=process.env) {
+  return (await resolveModelCall(repoRoot,'llm','byok',env)).endpoint;
+}
+
+const motionProviders=['magi','seedance'];
+export async function readMotionKey(root, provider) {
+  if(!motionProviders.includes(provider))throw Error('Unknown video provider');
+  const {payload}=await loadConfig(root);
+  return payload.studio_motion?.[provider] || '';
 }
 
 export async function saveAgentConfig(repoRoot, input) {
@@ -45,6 +89,18 @@ export async function saveAgentConfig(repoRoot, input) {
     const update = input.sections[section];
     if (!update || typeof update !== 'object') continue;
     const current = payload[section] && typeof payload[section] === 'object' ? payload[section] : {};
+    if (vaultKey && update.remove_key==='yes') current.api_key='';
+    if (vaultKey && update.base_url && !/^https:\/\//i.test(update.base_url.trim()))throw Error('BYOK requires HTTPS');
+    if(typeof update.base_url==='string' && (!update.base_url.trim()||/^https?:\/\//i.test(update.base_url.trim())) &&
+        update.base_url.trim().replace(/\/+$/,'')!==(current.base_url||'').replace(/\/+$/,'')){
+      const prefix='VIMAX_'+section.toUpperCase();
+      if(process.env[prefix+'_BASE_URL']||process.env[prefix+'_API_KEY']||(['llm','image','video'].includes(section)&&process.env.VIMAX_API_KEY))
+        throw Error('Endpoint or key set by environment. Change it there first.');
+    }
+    if('base_url' in update && typeof update.base_url==='string' && (!update.base_url.trim()||/^https?:\/\//i.test(update.base_url.trim())) &&
+       update.base_url.trim().replace(/\/+$/,'')!==(current.base_url||'').replace(/\/+$/,'') && current.api_key &&
+       (!update.api_key?.trim() || update.api_key.trim()===current.api_key))
+      throw Error('Enter a new API key when changing the endpoint.');
     for (const field of fields) {
       if (!(field in update)) continue;
       current[field] = validatedValue(update[field], `${section}.${field}`, 2_048);
@@ -54,20 +110,34 @@ export async function saveAgentConfig(repoRoot, input) {
     }
     payload[section] = current;
   }
+  for(const name of motionProviders){
+    const change=input.motion?.[name];
+    if(!change)continue;
+    if(change.remove===true||change.key?.trim()){
+      payload.studio_motion??={};
+      payload.studio_motion[name]=change.remove===true?'':validatedValue(change.key,'video key',8192);
+    }
+  }
   const temporaryPath = `${configPath}.${process.pid}.tmp`;
-  await writeFile(temporaryPath, stringify(payload, {lineWidth: 0}), {mode: 0o600});
+  await writeFile(temporaryPath, seal(stringify(payload, {lineWidth: 0})), {mode: 0o600});
   await rename(temporaryPath, configPath);
   return publicConfig(payload);
 }
 
 async function loadConfig(repoRoot) {
-  const configPath = path.join(repoRoot, 'configs', 'agent.local.yaml');
+  if(process.env.NEKO_SOCKET&&!vaultKey)throw Error('Account vault locked');
+  const configPath = path.join(repoRoot, 'configs', vaultKey?'providers.enc':'agent.local.yaml');
   let text = '';
   try {
-    text = await readFile(configPath, 'utf8');
+    text = unseal(await readFile(configPath, 'utf8'));
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
     text = await readFile(path.join(appRoot, 'configs/agent.example.yaml'), 'utf8');
+    if(vaultKey){
+      const defaults=parse(text)||{};
+      for(const name of Object.keys(SECTION_FIELDS))if(defaults[name])delete defaults[name].api_key;
+      text=stringify(defaults);
+    }
   }
   const payload = text ? parse(text) : {};
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -94,7 +164,8 @@ function publicConfig(payload) {
     return formats.profiles[formats[kind][host + '/' + models[kind].current]] || ['16:9'];
   };
   const video = choices('video');
-  return {sections, models, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
+  const motion=Object.fromEntries(motionProviders.map(name=>[name,{configured:Boolean(payload.studio_motion?.[name])}]));
+  return {sections, models, motion, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
 }
 
 // Presets are scoped to the existing endpoint; selecting a model never moves a key.
@@ -124,7 +195,7 @@ function composerModels(sections) {
     const base = process.env[prefix + '_BASE_URL'] || sections[kind].base_url || fallbackUrl;
     let host;
     try { host = new URL(base).hostname; } catch { /* custom endpoint without presets */ }
-    models[kind] = {current, locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
+    models[kind] = {current, openRouter: /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base), locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
   }
   return models;
 }
@@ -137,4 +208,24 @@ function validatedValue(value, label, maxLength) {
     throw new Error(`${label} must use http:// or https://`);
   }
   return normalized;
+}
+
+// Public catalog only: never forward credentials or a user-provided endpoint.
+let catalogPromise, catalogExpires=0;
+export function openRouterCatalog(){
+  if(catalogPromise && Date.now()<catalogExpires)return catalogPromise;
+  catalogExpires=Date.now()+600000;
+  catalogPromise=Promise.all(['models','models?output_modalities=image','videos/models'].map(async (suffix,i)=>{
+    try{
+      const r=await fetch('https://openrouter.ai/api/v1/'+suffix,{redirect:'error',signal:AbortSignal.timeout(9000)});
+      if(!r.ok)return [];
+      const {data}=await r.json();
+      return [...new Set(data.filter(m=>i===2||m.architecture?.output_modalities?.includes(i===0?'text':'image'))
+        .map(m=>m.id).filter(id=>typeof id==='string'&&/^[\w.-]+\/[\w.:-]+$/.test(id)))].sort();
+    }catch{return []}
+  })).then(([llm,image,video])=>{
+    if(!llm.length||!image.length||!video.length)catalogExpires=0;
+    return {llm,image,video};
+  });
+  return catalogPromise;
 }

@@ -115,3 +115,9 @@
   .cut-editor { margin: 0 10px; }
   .cut-clip-meta span { display: none; }
 }
+.cut-clip video{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.cut-timeline button.cut-launch{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
+/* Contain the selected clip (900) and join buttons (1000) below the cursor. */
+.cut-track,.cut-clips{isolation:isolate}
+.cut-track>.cut-playhead{z-index:1100;pointer-events:none;box-shadow:0 0 0 1px #26000040}
+.cut-export-marker { position:absolute; top:3px; left:3px; display:flex; padding:2px; background:#0009; color:white; border-radius:3px; pointer-events:none; }

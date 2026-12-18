@@ -17,12 +17,14 @@ export type ConfigSection = {
   base_url: string;
   api_key: string;
   has_api_key: boolean;
+  remove_key?: string;
 };
 
 export type AgentConfig = {
+  motion?:Record<'magi'|'seedance',{configured:boolean;key?:string;remove?:boolean}>;
   aspectRatios: string[];
   sections: Record<'llm' | 'image' | 'video' | 'embedding' | 'reranker', ConfigSection>;
-  models: Record<ModelKind, {current: string; choices: string[]; locked: boolean}>;
+  models: Record<ModelKind, {openRouter?:boolean; current: string; choices: string[]; locked: boolean}>;
 };
 
 export type ModelKind = 'llm' | 'image' | 'video';
@@ -31,7 +33,7 @@ export type Artifact = {
   previewUrl?: string;
   path: string;
   name: string;
-  kind: 'image' | 'video' | 'document';
+  kind: 'image' | 'video' | 'document' | 'audio';
   size: number;
   updatedAt: string;
   url: string;
@@ -58,6 +60,7 @@ export type Message = {
 };
 
 export type AgentEvent = {
+  stage?:import('./EditMonitor').RenderStage|null;
   shotAction?: {shot: string; action: 'edit' | 'video' | 'image'} | null;
   id?: string;
   messages?: Message[];

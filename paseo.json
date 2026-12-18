@@ -4,6 +4,11 @@
       "type": "service",
       "port": 4173,
       "command": "VIMAX_WEB_PORT=4173 VIMAX_WEB_HOST=127.0.0.1 VIMAX_PYTHON_CMD=\"$PWD/.venv/bin/python3\" /opt/homebrew/bin/node web/server.mjs --dev"
+    },
+    "studio-accounts": {
+      "type": "service",
+      "port": 4174,
+      "command": "NEKO_ACCOUNT_PORT=4174 VIMAX_PYTHON_CMD=\"$PWD/.venv/bin/python3\" /opt/homebrew/bin/node web/accounts.mjs"
     }
   }
 }

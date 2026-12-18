@@ -1,0 +1,11 @@
+[Unit]
+Description=Neko Studio VM maintenance (%i)
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/neko/vm.env
+WorkingDirectory=/opt/neko-studio
+ExecStart=/usr/bin/python3 /opt/neko-studio/ops/release.py %i
+UMask=0077
+TimeoutStartSec=1h

@@ -1,0 +1,10 @@
+.edit-nodes .react-flow__node.edit-node{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;align-items:center;text-align:left;width:236px;height:78px;background:var(--surface);border:1px solid var(--line-strong);color:var(--ink);border-radius:10px;padding:9px}
+.edit-nodes .edit-node.current{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.edit-node video,.edit-node img{width:78px;height:54px;background:#111;object-fit:contain;border-radius:5px;pointer-events:none}
+.edit-node strong,.edit-node small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.edit-node small{color:var(--muted);font-size:11px}
+.edit-node strong{font-size:13px;margin:2px 0}
+.edit-nodes .edit-node .react-flow__handle{width:12px;height:12px;background:var(--ink);border:2px solid var(--surface)}
+.edit-nodes .react-flow__edge{cursor:pointer}
+.node-actions{border-top:1px solid var(--line);padding:9px}
+.node-actions input{max-width:100px}

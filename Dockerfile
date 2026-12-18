@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build/web
+COPY web/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web/ ./
+RUN ./node_modules/.bin/tsc --noEmit && npm run build && npm prune --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
+
+FROM python:3.12-slim-bookworm AS runtime
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
+COPY --from=ghcr.io/astral-sh/uv:0.9.18 /uv /usr/local/bin/uv
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk libgl1 libglib2.0-0 libstdc++6 libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+ENV VIMAX_PYTHON_CMD=/app/.venv/bin/python3 NEKO_ACCOUNT_HOME=/data NEKO_ACCOUNT_PORT=4174 NEKO_CONTAINER=1 PYTHONDONTWRITEBYTECODE=1 UV_PYTHON_DOWNLOADS=never
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache --python /usr/local/bin/python3
+COPY . .
+COPY --from=frontend /build/web/dist ./web/dist
+COPY --from=frontend /build/web/node_modules ./web/node_modules
+RUN groupadd -g 10001 studio && useradd -u 10001 -g studio -m studio && install -d -m 0700 -o studio -g studio /data
+USER 10001:10001
+RUN node --check web/accounts.mjs
+RUN cd web && node --input-type=module -e "import 'node:sqlite'; import 'yaml'"
+RUN .venv/bin/python -c "import cv2; from agent_runtime.cut_render import _font; _font(32); from agent_runtime import studio_board, export_review" && ffmpeg -version >/dev/null
+EXPOSE 4174
+CMD ["node","web/accounts.mjs"]

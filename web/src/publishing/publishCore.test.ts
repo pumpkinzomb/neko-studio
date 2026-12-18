@@ -41,7 +41,7 @@ describe('publish core', () => {
     expect(JSON.parse(decodeURIComponent(uploadHeader('youtube', ' Title ')))).toEqual({
       channel: 'youtube', title: 'Title', confirmed: true, destination: DESTINATIONS.youtube,
     });
-    expect(DESTINATIONS).toEqual({youtube: 'youtube:private', tiktok: 'tiktok:inbox'});
+    expect(DESTINATIONS).toEqual({youtube: 'youtube:private', tiktok: 'tiktok:inbox',instagram:'instagram:publish-reel'});
     expect(youtubeStudioUrl('dQw4w9WgXcQ')).toBe('https://studio.youtube.com/video/dQw4w9WgXcQ/edit');
     expect(youtubeStudioUrl('../x')).toBe('');
   });

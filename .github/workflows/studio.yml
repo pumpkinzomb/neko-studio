@@ -1,0 +1,94 @@
+name: Studio CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  IMAGE: ghcr.io/pumpkinzomb/neko-studio
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Validate disabled VM templates and recovery paths
+        run: |
+          docker compose config --quiet
+          NEKO_DOMAIN=studio.example.test STUDIO_VOLUME=neko-test STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml config --quiet
+          python3 -m unittest discover -s tests -p test_release_ops.py
+      - working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/vitest run src/ accounts.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs publishing/ cut-route.test.mjs
+  image:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build native image
+        run: |
+          docker build --platform linux/${{ matrix.arch }} --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t studio:check .
+      - name: Test private storage, rendering, restart and cold restore
+        run: |
+          docker run --rm -i --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=512m,mode=1777 --mount type=volume,dst=/data --entrypoint /app/.venv/bin/python studio:check - < tests/container_smoke.py
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested candidate
+        if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+        run: |
+          ref="$IMAGE:ci-$GITHUB_RUN_ID-${{ matrix.arch }}"
+          docker tag studio:check "$ref"
+          docker push "$ref"
+  release:
+    needs: image
+    if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify the multi-platform index
+        run: |
+          ref="$IMAGE:sha-$GITHUB_SHA"
+          docker buildx imagetools create -t "$ref" "$IMAGE:ci-$GITHUB_RUN_ID-amd64" "$IMAGE:ci-$GITHUB_RUN_ID-arm64"
+          docker buildx imagetools inspect --raw "$ref" | jq -e '([.manifests[].platform | select(.os=="linux") | .architecture] | unique) == ["amd64","arm64"]'
+          docker buildx imagetools inspect "$ref" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(git ls-remote https://github.com/pumpkinzomb/neko-studio.git refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
+            docker buildx imagetools create -t "$IMAGE:stable" "$ref"
+          fi

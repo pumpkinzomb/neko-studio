@@ -1,0 +1,8 @@
+[Unit]
+Description=Opt-in polling of the tested Studio digest
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+Unit=neko-studio@sync.service
+[Install]
+WantedBy=timers.target

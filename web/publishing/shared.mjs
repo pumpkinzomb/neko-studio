@@ -2,14 +2,14 @@
 // from a provider's error body is passed back to the browser: provider errors
 // can echo tokens or request details.
 
-export const CHANNELS = ['youtube', 'tiktok'];
+export const CHANNELS = ['youtube', 'tiktok', 'instagram'];
 export const TITLE_MAX = 100;
 export const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 const MIN_MAX_BYTES = 1024 * 1024;
 const MAX_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 export const MIN_VIDEO_BYTES = 1024;
 export const JSON_MAX_BYTES = 2_048;
-export const META_MAX_BYTES = 1_024;
+export const META_MAX_BYTES = 2_048;
 export const PROVIDER_JSON_MAX_BYTES = 64_000;
 
 export class PublishError extends Error {

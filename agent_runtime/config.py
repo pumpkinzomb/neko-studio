@@ -87,7 +87,12 @@ def image_base_url(workspace_root: str | Path = ".") -> str:
 
 
 def image_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "api_key", ["VIMAX_IMAGE_API_KEY", "VIMAX_LLM_API_KEY", "VIMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
+    key = config_value("image", "api_key", ["VIMAX_IMAGE_API_KEY"], "", workspace_root)
+    if key:
+        return key
+    if image_base_url(workspace_root).rstrip("/") == llm_base_url(workspace_root).rstrip("/"):
+        return llm_api_key(workspace_root)
+    return ""
 
 
 def image_num_candidates(workspace_root: str | Path = ".") -> int:
@@ -132,7 +137,12 @@ def video_base_url(workspace_root: str | Path = ".") -> str:
 
 
 def video_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("video", "api_key", ["VIMAX_VIDEO_API_KEY", "VIMAX_LLM_API_KEY", "VIMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
+    key = config_value("video", "api_key", ["VIMAX_VIDEO_API_KEY"], "", workspace_root)
+    if key:
+        return key
+    if video_base_url(workspace_root).rstrip("/") == llm_base_url(workspace_root).rstrip("/"):
+        return llm_api_key(workspace_root)
+    return ""
 
 
 def api_provider_from_base_url(base_url: str) -> str:

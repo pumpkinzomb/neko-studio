@@ -14,7 +14,9 @@ temporary directory next to the output and the result is linked into place witho
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from .portrait_layout import balanced_lines, centered_width, dialogue_size
+
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import json
 import math
@@ -27,8 +29,11 @@ from typing import Any
 
 FPS = 30
 SAMPLE_RATE = 48000
-SAMPLES_PER_FRAME = SAMPLE_RATE // FPS
-FONT_PATH = "/System/Library/Fonts/AppleSDGothicNeo.ttc"
+QUALITY_CRF = {"compact": 23, "standard": 19, "high": 16}
+FONT_PATH = next((p for p in (
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+) if os.path.isfile(p)), "NotoSansCJK-Bold.ttc")
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
 FFPROBE = "/opt/homebrew/bin/ffprobe"
 
@@ -47,6 +52,9 @@ class Cue:
     start_ms: int
     end_ms: int
     text: str
+    direction: tuple[str, str] = ("dialogue", "lower")
+    point: dict | None = None
+    typography: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -81,34 +89,48 @@ class CutPlan:
     total_frames: int
     cues: tuple[Cue, ...] = field(default=())  # absolute, non-overlapping, frame-aligned
 
+    fps: int = FPS
+    quality: str = "standard"
+
+    @property
+    def samples_per_frame(self) -> int:
+        return SAMPLE_RATE // self.fps
+
     @property
     def duration_ms(self) -> int:
-        return _frames_to_ms(self.total_frames)
+        return _frames_to_ms(self.total_frames, self.fps)
 
 
-def _ms_to_frames(ms: int) -> int:
-    return int(math.floor(ms * FPS / 1000 + 0.5))
+def _ms_to_frames(ms: int, fps: int = FPS) -> int:
+    return int(math.floor(ms * fps / 1000 + 0.5))
 
 
-def _frames_to_ms(frames: int) -> int:
-    return int(math.floor(frames * 1000 / FPS + 0.5))
+def _frames_to_ms(frames: int, fps: int = FPS) -> int:
+    return int(math.floor(frames * 1000 / fps + 0.5))
 
 
-def _seconds(frames: int) -> str:
-    return f"{frames / FPS:.6f}"
+def _seconds(frames: int, fps: int = FPS) -> str:
+    return f"{frames / fps:.6f}"
 
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def output_size(*, portrait: bool, preview: bool) -> tuple[int, int]:
-    long_side, short_side = (960, 540) if preview else (1920, 1080)
+def output_size(*, portrait: bool, preview: bool, resolution: int = 1080) -> tuple[int, int]:
+    if not _is_int(resolution) or resolution not in (720, 1080, 1440, 2160):
+        raise ValueError("Invalid resolution")
+    long_side, short_side = (960, 540) if preview else (resolution * 16 // 9, resolution)
     return (short_side, long_side) if portrait else (long_side, short_side)
 
 
-def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = True, preview: bool = False) -> CutPlan:
+def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = True, preview: bool = False,
+             resolution: int = 1080, fps: int = FPS, quality: str = "standard") -> CutPlan:
     """Validate the request and compute frame-exact timing. Pure: touches no files."""
+    if not _is_int(fps) or fps not in (24, 25, 30, 50, 60):
+        raise ValueError("Invalid fps")
+    if not isinstance(quality, str) or quality not in QUALITY_CRF:
+        raise ValueError("Invalid quality")
     if not isinstance(shots, list) or not shots:
         raise ValueError("shots must be a non-empty list")
     if len(shots) > MAX_SHOTS:
@@ -129,7 +151,7 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
             raise ValueError(f"Shot {i}: startMs must be a non-negative integer")
         if not _is_int(duration_ms) or duration_ms <= 0:
             raise ValueError(f"Shot {i}: durationMs must be a positive integer")
-        frames = _ms_to_frames(duration_ms)
+        frames = _ms_to_frames(duration_ms, fps)
         if frames < 1:
             raise ValueError(f"Shot {i}: durationMs is shorter than one frame")
         focus_x = shot.get("focusX", 0.5)
@@ -138,6 +160,7 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         parsed.append((path, start_ms, duration_ms, frames, float(focus_x), _parse_cues(i, shot.get("cues", []), duration_ms)))
 
     plans_t = []
+    scene_ms = [0]
     for i, transition in enumerate(transitions):
         if not isinstance(transition, dict):
             raise ValueError(f"Transition {i} must be an object")
@@ -147,6 +170,8 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         duration_ms = transition.get("durationMs", 0)
         if not _is_int(duration_ms):
             raise ValueError(f"Transition {i}: durationMs must be an integer")
+        end_ms = scene_ms[i] + parsed[i][2]
+        scene_ms.append(end_ms - duration_ms)
         if kind == "cut":
             if duration_ms != 0:
                 raise ValueError(f"Transition {i}: a cut must have durationMs 0")
@@ -157,7 +182,8 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         shorter = min(parsed[i][2], parsed[i + 1][2])
         if duration_ms * 2 > shorter:
             raise ValueError(f"Transition {i}: durationMs must be at most half of the shorter adjacent shot ({shorter} ms)")
-        frames = min(max(1, _ms_to_frames(duration_ms)), parsed[i][3] // 2, parsed[i + 1][3] // 2)
+        # Quantize absolute boundaries, not individual lengths: no accumulated drift.
+        frames = _ms_to_frames(end_ms, fps) - _ms_to_frames(scene_ms[-1], fps)
         if frames < 1:
             raise ValueError(f"Transition {i}: adjacent shots are too short for a transition")
         plans_t.append(TransitionPlan(kind, TRANSITIONS[kind], frames))
@@ -167,15 +193,18 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
     for i, (path, start_ms, _duration_ms, frames, focus_x, cues) in enumerate(parsed):
         head = plans_t[i - 1].frames if i > 0 else 0
         tail = plans_t[i].frames if i < len(plans_t) else 0
-        start_frame = cursor - head
+        start_frame = _ms_to_frames(scene_ms[i], fps)
+        frames = _ms_to_frames(scene_ms[i]+_duration_ms, fps) - start_frame
+        if frames < max(1, head+tail):
+            raise ValueError("Shot is too short for its transitions")
         shot_plans.append(ShotPlan(i, path, start_ms, frames, focus_x, shots[i].get("fit") is True, head, tail, start_frame, cues))
         cursor = start_frame + frames
-    if _frames_to_ms(cursor) > MAX_TOTAL_MS:
+    if _frames_to_ms(cursor, fps) > MAX_TOTAL_MS:
         raise ValueError("The cut is longer than one hour")
 
-    width, height = output_size(portrait=portrait, preview=preview)
+    width, height = output_size(portrait=portrait, preview=preview, resolution=resolution)
     return CutPlan(width, height, bool(portrait), bool(preview), tuple(shot_plans), tuple(plans_t), cursor,
-                   _absolute_cues(shot_plans))
+                   _absolute_cues(shot_plans, fps), fps, quality)
 
 
 def _parse_cues(shot_index: int, cues: Any, duration_ms: int) -> tuple[Cue, ...]:
@@ -195,26 +224,32 @@ def _parse_cues(shot_index: int, cues: Any, duration_ms: int) -> tuple[Cue, ...]
         text = "\n".join(" ".join(line.split()) for line in text.strip().splitlines()).strip()
         end = min(end, duration_ms)
         if text and start < end:
-            result.append(Cue(start, end, text))
+            style = cue.get("direction", {})
+            if not isinstance(style, dict):
+                raise ValueError("Invalid caption direction")
+            direction = (style.get("look", "dialogue"), style.get("placement", "lower"))
+            if direction[0] not in ("dialogue", "emphasis", "aside") or direction[1] not in ("lower", "picture", "middle"):
+                raise ValueError("Invalid caption direction")
+            result.append(Cue(start, end, text, direction, cue.get("point"), cue.get("typography")))
     return tuple(sorted(result, key=lambda c: (c.start_ms, c.end_ms)))
 
 
-def _absolute_cues(shots: list[ShotPlan]) -> tuple[Cue, ...]:
+def _absolute_cues(shots: list[ShotPlan], fps: int = FPS) -> tuple[Cue, ...]:
     """Shift shot-relative cues onto the output timeline, frame-align and resolve overlaps.
 
     When two cues overlap (typically across a transition) the earlier one ends where the next begins.
     """
     timed = []
     for shot in shots:
-        offset_ms = shot.start_frame * 1000 / FPS
+        offset_ms = shot.start_frame * 1000 / fps
         for cue in shot.cues:
-            start = _ms_to_frames(offset_ms + cue.start_ms)
-            end = min(_ms_to_frames(offset_ms + cue.end_ms), shot.start_frame + shot.frames)
-            timed.append([start, end, cue.text])
+            start = _ms_to_frames(offset_ms + cue.start_ms, fps)
+            end = min(_ms_to_frames(offset_ms + cue.end_ms, fps), shot.start_frame + shot.frames)
+            timed.append([start, end, cue.text, cue.direction, cue.point, cue.typography])
     timed.sort(key=lambda c: (c[0], c[1]))
     for current, following in zip(timed, timed[1:]):
         current[1] = min(current[1], following[0])
-    return tuple(Cue(_frames_to_ms(s), _frames_to_ms(e), t) for s, e, t in timed if e > s)
+    return tuple(Cue(_frames_to_ms(s, fps), _frames_to_ms(e, fps), t, d, point, typography) for s, e, t, d, point, typography in timed if e > s)
 
 
 # --------------------------------------------------------------------------- captions
@@ -274,22 +309,39 @@ def wrap_caption(text: str, font, max_width: float, stroke: int = 0) -> list[str
 def _caption_layout(width: int, height: int, portrait: bool) -> tuple[int, float, float]:
     """Base font size, max line width and the y of the caption block's bottom edge."""
     if portrait:  # keep clear of the Shorts/Reels action rail and description at the bottom
-        return round(width * 0.062), width * 0.84, height * 0.775
+        return dialogue_size(width), width * 0.84, height * 0.775
     return round(height * 0.058), width * 0.80, height * 0.915
 
 
-def render_caption_image(text: str, width: int, height: int, *, portrait: bool, style="classic"):
+def render_caption_image(text: str, width: int, height: int, *, portrait: bool, style="classic", safe=None):
     """Full-frame transparent RGBA image with the caption block drawn in the safe area."""
     from PIL import Image, ImageDraw, ImageFilter
 
     base_size, max_width, bottom = _caption_layout(width, height, portrait)
     if style == "lyric":
-        base_size = round(base_size * .84)
+        base_size = round(width * .062 * .84) if portrait else round(base_size * .84)
         bottom = height * (.745 if portrait else .88)
+    center = width / 2
+    if portrait and safe is not None:
+        if not isinstance(safe, dict) or not all(type(safe.get(k)) in (int, float) and 0 <= safe[k] <= .39 for k in ("left","right","top","bottom")):
+            raise ValueError("Invalid caption safe area")
+        max_width = min(max_width, centered_width(width, safe["left"], safe["right"], .03))
+        bottom = min(bottom, height * (1 - safe["bottom"] - .045))
+    dialogue = portrait and style != "lyric"
     size = base_size
     while True:
         font = _font(size)
         stroke = max(2, round(size * 0.11))
+        if dialogue:
+            try:
+                lines = balanced_lines(text, lambda line: _text_width(font, line, stroke), max_width)
+                if not lines:
+                    return Image.new("RGBA", (width, height))
+                break
+            except ValueError:
+                # Keep long legacy cues renderable with three lines where they fit.
+                if safe is not None:
+                    raise
         lines = wrap_caption(text, font, max_width, stroke)
         if len(lines) <= 3 or size <= base_size * 0.65:
             break
@@ -299,6 +351,8 @@ def render_caption_image(text: str, width: int, height: int, *, portrait: bool, 
     block_height = line_height * (len(lines) - 1) + ascent + descent + 2 * stroke
     top = max(int(height * 0.05), round(bottom - block_height))
 
+    if portrait and safe is not None and (len(lines) > 3 or top < height * (safe["top"] + .035)):
+        raise ValueError("Caption too long for safe area; split the cue")
     pad = stroke * 4
     layer_w = int(max(_text_width(font, line, stroke) for line in lines)) + 2 * pad
     layer_h = block_height + 2 * pad
@@ -317,58 +371,120 @@ def render_caption_image(text: str, width: int, height: int, *, portrait: bool, 
                            font=font, anchor="la", fill="#ffe458")
     shadow = shadow.filter(ImageFilter.GaussianBlur(max(1, size * 0.07)))
     frame = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    left = round((width - layer_w) / 2)
+    left = round(center - layer_w / 2)
     shadow_offset = max(1, round(size * 0.05))
     frame.alpha_composite(shadow, (max(0, left), max(0, top - pad + shadow_offset)))
     frame.alpha_composite(text_layer, (max(0, left), max(0, top - pad)))
     return frame
 
 
+def _story_entries(entries,plan,work,look):
+    """Split at title/credit changes, even during silent holds and long cues."""
+    from PIL import Image
+    from .social_frame import social_layer
+    story=look['story']
+    at=story.get('at')
+    ending=story.get('ending','')
+    if type(at)!=int or not 0<=at<=3600000 or not isinstance(ending,str) or len(ending)>70:
+        raise ValueError("Invalid ending")
+    events={shot.start_frame:credit for shot,credit in zip(plan.shots,story['credits'])}
+    events[plan.shots[-1].start_frame+plan.shots[-1].frames]=''
+    change=_ms_to_frames(at,plan.fps)
+    boundaries=sorted(set(events)|{change})
+    cursor=0
+    result=[]
+    for file,count in entries:
+        end=cursor+count
+        for stop in [p for p in boundaries if cursor<p<end]+[end]:
+            if stop<=cursor: continue
+            credit=events[max(k for k in events if k<=cursor)]
+            title=ending if ending.strip() and cursor>=change else look.get('heading','')
+            layer=social_layer((plan.width,plan.height),{**look,'heading':title,'credit':credit},'',_font)
+            with Image.open(work/file) as fg:
+                layer.alpha_composite(fg)
+            name=f'story_{cursor}.png'
+            layer.save(work/name,compress_level=2)
+            result.append((name,stop-cursor))
+            cursor=stop
+    return result
+
+
 def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
-    if not plan.cues:
+    from .social_frame import social_layer
+    social = isinstance(look, dict) and look.get("style") in ("social","plain")
+    story = look.get("story") if social and look.get("style")=="social" else None
+    if not plan.cues and not (social and look.get("heading")) and not story:
         return None
     from PIL import Image
 
     look = look if isinstance(look, dict) else {}
     style, effect = look.get("style"), look.get("effect")
     blank = work / "cap_blank.png"
-    Image.new("RGBA", (plan.width, plan.height), (0, 0, 0, 0)).save(blank, optimize=True)
+    size = (plan.width, plan.height)
+    if story:
+        if not isinstance(story,dict) or not isinstance(story.get("credits"),list) or len(story["credits"])!=len(plan.shots):
+            raise ValueError("Invalid story credits")
+        original=look
+        look={**look,"heading":""}
+    base = social_layer(size, look, "", _font) if social else Image.new("RGBA", size)
+    base.save(blank, optimize=True)
+    if social:
+        effect = None
     entries: list[tuple[str, int]] = []  # (file, frames)
     cursor = 0
     for n, cue in enumerate(plan.cues):
-        start, end = _ms_to_frames(cue.start_ms), _ms_to_frames(cue.end_ms)
+        start, end = _ms_to_frames(cue.start_ms, plan.fps), _ms_to_frames(cue.end_ms, plan.fps)
         if start > cursor:
             entries.append((blank.name, start - cursor))
         name = f"cap_{n:04d}.png"
-        frame = render_caption_image(cue.text, plan.width, plan.height, portrait=plan.portrait, style=style)
+        frame = social_layer(size, look, cue.text, _font, cue.direction, cue.point, cue.typography) if social else render_caption_image(cue.text, plan.width, plan.height, portrait=plan.portrait, style=style, safe=look.get("safe"))
         frame.save(work / name, compress_level=2)
-        intro = 6 if effect in ("pop", "rise") and end-start >= 9 else 0
-        if intro:
-            patch = frame.crop(frame.getbbox())
-            left, top, right, bottom = frame.getbbox()
-            for step in range(3):
-                anim = Image.new("RGBA", frame.size)
-                if effect == "pop":
-                    scale = (.82, 1.055, 1.015)[step]
-                    w, h = round(patch.width*scale), round(patch.height*scale)
-                    anim.alpha_composite(patch.resize((w, h), Image.Resampling.LANCZOS),
-                                         ((left+right-w)//2, (top+bottom-h)//2))
-                else:
-                    p = patch.copy()
-                    p.putalpha(p.getchannel("A").point(lambda a: int(a*(.4+.27*step))))
-                    anim.alpha_composite(p, (left, top+round(plan.height*(.025,.011,.003)[step])))
-                part = f"intro_{n}_{step}.png"
-                anim.save(work / part, compress_level=2)
-                entries.append((part, 2))
-        entries.append((name, end - start - intro))
+        typography=cue.typography or {}
+        motion=typography.get('intro') if social else effect
+        animate=end-start>=round(.30*plan.fps)
+        step_frames=max(1,round(.065*plan.fps))
+        intro=3*step_frames if motion in ('pop','rise') and animate else 0
+        outro=min(max(0,end-start-intro-1),round(.12*plan.fps)) if animate and typography.get('exit') else 0
+        if intro or outro:
+            fg=social_layer(size,{**look,'heading':''},cue.text,_font,cue.direction,cue.point,cue.typography) if social else frame
+            bounds=fg.getbbox()
+            if not bounds:
+                intro=outro=0
+            else:
+                left,top,right,bottom=bounds
+                patch=fg.crop(bounds)
+        for step in range(3 if intro else 0):
+            anim=base.copy()
+            if motion=='pop':
+                scale=(.82,1.055,1.015)[step]
+                w,h=max(1,round(patch.width*scale)),max(1,round(patch.height*scale))
+                anim.alpha_composite(patch.resize((w,h),Image.Resampling.LANCZOS),((left+right-w)//2,(top+bottom-h)//2))
+            else:
+                p=patch.copy()
+                p.putalpha(p.getchannel('A').point(lambda a:int(a*(.4+.27*step))))
+                anim.alpha_composite(p,(left,top+round(plan.width*(.042,.018,.005)[step])))
+            part=f'intro_{n}_{step}.png'
+            anim.save(work/part,compress_level=2)
+            entries.append((part,step_frames))
+        entries.append((name,end-start-intro-outro))
+        for step in range(outro):
+            anim=base.copy()
+            p=patch.copy()
+            p.putalpha(p.getchannel('A').point(lambda a:int(a*(outro-step)/(outro+1))))
+            anim.alpha_composite(p,(left,top))
+            part=f'out_{n}_{step}.png'
+            anim.save(work/part,compress_level=2)
+            entries.append((part,1))
         cursor = end
     if cursor < plan.total_frames:
         entries.append((blank.name, plan.total_frames - cursor))
+    if story:
+        entries=_story_entries(entries,plan,work,original)
     entries.append((blank.name, 1))  # the concat demuxer ignores the last entry's duration
     listing = work / "captions.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(
-        # image2 defaults to a 1/25 timebase, which would round cue edges off the 30 fps grid.
-        f"file '{name}'\noption framerate {FPS}\nduration {_seconds(frames)}\n" for name, frames in entries))
+        # image2 defaults to a 1/25 timebase, which would round cue edges off the output frame grid.
+        f"file '{name}'\noption framerate {plan.fps}\nduration {_seconds(frames, plan.fps)}\n" for name, frames in entries))
     return listing
 
 
@@ -427,35 +543,46 @@ def _probe_frames(stream: dict) -> int:
         return 2
 
 
-def _x264(preview: bool, final: bool) -> list[str]:
+def _x264(plan: CutPlan, final: bool) -> list[str]:
     if final:
-        return ["-c:v", "libx264", "-preset", "veryfast" if preview else "medium", "-crf", "26" if preview else "19",
+        return ["-c:v", "libx264", "-preset", "veryfast" if plan.preview else "medium", "-crf", "26" if plan.preview else str(QUALITY_CRF[plan.quality]),
                 "-profile:v", "high", "-pix_fmt", "yuv420p", "-tag:v", "avc1"]
     # Intermediates: near-transparent quality, fast, every piece starts on a keyframe.
-    return ["-c:v", "libx264", "-preset", "ultrafast" if preview else "veryfast", "-crf", "16" if preview else "10",
-            "-pix_fmt", "yuv420p", "-video_track_timescale", str(FPS * 1000)]
+    return ["-c:v", "libx264", "-preset", "ultrafast" if plan.preview else "veryfast", "-crf", "16" if plan.preview else "10",
+            "-pix_fmt", "yuv420p", "-video_track_timescale", str(plan.fps * 1000)]
 
 
 _PCM = ["-c:a", "pcm_f32le", "-ar", str(SAMPLE_RATE), "-ac", "2"]
 
 
-def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: Path, timeout: float) -> dict[str, Path]:
+def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: Path, timeout: float, social=False, pan=None, story=None) -> dict[str, Path]:
     """Normalize one shot and split it into head/body/tail pieces in a single decode."""
-    frames, seconds = shot.frames, _seconds(shot.frames)
+    frames, seconds = shot.frames, _seconds(shot.frames, plan.fps)
     if media["still"]:
-        inputs = ["-loop", "1", "-framerate", str(FPS), "-t", seconds, "-i", shot.path]
+        inputs = ["-loop", "1", "-framerate", str(plan.fps), "-t", seconds, "-i", shot.path]
     else:
         if media["duration"] and shot.start_ms / 1000 >= media["duration"]:
             raise ValueError(f"Shot {shot.index}: startMs is past the end of the video")
         inputs = ["-ss", f"{shot.start_ms / 1000:.3f}", "-t", seconds, "-i", shot.path]
     w, h = plan.width, plan.height
+    x,y=(.5,.41 if social else .5) if shot.fit else (shot.focus_x,.5)
+    if pan is not None:
+        if not isinstance(pan,dict) or any(type(pan.get(k)) not in (float,int) or not 0<=pan[k]<=1 for k in ('x','y')):
+            raise ValueError("Invalid pan")
+        x,y=pan['x'],pan['y']
     framing = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
-               f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x101017" if shot.fit else
+               f"pad={w}:{h}:trunc((ow-iw)*{x:.6f}/2)*2:trunc((oh-ih)*{y:.6f}/2)*2:color=0x101017" if shot.fit else
                f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-               f"crop={w}:{h}:x=(iw-ow)*{shot.focus_x:.4f}:y=(ih-oh)/2")
-    video = (f"[0:v:0]setpts=PTS-STARTPTS,fps={FPS},{framing},setsar=1,format=yuv420p,"
+               f"crop={w}:{h}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f}")
+    if story:
+        comic=story.get("comic") is True
+        top=round(h*.2/2)*2 if comic else (h-w)//4*2
+        bg='0xe6f1f6' if comic else 'black'
+        framing=(f"scale={w}:{w}:force_original_aspect_ratio=increase:flags=lanczos,"
+                 f"crop={w}:{w}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f},pad={w}:{h}:0:{top}:color={bg}")
+    video = (f"[0:v:0]setpts=PTS-STARTPTS,fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")
-    samples = frames * SAMPLES_PER_FRAME
+    samples = frames * plan.samples_per_frame
     if media["audio"] and not media["still"]:
         audio = (f"[0:a:0]asetpts=PTS-STARTPTS,aresample={SAMPLE_RATE}:async=1:first_pts=0,"
                  f"aformat=sample_fmts=flt:channel_layouts=stereo,apad,atrim=end_sample={samples}")
@@ -472,11 +599,11 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
     paths: dict[str, Path] = {}
     for k, (name, (a, b)) in enumerate(ranges.items()):
         graph.append(f"[v{k}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[vo{k}]")
-        graph.append(f"[a{k}]atrim=start_sample={a * SAMPLES_PER_FRAME}:end_sample={b * SAMPLES_PER_FRAME},"
+        graph.append(f"[a{k}]atrim=start_sample={a * plan.samples_per_frame}:end_sample={b * plan.samples_per_frame},"
                      f"asetpts=PTS-STARTPTS[ao{k}]")
         paths[name] = work / f"s{shot.index:04d}_{name}.mov"
-        outputs += ["-map", f"[vo{k}]", "-map", f"[ao{k}]", *_x264(plan.preview, False), *_PCM,
-                    "-r", str(FPS), str(paths[name])]
+        outputs += ["-map", f"[vo{k}]", "-map", f"[ao{k}]", *_x264(plan, False), *_PCM,
+                    "-r", str(plan.fps), str(paths[name])]
     _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs,
           "-filter_complex", ";".join(graph), *outputs], timeout=timeout)
     return paths
@@ -485,16 +612,16 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
 def _transition_piece(ffmpeg: str, plan: CutPlan, index: int, tail: Path, head: Path, work: Path,
                       timeout: float) -> Path:
     transition = plan.transitions[index]
-    frames, seconds = transition.frames, _seconds(transition.frames)
+    frames, seconds = transition.frames, _seconds(transition.frames, plan.fps)
     out = work / f"t{index:04d}.mov"
-    graph = (f"[0:v]fps={FPS},settb=1/{FPS}[x];[1:v]fps={FPS},settb=1/{FPS}[y];"
+    graph = (f"[0:v]fps={plan.fps},settb=1/{plan.fps}[x];[1:v]fps={plan.fps},settb=1/{plan.fps}[y];"
              f"[x][y]xfade=transition={transition.xfade}:duration={seconds}:offset=0,"
              f"trim=end_frame={frames},format=yuv420p[v];"
              f"[0:a][1:a]acrossfade=d={seconds}:c1=tri:c2=tri,apad,"
-             f"atrim=end_sample={frames * SAMPLES_PER_FRAME}[a]")
+             f"atrim=end_sample={frames * plan.samples_per_frame}[a]")
     _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", str(tail), "-i", str(head),
-          "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *_x264(plan.preview, False), *_PCM,
-          "-r", str(FPS), str(out)], timeout=timeout)
+          "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *_x264(plan, False), *_PCM,
+          "-r", str(plan.fps), str(out)], timeout=timeout)
     return out
 
 
@@ -513,33 +640,41 @@ def _gain_for_mix(ffmpeg: str, inputs: list[str], audio: str, timeout: float) ->
 
 
 def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path | None, out: Path,
-                timeout: float, music=None, normalize=False) -> None:
+                timeout: float, music=None, normalize=False, layers=None, project=None) -> None:
     listing = out.parent / "pieces.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file '{p.name}'\n" for p in pieces))
     inputs = ["-f", "concat", "-i", str(listing)]
     if music:
         music_inputs = ["-ss", str(music["startMs"] / 1000), "-protocol_whitelist", "file", "-format_whitelist", "mov", "-i", music["path"]]
-        fade = min(0.5, plan.total_frames / FPS / 4)
-        effects = f",afade=t=in:d=0.05,afade=t=out:st={plan.total_frames/FPS-fade}:d={fade}"
+        fade = min(0.5, plan.total_frames / plan.fps / 4)
+        effects = f",afade=t=in:d=0.05,afade=t=out:st={plan.total_frames/plan.fps-fade}:d={fade}"
     else:
         music_inputs, effects = list(inputs), ""
     chain = (f"aresample={SAMPLE_RATE}:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-             f"apad,atrim=end_sample={plan.total_frames * SAMPLES_PER_FRAME}" + effects)
+             f"apad,atrim=end_sample={plan.total_frames * plan.samples_per_frame}" + effects)
     gain = _gain_for_mix(ffmpeg, music_inputs, "[0:a:0]" + chain, timeout) if normalize else 0.0
     if not normalize and effects:
         chain = chain.removesuffix(effects)
-    video = f"[0:v]fps={FPS},format=yuv420p,setsar=1"
+    video = f"[0:v]fps={plan.fps},format=yuv420p,setsar=1"
+    tail_frames=plan.total_frames-plan.shots[-1].start_frame-plan.shots[-1].frames
+    if tail_frames>0:
+        video+=f",tpad=stop_mode=add:stop={tail_frames}:color=black"
     if captions is not None:
         inputs += ["-f", "concat", "-safe", "0", "-i", str(captions)]  # safe mode forbids "option" lines
-        graph = (f"{video}[base];[1:v]fps={FPS},format=rgba[cap];"
-                 f"[base][cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
-    else:
-        graph = f"{video}[v]"
     track = 0
     if music:
         track = 2 if captions is not None else 1
         inputs += music_inputs
-    if music and not normalize:
+    from .edit_layers import video_stack
+    stack, top, layers = video_stack(inputs, plan, [] if layers is None else layers, project, plan.fps,
+                                     lambda file: _probe(_binary(FFPROBE, "ffprobe"), file))
+    graph = f"{video}[maincut]{stack}"
+    if captions is not None:
+        graph += (f";[1:v]fps={plan.fps},format=rgba[cap];"
+                  f"{top}[cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
+    else:
+        graph += f";{top}null[v]"
+    if music and not normalize and not layers:
         probe = _binary(FFPROBE, "ffprobe")
         info = json.loads(_run([probe,"-v","error","-protocol_whitelist","file","-format_whitelist","mov",
                                 "-select_streams","a:0","-show_entries","stream=codec_name,duration","-of","json",music["path"]],timeout=30))
@@ -549,13 +684,15 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
         if stream.get("codec_name") == "aac":
             # Let the MP4 edit list skip partial AAC packets. No sample-rate conversion or gain.
             _run([ffmpeg, "-nostdin","-loglevel","error","-n", *inputs, "-filter_complex", graph,
-                  "-map","[v]","-map",f"{track}:a:0","-t",_seconds(plan.total_frames),*_x264(plan.preview, True),
-                  "-r",str(FPS),"-c:a","copy","-use_editlist","1","-movflags","+faststart",str(out)],timeout=timeout)
+                  "-map","[v]","-map",f"{track}:a:0","-t",_seconds(plan.total_frames, plan.fps),*_x264(plan, True),
+                  "-r",str(plan.fps),"-c:a","copy","-use_editlist","1","-movflags","+faststart",str(out)],timeout=timeout)
             return
     graph += f";[{track}:a:0]{chain},volume={gain:.4f}dB[a]"
+    from .edit_layers import compose
+    graph, video_label, audio_label = compose(graph, inputs, plan, layers or [], project, out.parent, plan.fps)
     _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, "-filter_complex", graph,
-          "-map", "[v]", "-map", "[a]", "-frames:v", str(plan.total_frames), *_x264(plan.preview, True),
-          "-r", str(FPS), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k", "-ar", str(SAMPLE_RATE),
+          "-map", video_label, "-map", audio_label, "-frames:v", str(plan.total_frames), *_x264(plan, True),
+          "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k", "-ar", str(SAMPLE_RATE),
           "-ac", "2", "-movflags", "+faststart", str(out)], timeout=timeout)
 
 
@@ -571,7 +708,8 @@ def _publish(source: Path, output: Path) -> None:
 
 
 def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, portrait: bool = True,
-               preview: bool = False, music=None, look=None, normalize=False) -> dict:
+               preview: bool = False, music=None, look=None, normalize=False, progress=None,
+               resolution: int = 1080, fps: int = FPS, quality: str = "standard") -> dict:
     """Render ``shots`` joined by ``transitions`` into a new MP4 at ``output``.
 
     Returns the output path, size, duration and the caption cues as they appear on the output timeline.
@@ -584,12 +722,27 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         raise FileExistsError(f"Refusing to overwrite {output}")
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
-    plan = plan_cut(shots, transitions, portrait=portrait, preview=preview)
+    plan = plan_cut(shots, transitions, portrait=portrait, preview=preview, resolution=resolution, fps=fps, quality=quality)
     ffmpeg, ffprobe = _binary(FFMPEG, "ffmpeg"), _binary(FFPROBE, "ffprobe")
+    if isinstance(look,dict):
+        aspect=look.get("sourceAspect")
+        if aspect is not None:
+            if type(aspect) not in (float,int) or not .25<=aspect<=4: raise ValueError("Invalid aspect")
+            short=540 if preview else resolution
+            w,h=(short,short/aspect) if aspect<1 else (short*aspect,short)
+            factor=min(1,(960 if preview else 3840)/max(w,h))
+            plan=replace(plan,width=round(w*factor/2)*2,height=round(h*factor/2)*2)
+        duration=look.get('timelineMs')
+        if duration is not None:
+            if not _is_int(duration) or not 0<duration<=MAX_TOTAL_MS: raise ValueError('Invalid timeline duration')
+            plan=replace(plan,total_frames=max(plan.total_frames,_ms_to_frames(duration,fps)))
     media = [_probe(ffprobe, shot.path) for shot in plan.shots]
+    framing=look.get("framing") if isinstance(look,dict) else None
+    if framing is not None and (not isinstance(framing,list) or len(framing)!=len(plan.shots)):
+        raise ValueError("Invalid framing")
     # Generous per-step ceilings: a stuck process is killed instead of hanging the caller.
-    step_timeout = 300 + 4 * max(s.frames for s in plan.shots) / FPS * (1 if preview else 3)
-    final_timeout = 600 + 6 * plan.total_frames / FPS
+    step_timeout = 300 + 4 * max(s.frames for s in plan.shots) / plan.fps * (1 if preview else 3)
+    final_timeout = 600 + 6 * plan.total_frames / plan.fps
 
     with tempfile.TemporaryDirectory(prefix=".cut-render-", dir=output.parent) as tmp:
         work = Path(tmp)
@@ -597,7 +750,9 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         pieces: list[Path] = []
         previous_tail: Path | None = None
         for shot, info in zip(plan.shots, media):
-            parts = _shot_pieces(ffmpeg, plan, shot, info, work, step_timeout)
+            if progress:
+                progress(shot.index + 1)
+            parts = _shot_pieces(ffmpeg, plan, shot, info, work, step_timeout, story=look.get("story") if portrait and isinstance(look,dict) and look.get("style")=="social" else None, pan=framing[shot.index] if framing else None, social=portrait and isinstance(look, dict) and look.get("style") == "social")
             if shot.index > 0 and plan.transitions[shot.index - 1].frames:
                 pieces.append(_transition_piece(ffmpeg, plan, shot.index - 1, previous_tail, parts["head"],
                                                 work, step_timeout))
@@ -607,14 +762,17 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
                 pieces.append(parts["body"])
             previous_tail = parts.get("tail")
         result = work / "out.mp4"
-        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize)
+        if progress:
+            progress(0)
+        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, output.parent.parent.resolve())
         _publish(result, output)
 
     return {
         "output": str(output),
         "width": plan.width,
         "height": plan.height,
-        "fps": FPS,
+        "fps": plan.fps,
+        "quality": plan.quality,
         "durationMs": plan.duration_ms,
         "cues": [{"startMs": c.start_ms, "endMs": c.end_ms, "text": c.text} for c in plan.cues],
     }

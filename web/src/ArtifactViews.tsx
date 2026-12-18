@@ -1,3 +1,4 @@
+import {initPreviewVolume} from './previewVolume';
 import {CompareCuts} from './CompareCuts';
 import {useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -289,7 +290,7 @@ function FileLibrary({files, production, onPreview}: {files: Artifact[]; product
     <section key={group} className="library-file-group">
       <h3 className="library-section-label">{group === 'experimental' ? t('mode.code') : group ? boardSceneTitle(entries[0].path, production, t) : t('files.project')}</h3>
       {entries.filter(f => f.path === 'experimental/final_video.mp4').map(f =>
-        <video key={f.url} className="experimental-film" controls playsInline preload="none" poster={f.previewUrl && mediaUrl(f, true)} src={mediaUrl(f)} aria-label={t('files.codeFilm')}/>)}
+        <video onLoadStart={initPreviewVolume} key={f.url} className="experimental-film" controls playsInline preload="none" poster={f.previewUrl && mediaUrl(f, true)} src={mediaUrl(f)} aria-label={t('files.codeFilm')}/>)}
       {entries.filter(f => f.kind === 'document').map((file) => <FileItem key={file.url} file={file} media={media} onPreview={onPreview}/>)}
       <MediaGrid items={entries.filter(f => f.kind !== 'document' && f.path !== 'experimental/final_video.mp4')} onPreview={onPreview}/>
     </section>)}</>;
@@ -309,7 +310,7 @@ function MediaTile({item, onPreview}: {item: Artifact; onPreview: Preview}) {
   const label = t(video ? 'media.play' : 'media.previewItem', {label: visualArtifactLabel(item, t)});
   return <button type="button" className={'shot-still' + (video ? ' shot-clip' : '')} aria-label={label} title={label} onClick={() => onPreview(item)}>
     {video && !item.previewUrl
-      ? <video src={mediaUrl(item)} muted playsInline preload={item.path.startsWith('experimental/') ? 'none' : 'metadata'} aria-hidden="true"/>
+      ? <video onLoadStart={initPreviewVolume} src={mediaUrl(item)} muted playsInline preload={item.path.startsWith('experimental/') ? 'none' : 'metadata'} aria-hidden="true"/>
       : <img alt="" loading="lazy" src={mediaUrl(item, true)}/>}
     {video && <Play size={16}/>}
   </button>;
@@ -359,7 +360,7 @@ function MediaPreviewDialog({artifact, onClose}: {artifact: Artifact; onClose: (
       <button className="icon-button" aria-label={t('media.closePreview')} onClick={onClose}><X size={18}/></button>
     </header>
     {artifact.kind === 'image' ? <img src={mediaUrl(artifact)} alt={label}/> :
-      <video src={mediaUrl(artifact)} controls autoPlay playsInline/>}
+      <video onLoadStart={initPreviewVolume} src={mediaUrl(artifact)} controls autoPlay playsInline/>}
   </dialog>;
 }
 

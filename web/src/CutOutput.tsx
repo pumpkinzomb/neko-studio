@@ -1,4 +1,9 @@
-import {useRef,useState} from 'react';
+import {ExportSettings,useOutput} from './ExportSettings';
+import {adjustedInsets, parseSafePrefs, safeAreaStorageKey, SAFE_PLATFORMS} from './safeArea/safeModel';
+import {initPreviewVolume} from './previewVolume';
+import {ShortReview} from './ShortReview';
+import {stageText,type RenderStage} from './EditMonitor';
+import {useRef,useState,useEffect} from 'react';
 import {createPortal} from 'react-dom';
 import {Clapperboard, X} from 'lucide-react';
 import {shotTimeline, type Production} from './production';
@@ -11,7 +16,7 @@ import {uploadWorkspaceFile,getArtifacts} from './api';
 import './cutOutput.css';
 import {CaptionLooks,lookKey,readLook} from './captions/CaptionLooks';
 
-type Props={production:Production;projectId:string;files:Artifact[];transitions:Transition[];selectedIndex:number};
+type Props={sources?:Map<string,{file?:Artifact;clip:import('./manualModel').Clip}>;production:Production;projectId:string;files:Artifact[];transitions:Transition[];selectedIndex:number};
 type Binding={path:string;startMs:number;fit?:boolean;focusX?:number};
 export function CutOutput(props:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -23,19 +28,33 @@ export function CutOutput(props:Props) {
       {open&&<Output {...props} close={()=>dialog.current?.close()}/>}
     </dialog>,document.body)}</>;
 }
-function Output({production,projectId,files,transitions,selectedIndex,close}:Props&{close:()=>void}) {
+function Output({sources,production,projectId,files,transitions,selectedIndex,close}:Props&{close:()=>void}) {
   const ko=useI18n().locale==='ko';
   const tx=(en:string,kr:string)=>ko?kr:en;
   const work=production.scenes[0].id;
   const key='neko-studio.sources.v1.'+encodeURIComponent(projectId)+'.'+work;
   const appearance=lookKey(projectId,work);
   const [look,setLook]=useState(()=>readLook(appearance));
-  const [links,setLinks]=useState<Record<string,Binding>>(()=>{try{return JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{return {}}});
+  const [links,setLinks]=useState<Record<string,Binding>>(()=>{
+    const inherited:Record<string,Binding>={};
+    sources?.forEach(({file,clip},id)=>{
+      if(file?.path.startsWith('uploads/'))inherited[id]={path:file.path,startMs:clip.startMs,fit:clip.fit,focusX:clip.focusX};
+    });
+    try{return {...inherited,...JSON.parse(localStorage.getItem(key)||'{}')}}catch{return inherited}
+  });
   const [pool,setPool]=useState(files);
   const [track,setTrack]=useState(()=>localStorage.getItem(key+'.music')||'');
   const [offset,setOffset]=useState(()=>Number(localStorage.getItem(key+'.start'))||0);
   const [normalize,setNormalize]=useState(false);
+  const [layout,setLayout]=useState(()=>parseSafePrefs(localStorage.getItem(safeAreaStorageKey(projectId))));
+  const [output,configure]=useOutput(projectId);
   const [portrait,setPortrait]=useState(true);
+  const [stage,setStage]=useState<RenderStage>();
+  useEffect(()=>{
+    const update=(e:Event)=>{const d=(e as CustomEvent).detail;if(d.id===projectId)setStage(d.stage??undefined)};
+    window.addEventListener('studio-render',update);
+    return ()=>window.removeEventListener('studio-render',update);
+  },[projectId]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [result,setResult]=useState<{url:string;name:string}>();
@@ -74,7 +93,7 @@ function Output({production,projectId,files,transitions,selectedIndex,close}:Pro
     setBusy(true);setError('');setResult(undefined);
     try{
       const response=await fetch('/api/cut',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-        sessionId:projectId,portrait,preview,look,normalize,
+        sessionId:projectId,portrait,preview,look:{...look,output,safe:portrait&&layout.platform!=="off"?adjustedInsets(layout.platform,layout.extra):undefined},normalize,
         music:track?{path:track,startMs:Math.round(offset*1000)+(preview?rows.slice(0,from).reduce((t,r,i)=>t+r.durationMs-transitions[i].durationMs,0):0)}:undefined,
         transitions:preview?transitions.slice(from,from+1):transitions,
         shots:chosen.map(r=>({path:r.source?.path,startMs:r.startMs,durationMs:r.durationMs,cues:r.cues,fit:links[r.id]?.fit??true,focusX:links[r.id]?.focusX??0.5}))})});
@@ -86,12 +105,13 @@ function Output({production,projectId,files,transitions,selectedIndex,close}:Pro
   return <section>
     <header><strong>{production.title}</strong><button className="icon-button" aria-label={tx('Close','닫기')} onClick={close}><X size={17}/></button></header>
     <div className="cut-layout">
-      <div className="cut-screen">{result?<video key={result.url} src={result.url} controls playsInline/>:
-        rows[selectedIndex]?.source?.kind==='video'?<video src={rows[selectedIndex].source?.url} controls playsInline/>:
+      <div className="cut-screen">{result?<video onLoadStart={initPreviewVolume} key={result.url} src={result.url} controls playsInline/>:
+        rows[selectedIndex]?.source?.kind==='video'?<video onLoadStart={initPreviewVolume} src={rows[selectedIndex].source?.url} controls playsInline/>:
         rows[selectedIndex]?.source?<img alt="" src={rows[selectedIndex].source?.url}/>:tx('Select media for this shot','이 샷에 미디어를 연결하세요')}</div>
       <fieldset disabled={busy}>
         <strong>{result?tx('Rendered version','렌더링 결과'):tx('Source clip','원본 클립')} · {cues.length} {tx('captions','자막')}</strong>
         <p>{tx('Sources & in points · saved in this browser. Still images hold for the shot duration.','소스와 시작점은 이 브라우저에 저장돼요. 이미지는 샷 길이만큼 유지돼요.')}</p>
+        <div hidden={!portrait}><ShortReview key={key} storageKey={key+'.review'} idea={production.idea} rows={rows} overlaps={transitions.map(t=>t.durationMs)}/></div>
         <CaptionLooks storageKey={appearance} sample={cues[0]?.text} onChange={v=>{setLook(v);setResult(undefined)}}/>
         <div className="cut-sources">{rows.map(r=><div key={r.id} data-active={r.number===selectedIndex+1}>
           <b>{String(r.number).padStart(2,'0')}</b>
@@ -121,10 +141,14 @@ function Output({production,projectId,files,transitions,selectedIndex,close}:Pro
           </select>
         </label>
         {track&&<label>{tx('Music start (s)','원곡 시작점(초)')}<input type="number" min="0" step=".01" value={offset} onChange={e=>{setOffset(Number(e.target.value));setResult(undefined);localStorage.setItem(key+'.start',e.target.value)}}/></label>}
+        {portrait&&<label>{tx('Caption safe area','자막 안전영역')}<select value={layout.platform} onChange={e=>{const platform=SAFE_PLATFORMS.find(p=>p===e.target.value);if(platform){setLayout({...layout,platform});setResult(undefined)}}}>
+          {SAFE_PLATFORMS.map(p=><option key={p} value={p}>{p==='off'?tx('Off','끄기'):p+' +'+Math.round(layout.extra*100)+'%'}</option>)}
+        </select></label>}
+        <ExportSettings output={output} onChange={v=>{configure(v);setResult(undefined)}} ko={ko} portrait={portrait} busy={busy}/>
         <select aria-label={tx('Format','비율')} value={portrait?'9:16':'16:9'} onChange={e=>{setPortrait(e.target.value==='9:16');setResult(undefined)}}><option>9:16</option><option>16:9</option></select>
         <button disabled={pair.some(r=>!r.source)} onClick={()=>void render(true)}>{tx('Preview','미리보기')} {pair.map(r=>r.number).join(' → ')}</button>
-        <button className="cut-launch" disabled={rows.some(r=>!r.source)} onClick={()=>void render(false)}>{tx('Render MP4','MP4 만들기')} · 1080p</button>
-        {busy&&<p role="status">{tx('Processing locally…','로컬 처리 중…')}</p>}
+        <button className="cut-launch" disabled={rows.some(r=>!r.source)} onClick={()=>void render(false)}>{tx('Render MP4','MP4 만들기')} · {output.resolution}p</button>
+        {busy&&<p role="status">{stage?stageText(stage,ko):tx('Processing locally…','로컬 처리 중…')}</p>}
         {error&&<p role="alert">{error}</p>}
         {result&&<a download={result.name} href={result.url}>{tx('Download MP4','MP4 다운로드')}</a>}
       </fieldset>

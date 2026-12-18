@@ -1,0 +1,23 @@
+name: neko-studio-vm
+services:
+  studio:
+    image: ${STUDIO_IMAGE:?use a tested digest}
+    init: true
+    ports: ["127.0.0.1:4174:4174"]
+    environment:
+      NEKO_DOMAIN: ${NEKO_DOMAIN:?set a bare domain}
+    volumes: ["studio-data:/data"]
+    read_only: true
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4174/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+volumes:
+  studio-data:
+    external: true
+    name: ${STUDIO_VOLUME:?choose an existing volume}

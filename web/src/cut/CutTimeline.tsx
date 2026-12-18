@@ -1,3 +1,5 @@
+import {previewTimes,useExportFrames} from './exportFrames';
+import {Zoom,useZoom} from '../TimelineZoom';
 import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react';
 import {ArrowRight, Clapperboard, Film, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
 import {CutOutput} from '../CutOutput';
@@ -34,7 +36,7 @@ const TEXT = {
     trimmed: '−{time} in transitions', hint: 'Select a join between two shots to set its transition.',
     join: 'Transition from shot {a} to shot {b}: {type}', editor: 'Shot {a} → Shot {b}', duration: 'Duration',
     max: 'Up to {ms} ms, half the shorter shot', tooShort: 'These shots are too short for a transition.',
-    close: 'Close transition editor', noMedia: 'No frame yet', edit: 'Edit shot',
+    close: 'Close transition editor', noMedia: 'No preview', edit: 'Edit shot',
     type: {cut: 'Cut', dissolve: 'Dissolve', black: 'Through black', wipeleft: 'Wipe left', slideright: 'Slide right'},
   },
   ko: {
@@ -42,7 +44,7 @@ const TEXT = {
     trimmed: '트랜지션 −{time}', hint: '샷 사이 이음점을 눌러 트랜지션을 정하세요.',
     join: '샷 {a}에서 샷 {b}로 넘어가는 트랜지션: {type}', editor: '샷 {a} → 샷 {b}', duration: '길이',
     max: '최대 {ms}ms (짧은 샷의 절반)', tooShort: '샷이 너무 짧아 트랜지션을 넣을 수 없습니다.',
-    close: '트랜지션 편집 닫기', noMedia: '아직 프레임 없음', edit: '샷 편집',
+    close: '트랜지션 편집 닫기', noMedia: '미리보기 없음', edit: '샷 편집',
     type: {cut: '컷', dissolve: '디졸브', black: '블랙 페이드', wipeleft: '왼쪽 와이프', slideright: '오른쪽 슬라이드'},
   },
 };
@@ -55,18 +57,15 @@ function localStore() {
   try { return window.localStorage; } catch { return undefined; }
 }
 
-const MIN_CLIP_PX = 76;
-const BASE_PX_PER_MS = 0.03; // 30 px per second
-const MAX_PX_PER_MS = 0.2;
-const TRACK_PAD = 12;
-
 function tickLabel(ms: number, step: number) {
   if (step < 1000) return formatCutTime(ms);
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export default function CutTimeline({production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
+export default function CutTimeline({exportUrl,at=0,seek,sources,production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
+  exportUrl?:string;at?:number;seek?:(ms:number)=>void;
+  sources?:Map<string,{file?:Artifact;clip:import('../manualModel').Clip}>;
   production: Production; projectId: string; files: Artifact[];
   /** shotMediaIndex(files), keyed by shot directory. */
   media: Map<string, ShotMedia>;
@@ -89,27 +88,15 @@ export default function CutTimeline({production, projectId, files, media, nodeFo
   }
   const transitions = useMemo(() => resolveTransitions(shots, saved), [shots, saved]);
   const layout = useMemo(() => cutLayout(shots, transitions), [shots, transitions]);
+  const missing=layout.clips.some(({shot})=>!sources?.get(shot.id)?.file&&!shotThumbnail(media.get(nodeForShot.get(shot.id)??shot.boardDir)??media.get(shot.boardDir)));
+  const frames=useExportFrames(missing&&layout.rawMs===layout.totalMs?exportUrl:undefined,previewTimes(layout.clips));
   const [editing, setEditing] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const clipRefs = useRef(new Map<string, HTMLButtonElement>());
-  const [viewport, setViewport] = useState(0);
-
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setViewport(entry.contentRect.width));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const pxPerMs = useMemo(() => {
-    const shortest = Math.min(...shots.map((s) => s.durationMs).filter((ms) => ms > 0), Infinity);
-    let scale = Math.max(BASE_PX_PER_MS, Number.isFinite(shortest) ? MIN_CLIP_PX / shortest : BASE_PX_PER_MS);
-    if (layout.totalMs > 0 && viewport > 0) scale = Math.max(scale, (viewport - TRACK_PAD * 2) / layout.totalMs);
-    return Math.min(MAX_PX_PER_MS, scale);
-  }, [shots, layout.totalMs, viewport]);
-  const x = (ms: number) => TRACK_PAD + ms * pxPerMs;
-  const trackWidth = x(layout.totalMs) + TRACK_PAD;
+  const {zoom,set,width}=useZoom(scroller,at,layout.totalMs);
+  const trackWidth=Math.max(1,width*zoom);
+  const pxPerMs=trackWidth/Math.max(1,layout.totalMs);
+  const x=(ms:number)=>ms*pxPerMs;
   const ruler = useMemo(() => rulerTicks(layout.totalMs, pxPerMs), [layout.totalMs, pxPerMs]);
 
   const scenes = useMemo(() => {
@@ -127,12 +114,12 @@ export default function CutTimeline({production, projectId, files, media, nodeFo
   // Bring the selected shot into view without moving the page.
   useEffect(() => {
     const el = scroller.current, clip = layout.clips[selectedIndex];
-    if (!el || !clip) return;
+    if (!el || !clip || zoom===1 || seek) return;
     const left = x(clip.startMs), right = x(clip.endMs);
     if (left >= el.scrollLeft + 8 && right <= el.scrollLeft + el.clientWidth - 8) return;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({left: Math.max(0, (left + right) / 2 - el.clientWidth / 2), behavior: reduce ? 'auto' : 'smooth'});
-  }, [selectedIndex, pxPerMs, layout]);
+  }, [selectedIndex, pxPerMs, layout, zoom]);
 
   // A join that no longer exists (shots removed) closes its editor.
   useEffect(() => { if (editing !== null && editing >= transitions.length) setEditing(null); }, [editing, transitions.length]);
@@ -179,14 +166,16 @@ export default function CutTimeline({production, projectId, files, media, nodeFo
         </span>
       </div>
       <div className="cut-actions">
+        <Zoom ko={locale==="ko"} zoom={zoom} set={set}/>
         {editShot && <button type="button" className="cut-edit" onClick={() => onEditShot?.(editShot.id)}><Pencil size={13} aria-hidden="true"/>{text.edit}</button>}
-        <CutOutput production={production} projectId={projectId} files={files} transitions={transitions} selectedIndex={Math.max(0, selectedIndex)}/>
+        <CutOutput sources={sources} production={production} projectId={projectId} files={files} transitions={transitions} selectedIndex={Math.max(0, selectedIndex)}/>
       </div>
     </header>
 
     <div className="cut-scroll" ref={scroller}>
       <div className="cut-track" style={{width: trackWidth}}>
-        <div className="cut-ruler" aria-hidden="true">
+        {seek&&<i className="cut-playhead" style={{left:Math.min(trackWidth-2,x(at))}}/>}
+        <div className="cut-ruler" aria-hidden="true" onClick={e=>seek?.((e.clientX-e.currentTarget.getBoundingClientRect().left)/pxPerMs)}>
           {ruler.ticks.map((ms) => <span key={ms} style={{left: x(ms)}}>{tickLabel(ms, ruler.step)}</span>)}
         </div>
         <div className="cut-scenes" aria-hidden="true">
@@ -198,8 +187,10 @@ export default function CutTimeline({production, projectId, files, media, nodeFo
           {layout.clips.map(({shot, startMs, endMs}, i) => {
             const m = media.get(nodeForShot.get(shot.id) ?? shot.boardDir) ?? media.get(shot.boardDir);
             const thumb = shotThumbnail(m);
+            const source=sources?.get(shot.id);
+            const preview=!thumb&&!source?.file&&!m?.clip?frames[i]:undefined;
             const selected = i === selectedIndex;
-            const label = fill(text.shot, {n: shot.number}) + ' · ' + shot.sceneTitle + ' · ' + formatCutTime(shot.durationMs);
+            const label = fill(text.shot, {n: shot.number}) + ' · ' + shot.sceneTitle + ' · ' + formatCutTime(shot.durationMs)+(preview?(locale==='ko'?' · 완성본 미리보기':' · Export preview'):'');
             return <button key={shot.id} type="button" role="option" aria-selected={selected} aria-label={label} title={label}
               tabIndex={selected || (selectedIndex < 0 && i === 0) ? 0 : -1}
               ref={(el) => { if (el) clipRefs.current.set(shot.id, el); else clipRefs.current.delete(shot.id); }}
@@ -207,7 +198,10 @@ export default function CutTimeline({production, projectId, files, media, nodeFo
               style={{left: x(startMs), width: Math.max(2, (endMs - startMs) * pxPerMs), zIndex: i + 1}}
               onClick={() => onSelectShot(shot.id)}>
               {thumb ? <img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async" draggable={false}/>
-                : <span className="cut-clip-empty" aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}<small>{text.noMedia}</small></span>}
+                : source?.file ? source.file.kind==='video'?<video muted playsInline preload="metadata" src={source.file.url+'#t='+(source.clip.startMs+40)/1000}/>:<img alt="" src={source.file.url}/>
+                : m?.clip ? <video muted playsInline preload="metadata" src={m.clip.url+'#t=0.04'}/>
+                : preview ? <><img src={preview} alt="" draggable={false}/><span className="cut-export-marker" aria-hidden="true"><Film size={12}/></span></>
+                : <span className="cut-clip-empty"   aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}<small>{text.noMedia}</small></span>}
               <span className="cut-clip-meta" aria-hidden="true">
                 <b>{String(shot.number).padStart(2, '0')}</b>{m?.clip && <Play size={10}/>}<span>{(shot.durationMs / 1000).toFixed(1)}s</span>
               </span>

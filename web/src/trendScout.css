@@ -1,0 +1,9 @@
+.trend-scout{border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.trend-scout summary{cursor:pointer;font-weight:600}
+.trend-scout p,.trend-scout li{font-size:12px;color:var(--muted);line-height:1.55;margin:8px 0}
+.trend-scout ul{list-style:none;max-height:180px;overflow:auto;padding:0}
+.trend-scout a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.trend-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.trend-row input{min-width:100px;flex:1}
+.trend-row :is(input,select){padding:7px;background:var(--surface);color:var(--ink);font:inherit;border:1px solid var(--line-strong);border-radius:7px}
+.trend-row button[aria-pressed=true]{background:#3159bf;color:white}

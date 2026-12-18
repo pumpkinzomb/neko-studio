@@ -101,12 +101,12 @@ export function createProductionStoryboardRoute({
           cwd: repoRoot, env, stdio: ['pipe', 'pipe', 'ignore'], timeout: TIMEOUT[operation], windowsHide: true,
         });
       } catch {
-        return resolve({error: 'Could not start the ViMax Python runtime.', statusCode: 500});
+        return resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500});
       }
       let output = '';
       worker.stdout.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-MAX_OUTPUT); });
       worker.stdin.on('error', () => {});
-      worker.once('error', () => resolve({error: 'Could not start the ViMax Python runtime.', statusCode: 500}));
+      worker.once('error', () => resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500}));
       worker.once('close', (code, signal) => {
         if (signal) return resolve({error: 'The storyboard tool did not finish in time.', statusCode: 504});
         resolve(parseBoardOutput(output, code));

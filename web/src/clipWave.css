@@ -1,0 +1,5 @@
+.manual .mx-lanes :is(.main-lane,.insert-lane) button{padding:2px 8px 0;display:flex;align-items:flex-start;line-height:15px;font-size:11px}
+.manual .mx-lanes button .clip-wave{position:absolute;bottom:1px;left:0;width:100%;height:calc(100% - 17px);pointer-events:none;color:#77d8bf}
+.manual .mx-lanes button[aria-pressed=true] .clip-wave{color:currentColor;opacity:.8}
+.manual .mx-lanes button .clip-wave[data-muted=true]{color:#c1d6d2;opacity:.58}
+.manual .mx-lanes .insert-lane button::before{content:'×';margin-right:3px;opacity:.65}

@@ -1,0 +1,28 @@
+import type {Typography} from './Typography';
+import type {Clip} from './manualModel';
+
+// Positions are fractions of the free space, not of the source resolution.
+export type Insert = {
+  typography?:Typography;
+  lane: number; label?:string; gain?:number; path: string; at: number; duration: number; sourceMs: number;
+  x: number; y: number; size: number; opacity: number; hidden?: boolean;
+};
+
+export function sliceInserts(items: Insert[] = [], start: number, end: number) {
+  return items.flatMap(item => {
+    const first = Math.max(start, item.at);
+    const last = Math.min(end, item.at + item.duration);
+    return first < last ? [{...item, at:first-start, duration:last-first,
+      sourceMs:item.sourceMs + first-item.at}] : [];
+  });
+}
+
+export function visibleInserts(c: Clip) {
+  return sliceInserts(c.inserts,0,c.durationMs).filter(v=>!v.hidden).sort((a,b)=>a.lane-b.lane);
+}
+
+export function videoLayers(clips: Clip[]) {
+  const layers = clips.flatMap((c,shot)=>visibleInserts(c).map(v=>({...v,kind:'video' as const,shot})));
+  if (layers.length>12) throw Error('Maximum 12 visible video inserts / 보조 영상은 최대 12개입니다');
+  return layers;
+}

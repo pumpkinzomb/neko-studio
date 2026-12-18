@@ -12,3 +12,8 @@ it('requires one bounded transition per join',()=>{
   for(const transitions of [[],[{type:'black',durationMs:501}],[{type:'cut',durationMs:10}],[{type:'other',durationMs:100}]])
     expect(validateCut({...edit,transitions})).toBe(false);
 });
+it('allows only supported export profiles',()=>{
+  expect(validateCut({...edit,look:{output:{resolution:2160,fps:60,quality:'high'}}})).toBe(true);
+  for(const option of [{resolution:480},{resolution:'1080'},{fps:0},{fps:29.97},{fps:null},{quality:'unknown'}])
+    expect(validateCut({...edit,look:{output:option}})).toBe(false);
+});

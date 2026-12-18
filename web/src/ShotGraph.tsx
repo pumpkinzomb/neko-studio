@@ -1,3 +1,6 @@
+import {EditNodes} from './EditNodes';
+import {arrangement,type Clip} from './manualModel';
+import {LiveGraph,useLive} from './LiveCut';
 import {useEffect, useMemo, useState} from 'react';
 import {Background, Controls, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Node} from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
@@ -10,7 +13,6 @@ import {mediaUrl} from './useArtifactDocuments';
 import {useI18n} from './LocaleContext';
 import type {Artifact, JsonValue} from './types';
 import type {Production} from './production';
-import CutTimeline from './cut/CutTimeline';
 
 const NODE_W = 182, NODE_H = 78;
 /** Selection key for a production shot the graph has no node for yet. */
@@ -43,7 +45,7 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
   /** Maps a shot directory (trailing slash) to its saved plan shot, if any. */
   planShotId?: (dir: string) => string | undefined;
   onEditPlanShot?: (shotId: string) => void;
-  /** With a production, a filmstrip cut is shown under the graph. */
+  /** Plan references stay separate from the central edit timeline. */
   production?: Production | null;
   projectId?: string;
 }) {
@@ -68,6 +70,36 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
     select(node ?? PLAN + shotId);
     if (node) setFocus(f => ({id: node, seq: (f?.seq ?? 0) + 1}));
   }
+  const owner=projectId||session;
+  useEffect(()=>{
+    function focusShot(e:Event){
+      const d=(e as CustomEvent).detail;
+      if(d.id===owner)selectFromTimeline(d.shot);
+    }
+    window.addEventListener('neko-timeline-select',focusShot);
+    return()=>window.removeEventListener('neko-timeline-select',focusShot);
+  },[owner,nodeForShot]);
+  const live=useLive(owner);
+  const [fallback,setFallback]=useState<{owner:string;clips:Clip[]}>();
+  const sourceDoc=files.find(f=>f.path==='production/manual-edit.json')?.url;
+  useEffect(()=>{
+    if(live)return;
+    let cancelled=false;
+    (async()=>{
+      const raw=localStorage.getItem('neko.manual.v1.'+owner);
+      const d=raw?JSON.parse(raw):sourceDoc?await fetch(sourceDoc).then(r=>r.json()):undefined;
+      if(!cancelled)setFallback({owner,clips:Array.isArray(d?.clips)?d.clips:[]});
+    })().catch(()=>{if(!cancelled)setFallback(undefined)});
+    return()=>{cancelled=true};
+  },[owner,sourceDoc,!!live]);
+  const clips=live?.clips??(fallback?.owner===owner?fallback.clips:undefined);
+  const bound=useMemo(()=>new Map((clips||[]).map((clip,i)=>[clip.id,{clip,i,file:files.find(f=>f.path===clip.path)}])),[clips,files]);
+  function openCut(id:string){
+    const match=bound.get(id);
+    if(!match||!clips)return;
+    if(live)live.pick(match.i);
+    else window.dispatchEvent(new CustomEvent('neko-open-cut',{detail:{id:owner,at:arrangement(clips).starts[match.i]/1000}}));
+  }
   const {nodes: laidOut, edges} = useMemo(() => {
     const layout = new dagre.graphlib.Graph().setGraph({rankdir: 'LR', ranksep: 64, nodesep: 26}).setDefaultEdgeLabel(() => ({}));
     for (const shot of graph.shots) layout.setNode(shot.id, {width: NODE_W, height: NODE_H});
@@ -77,23 +109,25 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
       const {x, y} = layout.node(s.id);
       const m = media.get(s.id), thumb = shotThumbnail(m);
       const id = planShotId?.(s.id + '/');
+      const binding=id?bound.get(id):undefined;
+      const source=binding?.file;
       const plan = id ? production?.scenes.flatMap(sc=>sc.shots).find(row=>row.id===id)?.plan : undefined;
       return {id: s.id, width:NODE_W, height:NODE_H,
         handles:[{type:'source',position:Position.Right,x:NODE_W-3,y:NODE_H/2-3,width:6,height:6},
           {type:'target',position:Position.Left,x:-3,y:NODE_H/2-3,width:6,height:6}], position: {x: x - NODE_W / 2, y: y - NODE_H / 2}, className: 'shot-graph-node' + (thumb ? ' has-thumb' : ''),
         sourcePosition: Position.Right, targetPosition: Position.Left, ariaLabel: s.scene + ', ' + s.title,
         data: {label: <>
-          {thumb ? <span className="shot-graph-thumb"><img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async"/>
+          {!thumb&&source&&binding?<span className="shot-graph-thumb">{source.kind==='video'?<video muted playsInline preload="metadata" src={source.url+'#t='+(binding.clip.startMs+40)/1000} style={{width:'100%',height:'100%',objectFit:'contain'}}/>:<img src={source.url} alt=""/>}</span>:thumb ? <span className="shot-graph-thumb"><img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async"/>
             {m?.clip && <Play size={11} aria-hidden="true"/>}</span>
             : <span className="shot-graph-thumb is-empty" aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}</span>}
           <span className="shot-graph-text"><strong>{plan ? s.scene.replace(/[^0-9]/g,'')+' / '+s.title : s.title}</strong><span title={plan?.scene}>{plan?.scene || s.description}</span>
-            <small>{m?.clip ? text.hasClip : thumb ? t('media.keyframe') : text.needsFrame}</small></span>
+            <small>{source&&binding ? (locale==='ko'?'원본 연결 · ':'Source · ')+(binding.clip.startMs/1000).toFixed(2)+'s' : m?.clip ? text.hasClip : thumb ? t('media.keyframe') : text.needsFrame}</small></span>
         </>}};
     });
     const edges = graph.edges.map(e => ({id: e.source + '>' + e.target, source: e.source, target: e.target,
       markerEnd: {type: MarkerType.ArrowClosed}, ariaLabel: e.reasons.map(r => dependencyReasonLabel(r, t)).join(', '), selectable: false}));
     return {nodes, edges};
-  }, [graph, media, t, text, production, planShotId]);
+  }, [graph, media, t, text, production, planShotId, bound, locale]);
   // Selection is controlled so the timeline and graph always agree.
   const nodes = useMemo(() => laidOut.map(n => n.id === selected ? {...n, selected: true} : n), [laidOut, selected]);
   const shot = graph.shots.find(s => s.id === selected);
@@ -101,18 +135,32 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
   const shotMedia = shot ? media.get(shot.id) : undefined;
   const editId = shot && onEditPlanShot ? planShotId?.(shot.id + '/') : undefined;
   const slots = shotMedia && ([['first', shotMedia.first], ['last', shotMedia.last], ['clip', shotMedia.clip]] as const);
-  return <div className="shot-graph">
-    <div className="graph-summary">{t(edges.length === 1 ? 'graph.summaryOne' : 'graph.summary', {shots: graph.shots.length, edges: edges.length})}</div>
+
+  const [mode,setMode]=useState('nodes');
+  const ko=locale==='ko';
+  const modes=!!clips?.length&&<div className="mx-modes">{[['nodes',ko?'편집 노드':'Edit nodes'],...(live?[['list',ko?'목록':'List']]:[]),['refs',ko?'기획 참조':'Plan references']].map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>setMode(v)}>{label}</button>)}</div>;
+  if(live&&mode==='list')return <div className="shot-graph">{modes}<LiveGraph live={live} ko={ko}/></div>;
+  if(clips?.length&&mode!=='refs'){
+    const current=live?.index??Math.max(0,clips.findIndex(c=>c.id===selectedShotId));
+    return <div className="shot-graph">{modes}<EditNodes key={owner} clips={clips} files={files} live={live} ko={ko} index={current}
+      open={()=>openCut(clips[current].id)} pick={i=>{
+        if(live){live.pick(i);return}
+        const id=clips[i]?.id;
+        if(!id)return;
+        select(nodeForShot.get(id)??PLAN+id);
+        window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:id}}));
+      }}/></div>;
+  }
+  return <div className="shot-graph">{modes}
+    <div className="graph-summary">{locale==='ko'?'기획 참조 · 카드를 눌러 원본과 연출 확인':'Plan references · Select a card to inspect'} · {t(edges.length === 1 ? 'graph.summaryOne' : 'graph.summary', {shots: graph.shots.length, edges: edges.length})}</div>
     {nodes.length && !loading ? <div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding: .15, maxZoom: 1}}
       minZoom={.05} maxZoom={2} nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null}
-      onNodeClick={(_, node) => {setFocus(null); select(node.id)}} onPaneClick={() => {setFocus(null);select('')}}>
+      onNodeClick={(_, node) => {const i=live?.clips.findIndex(c=>c.id===planShotId?.(node.id+'/'));if(i!=null&&i>=0)live?.pick(i);if(!live)window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:planShotId?.(node.id+'/')}}));setFocus(null); select(node.id)}} onPaneClick={() => {setFocus(null);select('')}}>
       <Background gap={16} size={1}/><Controls showInteractive={false}/><FocusNode focus={focus}/>
     </ReactFlow></div> : <div className="library-empty"><GitFork size={22}/>{loading ? t('graph.loadingShots') : t('storyboard.empty')}</div>}
-    {production && production.scenes.some(sc => sc.shots.length > 0) && <CutTimeline production={production} projectId={projectId ?? ''}
-      files={files} media={media} nodeForShot={nodeForShot} selectedShotId={selectedShotId} onSelectShot={selectFromTimeline}
-      onEditShot={onEditPlanShot}/>}
     {shot && <section className="graph-inspector"><header><strong>{shot.scene} · {shot.title}</strong>
       <button className="icon-button" aria-label={t('graph.closeDetails')} onClick={() => select('')}><X size={14}/></button></header>
+      {selectedShotId&&bound.get(selectedShotId)?.file&&<button className="shot-edit-button" onClick={()=>{openCut(selectedShotId);setMode('nodes')}}><Film size={14}/>{locale==='ko'?'수정 타임라인에서 열기':'Open in edit timeline'}</button>}
       {slots ? <div className="shot-graph-media">{slots.map(([key, item]) => <figure key={key}>
         {item ? <button type="button" className="shot-graph-tile" onClick={() => onPreview(item)}
           aria-label={text.open.replace('{label}', text[key])} title={text.open.replace('{label}', text[key])}>
@@ -120,7 +168,7 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
           {item.kind === 'video' && <Play size={14} className="shot-graph-play" aria-hidden="true"/>}
         </button> : <span className="shot-graph-tile is-empty">{text.missing}</span>}
         <figcaption>{text[key]}</figcaption></figure>)}</div>
-        : <p className="shot-graph-none">{text.none}</p>}
+        : selectedShotId&&bound.get(selectedShotId)?.file?null:<p className="shot-graph-none">{text.none}</p>}
       {editId && <button type="button" className="shot-edit-button" onClick={() => onEditPlanShot?.(editId)}>
         <Pencil size={13}/>{t('board.editShot')}</button>}
       <details><summary>{locale==='ko'?'연출 상세':'Direction details'}</summary><p>{shot.description}</p></details>{upstream.map(e => {

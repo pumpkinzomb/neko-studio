@@ -10,8 +10,8 @@ const fields = [
   {key: 'video', label: 'models.video', Icon: Film},
 ] as const;
 
-export function ComposerModels({busy, ratio, ratioLocked, onRatio, onNewProject, experimental}: {
-  experimental?: boolean;
+export function ComposerModels({onSettings,busy, ratio, ratioLocked, onRatio, onNewProject, experimental}: {
+  onSettings:()=>void; experimental?: boolean;
   busy: boolean; ratio: string; ratioLocked: boolean; onRatio: (value: string) => void; onNewProject: () => void;
 }) {
   const {t} = useI18n();
@@ -38,7 +38,7 @@ export function ComposerModels({busy, ratio, ratioLocked, onRatio, onNewProject,
       onClick={() => setOpen(open === 'models' ? null : 'models')}>
       <SlidersHorizontal size={15} /><span>{t('models.trigger')}</span><ChevronDown size={12} />
     </button>
-    {open === 'models' && !busy && <ModelOptions experimental={experimental} onSaved={(c) => {
+    {open === 'models' && !busy && <ModelOptions onSettings={()=>{setOpen(null);onSettings()}} experimental={experimental} onSaved={(c) => {
       if (!ratioLocked && !c.aspectRatios.includes(ratio)) onRatio(c.aspectRatios[0]);
       close();
     }} />}
@@ -84,8 +84,24 @@ function RatioOptions({ratio, busy, locked, onChoose, onNew}: {
   </section>;
 }
 
-function ModelOptions({onSaved, experimental}: {onSaved: (config: AgentConfig) => void; experimental?: boolean}) {
+function ModelOptions({onSettings,onSaved, experimental}: {onSettings:()=>void; onSaved: (config: AgentConfig) => void; experimental?: boolean}) {
   const {t} = useI18n();
+  const ko=useI18n().locale==='ko';
+  const [catalog,setCatalog]=useState<Partial<Record<ModelKind,string[]>>>({});
+  const [loading,setLoading]=useState(false);
+  const [query,setQuery]=useState('');
+  async function load(){
+    setLoading(true);setError('');
+    try{
+      const response=await fetch('/api/openrouter-catalog',{method:'POST'});
+      if(!response.ok)throw Error();
+      const list=await response.json();
+      if(!fields.every(({key})=>Array.isArray(list[key])))throw Error();
+      setCatalog(list);
+      if(fields.some(({key})=>models?.[key].openRouter&&!list[key].length))setError(ko?'일부 목록을 가져오지 못했어요.':'Some lists are unavailable.');
+    }catch{setError(ko?'목록 조회 실패 · 기본 목록을 사용하세요.':'Catalog unavailable. Presets still work.')}
+    finally{setLoading(false)}
+  }
   const [models, setModels] = useState<AgentConfig['models']>();
   const [draft, setDraft] = useState<Partial<Record<ModelKind, string>>>({});
   const [custom, setCustom] = useState<Partial<Record<ModelKind, boolean>>>({});
@@ -107,6 +123,12 @@ function ModelOptions({onSaved, experimental}: {onSaved: (config: AgentConfig) =
   }
   return <form id="composer-model-options" className="model-options" aria-label={t('models.options')}
     onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <div className="model-links">
+      <button type="button" disabled={saving} onClick={onSettings}>{ko?'연결 서비스 · API 키':'Providers & API keys'} ↗</button>
+      {models&&fields.some(({key})=>models[key].openRouter)&&<button type="button" disabled={loading||saving} onClick={()=>void load()}>{loading?'…':ko?'OpenRouter 목록 불러오기':'Load OpenRouter catalog'}</button>}
+    </div>
+    {catalog.llm&&<><input className="catalog-search" type="search" placeholder={ko?'모델 검색':'Search models'} aria-label={ko?'모델 검색':'Search models'} value={query} onChange={e=>setQuery(e.target.value)}/>
+      <small>{ko?'공개 목록 · 모델별 입력 형식과 지원 비율을 확인하세요.':'Public catalog · check model inputs and aspect ratios.'}</small></>}
     {models ? fields.filter(f => !experimental || f.key !== 'video').map(({key, label, Icon}) => <div key={key} className="model-field">
       <label htmlFor={'model-' + key}><Icon size={15} />{t(label)}</label>
       <select id={'model-' + key} disabled={saving || models[key].locked}
@@ -116,7 +138,8 @@ function ModelOptions({onSaved, experimental}: {onSaved: (config: AgentConfig) =
           setCustom({...custom, [key]: !e.target.value});
           setDraft({...draft, [key]: e.target.value});
         }}>
-        {models[key].choices.map((name) => <option key={name}>{name}</option>)}
+        {[...new Set([draft[key]||models[key].current,...models[key].choices,...(models[key].openRouter?catalog[key]||[]:[])])]
+          .filter(name=>name===(draft[key]||models[key].current)||!models[key].openRouter||name.toLowerCase().includes(query.trim().toLowerCase())).map((name) => <option key={name}>{name}</option>)}
         <option value="">{t('models.custom')}</option>
       </select>
       {custom[key] && <input autoFocus aria-label={t('models.customLabel', {label: t(label)})} value={draft[key] ?? ''} disabled={saving}

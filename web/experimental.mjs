@@ -19,7 +19,7 @@ function call(name, args = {}, signal) {
     const child = execFile(python.command, [...python.args, '-m', 'agent_runtime.experimental'],
       {timeout: 300_000, maxBuffer: 2_000_000, signal}, (error, stdout) => {
         jobs.delete(child);
-        if (error) return reject(new Error('ViMax worker failed or timed out: ' + name));
+        if (error) return reject(new Error('Neko Studio worker failed or timed out: ' + name));
         try {
           const value = JSON.parse(stdout);
           if (value.error) reject(new Error(value.error));

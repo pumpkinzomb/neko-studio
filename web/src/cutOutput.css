@@ -25,3 +25,8 @@
 @media(max-width:560px){.compare-grid{grid-template-columns:1fr}.compare-grid video,.compare-grid p{height:52dvh}}
 .cut-timeline button.cut-launch{color:white}
 .shot-graph .graph-inspector details summary{font-size:12px;color:var(--muted);cursor:pointer}
+.short-review{border:1px solid var(--line);border-radius:9px;padding:10px}
+.short-review summary{cursor:pointer;font-weight:600}
+.short-review :is(label,p,ul){margin-block:8px}
+.short-review textarea{width:100%;box-sizing:border-box;resize:vertical;color:inherit;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;font:inherit}
+.short-review ul{max-height:120px;overflow:auto;padding-left:20px}

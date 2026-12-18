@@ -1,3 +1,4 @@
+import {strategies} from './shortStrategy';
 import type {Locale} from './i18n';
 
 export const hooks = {
@@ -18,5 +19,5 @@ export type Hook = keyof typeof hooks;
 export function shortIdea(idea:string,hook:Hook|'',locale:Locale){
   if(!hook||!idea.trim())return idea;
   const framing=locale==='ko'?'9:16 숏폼. 초점을 하나만 유지한다. 단체는 화면을 넓히고 인물은 얼굴과 손을 보존한다.':'9:16 short. One focal point. Widen for groups, protect faces and hands.';
-  return [idea.trim(),framing,hooks[hook][locale][1]].join('\n');
+  return [idea.trim(),framing,hooks[hook][locale][1],strategies[hook][locale].title,strategies[hook][locale].check,'[short:'+hook+']'].join('\n');
 }

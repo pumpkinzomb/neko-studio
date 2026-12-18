@@ -1,0 +1,14 @@
+.music-desk{border-top:1px solid var(--line);margin:12px 0 6px;padding:12px 2px 0;overflow-wrap:anywhere}
+.music-desk summary{font-weight:600;cursor:pointer}
+.music-desk>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:7px 0}
+.music-desk p{line-height:1.5;margin:10px 0;opacity:.84}
+.music-desk label,.music-desk input{max-width:100%;min-width:0}
+.music-desk svg{width:100%;height:68px;color:var(--blue);background:color-mix(in srgb,var(--blue) 6%,transparent);border-radius:7px;display:block}
+.music-desk input[type=range]{width:100%;accent-color:var(--blue);margin:5px 0}
+.music-desk button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
+.music-desk>.music-wave{display:block;position:relative;margin:10px 0}
+.music-wave strong{display:block;margin-bottom:4px;font-weight:500}
+.music-wave svg{overflow:hidden}
+.music-wave+.music-wave svg{color:#31ab92}
+.music-wave input[type=range]{opacity:0;position:absolute;bottom:0;left:0;height:68px;cursor:crosshair;margin:0}
+.music-wave:focus-within svg{outline:2px solid var(--blue)}

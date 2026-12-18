@@ -107,14 +107,16 @@ class AgentConfigTests(unittest.TestCase):
                 self.assertEqual(reranker_base_url(tmp), "https://env-reranker.test")
                 self.assertEqual(reranker_api_key(tmp), "env-reranker-key")
 
-    def test_image_and_video_keys_fall_back_to_llm_key(self):
+    def test_media_never_inherits_a_key_for_a_different_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_dir = Path(tmp) / "configs"
             config_dir.mkdir()
             (config_dir / "agent.local.yaml").write_text(yaml.safe_dump({"llm": {"api_key": "shared-key"}}), encoding="utf-8")
             with patch.dict(os.environ, {}, clear=True):
-                self.assertEqual(image_api_key(tmp), "shared-key")
-                self.assertEqual(video_api_key(tmp), "shared-key")
+                self.assertEqual(image_api_key(tmp), "")
+                self.assertEqual(video_api_key(tmp), "")
+                with patch.dict(os.environ, {"VIMAX_LLM_BASE_URL":"https://openrouter.ai/api/v1"}):
+                    self.assertEqual(video_api_key(tmp), "shared-key")
 
     def test_video_provider_is_inferred_from_base_url(self):
         self.assertEqual(api_provider_from_base_url("https://openrouter.ai/api/v1"), "openrouter")

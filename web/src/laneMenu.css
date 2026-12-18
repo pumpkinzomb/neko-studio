@@ -1,0 +1,25 @@
+.lane-menu{position:fixed;z-index:9999;display:grid;width:min(246px,94vw);max-height:70vh;overflow:auto;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:12px;padding:5px;box-shadow:0 10px 36px #0004;font-size:13px}
+.lane-menu :is(small,button){text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:8px 10px}
+.lane-menu small{color:var(--muted)}
+.lane-menu button{background:transparent;color:inherit;border:0;border-radius:7px;cursor:pointer;font:inherit}
+.lane-menu button:is(:hover,:focus-visible){background:var(--line)}
+.lane-menu button.lane-remove{border-top:1px solid var(--line);color:var(--muted)}
+.manual .mx-label .lane-label{height:100%;padding:2px 4px;text-align:left;cursor:pointer;border:none;background:transparent}
+.manual .mx-lanes .insert-lane button{cursor:grab}
+.manual .mx-lanes .insert-lane button[data-muted=true]{opacity:.55;text-decoration:line-through}
+.insert-lane .drop-marker{width:3px;background:var(--ink);pointer-events:none}
+.mx-tools .lane-notice{color:var(--ink);line-height:1.4}
+.manual .mx-lanes .insert-lane[data-over=true]{box-shadow:inset 0 0 0 1px var(--muted);background:var(--line)}
+.manual .mx-lanes .insert-lane:empty::before{content:'＋';display:block;padding:5px 8px;color:var(--muted);opacity:.65}
+.manual .mx-lanes .insert-lane .drop-marker{z-index:2}
+.manual .mx{grid-template-columns:clamp(92px,16%,144px) minmax(0,1fr)}
+.track-name{display:flex;align-items:center;gap:3px;min-width:0;font-size:11px;cursor:grab;padding-right:3px}
+.track-name span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.manual .track-name button{display:flex;padding:0;flex-shrink:0;background:none;border:0}
+.manual .track-name input{width:100%;min-width:0;padding:3px}
+.manual .mx-lanes .insert-lane[data-type=text] button{background:#684b36;color:#fff2d8}
+.manual .mx-lanes .insert-lane[data-type=audio] button{background:#304a64;color:#dbf2ff}
+.manual .mx-lanes .insert-lane:not([data-type=visual]) button::before{content:none}
+.manual .insert-controls details summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 0}
+.manual .insert-controls details[open]{display:grid;gap:4px}
+.manual .insert-controls textarea{width:100%}

@@ -1,0 +1,46 @@
+import {useEffect,useState} from 'react';
+import {useI18n} from './LocaleContext';
+import {adjustedInsets,type SafeAreaPrefs} from './safeArea/safeModel';
+
+type Box={at:number;kind:'text'|'face';x:number;y:number;w:number;h:number};
+type Report={issues:{code:string;start:number;end:number;detail:string}[];checks:string[];boxes:Box[]|null};
+export function ExportReview({session,name,prefs,seek,portrait}:{session:string;name:string;prefs:SafeAreaPrefs;seek:(s:number)=>void;portrait:boolean}){
+  const ko=useI18n().locale==='ko';
+  const key='neko.review.auto.'+session;
+  const [auto,setAuto]=useState(()=>localStorage.getItem(key)==='yes');
+  const [intro,setIntro]=useState(false);
+  const [report,setReport]=useState<Report>();
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  async function scan(){
+    setBusy(true);setMessage('');setReport(undefined);
+    try{
+      const res=await fetch('/api/export-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,name,title:intro?{roi:[.08,.08,.84,.2],until:2.5,sample:.4}:undefined})});
+      if(!res.ok)throw Error();
+      setReport(await res.json());
+    }catch{setMessage(ko?'검수 실패 · 잠시 후 다시 시도해 주세요.':'Review unavailable. Retry shortly.')}
+    finally{setBusy(false)}
+  }
+  useEffect(()=>{if(auto){const t=setTimeout(scan,200);return ()=>clearTimeout(t)}},[auto,name,session]);
+  const inset=adjustedInsets(prefs.platform,prefs.extra);
+  const groups=new Map<string,Set<number>>();
+  if(portrait&&prefs.platform!=='off')for(const b of report?.boxes??[]){
+    const sides=[b.y<inset.top&&(ko?'상단':'Top'),b.y+b.h>1-inset.bottom&&(ko?'하단':'Bottom'),b.x<inset.left&&(ko?'왼쪽':'Left'),b.x+b.w>1-inset.right&&(ko?'오른쪽':'Right')].filter(Boolean);
+    for(const side of sides){
+      const id=side+' · '+(b.kind==='text'?(ko?'글자':'Text'):(ko?'얼굴':'Face'));
+      if(!groups.has(id))groups.set(id,new Set());
+      groups.get(id)!.add(b.at);
+    }
+  }
+  return <div className="edit-head" style={{flexWrap:'wrap'}}>
+    <button type="button" disabled={busy} onClick={scan}>{busy?(ko?'검수 중…':'Checking…'):(ko?'로컬 검수':'Check cut')}</button>
+    <label><input type="checkbox" checked={auto} disabled={busy} onChange={e=>{setAuto(e.target.checked);localStorage.setItem(key,e.target.checked?'yes':'no')}}/>{ko?'열 때 자동 검수':'Check on open'}</label>
+    <label><input type="checkbox" checked={intro} disabled={busy} onChange={e=>{setIntro(e.target.checked);setReport(undefined)}}/>{ko?'도입 전용 제목 (2.5초)':'Intro-only title (2.5s)'}</label>
+    <span role="status">{message}</span>
+    {report&&<div style={{flexBasis:'100%'}}>
+      <small>{ko?'추정 결과 · 검토할 구간':'Heuristic review · points to inspect'} · {report.issues.length} / {report.checks.join(', ')}</small>
+      {report.issues.map((i,j)=><div key={j}><button type="button" onClick={()=>seek(i.start)}>{i.start.toFixed(2)}s · {i.code}</button> {i.detail}</div>)}
+      <div>{!report.boxes?(ko?'얼굴·글자 분석 불가':'Face/text scan unavailable'):!portrait||prefs.platform==='off'?(ko?'세로 영상에서 플랫폼을 선택하면 가림 위험을 표시해요.':'Choose a platform on a vertical cut to check overlap.'):!groups.size?(ko?'표본에서 가림 위험 미검출':'No overlaps detected in samples'):Array.from(groups,([id,times])=><details key={id}><summary>{id} · {times.size}</summary>{Array.from(times,t=><button type="button" key={t} onClick={()=>seek(t)}>{t.toFixed(1)}s</button>)}</details>)}</div>
+    </div>}
+  </div>
+}

@@ -94,3 +94,23 @@ Under the project title, **Build storyboard** turns the saved plan into ViMax st
 In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Captions remain local to this browser. Export them as SRT or WebVTT. These files are separate: previewing subtitles does not burn them into the MP4.
 
 **Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for private YouTube uploads and TikTok inbox drafts. Connections are optional and posting is never automatic.
+
+### Local account preview (BYOK)
+Use the managed studio-accounts service (127.0.0.1:4174, built web/dist).
+The original single-user Studio on 4173 remains separate. Do not expose either to the internet.
+Each account uses its own name.localhost origin, short-lived server session, child process,
+project files, and SQLite history under ~/.neko-studio/.vimax/accounts/<name>/work.
+Browser-only preferences and unsaved drafts stay in that browser profile. Use separate
+OS/browser profiles on shared computers. No existing projects or keys are imported.
+Sign out in Settings. There is no password reset or vault recovery yet.
+
+Account mode uses a password-derived AES-GCM vault, not the personal YAML. The AI director
+requires the signed-in account's LLM connection and explicit BYOK request. Provider usage
+is paid to the provider. Image/video credentials can be stored but are not wired to paid
+generation here. Local shell agent and shot actions are disabled in this mode.
+Local process separation is not a sandbox against an untrusted tenant or OS user.
+
+Before enabling Studio-funded jobs, add a separate explicit payment source per job,
+server-owned provider credentials, a versioned estimate, idempotent credit reservation,
+settlement/release and audited purchase/refund records. Missing keys or provider failures
+must never trigger a switch from BYOK to paid credits. No payment processing is active.

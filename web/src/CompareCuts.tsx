@@ -1,3 +1,4 @@
+import {initPreviewVolume} from './previewVolume';
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Columns2, X} from 'lucide-react';
@@ -27,7 +28,7 @@ function Monitor({sessions,initial,ko}:{sessions:SessionSummary[];initial:string
     <select aria-label={ko?'프로젝트':'Project'} value={id} onChange={e=>setId(e.target.value)}>
       {sessions.map(s=><option key={s.sessionId} value={s.sessionId}>{s.projectName || s.sessionId}</option>)}
     </select>
-    {clip?<video controls playsInline preload="auto" key={clip.url} src={clip.url+'#t=0.4'}
+    {clip?<video onLoadStart={initPreviewVolume} controls playsInline preload="auto" key={clip.url} src={clip.url+'#t=0.4'}
       onPlay={e=>{const playing=e.currentTarget;playing.closest('dialog')?.querySelectorAll('video').forEach(v=>{if(v!==playing)v.pause()})}}/>:
       <p role="status">{state==='loading'?'…':state==='error'?(ko?'불러오지 못했어요':'Failed to load'):(ko?'내보낸 컷이 없습니다':'No exported cuts')}</p>}
     {clip&&<footer><select aria-label={ko?'버전':'Version'} value={index} onChange={e=>setIndex(Number(e.target.value))}>

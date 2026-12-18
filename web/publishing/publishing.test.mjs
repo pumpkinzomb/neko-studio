@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {afterEach, describe, expect, it} from 'vitest';
 import {createPublishingRoute, DESTINATIONS, PUBLISH_COOKIE} from './index.mjs';
 import {checkTitle, looksLikeMp4, publishMaxBytes, sameOrigin} from './shared.mjs';
-import {readYoutubeConfig, YOUTUBE_SCOPE, YOUTUBE_TOKEN_URL, YOUTUBE_UPLOAD_URL} from './youtube.mjs';
+import {readYoutubeConfig, CHANNEL_URL, YOUTUBE_SCOPE, YOUTUBE_TOKEN_URL, YOUTUBE_UPLOAD_URL} from './youtube.mjs';
 import {readTiktokConfig, TIKTOK_INBOX_INIT_URL, TIKTOK_MAX_BYTES, uploadTarget} from './tiktok.mjs';
 
 const YT_SECRET = 'yt-client-secret-value';
@@ -22,11 +22,13 @@ function mp4(size = 4096) {
 function fakeProvider(overrides = {}) {
   const calls = [];
   const routes = {
+    [CHANNEL_URL]: () => Response.json({items:[{id:"UCExample",snippet:{title:"Studio test"}}]}),
     [YOUTUBE_TOKEN_URL]: () => Response.json({access_token: ACCESS, expires_in: 3599, scope: YOUTUBE_SCOPE, token_type: 'Bearer'}),
     [YOUTUBE_UPLOAD_URL]: () => new Response(null, {status: 200, headers: {Location: 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=abc'}}),
     'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=abc':
       () => Response.json({id: 'dQw4w9WgXcQ', status: {privacyStatus: 'private', uploadStatus: 'uploaded'}}),
     'https://oauth2.googleapis.com/revoke': () => new Response(null, {status: 200}),
+    'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name':()=>Response.json({data:{user:{open_id:'x',display_name:'TikTok test'}}}),
     'https://open.tiktokapis.com/v2/oauth/token/': () => Response.json({access_token: 'act.tiktok', expires_in: 86400, scope: 'user.info.basic,video.upload', open_id: 'x'}),
     [TIKTOK_INBOX_INIT_URL]: () => Response.json({data: {publish_id: 'v_inbox_file~v2.123', upload_url: 'https://open-upload.tiktokapis.com/video/?upload_id=1&upload_token=t'}, error: {code: 'ok', message: ''}}),
     'https://open-upload.tiktokapis.com/video/?upload_id=1&upload_token=t': () => new Response(null, {status: 201}),
@@ -230,6 +232,24 @@ describe('publishing route', () => {
     expect(plain.status).toBe(415);
   });
 
+  it.each([200,403])('confirms public requests and reports actual privacy and cover status (%i)',async code=>{
+    const provider=fakeProvider({'https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId=dQw4w9WgXcQ':()=>new Response('{}',{status:code})});
+    const {origin}=await start({provider});
+    const cookie=await connectYoutube(origin);
+    const {channels}=await (await fetch(origin+'/api/publishing/status',{headers:{Cookie:cookie}})).json();
+    const desc=Buffer.from('설명'),pic=Buffer.from('ffd8ff00ffd9','hex');
+    const send=(extra={},body=Buffer.concat([desc,pic,mp4()]))=>uploadRequest(origin,cookie,{body,headers:{'Content-Type':'application/x-neko-youtube-v2'},
+      meta:{destination:'youtube:public',visibility:'public',visibilityConfirmed:true,binding:channels.youtube.binding,textBytes:desc.length,imageBytes:pic.length,...extra}});
+    expect((await send({binding:'old'})).status).toBe(409);
+    expect((await send({visibilityConfirmed:false})).status).toBe(400);
+    expect((await send({},Buffer.concat([desc,Buffer.alloc(pic.length),mp4()]))).status).toBe(415);
+    const res=await send();
+    expect(res.status).toBe(201);
+    expect((await res.json()).result).toMatchObject({requested:'public',privacy:'private',cover:code===200?'saved':'failed',videoId:'dQw4w9WgXcQ'});
+    expect(JSON.parse(provider.calls.find(c=>c.url===YOUTUBE_UPLOAD_URL).init.body)).toMatchObject({snippet:{description:'설명'},status:{privacyStatus:'public'}});
+    expect(provider.calls.filter(c=>c.init.method==='PUT').map(c=>c.init.body.length)).toEqual([4096]);
+  });
+
   it('uploads privately to YouTube after confirmation', async () => {
     const {origin, provider} = await start();
     const cookie = await connectYoutube(origin);
@@ -329,7 +349,7 @@ describe('publishing route', () => {
     const cookie = connect.headers.get('set-cookie').split(';')[0];
     const auth = new URL((await connect.json()).authorizeUrl);
     expect(auth.origin + auth.pathname).toBe('https://www.tiktok.com/v2/auth/authorize/');
-    expect(auth.searchParams.get('scope')).toBe('video.upload');
+    expect(auth.searchParams.get('scope')).toBe('video.upload,user.info.basic');
     const callback = await fetch(`${origin}/api/publishing/tiktok/callback?code=c&state=${auth.searchParams.get('state')}`, {headers: {Cookie: cookie}});
     expect(callback.status).toBe(200);
 

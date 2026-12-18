@@ -1,0 +1,34 @@
+.stage-guide{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden;container-type:size;color:white;text-shadow:0 1px 3px #000;opacity:.92;user-select:none;background:linear-gradient(#0003,transparent 13% 76%,#0005);font-family:system-ui,sans-serif}
+.stage-guide :is(.stage-app,.stage-info,.stage-rail){position:absolute;line-height:1.2;letter-spacing:normal;font-size:3.5cqw;font-weight:600;white-space:nowrap}
+.stage-guide svg{display:block;width:6.3cqw;height:6.3cqw;filter:drop-shadow(0 1px 1px #0006);stroke-width:1.9}
+.stage-app{inset:3% 4% auto;display:flex;align-items:center;justify-content:center;gap:3.5cqw}
+.shorts .stage-app svg:first-child{margin-right:auto}
+.tiktok .stage-app svg:first-child{margin-right:auto}
+.tiktok .stage-app svg:last-child{margin-left:auto}
+.stage-app span{font-size:4.3cqw;font-weight:700}
+.reels .stage-app span+span,.tiktok .stage-app span:first-of-type{opacity:.72}
+.pg-friends{letter-spacing:-.8cqw;color:#e4d2c5}
+.tiktok .stage-app span:last-of-type{position:relative}
+.tiktok .stage-app span:last-of-type:after{content:'';position:absolute;top:120%;height:.5cqw;background:white;left:24%;right:24%}
+.stage-rail{display:flex;align-items:center;justify-content:space-between;flex-direction:column;right:1%;width:14%;bottom:3%;top:39%}
+.reels .stage-rail{top:55%;bottom:3.5%;right:1.5%}
+.tiktok .stage-rail{top:44%;bottom:3%;right:.6%}
+.pg-action,.pg-sound,.pg-avatar{display:grid;place-items:center}
+.pg-action{gap:.7cqw;font-size:2.85cqw}
+.pg-action span:empty{display:none}
+.shorts .pg-action svg,.tiktok .pg-action svg{fill:white;stroke-width:1.5}
+.shorts .pg-action:nth-child(5) svg{fill:none}
+.tiktok .pg-action svg{width:7.4cqw;height:7.4cqw}
+.pg-sound,.pg-avatar{height:8cqw;width:8cqw;border-radius:1.4cqw;background:linear-gradient(135deg,#8a8597,#34343b);border:.35cqw solid white;box-sizing:border-box}
+.pg-avatar,.tiktok .pg-sound{border-radius:50%}
+.pg-sound svg{width:4.5cqw;height:4.5cqw}
+.tiktok .pg-sound,.tiktok .pg-avatar{width:11cqw;height:11cqw}
+.tiktok .pg-avatar{display:flex;justify-content:center;align-items:end;margin-bottom:1.5cqw;font-size:0}
+.tiktok .pg-avatar:after{content:'+';display:grid;place-items:center;width:4.7cqw;height:4.7cqw;background:#fa3157;color:white;font-size:3.8cqw;border-radius:50%;transform:translateY(45%)}
+.stage-info{bottom:3%;left:3.7%;width:76%;text-align:left;display:grid;gap:1.6cqw}
+.reels .stage-info{bottom:3.5%}
+.pg-account,.pg-audio{display:flex;align-items:center;gap:2cqw}
+.pg-account span{border:1px solid #fffa;border-radius:1.6cqw;padding:.8cqw 2cqw;font-size:3cqw}
+.shorts .pg-account span{background:white;color:#111;border-radius:5cqw;text-shadow:none;padding:1.4cqw 2.7cqw}
+.pg-description,.pg-audio{font-size:3.3cqw;font-weight:450}
+.pg-audio svg{width:3.4cqw;height:3.4cqw}
