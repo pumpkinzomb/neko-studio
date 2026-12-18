@@ -1,5 +1,5 @@
 import {useEffect, useRef} from 'react';
-import {GRID, sampleLight, type LightSample} from './windField';
+import {dotAlpha, GRID, sampleLight, tempoAt, type LightSample} from './windField';
 
 const FRAME_MS = 1000 / 30;
 const MAX_DPR = 2;
@@ -48,7 +48,8 @@ function readLook(el: Element): Look {
 }
 
 /**
- * Fixed dots on a 21px grid that catch a slow, fluid afterglow.
+ * Fixed dots on a 21px grid that catch a slow, fluid afterglow whose pace
+ * drifts gently (tempoAt) and whose brightest dots get a small lift (dotAlpha).
  * Dots never move or resize; only their colour and brightness change. Runs
  * entirely outside React state: one rAF loop at ~30fps, paused when hidden or
  * when the user prefers reduced motion.
@@ -72,6 +73,8 @@ export function DotField({className, mode}: {className: string; mode: string}) {
     let lookAt = 0;
     // Random start so each visit opens on a different stretch of light.
     let simTime = Math.random() * 600;
+    // Separate random phase so the tempo swell is not tied to the light pattern.
+    const tempoPhase = Math.random() * 600;
     let lastFrame = 0;
     let raf = 0;
 
@@ -106,7 +109,7 @@ export function DotField({className, mode}: {className: string; mode: string}) {
         for (let c = 0; c < cols; c++) {
           const x = c * GRID + GRID / 2;
           sampleLight(x, y, simTime, sample);
-          const alpha = Math.min(1, look.glow * (0.3 + 1.7 * sample.light));
+          const alpha = dotAlpha(look.glow, sample.light);
           if (alpha < 0.02) continue;
           ctx.fillStyle = look.hues[Math.round(sample.light * (LIGHT_STEPS - 1))][Math.round(sample.hue * (HUE_STEPS - 1))];
           ctx.globalAlpha = alpha;
@@ -124,7 +127,7 @@ export function DotField({className, mode}: {className: string; mode: string}) {
       // Clamp so a stalled tab or debugger pause does not fling the field.
       const dt = lastFrame ? Math.min(0.1, elapsed / 1000) : 1 / 30;
       lastFrame = now;
-      simTime += dt * look.liveliness;
+      simTime += dt * look.liveliness * tempoAt(tempoPhase + now / 1000);
       if (now - lookAt > STYLE_REFRESH_MS) {
         look = readLook(canvas);
         lookAt = now;

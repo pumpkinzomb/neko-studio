@@ -12,8 +12,8 @@ import {
   Folder,
   FolderPlus,
   Image as ImageIcon,
+  Lock,
   Menu,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRight,
@@ -24,7 +24,6 @@ import {
   ListChecks,
   Terminal,
   Trash2,
-  Sun,
   Wrench,
   X,
 } from 'lucide-react';
@@ -42,7 +41,8 @@ import {DotField} from './DotField';
 import {applyAgentEvent, composeAgentPrompt, createChatState, humanize} from './events';
 import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} from './slashCommands';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
-import {LanguageSwitch, NekoMark, Wordmark} from './Brand';
+import {NekoMark, Wordmark} from './Brand';
+import {GeneralSettings} from './GeneralSettings';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
@@ -385,17 +385,16 @@ export default function App() {
                   disabled={chat.busy || connecting || !!shotAction} onChange={() => chooseMode('experimental')}/>
                 <span>{t('mode.code')}</span>
               </label>
-              <label className="mode-preview">
+              <label className="mode-preview" title={t('mode.reserved')}>
                 <input type="radio" name="creation-mode" value="reserved" disabled/>
-                <span>{t('mode.experimental')}</span>
+                <span><Lock size={11} aria-hidden="true"/>{t('mode.experimental')}</span>
+                <span className="visually-hidden">{t('mode.reserved')}</span>
               </label>
             </div>
             <div className="workspace-utility-actions">
               <button type="button" className="planner-toggle" onClick={() => setPlannerOpen(true)} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
                 <Clapperboard size={16} aria-hidden="true" /><span>{t('planner.open')}</span>
               </button>
-              <LanguageSwitch />
-              <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
               <button className="library-toggle" onClick={() => setPanelPreference(!panelOpen)} aria-label={t('artifacts.title')} title={t('artifacts.title')} aria-expanded={panelOpen} aria-controls="storyboard-panel">
                 <PanelRight size={16} /><span>{t('artifacts.title')}</span>
               </button>
@@ -417,10 +416,6 @@ export default function App() {
                 <span>configs/agent.local.yaml</span>
               </div>
             </div>
-            <div className="workspace-header-actions">
-              <LanguageSwitch />
-              <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
-            </div>
           </header>
         )}
 
@@ -436,7 +431,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <SettingsView />
+          <SettingsView theme={theme} onTheme={setTheme} />
         )}
 
         {workspaceView === 'workspace' && <div className="composer-zone">
@@ -647,23 +642,6 @@ function EmptyState({experimental, onPlanShot}: {experimental: boolean; onPlanSh
   );
 }
 
-function ThemeToggle({theme, onToggle}: {theme: Theme; onToggle: () => void}) {
-  const {t} = useI18n();
-  const dark = theme === 'dark';
-  return (
-    <button
-      type="button"
-      className="icon-button theme-toggle"
-      onClick={onToggle}
-      aria-label={t(dark ? 'theme.useLight' : 'theme.useDark')}
-      aria-pressed={dark}
-      title={t(dark ? 'theme.light' : 'theme.dark')}
-    >
-      {dark ? <Sun size={18} /> : <Moon size={18} />}
-    </button>
-  );
-}
-
 function MessageRow({message}: {message: Message}) {
   if (message.role === 'activity') return <ActivityRow message={message} />;
   return (
@@ -759,7 +737,7 @@ const CONFIG_SECTIONS: Array<{key: keyof AgentConfig['sections']; title: Message
   {key: 'reranker', title: 'settings.reranker', description: 'settings.reranker.description'},
 ];
 
-function SettingsView() {
+function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) => void}) {
   const {t} = useI18n();
   const [config, setConfig] = useState<AgentConfig>();
   const [saved, setSaved] = useState(false);
@@ -803,30 +781,40 @@ function SettingsView() {
     }
   }
 
-  if (loading) return <div className="settings-loading">{t('settings.loading')}</div>;
-  if (!config) return <div className="settings-loading is-error">{status || t('settings.unavailable')}</div>;
   return (
     <section className="settings-view">
       <header>
         <div><span>{t('settings.eyebrow')}</span><h1>{t('settings.title')}</h1></div>
-        <div className="settings-save-group">
-          {saved && <span className="is-saved" role="status">{t('common.saved')}</span>}
-          {status && <span className="is-error" role="alert">{status}</span>}
-          <button className="settings-save" onClick={() => void save()} disabled={saving}>
-            <Save size={15} />{t(saving ? 'common.saving' : 'common.save')}
-          </button>
-        </div>
       </header>
       <div className="settings-sections">
-        {CONFIG_SECTIONS.map((definition) => (
-          <ConfigSectionEditor
-            key={definition.key}
-            definition={definition}
-            value={config.sections[definition.key]}
-            onChange={(field, value) => update(definition.key, field, value)}
-          />
-        ))}
+        <GeneralSettings theme={theme} onTheme={onTheme} />
       </div>
+      <div className="settings-subheader">
+        <h2>{t('settings.providers')}</h2>
+        {config && (
+          <div className="settings-save-group">
+            {saved && <span className="is-saved" role="status">{t('common.saved')}</span>}
+            {status && <span className="is-error" role="alert">{status}</span>}
+            <button className="settings-save" onClick={() => void save()} disabled={saving}>
+              <Save size={15} />{t(saving ? 'common.saving' : 'common.save')}
+            </button>
+          </div>
+        )}
+      </div>
+      {loading ? <div className="settings-loading" role="status">{t('settings.loading')}</div>
+        : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
+        : (
+          <div className="settings-sections">
+            {CONFIG_SECTIONS.map((definition) => (
+              <ConfigSectionEditor
+                key={definition.key}
+                definition={definition}
+                value={config.sections[definition.key]}
+                onChange={(field, value) => update(definition.key, field, value)}
+              />
+            ))}
+          </div>
+        )}
     </section>
   );
 }

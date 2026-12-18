@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {GRID, noise, sampleLight, type LightSample} from './windField';
+import {dotAlpha, GRID, HIGHLIGHT_LIFT, noise, sampleLight, tempoAt, type LightSample} from './windField';
 
 const W = 640;
 const H = 800;
@@ -248,5 +248,41 @@ describe('noise', () => {
     };
     expect(spreadAt(5) / spreadAt(5.5)).toBeGreaterThan(0.7);
     expect(spreadAt(5) / spreadAt(5.5)).toBeLessThan(1.4);
+  });
+});
+
+describe('dot finishing', () => {
+  it('lifts only highlights, by about ten percent at the peak', () => {
+    const plain = (light: number) => 0.3 * (0.3 + 1.7 * light);
+    for (const light of [0.08, 0.3, 0.5, 0.55]) expect(dotAlpha(0.3, light)).toBeCloseTo(plain(light), 10);
+    expect(dotAlpha(0.3, 1) / plain(1)).toBeCloseTo(1 + HIGHLIGHT_LIFT, 10);
+    expect(dotAlpha(0.3, 0.8)).toBeGreaterThan(plain(0.8));
+    expect(dotAlpha(0.6, 1)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps brightness rising smoothly with light', () => {
+    let previous = dotAlpha(0.3, 0);
+    for (let light = 0.01; light <= 1; light += 0.01) {
+      const alpha = dotAlpha(0.3, light);
+      expect(alpha).toBeGreaterThan(previous);
+      expect(alpha - previous).toBeLessThan(0.012);
+      previous = alpha;
+    }
+  });
+
+  it('varies the tempo gently and smoothly', () => {
+    let min = Infinity;
+    let max = -Infinity;
+    let previous = tempoAt(0);
+    for (let s = 0; s <= 3000; s += 0.5) {
+      const tempo = tempoAt(s);
+      min = Math.min(min, tempo);
+      max = Math.max(max, tempo);
+      expect(Math.abs(tempo - previous)).toBeLessThan(0.012);
+      previous = tempo;
+    }
+    expect(min).toBeGreaterThan(0.85);
+    expect(max).toBeLessThan(1.15);
+    expect(max - min).toBeGreaterThan(0.15);
   });
 });

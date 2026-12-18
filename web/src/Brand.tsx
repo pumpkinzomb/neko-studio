@@ -1,6 +1,4 @@
 import {useId} from 'react';
-import {LOCALES, LOCALE_NAMES} from './i18n';
-import {useI18n} from './LocaleContext';
 
 // Cat head cut from a film frame: ears on top, eye slits, a sprocket strip
 // along the base. Drawn in currentColor so it follows the light/dark theme.
@@ -25,18 +23,4 @@ export function NekoMark({size = 24, className, label}: {size?: number; classNam
 
 export function Wordmark({className}: {className?: string}) {
   return <span className={'brand-wordmark' + (className ? ' ' + className : '')} translate="no"><b>Neko</b> Studio</span>;
-}
-
-export function LanguageSwitch() {
-  const {locale, setLocale, t} = useI18n();
-  return (
-    <div className="language-switch" role="group" aria-label={t('language.label')}>
-      {LOCALES.map((option) => (
-        <button key={option} type="button" lang={option} aria-pressed={locale === option}
-          aria-label={LOCALE_NAMES[option].name} title={LOCALE_NAMES[option].name} onClick={() => setLocale(option)}>
-          {LOCALE_NAMES[option].short}
-        </button>
-      ))}
-    </div>
-  );
 }

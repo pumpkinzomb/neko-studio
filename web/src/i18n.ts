@@ -5,9 +5,10 @@ export const LOCALES = ['en', 'ko'] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = 'en';
 export const LOCALE_STORAGE_KEY = 'neko-studio-locale';
-export const LOCALE_NAMES: Record<Locale, {short: string; name: string}> = {
-  en: {short: 'EN', name: 'English'},
-  ko: {short: '한', name: '한국어'},
+/** Each language named in itself, so a reader can find their own. */
+export const LOCALE_NAMES: Record<Locale, {name: string}> = {
+  en: {name: 'English'},
+  ko: {name: '한국어'},
 };
 
 const en = {
@@ -29,11 +30,11 @@ const en = {
   'mode.chat': 'Chat to Video',
   'mode.code': 'Code to Video',
   'mode.experimental': 'Experimental',
+  'mode.reserved': 'Not available yet',
 
-  'theme.useLight': 'Use light mode',
-  'theme.useDark': 'Use dark mode',
-  'theme.light': 'Light mode',
-  'theme.dark': 'Dark mode',
+  'theme.label': 'Theme',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
   'language.label': 'Language',
 
   'welcome.create': 'What should we create?',
@@ -75,6 +76,9 @@ const en = {
 
   'settings.title': 'Settings',
   'settings.eyebrow': 'Local configuration',
+  'settings.general': 'General',
+  'settings.general.description': 'Language and appearance for this browser. Changes apply right away.',
+  'settings.providers': 'Model providers',
   'settings.loading': 'Loading configuration…',
   'settings.unavailable': 'Configuration unavailable',
   'settings.llm': 'Agent LLM',
@@ -402,11 +406,11 @@ const ko: Dictionary = {
   'mode.chat': '대화로 영상',
   'mode.code': '코드로 영상',
   'mode.experimental': '실험 기능',
+  'mode.reserved': '아직 사용할 수 없습니다',
 
-  'theme.useLight': '라이트 모드 사용',
-  'theme.useDark': '다크 모드 사용',
-  'theme.light': '라이트 모드',
-  'theme.dark': '다크 모드',
+  'theme.label': '테마',
+  'theme.light': '라이트',
+  'theme.dark': '다크',
   'language.label': '언어',
 
   'welcome.create': '무엇을 만들어 볼까요?',
@@ -448,6 +452,9 @@ const ko: Dictionary = {
 
   'settings.title': '설정',
   'settings.eyebrow': '로컬 설정',
+  'settings.general': '일반',
+  'settings.general.description': '이 브라우저의 언어와 화면 테마입니다. 바꾸면 바로 적용됩니다.',
+  'settings.providers': '모델 제공자',
   'settings.loading': '설정을 불러오는 중…',
   'settings.unavailable': '설정을 불러올 수 없습니다',
   'settings.llm': '에이전트 LLM',

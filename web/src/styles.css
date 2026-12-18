@@ -130,53 +130,13 @@ a:focus-visible {
   align-items: center;
 }
 
-.workspace-header-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-
-.language-switch {
-  display: inline-flex;
-  flex: none;
-  height: 28px;
-  margin-right: 4px;
-  padding: 2px;
-  gap: 2px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.language-switch button {
-  min-width: 26px;
-  height: 22px;
-  padding: 0 6px;
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.language-switch button:hover {
-  color: var(--ink);
-  background: var(--surface-soft);
-}
-
-.language-switch button[aria-pressed='true'] {
-  color: var(--canvas);
-  background: var(--ink);
-}
-
-.language-switch button:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 1px;
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .sidebar svg {
@@ -407,11 +367,10 @@ html[data-theme='dark'] .workspace-main:has(.composer.is-busy) .chat-dot-field {
   z-index: 16;
   container: chat-toolbar / inline-size;
   display: grid;
-  /* Balance the 128px language/theme/artifacts group plus its gap on both sides when space allows. */
-  /* The right group also holds the shot planner button. */
-  --mode-width: clamp(288px, 100% - 380px, 360px);
-  grid-template-columns: minmax(34px, 1fr) minmax(0, var(--mode-width)) minmax(164px, 1fr);
-  gap: 8px;
+  /* Reserve the actual button widths before shrinking the mode switch. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 360px) minmax(max-content, 1fr);
+  row-gap: 6px;
+  column-gap: 8px;
   align-items: center;
   flex: none;
   margin: 14px 14px 0;
@@ -484,6 +443,7 @@ html[data-theme='dark'] .workspace-main:has(.composer.is-busy) .chat-dot-field {
 
 .creation-mode label:has(:enabled) { cursor: pointer; }
 .creation-mode .mode-preview { opacity: .6; }
+.creation-mode .mode-preview svg { margin-right: 3px; vertical-align: -1px; }
 .creation-mode label:has(:enabled):hover { color: var(--ink); }
 .creation-mode label:has(:checked):hover { color: #15171a; }
 
@@ -493,23 +453,34 @@ html[data-theme='dark'] .creation-mode {
   --muted: #b0b4bb;
 }
 
-@container chat-toolbar (max-width: 860px) {
+/* Labels collapse in order of how recognisable their icon is: the planner
+   first, then artifacts. Both keep an accessible name and a tooltip. Then the
+   mode switch takes its own row rather than squeezing its labels away. */
+@container chat-toolbar (max-width: 840px) {
   .planner-toggle span { display: none; }
   .planner-toggle { width: 32px; padding: 0; }
 }
 
-@container chat-toolbar (max-width: 620px) {
+@container chat-toolbar (max-width: 600px) {
   .library-toggle span { display: none; }
+  .library-toggle { width: 32px; padding: 0; }
   .creation-mode label { font-size: 12px; }
 }
 
-@container chat-toolbar (max-width: 469px) {
+@container chat-toolbar (max-width: 440px) {
   .creation-mode {
     grid-column: 1 / -1;
     grid-row: 2;
     width: min(100%, 360px);
     justify-self: center;
   }
+}
+
+@container chat-toolbar (max-width: 340px) {
+  .creation-mode { height: 34px; border-radius: 11px; }
+  .creation-mode label { font-size: 11.5px; border-radius: 8px; }
+  .creation-mode label > span { padding-inline: 2px; }
+  .creation-mode .mode-preview svg { display: none; }
 }
 
 .workspace-header {
@@ -1377,12 +1348,134 @@ html[data-theme='dark'] .creation-mode {
 
 .settings-loading {
   display: grid;
-  min-height: 0;
-  flex: 1;
+  max-width: 980px;
+  min-height: 96px;
+  margin: 0 auto;
   place-items: center;
   color: var(--muted);
   font-size: 11px;
+  border-top: 1px solid var(--line);
 }
+
+.settings-subheader {
+  display: flex;
+  max-width: 980px;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 40px auto 14px;
+}
+
+.settings-subheader h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* General: language select and theme segmented control. */
+.config-fields label > .settings-select {
+  position: relative;
+  display: block;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.settings-select select {
+  width: 100%;
+  height: 35px;
+  padding: 0 30px 0 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  appearance: none;
+  cursor: pointer;
+}
+
+.settings-select svg {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.settings-select select:focus-visible,
+.settings-segmented label:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.settings-segmented {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-segmented legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: #626a74;
+  font-size: 10px;
+  font-weight: 620;
+}
+
+.settings-segmented > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 35px;
+  padding: 2px;
+  gap: 2px;
+  background: var(--sidebar);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+}
+
+.config-fields .settings-segmented label {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 560;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.config-fields .settings-segmented label > span.settings-choice {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.settings-segmented input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-segmented label:hover { color: var(--ink); }
+
+.settings-segmented label:has(:checked) {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+
+html[data-theme='dark'] .settings-segmented legend { color: #9aa2ac; }
 
 .settings-loading.is-error {
   color: var(--red);
@@ -2827,6 +2920,7 @@ html[data-theme='dark'] .project-name-field > span {
 }
 
 html[data-theme='dark'] .config-fields input,
+html[data-theme='dark'] .settings-select select,
 html[data-theme='dark'] .project-name-field input {
   color: var(--ink);
   background: #14171b;
@@ -3252,6 +3346,10 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
     display: none;
   }
 
+  .settings-subheader {
+    margin-top: 30px;
+  }
+
   .config-section {
     grid-template-columns: 1fr;
     gap: 18px;
@@ -3331,8 +3429,9 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 }
 .library-switch button { height: 28px; padding: 0 9px; }
 @container artifacts (max-width: 394px) {
-  .library-switch { display: grid; grid-template-columns: repeat(4, auto); }
-  .library-switch button { padding-inline: 3px; }
+  /* Equal shrinkable cells: three or four tabs never push past the panel edge. */
+  .library-switch { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .library-switch button { min-width: 0; padding-inline: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .library-switch svg { display: none; }
 }
 .library-switch button[aria-pressed='true'] { color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }

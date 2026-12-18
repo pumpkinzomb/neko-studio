@@ -108,3 +108,26 @@ export function sampleLight(x: number, y: number, t: number, out: LightSample): 
   out.hue = Math.min(1, Math.max(0, 0.5 + 0.45 * noise(x / 640, y / 640, t * 0.025, 6)));
   return out;
 }
+
+/** Extra brightness for the most lit dots only; shadows and mid tones keep their level. */
+export const HIGHLIGHT_LIFT = 0.1;
+
+/**
+ * Dot opacity for a light sample. Dim and mid dots follow the plain ramp;
+ * from mid light upward a smooth lift adds up to HIGHLIGHT_LIFT (about 10%)
+ * so highlights read with a little more contrast against the quiet field.
+ */
+export function dotAlpha(glow: number, light: number): number {
+  const ramp = glow * (0.3 + 1.7 * light);
+  return Math.min(1, ramp * (1 + HIGHLIGHT_LIFT * smoothstep(0.55, 1, light)));
+}
+
+/**
+ * Playback rate for the field at wall-clock `seconds`, between roughly 0.86
+ * and 1.14. Two slow, unrelated sine waves (about 41s and 73s) let the light
+ * breathe a little faster or slower without a noticeable rhythm. The rate
+ * changes by well under 1% per second, so the eye never sees it switch.
+ */
+export function tempoAt(seconds: number): number {
+  return 1 + 0.09 * Math.sin((seconds * 2 * Math.PI) / 41) + 0.05 * Math.sin((seconds * 2 * Math.PI) / 73 + 1.3);
+}
