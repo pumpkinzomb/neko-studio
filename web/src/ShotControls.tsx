@@ -4,6 +4,7 @@ import type {Artifact, JsonValue} from './types';
 import {isJsonObject} from './artifactPresentation';
 import type {MessageKey} from './i18n';
 import {useI18n} from './LocaleContext';
+import {isProductionBoardPath} from './studioBoard';
 
 type RecordText = Record<string, string>;
 type Edit = {file: string; changes: RecordText; original: RecordText};
@@ -18,7 +19,8 @@ export function RegenerateButton({shot, kind, exists, available}: {shot: string;
   const {busy, run, experimental} = useContext(ShotActions);
   const {t} = useI18n();
   const [pending, setPending] = useState(false), [error, setError] = useState('');
-  if (experimental || shot.startsWith('experimental/')) return null;
+  // Plan boards (production/vimax/) are read-only suggestions; they never spend on generation.
+  if (experimental || shot.startsWith('experimental/') || isProductionBoardPath(shot)) return null;
   const label = t(kind === 'image' ? (exists ? 'shot.regenerateKeyframe' : 'shot.generateKeyframe') : (exists ? 'shot.regenerateClip' : 'shot.generateClip'));
   return <><button type="button" className="retake-button" aria-label={label} disabled={!available || busy || pending}
     title={!available ? t('shot.waiting') : label} onClick={async () => {
@@ -36,7 +38,7 @@ export function ShotEditor({file, value}: {file: Artifact; value: JsonValue}) {
   const [draft, setDraft] = useState<RecordText>(), [original, setOriginal] = useState<RecordText>({});
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const match = file.path.match(/^(.*\/shots\/\d+)\/(shot_description|(?:first|last)_frame_selector_output)\.json$/);
-  if (experimental || file.path.startsWith('experimental/') || !match || !isJsonObject(value)) return null;
+  if (experimental || file.path.startsWith('experimental/') || isProductionBoardPath(file.path) || !match || !isJsonObject(value)) return null;
   const fields = Object.fromEntries(Object.entries(value).filter(([k,v]) => typeof v === 'string' &&
     Object.hasOwn(labels, k) && (match[2] === 'shot_description' ? k !== 'text_prompt' : k === 'text_prompt'))) as RecordText;
   if (!Object.keys(fields).length) return null;

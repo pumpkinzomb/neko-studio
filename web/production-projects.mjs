@@ -1,7 +1,8 @@
 // Saves a planner production (web/src/production.ts) as a real project.
 // POST creates the project through SessionIndex.create in the Python runtime,
 // keyed by the production's first scene id; GET reads it back; PUT replaces
-// shot plans of the same production. Requests run one at a time.
+// shot plans of the same production. Requests run one at a time, together with
+// the storyboard route (production-storyboard.mjs).
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {lstat, readFile, rename, rm, writeFile} from 'node:fs/promises';
@@ -202,7 +203,11 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
     });
   }
 
-  return {handle, busy: () => running > 0};
+  // Storyboard builds share this queue: they read the production these requests write.
+  return {
+    handle, serialize, busy: () => running > 0,
+    hasProduction: async (sessionId) => (await readSaved(sessionId)) !== null,
+  };
 }
 
 async function readJson(request) {

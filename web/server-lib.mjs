@@ -210,7 +210,8 @@ export async function listSessionArtifacts(repoRoot, sessionId) {
       if (entry.name.startsWith('.')) continue;
       const absolute = path.join(directory, entry.name);
       const relativePath = path.relative(sessionRoot, absolute).split(path.sep).join('/');
-      const workflow = /^(idea2video|script2video|novel2video|experimental)(?:\/|$)/.test(relativePath);
+      const workflow = /^(idea2video|script2video|novel2video|experimental|production\/vimax)(?:\/|$)/.test(relativePath) ||
+        relativePath === 'production';
       if (entry.isDirectory()) {
         if (workflow || otherFiles < 400) await walk(absolute);
         continue;
@@ -228,6 +229,8 @@ export async function listSessionArtifacts(repoRoot, sessionId) {
       // Intermediate candidates must not crowd later scenes out of the storyboard.
       const libraryFile = workflow && (
         /^experimental\/(script\.(md|txt|json)|draft_script\.json|revision_notes\.md|story\.(md|txt)|final_video\.mp4|scene_\d+\/shots\/\d+\/preview\.png)$/.test(relativePath) ||
+        // The offline storyboard of a saved production (agent_runtime/studio_board.py).
+        /^production\/vimax\/([^/]+\.json|scene_\d+\/shots\/\d+\/[^/]+\.json)$/.test(relativePath) ||
         /^(idea2video\/(story\.txt|script\.json)|script2video\/script\.txt|novel2video\/(novel\/novel(?:_compressed)?\.txt|events\/event_\d+\.json|scenes\/event_\d+\/scene_\d+\.json))$/.test(relativePath) ||
         /^(storyboard|camera_tree|characters|novel_characters_after_event_\d+|(?:first|last)_frame_selector_output)\.json$/.test(entry.name)
         || (kind === 'image' && relativePath.includes('/character_portraits/'))

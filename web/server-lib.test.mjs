@@ -129,6 +129,28 @@ describe('web bridge state', () => {
     ]));
   });
 
+  it('lists every scene and shot description of a production storyboard past the listing limit', async () => {
+    const root = await fixture();
+    const dir = path.join(root, '.working_dir', 'session-1');
+    await mkdir(path.join(dir, 'candidates'));
+    await Promise.all(Array.from({length: 402}, (_, i) => writeFile(path.join(dir, 'candidates', i + '.png'), 'x')));
+    const board = path.join(dir, 'production', 'vimax');
+    await mkdir(board, {recursive: true});
+    await writeFile(path.join(board, 'manifest.json'), '{}');
+    for (const scene of [0, 1, 2]) {
+      await mkdir(path.join(board, 'scene_' + scene, 'shots', '1'), {recursive: true});
+      await writeFile(path.join(board, 'scene_' + scene, 'storyboard.json'), '[]');
+      await writeFile(path.join(board, 'scene_' + scene, 'camera_tree.json'), '[]');
+      await writeFile(path.join(board, 'scene_' + scene, 'shots', '1', 'shot_description.json'), '{}');
+    }
+    const paths = (await listSessionArtifacts(root, 'session-1')).map(a => a.path);
+    expect(paths).toEqual(expect.arrayContaining([
+      'production/vimax/manifest.json',
+      ...[0, 1, 2].flatMap(n => [`production/vimax/scene_${n}/storyboard.json`, `production/vimax/scene_${n}/camera_tree.json`,
+        `production/vimax/scene_${n}/shots/1/shot_description.json`]),
+    ]));
+  });
+
   it('stores uploads inside the session without overwriting matching names', async () => {
     const root = await fixture();
     const first = await storeWorkspaceUpload(root, 'session-1', 'script.txt', Buffer.from('first'));

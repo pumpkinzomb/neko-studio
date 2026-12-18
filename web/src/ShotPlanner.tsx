@@ -3,6 +3,12 @@ import {AlertCircle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clapp
 import {useI18n} from './LocaleContext';
 import {ShotDirector} from './ShotDirector';
 import {ProductionPanel} from './ProductionPanel';
+import {DirectionPicker} from './direction/DirectionPicker';
+import {ReferenceTray} from './direction/ReferenceTray';
+import {useShotReferences} from './direction/useShotReferences';
+import {referenceBlock, withReferences} from './direction/references';
+import {applyDirection} from './direction/cameraDirection';
+import {directionText} from './direction/messages';
 import {
   findShot,
   formatTimecode,
@@ -116,7 +122,10 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const dirty = !samePlan(plan, baseline);
   const issues = useMemo(() => validatePlan(plan), [plan]);
   const blocked = hasErrors(issues);
-  const prompt = useMemo(() => buildPrompt(target, plan, locale), [target, plan, locale]);
+  const basePrompt = useMemo(() => buildPrompt(target, plan, locale), [target, plan, locale]);
+  // Browser-local references of the open shot (or the draft), numbered after the plan's own prompt.
+  const references = useShotReferences(projectId, editing);
+  const prompt = useMemo(() => withReferences(basePrompt, referenceBlock(references.resolved, locale)), [basePrompt, references.resolved, locale]);
 
   const dialogRef = useRef<HTMLElement>(null);
   const previewRef = useRef<HTMLTextAreaElement>(null);
@@ -223,6 +232,15 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
 
   function updateBeat(id: string, change: Partial<ShotBeat>) {
     update((current) => ({...current, beats: current.beats.map((beat) => beat.id === id ? {...beat, ...change} : beat)}));
+  }
+
+  /** Writes a picked camera line into the beat's camera text; never drops what a person wrote. */
+  function applyCamera(id: string, beatNumber: number, line: string) {
+    setNotice({text: directionText(locale)('picker.applied', {n: beatNumber}), tone: 'ok'});
+    update((current) => ({
+      ...current,
+      beats: current.beats.map((beat) => beat.id === id ? {...beat, camera: applyDirection(beat.camera, line, MAX_FIELD_LENGTH).camera} : beat),
+    }));
   }
 
   /** Saves the open shot or the standalone draft. A server plan saves one request at a time. */
@@ -487,6 +505,8 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
               <TextField label={t('planner.field.background')} value={plan.background} rows={2} onChange={(background) => update({background})} />
             </PlannerSection>
 
+            <ReferenceTray refs={references} inShot={!!editing} />
+
             <PlannerSection title={t('planner.section.timeline')} actions={
               <button type="button" className="planner-button" onClick={() => update(distributeBeats)}
                 disabled={plan.beats.length < 2 || durationError}>{t('planner.beat.distribute')}</button>
@@ -521,6 +541,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
                         <TextField label={t('planner.beat.camera')} value={beat.camera} rows={2} onChange={(camera) => updateBeat(beat.id, {camera})} />
                         <TextField label={t('planner.beat.action')} value={beat.action} rows={2} onChange={(action) => updateBeat(beat.id, {action})} />
                       </div>
+                      <DirectionPicker beatNumber={n} camera={beat.camera} maxLength={MAX_FIELD_LENGTH} onApply={(line) => applyCamera(beat.id, n, line)} />
                       {errors.length > 0 && (
                         <ul id={errorId} className="planner-beat-errors">
                           {errors.map((issue) => <li key={issue.code + (issue.field ?? '')}>{issueText(issue, t)}</li>)}

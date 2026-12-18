@@ -1,6 +1,6 @@
 import {lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
-import {ChevronRight, FileCode2, FileText, Film, FolderOpen, GalleryHorizontalEnd, GitFork, Image as ImageIcon, Maximize2, Minimize2, Play, X} from 'lucide-react';
+import {ChevronRight, FileCode2, FileText, Film, FolderOpen, GalleryHorizontalEnd, GitFork, Image as ImageIcon, Maximize2, Minimize2, Pencil, Play, X} from 'lucide-react';
 import {castGroups, castMembers} from './characters';
 import {sceneLabel, shotNumber} from './shotDependencies';
 import {useI18n} from './LocaleContext';
@@ -14,17 +14,32 @@ import {extractStoryboardPreviews, formatStructuredValue, friendlyArtifactTitle,
   isArtifactPathField, isJsonArtifact, isJsonObject, isJsonPrimitive, isStoryboardArtifact,
   relatedVisualArtifacts, structuredRecordTitle} from './artifactPresentation';
 import type {Artifact, JsonValue} from './types';
+import type {Production} from './production';
+import {isProductionBoardPath, preferProductionBoards, productionShotForBoardPath} from './studioBoard';
 
 type Preview = (artifact: Artifact) => void;
 const sourceFile = /\.(py|cpp|h|glsl|sh|svg)$/i;
 const ShotGraph = lazy(() => import('./ShotGraph'));
 
-export function ProjectArtifactsPanel({open, artifacts, generating, onClose, experimental}: {
+export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph';
+
+export function ProjectArtifactsPanel({open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
   experimental?: boolean;
   open: boolean; artifacts: Artifact[]; generating: string[]; onClose: () => void;
+  /** Selects a tab when the user opens a board from elsewhere; n changes per click. */
+  request?: {tab: LibraryTab; n: number};
+  /** The saved production its read-only production/vimax/ boards were built from. */
+  production?: Production | null;
+  onEditPlanShot?: (shotId: string) => void;
 }) {
   const {t} = useI18n();
-  const [tab, setPreferred] = useState<'story' | 'storyboard' | 'files' | 'graph'>(experimental ? 'storyboard' : 'story');
+  const [tab, setPreferred] = useState<LibraryTab>(experimental ? 'storyboard' : 'story');
+  const applied = useRef(request?.n);
+  useEffect(() => {
+    if (!request || request.n === applied.current) return;
+    applied.current = request.n;
+    setPreferred(request.tab);
+  }, [request]);
   const [preview, setPreview] = useState<Artifact>();
   const allFiles = useMemo(() => artifacts.filter((a) => a.name.toLowerCase() !== 'render_status.json')
     .sort((a, b) => a.path.localeCompare(b.path, undefined, {numeric: true})), [artifacts]);
@@ -34,14 +49,18 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
     if (experimental && own.some(f => isStoryboardArtifact(f) || narrativeLabel(f) || f.name === 'characters.json')) return own;
     return allFiles.filter(f => !f.path.startsWith('experimental/'));
   }, [allFiles, experimental]);
-  const boards = files.filter(isStoryboardArtifact);
+  // A production's own board replaces, never interleaves with, other boards.
+  const boardFiles = useMemo(() => experimental ? files : preferProductionBoards(files), [files, experimental]);
+  const planBoards = boardFiles.some(f => isProductionBoardPath(f.path));
+  const boards = boardFiles.filter(isStoryboardArtifact);
   const cast = useMemo(() => castGroups(files), [files]);
-  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'files' || tab === 'story' ? [] : tab === 'graph'
-    ? files.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
-  const scenes = useMemo(() => files.filter(isStoryboardArtifact).map(board => ({
+  const showGraph = !experimental || planBoards;
+  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
+    ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
+  const scenes = useMemo(() => boardFiles.filter(isStoryboardArtifact).map(board => ({
     board, shots: extractStoryboardPreviews(docs?.[board.path] ?? null, board.path).map(shot => {
       const dir = board.path.slice(0, -board.name.length) + 'shots/' + shot.shotIndex + '/';
-      const items = files.filter(f => f.path.startsWith(dir));
+      const items = boardFiles.filter(f => f.path.startsWith(dir));
       const still = items.find(f => f.path === dir + 'first_frame.png' && f.size > 0) ||
         items.find(f => f.kind === 'image' && /^first_frame\./i.test(f.name) && f.path === dir + f.name && f.size > 0) ||
         items.find(f => f.path.startsWith('experimental/') && f.path === dir + 'preview.png' && f.size > 0);
@@ -49,7 +68,7 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
       return {...shot, dir, still, clips, rest: items.filter(f => f !== still && !clips.includes(f) &&
         !(f.path.startsWith('experimental/') && /^(preview\.png|first_frame_selector_output\.json)$/.test(f.name)))};
     }),
-  })), [files, docs]);
+  })), [boardFiles, docs]);
   const [highlighted, highlight] = useState('');
   const highlightTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(highlightTimer.current), []);
@@ -68,7 +87,7 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
   useEffect(() => {
     if (!expanded || preview) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setExpanded(false); toggle.current?.focus(); }
+      if (e.key === 'Escape' && !document.querySelector('.planner-backdrop')) { setExpanded(false); toggle.current?.focus(); }
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
@@ -85,11 +104,13 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
         <button aria-pressed={tab === 'story'} onClick={() => setPreferred('story')}><BookOpen size={15}/>{t('tab.story')}</button>
         <button aria-pressed={tab === 'storyboard'} onClick={() => setPreferred('storyboard')}><GalleryHorizontalEnd size={15}/>{t('tab.storyboard')}</button>
         <button aria-pressed={tab === 'files'} onClick={() => setPreferred('files')}><FolderOpen size={15}/>{t('tab.files')}</button>
-        {!experimental && <button aria-pressed={tab === 'graph'} onClick={() => setPreferred('graph')}><GitFork size={15}/>{t('tab.graph')}</button>}
+        {showGraph && <button aria-pressed={tab === 'graph'} onClick={() => setPreferred('graph')}><GitFork size={15}/>{t('tab.graph')}</button>}
       </div>
+      {planBoards && (tab === 'graph' || tab === 'storyboard') && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
-      {tab === 'graph' ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
-        <ShotGraph files={files} docs={docs} loading={loading}/>
+      {tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
+        <ShotGraph files={boardFiles} docs={docs} loading={loading} onPreview={setPreview}
+          planShotId={production ? dir => productionShotForBoardPath(production, dir) : undefined} onEditPlanShot={onEditPlanShot}/>
       </Suspense> : <div className="library-scroll" key={tab}>
         {tab === 'story' ? <StoryLibrary files={files} experimental={experimental}/> : tab === 'storyboard' ? <>
           {scenes.some(s => s.shots.length) && <nav className="contact-sheet" aria-label={t('storyboard.overview')}>
@@ -111,14 +132,18 @@ export function ProjectArtifactsPanel({open, artifacts, generating, onClose, exp
               : <Portraits key={group.scope} images={group.portraits} onPreview={setPreview}/>)}
           </section>}
           {scenes.filter(({shots}) => !experimental || loading || shots.length).map(({board, shots}) => <section className="library-scene" key={board.url}>
-            <h2>{sceneLabel(board.path, t)}</h2>
-            {shots.length ? <ShotList shots={shots} generating={generating} highlighted={highlighted} onPreview={setPreview}/> :
+            <h2>{boardSceneTitle(board.path, production, t)}</h2>
+            {shots.length ? <ShotList shots={shots} generating={generating} highlighted={highlighted} onPreview={setPreview}
+              onEditPlanShot={onEditPlanShot && production ? (dir) => {
+                const id = productionShotForBoardPath(production, dir);
+                if (id) onEditPlanShot(id);
+              } : undefined}/> :
               <p className="library-note">{t(loading ? 'storyboard.loading' : 'storyboard.noShots')}</p>}
           </section>)}
           {(!boards.length || (experimental && !loading && !scenes.some(s => s.shots.length))) &&
             <div className="library-empty"><GalleryHorizontalEnd size={22}/>{t('storyboard.empty')}</div>}
         </> :
-          <FileLibrary files={allFiles} onPreview={setPreview}/>}
+          <FileLibrary files={allFiles} production={production} onPreview={setPreview}/>}
       </div>}
       {preview && <MediaPreviewDialog artifact={preview} onClose={() => setPreview(undefined)} />}
     </>}
@@ -205,10 +230,23 @@ function Placeholder({video, active}: {video?: boolean; active: boolean}) {
 }
 
 type Shot = ReturnType<typeof extractStoryboardPreviews>[number] & {dir: string; still?: Artifact; clips: Artifact[]; rest: Artifact[]};
-function ShotList({shots, generating, highlighted, onPreview}: {shots: Shot[]; generating: string[]; highlighted: string; onPreview: Preview}) {
+function ShotList({shots, generating, highlighted, onPreview, onEditPlanShot}: {
+  shots: Shot[]; generating: string[]; highlighted: string; onPreview: Preview; onEditPlanShot?: (dir: string) => void;
+}) {
   const {t} = useI18n();
   return <ol className="library-shots">{shots.map((shot) => {
     const {dir, still, clips, rest} = shot;
+    // Boards built from the plan are suggestions only: no generation, edits go through the Shot editor.
+    if (isProductionBoardPath(dir)) return <li key={shot.id} id={'shot:' + shot.id} tabIndex={-1}
+      className={'plan-board-shot' + (highlighted === shot.id ? ' shot-highlight' : '')}>
+      <h3>{t('label.shot', {n: shotNumber(shot.shotIndex)})}</h3>
+      <p>{shot.description}</p>
+      {onEditPlanShot && <button type="button" className="shot-edit-button" onClick={() => onEditPlanShot(dir)}>
+        <Pencil size={13}/>{t('board.editShot')}</button>}
+      {rest.some(f => f.kind === 'document') && <div className="shot-files">
+        {rest.filter(f => f.kind === 'document').map(file => <FileItem key={file.url} file={file} compact onPreview={onPreview}/>)}
+      </div>}
+    </li>;
     const makingFrame = generating.includes(dir + 'first_frame.png');
     const makingClip = generating.includes(dir + 'video.mp4');
     return <li key={shot.id} id={'shot:' + shot.id} tabIndex={-1} className={highlighted === shot.id ? 'shot-highlight' : undefined}>
@@ -232,7 +270,7 @@ function ShotList({shots, generating, highlighted, onPreview}: {shots: Shot[]; g
   })}</ol>;
 }
 
-function FileLibrary({files, onPreview}: {files: Artifact[]; onPreview: Preview}) {
+function FileLibrary({files, production, onPreview}: {files: Artifact[]; production?: Production | null; onPreview: Preview}) {
   const {t} = useI18n();
   const groups = new Map<string, Artifact[]>();
   for (const file of files) {
@@ -245,12 +283,20 @@ function FileLibrary({files, onPreview}: {files: Artifact[]; onPreview: Preview}
   const media = files.filter((a) => a.kind !== 'document');
   return <>{[...groups].sort(([a], [b]) => a === 'experimental' ? -1 : b === 'experimental' ? 1 : a.localeCompare(b, undefined, {numeric: true})).map(([group, entries]) =>
     <section key={group} className="library-file-group">
-      <h3 className="library-section-label">{group === 'experimental' ? t('mode.code') : group ? sceneLabel(entries[0].path, t) : t('files.project')}</h3>
+      <h3 className="library-section-label">{group === 'experimental' ? t('mode.code') : group ? boardSceneTitle(entries[0].path, production, t) : t('files.project')}</h3>
       {entries.filter(f => f.path === 'experimental/final_video.mp4').map(f =>
         <video key={f.url} className="experimental-film" controls playsInline preload="none" poster={f.previewUrl && mediaUrl(f, true)} src={mediaUrl(f)} aria-label={t('files.codeFilm')}/>)}
       {entries.filter(f => f.kind === 'document').map((file) => <FileItem key={file.url} file={file} media={media} onPreview={onPreview}/>)}
       <MediaGrid items={entries.filter(f => f.kind !== 'document' && f.path !== 'experimental/final_video.mp4')} onPreview={onPreview}/>
     </section>)}</>;
+}
+
+/** Scene heading; a plan board names the plan's scene and says where it came from. */
+function boardSceneTitle(path: string, production: Production | null | undefined, t: Translate) {
+  const label = sceneLabel(path, t);
+  if (!isProductionBoardPath(path)) return label;
+  const title = production?.scenes[Number(path.match(/\/scene_(\d+)\//)?.[1])]?.title;
+  return t('board.group', {scene: title ? label + ' · ' + title : label});
 }
 
 function MediaTile({item, onPreview}: {item: Artifact; onPreview: Preview}) {

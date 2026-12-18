@@ -2,6 +2,7 @@ import {useMemo} from 'react';
 import {ChevronDown, RotateCcw} from 'lucide-react';
 import {ProductionStages} from './ProductionPanel';
 import {useI18n} from './LocaleContext';
+import {StoryboardControl, type BoardTab} from './StoryboardControl';
 import {productionIdentity, readShotEdits, type Production} from './production';
 
 export type PlanState = {
@@ -23,7 +24,7 @@ function browserStorage() {
  * The selected project's saved production plan, shown as the project's main
  * view above its conversation. Shots open in the planner's shot editor.
  */
-export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onOpenNavigation}: {
+export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onOpenNavigation, onOpenBoard, onBoardBuilt}: {
   state: PlanState;
   title: string;
   /** Parked shot edits change while the planner is open; re-read them when it closes. */
@@ -31,6 +32,9 @@ export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onO
   onRetry: () => void;
   onEditShot: (shotId: string) => void;
   onOpenNavigation: () => void;
+  /** Opens the Artifacts panel on the offline storyboard or shot graph. */
+  onOpenBoard: (tab: BoardTab) => void;
+  onBoardBuilt: () => void;
 }) {
   const {t} = useI18n();
   const {production} = state;
@@ -53,6 +57,10 @@ export function ProjectPlan({state, title, plannerOpen, onRetry, onEditShot, onO
           <span>{t('projectPlan.loadFailed', {reason: state.error ?? ''})}</span>
           <button type="button" onClick={onRetry} aria-label={t('projectPlan.retry')} title={t('projectPlan.retry')}><RotateCcw size={15} /></button>
         </div>
+      )}
+      {production && (
+        <StoryboardControl key={state.sessionId} sessionId={state.sessionId} production={production}
+          onOpen={onOpenBoard} onBuilt={onBoardBuilt} />
       )}
       {production && (
         <ProductionStages key={productionIdentity(production)} projectId={state.sessionId} production={production}

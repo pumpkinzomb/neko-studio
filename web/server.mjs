@@ -11,6 +11,7 @@ import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.
 import {createPublishingRoute} from './publishing/index.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
+import {createProductionStoryboardRoute, storyboardEnv} from './production-storyboard.mjs';
 import {
   appRoot,
   artifactContentType,
@@ -63,12 +64,20 @@ const productions = createProductionProjectsRoute({
   isBusy: () => Boolean(pending || opening || savingConfig || shotAction),
   onCreated: () => void readSessionState(repoRoot).then((state) => broadcast({type: 'sessions_changed', ...state})),
 });
+const storyboards = createProductionStoryboardRoute({
+  repoRoot, pythonCommand, env: storyboardEnv(process.env, pythonPath),
+  sessionExists: async (id) => (await readSessionState(repoRoot)).sessions.some((s) => s.sessionId === id),
+  hasProduction: productions.hasProduction,
+  isBusy: () => Boolean(pending || opening || savingConfig || shotAction),
+  serialize: productions.serialize,
+});
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${request.headers.host || `${host}:${port}`}`);
   try {
     if (await publishing.handle(request, response, url)) return;
     if (await productions.handle(request, response, url)) return;
+    if (await storyboards.handle(request, response, url)) return;
     if (url.pathname === '/api/events' && request.method === 'GET') {
       return await openEventStream(request, response, url.searchParams.get('session') || '');
     }

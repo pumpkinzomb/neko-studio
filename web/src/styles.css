@@ -3387,7 +3387,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 .project-library > header strong { font-size: 15px; }
 .project-library { color: var(--ink); container: artifacts / inline-size; }
 .project-library.is-open.is-expanded { position: fixed; inset: 0; z-index: 80; width: 100%; height: 100dvh; border: 0; transform: none; transition: none; }
-.app-shell:has(> .project-library.is-expanded) > :not(.project-library) { visibility: hidden; }
+.app-shell:has(> .project-library.is-expanded) > :not(.project-library):not(.planner-backdrop) { visibility: hidden; }
 .project-library > header > .library-actions { flex-direction: row; align-items: center; }
 .library-scene h2, .library-cast h2, .contact-sheet h2 { margin: 0 0 10px; font-size: 14px; }
 .contact-sheet { margin-bottom: 16px; }
@@ -3598,7 +3598,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 
 .planner-backdrop {
   position: fixed;
-  z-index: 70;
+  z-index: 90;
   inset: 0;
   display: grid;
   place-items: center;
@@ -5084,6 +5084,105 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
 .project-plan-error {
   margin: 0;
 }
+
+/* Offline ViMax storyboard control on the project plan. */
+.board-flow {
+  --board-tone: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--board-tone);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.board-flow.tone-ready { --board-tone: var(--green); }
+.board-flow.tone-warning { --board-tone: var(--amber); }
+.board-flow.tone-danger { --board-tone: var(--red); }
+.board-flow-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.board-flow-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--board-tone);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--board-tone) 13%, transparent);
+}
+.board-flow-copy {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.board-flow-copy strong { font-size: 13px; font-weight: 650; }
+.board-flow-copy > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.board-flow.tone-warning .board-flow-copy > span,
+.board-flow.tone-danger .board-flow-copy > span { color: var(--board-tone); }
+.board-flow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.board-flow-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.board-flow-actions button:hover:not(:disabled) { border-color: var(--board-tone); }
+.board-flow-actions button:disabled { opacity: .55; cursor: default; }
+.board-flow-actions .board-flow-run {
+  color: #fff;
+  border-color: transparent;
+  background: var(--ink);
+}
+.board-flow.tone-warning .board-flow-run { background: var(--amber); }
+html[data-theme='dark'] .board-flow-actions .board-flow-run { color: var(--canvas); }
+.board-flow-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+.board-flow-note svg { flex: none; }
+@container planner (max-width: 520px) {
+  .board-flow-actions { width: 100%; margin-left: 0; }
+  .board-flow-actions button { flex: 1 1 auto; justify-content: center; }
+}
+
+.board-readonly-note { margin: 0 14px 8px; }
+.plan-board-shot > .shot-edit-button { align-self: flex-start; margin-bottom: 6px; }
 
 .message-stream.follows-plan {
   padding-top: 8px;

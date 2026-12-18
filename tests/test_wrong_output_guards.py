@@ -4,7 +4,7 @@ import asyncio
 import os
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from agents.reference_image_selector import select_pairs_by_indices
 from agents.storyboard_artist import validate_char_idxs
@@ -53,6 +53,25 @@ class TestPriorityShotIdxs(unittest.TestCase):
             Camera(idx=2, active_shot_idxs=[9], parent_cam_idx=0, parent_shot_idx=7),
         ]
         self.assertEqual(_collect_priority_shot_idxs(camera_tree), [7])
+
+
+class TestRenderPriority(unittest.IsolatedAsyncioTestCase):
+    async def test_render_passes_parent_shot_not_camera_to_frame_workers(self):
+        shots = [_shot(0, 0), _shot(1, 0), _shot(2, 1)]
+        cameras = [
+            Camera(idx=0, active_shot_idxs=[0, 1]),
+            Camera(idx=1, active_shot_idxs=[2], parent_cam_idx=0, parent_shot_idx=1),
+        ]
+        with tempfile.TemporaryDirectory() as root, patch("pipelines.script2video_pipeline.concatenate_video_files"):
+            pipeline = Script2VideoPipeline(MagicMock(), MagicMock(), MagicMock(), root)
+            pipeline.design_storyboard = AsyncMock(return_value=shots)
+            pipeline.decompose_visual_descriptions = AsyncMock(return_value=shots)
+            pipeline.construct_camera_tree = AsyncMock(return_value=cameras)
+            pipeline.generate_frames_for_single_camera = AsyncMock()
+            pipeline.generate_video_for_single_shot = AsyncMock()
+            await pipeline("script", "", "", characters=[], character_portraits_registry={}, quiet=True)
+            calls = pipeline.generate_frames_for_single_camera.await_args_list
+            self.assertEqual([call.kwargs["priority_shot_idxs"] for call in calls], [[1], [1]])
 
 
 class TestEventDictsAreInstanceState(unittest.TestCase):

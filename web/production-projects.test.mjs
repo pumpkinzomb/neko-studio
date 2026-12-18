@@ -2,6 +2,7 @@
 // built by the browser's own code. Offline: no provider, no generation.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {existsSync} from 'node:fs';
 import {cp, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +33,7 @@ async function workspace(layout) {
   if (layout === 'installed') {
     client = path.join(root, '.vimax/clients/test/web');
     await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs']) {
+    for (const file of ['server.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs']) {
       await copyFile(path.join(source, file), path.join(client, file));
     }
     await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});
@@ -147,3 +148,38 @@ it('accepts exactly the browser production shape', () => {
   expect(checkProduction(duplicate)).toBeNull();
   expect(sameProduction(production, production)).toBe(true);
 });
+
+// Needs the Python board module (agent_runtime/studio_board.py); offline, no provider.
+const boardModule = path.resolve(source, '../agent_runtime/studio_board.py');
+it.runIf(existsSync(boardModule)).each(['source', 'installed'])('builds the offline ViMax storyboard of a saved production (%s)', async (layout) => {
+  const project = await workspace(layout);
+  const api = await start(project, layout);
+  const production = sample();
+  const {sessionId} = await (await api.send('POST', {production})).json();
+  const board = (method = 'GET') => fetch(api.base + '/api/production-storyboard' + (method === 'GET' ? '?sessionId=' + sessionId : ''),
+    method === 'GET' ? {} : {method, headers: {'content-type': 'application/json'}, body: JSON.stringify({sessionId})});
+  const saved = await readFile(path.join(project.root, '.working_dir', sessionId, 'production/production.json'), 'utf8');
+  const shots = production.scenes.reduce((n, scene) => n + scene.shots.length, 0);
+
+  expect(await (await board()).json()).toMatchObject({state: 'missing'});
+  expect(existsSync(path.join(project.root, '.working_dir', sessionId, 'production/vimax'))).toBe(false);
+  const built = await board('POST');
+  expect(built.status).toBe(200);
+  expect(await built.json()).toMatchObject({state: 'ready', sceneCount: production.scenes.length, shotCount: shots, changedShots: shots});
+  expect(await (await board()).json()).toMatchObject({state: 'ready', changedShots: 0});
+
+  const listed = (await (await fetch(api.base + '/api/artifacts?session=' + sessionId)).json()).artifacts.map((a) => a.path);
+  for (const [n, scene] of production.scenes.entries()) {
+    expect(listed).toEqual(expect.arrayContaining([`production/vimax/scene_${n}/storyboard.json`, `production/vimax/scene_${n}/camera_tree.json`,
+      ...scene.shots.map((_, i) => `production/vimax/scene_${n}/shots/${i}/shot_description.json`)]));
+  }
+  expect(listed.filter((p) => p.startsWith('production/vimax/') && !p.endsWith('.json'))).toEqual([]);
+  expect(await readFile(path.join(project.root, '.working_dir', sessionId, 'production/production.json'), 'utf8')).toBe(saved);
+
+  const shot = production.scenes[0].shots[0];
+  expect((await api.send('PUT', {sessionId, production: replaceShot(production, shot.id, {...shot.plan, sound: 'Only rain'})})).status).toBe(200);
+  expect(await (await board()).json()).toMatchObject({state: 'stale', changedShots: 1});
+  expect(await (await board('POST')).json()).toMatchObject({state: 'ready', changedShots: 1});
+  expect(await (await board()).json()).toMatchObject({state: 'ready', changedShots: 0});
+  expect((await fetch(api.base + '/api/production-storyboard?sessionId=other')).status).toBe(404);
+}, 30000);

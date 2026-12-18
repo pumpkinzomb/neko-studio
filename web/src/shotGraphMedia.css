@@ -1,0 +1,26 @@
+/* Shot Graph media: node thumbnails and the inspector's first/last/clip tiles. */
+.graph-canvas .react-flow__node.shot-graph-node { grid-template-columns: 56px minmax(0, 1fr); align-items: center; column-gap: 9px; padding: 8px 10px 8px 8px; }
+.shot-graph-node.selected { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.shot-graph-thumb { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 5px;
+  overflow: hidden; background: var(--surface-soft); color: var(--muted); }
+.shot-graph-thumb.is-empty { border: 1px dashed var(--line-strong); }
+.shot-graph-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot-graph-thumb svg { position: absolute; right: 3px; bottom: 3px; color: #fff; filter: drop-shadow(0 0 2px rgb(0 0 0 / .7)); }
+.shot-graph-thumb.is-empty svg { position: static; color: var(--muted); filter: none; }
+.shot-graph-text { display: grid; gap: 2px; min-width: 0; }
+.shot-graph-text strong { font-size: 13px; }
+.shot-graph-text span { font-size: 12px; }
+.shot-graph-text small { font-size: 11px; }
+.shot-graph-media { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.shot-graph-media figure { margin: 0; min-width: 0; }
+.shot-graph-media figcaption { margin-top: 3px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot-graph-tile { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0;
+  border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface-soft); color: var(--muted); font: inherit; font-size: 11px; }
+button.shot-graph-tile { cursor: pointer; }
+button.shot-graph-tile:hover, button.shot-graph-tile:focus-visible { border-color: var(--blue); outline: none; }
+.shot-graph-tile.is-empty { border-style: dashed; text-align: center; padding: 2px; }
+.shot-graph-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot-graph-play { position: absolute; color: #fff; filter: drop-shadow(0 0 3px rgb(0 0 0 / .8)); }
+.shot-graph-tile:not(:has(img)) .shot-graph-play { display: none; }
+.shot-graph-none { color: var(--muted); }
+.graph-inspector .shot-edit-button { margin: 2px 0 4px; }

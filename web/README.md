@@ -83,6 +83,12 @@ Choose **Plan a full production** on the welcome screen, or the **Production** t
 
 Review the candidate, then choose **Apply as new project**. Studio creates a project in the session index and saves the plan under its working directory. The planner closes and the selected project opens in the main workspace. Reopen it from Projects. An existing browser-only plan can be registered with **Create project** without replacing its original workspace. Select **Edit** on a shot for MAGI and Seedance previews, then **Save shot** to update the project's saved plan. Unsaved shot edits remain local to this browser.
 
+### ViMax storyboard
+
+Under the project title, **Build storyboard** turns the saved plan into ViMax storyboards, camera plans and shot descriptions under `production/vimax/` (`python -m agent_runtime.studio_board`). The build is offline. It suggests references from the plan and does not generate images or video. Studio checks the board state when the project opens and after each saved shot. It runs a build only when you click. After a shot edit the control shows the number of changed shots and **Update storyboard**. If the board files were changed outside the plan, it reports a conflict and leaves them as they are.
+
+**Storyboard** and **Shot graph** open those tabs in Artifacts. The boards are read-only and have no generate or edit buttons. Edit shots in the Shot editor, then update the storyboard. The plan in `production/production.json` remains the source of truth. Board requests run one at a time with plan saves and are refused while a turn or shot action runs. The board tool runs without provider keys or other credentials in its environment.
+
 ### Captions and upload
 
 In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Captions remain local to this browser. Export them as SRT or WebVTT. These files are separate: previewing subtitles does not burn them into the MP4.

@@ -30,7 +30,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
-import {ProjectArtifactsPanel} from './ArtifactViews';
+import {ProjectArtifactsPanel, type LibraryTab} from './ArtifactViews';
 import {ProjectPlan, type PlanState} from './ProjectPlan';
 import {RegisterProduction} from './ProductionPanel';
 import {readProduction, type Production} from './production';
@@ -92,6 +92,8 @@ export default function App() {
   // The selected project's saved production plan, fetched from the server.
   const [projectPlan, setProjectPlan] = useState<PlanState>({sessionId: '', status: 'idle', production: null});
   const planRequest = useRef(0);
+  // Opening a board from the plan selects that Artifacts tab.
+  const [libraryRequest, setLibraryRequest] = useState<{tab: LibraryTab; n: number}>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -513,6 +515,12 @@ export default function App() {
                 onRetry={() => void loadPlan(plan.sessionId)}
                 onEditShot={(shotId) => openPlanner('shot', shotId)}
                 onOpenNavigation={() => setMobileSidebarOpen(true)}
+                onOpenBoard={(tab) => {
+                  setLibraryRequest((current) => ({tab, n: (current?.n ?? 0) + 1}));
+                  setPanelPreference(true);
+                  void refreshArtifacts(plan.sessionId);
+                }}
+                onBoardBuilt={() => void refreshArtifacts(plan.sessionId)}
               />
             )}
             {localProduction && (
@@ -634,6 +642,9 @@ export default function App() {
         artifacts={artifacts}
         generating={shotAction && shotAction.action !== 'edit' ? [...chat.generating, shotAction.shot + (shotAction.action === 'image' ? '/first_frame.png' : '/video.mp4')] : chat.generating}
         onClose={() => setPanelPreference(false)}
+        request={libraryRequest}
+        production={plan?.production}
+        onEditPlanShot={plan?.production ? (shotId) => openPlanner('shot', shotId) : undefined}
       /></ShotActions.Provider>
       {plannerOpen && (
         <ShotPlanner

@@ -1,4 +1,5 @@
 import {productionFromServer, type Production} from './production';
+import {checkBoardState, type BoardState} from './studioBoard';
 import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, WorkspaceUpload} from './types';
 
 export async function getSessions() {
@@ -120,6 +121,22 @@ export async function getProductionProject(sessionId: string, signal?: AbortSign
 /** Saves shot edits of a project's plan. The production keeps its identity. */
 export function updateProductionProject(sessionId: string, production: Production) {
   return request<{sessionId: string}>('/api/production-projects', {method: 'PUT', body: JSON.stringify({sessionId, production})});
+}
+
+async function boardRequest(url: string, init: RequestInit = {}): Promise<BoardState> {
+  const state = checkBoardState(await request<unknown>(url, init));
+  if (!state) throw new Error('The storyboard state could not be read.');
+  return state;
+}
+
+/** The offline storyboard state of a production project. Read-only and cheap. */
+export function getProductionStoryboard(sessionId: string, signal?: AbortSignal) {
+  return boardRequest(`/api/production-storyboard?sessionId=${encodeURIComponent(sessionId)}`, {signal, cache: 'no-store'});
+}
+
+/** Builds the offline storyboard from the saved production. Only on a user's click. */
+export function buildProductionStoryboard(sessionId: string) {
+  return boardRequest('/api/production-storyboard', {method: 'POST', body: JSON.stringify({sessionId})});
 }
 
 export type DirectorStatus = {configured: boolean; model: string; host: string};

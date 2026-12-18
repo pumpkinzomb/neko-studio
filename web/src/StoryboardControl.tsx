@@ -1,0 +1,116 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {Clapperboard, GalleryHorizontalEnd, GitFork, RefreshCw, RotateCcw, WifiOff} from 'lucide-react';
+import {buildProductionStoryboard, getProductionStoryboard} from './api';
+import {useI18n} from './LocaleContext';
+import type {Production} from './production';
+import {boardView, type BoardPhase, type BoardState} from './studioBoard';
+
+export type BoardTab = 'storyboard' | 'graph';
+
+function shown(current: BoardPhase): BoardState | undefined {
+  if (current.phase === 'ready') return current.board;
+  return current.phase === 'loading' ? undefined : current.previous;
+}
+
+function reason(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The project's offline ViMax storyboard: its state, an explicit build, and
+ * shortcuts to the Artifacts boards. Only reads until the user clicks build.
+ */
+export function StoryboardControl({sessionId, production, onOpen, onBuilt}: {
+  sessionId: string;
+  /** A new plan object (after a save or reload) re-checks whether the board is stale. */
+  production: Production;
+  onOpen: (tab: BoardTab) => void;
+  onBuilt: () => void;
+}) {
+  const {t} = useI18n();
+  const [current, setCurrent] = useState<BoardPhase>({phase: 'loading'});
+  const request = useRef(0);
+  const building = useRef(false);
+  // A plan saved during a build is checked again once the build answers.
+  const recheck = useRef(false);
+
+  const check = useCallback(async () => {
+    if (building.current) {
+      recheck.current = true;
+      return;
+    }
+    const id = ++request.current;
+    setCurrent((c) => shown(c) ? c : {phase: 'loading'});
+    try {
+      const board = await getProductionStoryboard(sessionId);
+      if (id === request.current) setCurrent({phase: 'ready', board});
+    } catch (error) {
+      if (id === request.current) setCurrent((c) => ({phase: 'error', failed: 'status', error: reason(error), previous: shown(c)}));
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    void check();
+  }, [check, production]);
+  // Answers that arrive after the project closes are dropped.
+  useEffect(() => () => { ++request.current; }, []);
+
+  async function build() {
+    if (building.current) return;
+    building.current = true;
+    recheck.current = false;
+    const id = ++request.current;
+    setCurrent((c) => ({phase: 'building', previous: shown(c)}));
+    try {
+      const board = await buildProductionStoryboard(sessionId);
+      if (id === request.current) setCurrent({phase: 'ready', board});
+      onBuilt();
+    } catch (error) {
+      if (id === request.current) setCurrent((c) => ({phase: 'error', failed: 'build', error: reason(error), previous: shown(c)}));
+    } finally {
+      building.current = false;
+      if (recheck.current && id === request.current) void check();
+    }
+  }
+
+  const view = boardView(current);
+  const run = () => {
+    const kind = view.action?.kind;
+    if (kind === 'build' || (kind === 'retry' && current.phase === 'error' && current.failed === 'build')) void build();
+    else void check();
+  };
+  const ActionIcon = view.action?.kind === 'build' ? (current.phase === 'ready' && current.board.state === 'stale' ? RefreshCw : Clapperboard) : RotateCcw;
+  return (
+    <section className={'board-flow tone-' + view.tone} aria-label={t('board.title')} aria-busy={view.busy}>
+      <div className="board-flow-main">
+        <span className="board-flow-icon" aria-hidden="true"><Clapperboard size={16} /></span>
+        <div className="board-flow-copy">
+          <strong>{t('board.title')}</strong>
+          <span role={view.tone === 'danger' ? 'alert' : 'status'} aria-label={t('board.status')} title={t(view.message, view.params)}>
+            {view.busy && <span className="thinking-mark" aria-hidden="true"><i /><i /><i /></span>}
+            {t(view.message, view.params)}
+          </span>
+        </div>
+        <div className="board-flow-actions">
+          {view.canOpen && (['storyboard', 'graph'] as const).map((tab) => {
+            const label = t(tab === 'storyboard' ? 'board.openStoryboard' : 'board.openGraph');
+            return (
+              <button type="button" key={tab} className="board-flow-open" onClick={() => onOpen(tab)}
+                title={t('board.openHint', {tab: label})} aria-label={t('board.openHint', {tab: label})}>
+                {tab === 'storyboard' ? <GalleryHorizontalEnd size={14} /> : <GitFork size={14} />}
+                <span>{label}</span>
+              </button>
+            );
+          })}
+          {view.action && (
+            <button type="button" className="board-flow-run" disabled={view.busy} onClick={run}>
+              <ActionIcon size={14} />
+              <span>{t(view.action.label)}</span>
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="board-flow-note"><WifiOff size={12} aria-hidden="true" />{t('board.offline')}</p>
+    </section>
+  );
+}
