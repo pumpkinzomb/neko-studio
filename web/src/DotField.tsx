@@ -1,11 +1,11 @@
 import {useEffect, useRef} from 'react';
-import {GRID, MAX_BEND_PX, Wind, createRng, sampleWind, stepBend, type WindSample} from './windField';
+import {GRID, sampleDunes, type DuneSample} from './windField';
 
 const FRAME_MS = 1000 / 30;
 const MAX_DPR = 2;
 const DOT_RADIUS = 1;
 const STYLE_REFRESH_MS = 400;
-const HUE_STEPS = 12;
+const HUE_STEPS = 32;
 
 interface Look {
   base: string;
@@ -40,7 +40,8 @@ function readLook(el: Element): Look {
 }
 
 /**
- * Rooted dots on a 21px grid that lean briefly as soft gusts pass. Runs
+ * Fixed dots on a 21px grid that catch shifting light from a slow dune field.
+ * Dots never move or resize; only their colour and brightness change. Runs
  * entirely outside React state: one rAF loop at ~30fps, paused when hidden or
  * when the user prefers reduced motion.
  */
@@ -53,18 +54,16 @@ export function DotField({className, mode}: {className: string; mode: string}) {
     if (!canvas || !ctx) return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const wind = new Wind(createRng((Date.now() ^ 0x5f3759df) >>> 0));
-    const sample: WindSample = {x: 0, y: 0, hue: 0};
+    const sample: DuneSample = {light: 0, hue: 0};
     let width = 0;
     let height = 0;
     let cols = 0;
     let rows = 0;
-    let bendX = new Float32Array(0);
-    let bendY = new Float32Array(0);
     let basePath = new Path2D();
     let look = readLook(canvas);
     let lookAt = 0;
-    let simTime = 0;
+    // Random start so each visit opens on a different stretch of sand.
+    let simTime = Math.random() * 600;
     let lastFrame = 0;
     let raf = 0;
 
@@ -78,8 +77,6 @@ export function DotField({className, mode}: {className: string; mode: string}) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       cols = Math.ceil(width / GRID) + 1;
       rows = Math.ceil(height / GRID) + 1;
-      bendX = new Float32Array(cols * rows);
-      bendY = new Float32Array(cols * rows);
       basePath = new Path2D();
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
@@ -91,36 +88,22 @@ export function DotField({className, mode}: {className: string; mode: string}) {
       }
     };
 
-    const draw = (dt: number) => {
+    const draw = () => {
       ctx.clearRect(0, 0, width, height);
       ctx.globalAlpha = 1;
       ctx.fillStyle = look.base;
       ctx.fill(basePath);
-      if (dt <= 0) return;
-
-      const gusts = wind.advance(simTime, width, height, look.liveliness);
-      for (let r = 0, i = 0; r < rows; r++) {
+      for (let r = 0; r < rows; r++) {
         const y = r * GRID + GRID / 2;
-        for (let c = 0; c < cols; c++, i++) {
+        for (let c = 0; c < cols; c++) {
           const x = c * GRID + GRID / 2;
-          sampleWind(gusts, x, y, simTime, sample);
-          const bx = bendX[i];
-          const by = bendY[i];
-          const rising = sample.x * sample.x + sample.y * sample.y > bx * bx + by * by;
-          const nx = stepBend(bx, sample.x, rising, dt);
-          const ny = stepBend(by, sample.y, rising, dt);
-          bendX[i] = nx;
-          bendY[i] = ny;
-          const bend = Math.hypot(nx, ny);
-          if (bend < 0.035) continue;
-
-          // Root stays on the grid point; the tip stretches downwind and thins.
-          const reach = bend * MAX_BEND_PX;
-          const hue = Math.min(HUE_STEPS - 1, Math.max(0, Math.round(sample.hue * (HUE_STEPS - 1))));
-          ctx.fillStyle = look.hues[hue];
-          ctx.globalAlpha = Math.min(1, look.glow * (0.35 + 1.5 * bend));
+          sampleDunes(x, y, simTime, sample);
+          const alpha = Math.min(1, look.glow * (0.3 + 1.7 * sample.light));
+          if (alpha < 0.02) continue;
+          ctx.fillStyle = look.hues[Math.round(sample.hue * (HUE_STEPS - 1))];
+          ctx.globalAlpha = alpha;
           ctx.beginPath();
-          ctx.ellipse(x + (nx / bend) * reach * 0.5, y + (ny / bend) * reach * 0.5, DOT_RADIUS + reach * 0.5, DOT_RADIUS * (1 - 0.3 * bend), Math.atan2(ny, nx), 0, Math.PI * 2);
+          ctx.arc(x, y, DOT_RADIUS, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -133,12 +116,12 @@ export function DotField({className, mode}: {className: string; mode: string}) {
       // Clamp so a stalled tab or debugger pause does not fling the field.
       const dt = lastFrame ? Math.min(0.1, elapsed / 1000) : 1 / 30;
       lastFrame = now;
-      simTime += dt;
+      simTime += dt * look.liveliness;
       if (now - lookAt > STYLE_REFRESH_MS) {
         look = readLook(canvas);
         lookAt = now;
       }
-      draw(dt);
+      draw();
     };
 
     const stop = () => {
@@ -149,10 +132,8 @@ export function DotField({className, mode}: {className: string; mode: string}) {
     const sync = () => {
       stop();
       if (motion.matches || document.hidden) {
-        bendX.fill(0);
-        bendY.fill(0);
         look = readLook(canvas);
-        draw(0);
+        draw();
       } else {
         raf = requestAnimationFrame(frame);
       }
@@ -160,7 +141,7 @@ export function DotField({className, mode}: {className: string; mode: string}) {
 
     const observer = new ResizeObserver(() => {
       resize();
-      if (!raf) draw(0);
+      if (!raf) draw();
     });
     observer.observe(canvas);
     // The static frame (reduced motion) has no loop to pick up theme changes.

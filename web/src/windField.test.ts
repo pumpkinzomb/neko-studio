@@ -1,108 +1,141 @@
 import {describe, expect, it} from 'vitest';
-import {GRID, Wind, addGust, createRng, sampleWind, spawnGust, stepBend, type Gust, type WindSample} from './windField';
+import {GRID, duneProfile, sampleDunes, type DuneSample} from './windField';
 
-const W = 1280;
+const W = 640;
 const H = 800;
-const blank = (): WindSample => ({x: 0, y: 0, hue: 0});
-const gustOnly = (g: Gust, x: number, y: number, t: number) => {
-  const s = blank();
-  addGust(g, x, y, t, s);
-  return Math.hypot(s.x, s.y);
-};
+const light = (x: number, y: number, t: number) => sampleDunes(x, y, t, {light: 0, hue: 0}).light;
 
-function peakOverGrid(gusts: readonly Gust[], t: number): number {
-  let peak = 0;
-  for (let y = GRID / 2; y < H; y += GRID) {
-    for (let x = GRID / 2; x < W; x += GRID) {
-      const s = sampleWind(gusts, x, y, t, blank());
-      peak = Math.max(peak, Math.hypot(s.x, s.y));
-    }
-  }
-  return peak;
+function grid(t: number): number[] {
+  const out: number[] = [];
+  for (let y = GRID / 2; y < H; y += GRID) for (let x = GRID / 2; x < W; x += GRID) out.push(light(x, y, t));
+  return out;
 }
 
-describe('wind field', () => {
-  it('is deterministic for a seed', () => {
-    expect(spawnGust(createRng(7), 0, W, H)).toEqual(spawnGust(createRng(7), 0, W, H));
+/** Crest positions (px) along a straight line through the view. */
+function crests(x0: number, y0: number, dx: number, dy: number, t: number): number[] {
+  const step = 3;
+  const found: number[] = [];
+  let prev = light(x0, y0, t);
+  let rising = false;
+  for (let d = step; ; d += step) {
+    const x = x0 + dx * d;
+    const y = y0 + dy * d;
+    if (x < 0 || y < 0 || x > W || y > H) break;
+    const v = light(x, y, t);
+    if (v < prev && rising && prev > 0.7) found.push(d - step);
+    rising = v > prev;
+    prev = v;
+  }
+  return found;
+}
+
+const times = [0, 7, 19, 43, 88, 160];
+
+describe('dune light field', () => {
+  it('stays within 0..1 and is deterministic', () => {
+    for (const t of times) {
+      for (let i = 0; i < 200; i++) {
+        const s: DuneSample = sampleDunes(i * 37.3, i * 19.1, t, {light: 0, hue: 0});
+        expect(s.light).toBeGreaterThanOrEqual(0);
+        expect(s.light).toBeLessThanOrEqual(1);
+        expect(s.hue).toBeGreaterThanOrEqual(0);
+        expect(s.hue).toBeLessThanOrEqual(1);
+        expect(sampleDunes(i * 37.3, i * 19.1, t, {light: 0, hue: 0})).toEqual(s);
+      }
+    }
   });
 
-  it('brings a noticeable gust into view within two seconds', () => {
-    const wind = new Wind(createRng(3));
-    let peak = 0;
-    for (let t = 0; t <= 2; t += 1 / 30) peak = Math.max(peak, peakOverGrid(wind.advance(t, W, H), t));
-    expect(peak).toBeGreaterThan(0.4);
+  it('is not a dark field: plenty of light reaches the dots', () => {
+    for (const t of times) {
+      const g = grid(t);
+      expect(g.reduce((a, b) => a + b, 0) / g.length).toBeGreaterThan(0.25);
+      expect(g.filter((v) => v > 0.7).length / g.length).toBeGreaterThan(0.05);
+    }
   });
 
-  it('varies gust heading, width and strength', () => {
-    const rng = createRng(11);
-    const gusts = Array.from({length: 12}, (_, i) => spawnGust(rng, i * 2, W, H));
-    const spread = (pick: (g: Gust) => number) => Math.max(...gusts.map(pick)) - Math.min(...gusts.map(pick));
-    expect(spread((g) => Math.atan2(g.uy, g.ux))).toBeGreaterThan(0.15);
-    expect(spread((g) => g.span)).toBeGreaterThan(80);
-    expect(spread((g) => g.strength)).toBeGreaterThan(0.15);
+  it('shows two or three oblique ridges at 640x800', () => {
+    for (const t of times) {
+      // Down the middle column and across the middle row: crests cut both, so they run diagonally.
+      const down = crests(W / 2, 0, 0, 1, t).length;
+      const across = crests(0, H / 2, 1, 0, t).length;
+      expect(down).toBeGreaterThanOrEqual(1);
+      expect(down + across).toBeGreaterThanOrEqual(2);
+      expect(down).toBeLessThanOrEqual(5);
+    }
   });
 
-  it('is spatially smooth: neighbouring dots feel nearly the same push', () => {
-    const g = spawnGust(createRng(5), 0, W, H);
-    for (let t = 0.5; t < g.ends; t += 0.25) {
-      for (let y = GRID / 2; y < H; y += GRID * 3) {
-        for (let x = GRID / 2; x < W - GRID; x += GRID * 3) {
-          expect(Math.abs(gustOnly(g, x, y, t) - gustOnly(g, x + GRID, y, t))).toBeLessThan(0.4);
+  it('moves visibly within two seconds without flicker', () => {
+    for (const t of times) {
+      const a = grid(t);
+      const frame = grid(t + 1 / 30);
+      const later = grid(t + 2);
+      const maxFrameStep = Math.max(...a.map((v, i) => Math.abs(v - frame[i])));
+      const meanTwoSeconds = a.reduce((sum, v, i) => sum + Math.abs(v - later[i]), 0) / a.length;
+      expect(maxFrameStep).toBeLessThan(0.06);
+      expect(meanTwoSeconds).toBeGreaterThan(0.06);
+    }
+  });
+
+  it('is spatially smooth between neighbouring dots', () => {
+    for (const t of times) {
+      for (let y = GRID / 2; y < H; y += GRID * 2) {
+        for (let x = GRID / 2; x < W - GRID; x += GRID * 2) {
+          expect(Math.abs(light(x, y, t) - light(x + GRID, y, t))).toBeLessThan(0.6);
         }
       }
     }
   });
 
-  it('is a passing patch, not a full-screen band', () => {
-    const g = {...spawnGust(createRng(9), 0, W, H), across: 0, span: 260, ux: 1, uy: 0, bow: 0, start: 0, speed: 0, born: 0};
-    expect(gustOnly(g, 0, 0, 0)).toBeGreaterThan(0.5);
-    expect(gustOnly(g, 0, 900, 0)).toBe(0);
-    expect(gustOnly(g, 400, 0, 0)).toBe(0);
-  });
-
-  it('never pushes past full bend', () => {
-    const wind = new Wind(createRng(21));
-    for (let t = 0; t < 30; t += 0.2) expect(peakOverGrid(wind.advance(t, W, H, 2), t)).toBeLessThanOrEqual(1 + 1e-9);
-  });
-
-  it('leaves calm stretches between gusts and retires gusts that have left the view', () => {
-    const wind = new Wind(createRng(4));
-    let calm = 0;
-    let steps = 0;
-    let max = 0;
-    for (let t = 0; t < 120; t += 0.1, steps++) {
-      const live = wind.advance(t, W, H);
-      max = Math.max(max, live.length);
-      const s = blank();
-      const push = live.reduce((sum, g) => sum + addGust(g, W / 2, H / 2, t, s), 0);
-      if (push < 0.05) calm++;
+  it('spaces ridges unevenly in place and over time, so they never read as stripes', () => {
+    const gaps: number[] = [];
+    for (const t of times) {
+      for (const x0 of [W * 0.2, W * 0.5, W * 0.8]) {
+        const c = crests(x0, 0, 0, 1, t);
+        for (let i = 1; i < c.length; i++) gaps.push(c[i] - c[i - 1]);
+      }
     }
-    expect(calm / steps).toBeGreaterThan(0.5);
-    expect(max).toBeLessThan(8);
+    expect(gaps.length).toBeGreaterThan(4);
+    expect(Math.max(...gaps) / Math.min(...gaps)).toBeGreaterThan(1.5);
+  });
+
+  it('reshapes rather than sliding as one piece', () => {
+    // If the field only translated, some shift of the earlier frame would match the later one.
+    const t = 30;
+    const later = (x: number, y: number) => light(x, y, t + 3);
+    let best = Infinity;
+    for (let sx = -60; sx <= 60; sx += 6) {
+      for (let sy = -60; sy <= 60; sy += 6) {
+        let err = 0;
+        let n = 0;
+        for (let y = 100; y < H - 100; y += GRID) {
+          for (let x = 100; x < W - 100; x += GRID, n++) err += Math.abs(light(x - sx, y - sy, t) - later(x, y));
+        }
+        best = Math.min(best, err / n);
+      }
+    }
+    expect(best).toBeGreaterThan(0.03);
   });
 });
 
-describe('dot bend', () => {
-  const settle = (rising: boolean, seconds: number) => {
-    let b = rising ? 0 : 1;
-    for (let t = 0; t < seconds; t += 1 / 30) b = stepBend(b, rising ? 1 : 0, rising, 1 / 30);
-    return b;
-  };
+describe('dune profile', () => {
+  const cycle = (skew: number, sharp: number) => Array.from({length: 400}, (_, i) => duneProfile(i / 400, skew, sharp));
 
-  it('leans in quickly and recovers slowly', () => {
-    expect(settle(true, 0.3)).toBeGreaterThan(0.8);
-    expect(settle(false, 0.3)).toBeGreaterThan(0.6);
+  it('has a thin bright crest over a broad gentle slope', () => {
+    const c = cycle(0.62, 15);
+    expect(Math.max(...c)).toBeGreaterThan(0.95);
+    expect(c.filter((v) => v > 0.75).length / c.length).toBeLessThan(0.15);
+    expect(c.filter((v) => v > 0.15).length / c.length).toBeGreaterThan(0.4);
   });
 
-  it('returns fully to rest', () => {
-    expect(settle(false, 6)).toBeLessThan(0.01);
+  it('rises slowly on the windward side and falls quickly into a soft trough', () => {
+    const c = cycle(0.62, 15);
+    const crest = c.indexOf(Math.max(...c));
+    const rise = crest - c.findIndex((v) => v > 0.1);
+    const fall = c.findIndex((v, i) => i > crest && v < 0.1) - crest;
+    expect(rise).toBeGreaterThan(fall * 1.5);
   });
 
-  it('is frame-rate independent', () => {
-    let a = 0;
-    let b = 0;
-    for (let i = 0; i < 30; i++) a = stepBend(a, 1, true, 1 / 30);
-    for (let i = 0; i < 60; i++) b = stepBend(b, 1, true, 1 / 60);
-    expect(Math.abs(a - b)).toBeLessThan(1e-6);
+  it('is continuous across cycles', () => {
+    expect(Math.abs(duneProfile(0.9999, 0.6, 15) - duneProfile(1.0001, 0.6, 15))).toBeLessThan(1e-3);
   });
 });

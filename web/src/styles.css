@@ -364,10 +364,11 @@ a:focus-visible {
   background: var(--canvas);
 }
 
-/* Rooted dots on a 21px grid, drawn by DotField.tsx. Soft gusts lean each dot
-   into a short tinted tip that settles back. These properties only feed the
-   canvas: it rereads them a few times a second, so theme, mode, focus and busy
-   states stay in CSS. --dot-wind scales how often gusts arrive. */
+/* Fixed dots on a 21px grid, drawn by DotField.tsx. Only their colour and
+   brightness follow the light of a slowly shifting dune field. These
+   properties only feed the canvas: it rereads them a few times a second, so
+   theme, mode, focus and busy states stay in CSS. --dot-wind scales how fast
+   the dunes drift and reshape. */
 .chat-dot-field {
   --dot-tone: 48 62 79;
   --dot-base: .07;
@@ -395,7 +396,7 @@ html[data-theme='dark'] .chat-dot-field {
   --dot-glow: .26;
 }
 html[data-theme='dark'] .chat-dot-field[data-mode='experimental'] { --dot-base: .09; --dot-glow: .32; }
-/* Quiet acknowledgement: a little more light while typing, a touch more wind while the agent works. */
+/* Quiet acknowledgement: a little more light while typing, a touch more drift while the agent works. */
 .workspace-main:has(.composer:focus-within) .chat-dot-field { --dot-glow: .34; }
 .workspace-main:has(.composer.is-busy) .chat-dot-field { --dot-glow: .36; --dot-wind: 1.35; }
 html[data-theme='dark'] .workspace-main:has(.composer:focus-within) .chat-dot-field { --dot-glow: .3; }
