@@ -4,7 +4,8 @@ import {EditHistory,historyShortcut} from './editHistory';
 import {Undo2,Redo2} from 'lucide-react';
 import {connectFile,localPaths} from './localMedia';
 import {TimelineSync} from './TimelineSync';
-import {applyTimeline} from '../timeline.mjs';
+import {applyTimeline,GRADES,MAX_GAIN,MAX_ZOOM,MAX_FADE_MS,type Grade,type TimelineEdit} from '../timeline.mjs';
+import {mediaLook,fadeCover,gradeName} from './clipLook';
 import {comicTitle,storyCue,storyTitle,endingAt} from './storyStyle';
 import {EditPD} from './EditPD';
 import {reviewOutput} from './pdEdit';
@@ -36,7 +37,7 @@ import type {Artifact} from './types';
 import {useI18n} from './LocaleContext';
 import {initPreviewVolume} from './previewVolume';
 import {safeInsets} from './safeArea/safeModel';
-import {splitClip,makeJob,platforms,type Clip,type Draft,type Target} from './manualModel';
+import {splitClip,makeJob,platforms,SERVER_CLIPS,type Clip,type Draft,type Target} from './manualModel';
 import {ShortcutHelp} from './ShortcutHelp';
 import {boundaryMs,stepMs,type ActionType} from './timelineKeys';
 import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
@@ -188,6 +189,8 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
    return ()=>window.removeEventListener('keydown',hotkey);
  });
  function update(p:Partial<Clip>){change({...draft,clips:clips.map((x,i)=>i===index?{...x,...p}:x)})}
+ // Same operations as MCP timeline_edit (timeline.mjs), so both sides behave identically.
+ function edit(op:TimelineEdit){try{change(applyTimeline(draft,op))}catch{fail(t('값을 확인해 주세요.','Check the value.'))}}
  const liveDraft=useRef(draft);liveDraft.current=draft;
  const reading=useRef(false);
  useEffect(()=>()=>{reading.current=false},[id]);
@@ -361,6 +364,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
    throw Error(t('Mac의 로컬 Studio에서 원본을 연결하거나 지시서를 사용하세요.','Use local Studio on Mac with linked originals or save a recipe.'));
  for(const p of preview?[view]:targets){
  if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
+ if(!local&&clips.length>SERVER_CLIPS)throw Error(t('서버 출력은 '+SERVER_CLIPS+'씬까지예요. 내 PC에서 출력하세요.','Server export takes up to '+SERVER_CLIPS+' scenes. Use Render on my PC.'));
  status(platforms[p]);const body=makeJob(id,draft,p,output,ratio);body.preview=preview;
  if(clips.some(x=>!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
  if(local&&(body.shots.some(s=>!s.path.startsWith('local/'))||body.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/'))))
@@ -446,7 +450,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} playsInline onLoadStart={initPreviewVolume} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%'}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%'}}/>:<small>{t('미디어에서 씬 추가','Add media')}</small>}
+ {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} playsInline onLoadStart={initPreviewVolume} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small>{t('미디어에서 씬 추가','Add media')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
@@ -463,6 +467,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  {comic&&cue?.reaction&&<div className="comic-reaction">{cue.reaction}</div>}
  {story&&!tail&&c?.credit&&<div className="story-credit">{c.credit}</div>}
  </GridSnap>
+ {!!draft.fadeOutMs&&<div className="m-fade" aria-hidden style={{opacity:fadeCover(draft,absolute,total)}}/>}
  {guide&&view!=='none'&&<PlatformGuide platform={view} ko={ko}/>}</div>
  </div>
  <aside className="m-inspect">
@@ -497,6 +502,18 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
    catch{fail(t('클립 길이와 연결된 레이어를 확인하세요.','Check clip length and linked layers.'))}
  }}>{[...new Set([.25,.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
  {!c.fit&&<input aria-label="Focus X" type="range" min={0} max={1} step=".01" value={c.focusX} onChange={e=>change(applyTimeline(draft,{type:'focus',clipId:c.id,x:+e.target.value}))}/>}
+ <div className="m-look">
+  <label title={c.fit?t('원본 비율 유지 중에는 확대하지 않아요.','Zoom applies when the image fills the frame.'):undefined}>{t('확대','Zoom')} · {(c.zoom??1).toFixed(2)}×
+   <input type="range" disabled={c.fit} min={1} max={MAX_ZOOM} step=".005" value={c.zoom??1} onChange={e=>edit({type:'zoom',clipId:c.id,zoom:+e.target.value})}/></label>
+  <label>{t('색감','Grade')}<select value={c.grade??''} onChange={e=>edit({type:'grade',clipId:c.id,grade:(e.target.value||null) as Grade|null})}>
+   {[undefined,...GRADES].map(g=><option key={g??''} value={g??''}>{gradeName(g,ko)}</option>)}</select></label>
+  {current?.kind==='video'&&<>
+   <label className="m-check"><input type="checkbox" checked={!!c.muted} onChange={e=>edit({type:'audio',clipId:c.id,muted:e.target.checked})}/>{t('클립 소리 끄기','Mute clip audio')}</label>
+   <label>{t('클립 볼륨','Clip volume')} · {c.gain??100}%<input type="range" disabled={c.muted} min={0} max={MAX_GAIN} step={5} value={c.gain??100} onChange={e=>edit({type:'audio',clipId:c.id,gain:+e.target.value})}/></label>
+  </>}
+  <label>{t('끝 페이드 · 초','End fade (s)')}<input type="number" min={0} max={MAX_FADE_MS/1000} step=".05" value={(draft.fadeOutMs??0)/1000} onChange={e=>{const ms=Math.round(+e.target.value*1000);edit({type:'fade',ms:ms<100?0:Math.min(ms,MAX_FADE_MS),audio:draft.fadeOutAudio})}}/></label>
+  {!!draft.fadeOutMs&&<label className="m-check"><input type="checkbox" checked={!!draft.fadeOutAudio} onChange={e=>edit({type:'fade',ms:draft.fadeOutMs??0,audio:e.target.checked})}/>{t('소리도 함께','Fade audio too')}</label>}
+ </div>
  <Join clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
  <InsertControls effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={rows} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/>
  <Layers effects={effects} {...{c,update,time,ko,assets}}/></>}

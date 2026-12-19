@@ -40,13 +40,21 @@ FFPROBE = "/opt/homebrew/bin/ffprobe"
 TRANSITIONS = {"cut": None, "dissolve": "fade", "black": "fadeblack", "wipeleft": "wipeleft", "slideright": "slideright"}
 MIN_TRANSITION_MS = 100
 MAX_TRANSITION_MS = 1500
-MAX_SHOTS = 500
+MAX_SHOTS = 5000  # the timeline cap (web/timeline.mjs MAX_CLIPS); server renders are capped lower in cut-route.mjs
 MAX_TOTAL_MS = 60 * 60 * 1000
 # Playback rates of shots and layers. FFmpeg's atempo takes 0.5..100 per filter, so slower rates chain two.
 MIN_RATE, MAX_RATE = .25, 2
 _STILL_FORMATS = {"image2", "png_pipe", "jpeg_pipe", "webp_pipe", "bmp_pipe", "tiff_pipe"}
 _STILL_CODECS = {"png", "mjpeg", "webp", "bmp", "tiff", "jpegls", "jpeg2000"}
 _LOG_TAIL = 2000
+# Named colour grades (web/timeline.mjs GRADES), applied after framing.
+GRADES = {
+    "warm": "eq=gamma=1.07:contrast=1.025:saturation=1.09,colorbalance=rm=.024:gm=.005:bs=.012",
+    "lift": "eq=gamma=1.19:contrast=1.025:saturation=1.08,colorbalance=rm=.025:bs=.022",
+}
+MAX_ZOOM = 4
+MAX_GAIN = 200
+MAX_FADE_MS = 10000
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,9 @@ class ShotPlan:
     start_frame: int  # absolute frame where this shot begins in the output
     cues: tuple[Cue, ...]
     rate: float = 1.0
+    zoom: float = 1.0
+    grade: str | None = None
+    gain: int = 100  # percent of the shot's own audio; 0 = muted
 
 
 @dataclass(frozen=True)
@@ -219,9 +230,59 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
     if _frames_to_ms(cursor, fps) > MAX_TOTAL_MS:
         raise ValueError("The cut is longer than one hour")
 
+    shot_plans = [replace(plan, **shot_look(plan.index, shots[plan.index])) for plan in shot_plans]
+
     width, height = output_size(portrait=portrait, preview=preview, resolution=resolution)
     return CutPlan(width, height, bool(portrait), bool(preview), tuple(shot_plans), tuple(plans_t), cursor,
                    _absolute_cues(shot_plans, fps), fps, quality)
+
+
+def shot_look(index: int, shot: dict) -> dict:
+    """Validate the optional per-shot zoom, grade, mute and gain (web/timeline.mjs clipLookIssue)."""
+    zoom = shot.get("zoom", 1)
+    if type(zoom) not in (int, float) or not 1 <= zoom <= MAX_ZOOM:
+        raise ValueError(f"Shot {index}: zoom must be 1..{MAX_ZOOM}")
+    grade = shot.get("grade")
+    if grade is not None and grade not in GRADES:
+        raise ValueError(f"Shot {index}: unknown grade")
+    muted, gain = shot.get("muted", False), shot.get("gain", 100)
+    if type(muted) is not bool or not _is_int(gain) or not 0 <= gain <= MAX_GAIN:
+        raise ValueError(f"Shot {index}: invalid audio settings")
+    return {"zoom": float(zoom), "grade": grade, "gain": 0 if muted else gain}
+
+
+def fade_out(look) -> tuple[int, bool]:
+    """End fade from look.fadeOutMs / look.fadeOutAudio: (ms, audio). 0 = none."""
+    if not isinstance(look, dict) or look.get("fadeOutMs") is None:
+        return 0, False
+    ms, audio = look["fadeOutMs"], look.get("fadeOutAudio", False)
+    if not _is_int(ms) or not 100 <= ms <= MAX_FADE_MS or type(audio) is not bool:
+        raise ValueError("Invalid end fade")
+    return ms, audio
+
+
+def _fade_filters(plan, fade) -> tuple[str, str]:
+    """Video and audio filters for the end fade, each with a leading comma, or empty."""
+    ms, audio = fade
+    if not ms:
+        return "", ""
+    total = plan.total_frames / plan.fps
+    length = min(ms / 1000, total)
+    start = total - length
+    video = f",fade=t=out:st={start:.6f}:d={length:.6f}:color=black"
+    return video, (f",afade=t=out:st={start:.6f}:d={length:.6f}" if audio else "")
+
+
+def _framing(shot: ShotPlan, w: int, h: int, x: float, y: float) -> str:
+    """Fill the frame (times the shot's zoom), crop at the pan point, then grade."""
+    zw, zh = (w, h) if shot.zoom == 1 else (round(w * shot.zoom / 2) * 2, round(h * shot.zoom / 2) * 2)
+    chain = (f"scale={zw}:{zh}:force_original_aspect_ratio=increase:flags=lanczos,"
+             f"crop={w}:{h}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f}")
+    return chain + _grade(shot)
+
+
+def _grade(shot: ShotPlan) -> str:
+    return "," + GRADES[shot.grade] if shot.grade else ""
 
 
 def _parse_cues(shot_index: int, cues: Any, duration_ms: int) -> tuple[Cue, ...]:
@@ -590,23 +651,22 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
             raise ValueError("Invalid pan")
         x,y=pan['x'],pan['y']
     framing = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
-               f"pad={w}:{h}:trunc((ow-iw)*{x:.6f}/2)*2:trunc((oh-ih)*{y:.6f}/2)*2:color=0x101017" if shot.fit else
-               f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-               f"crop={w}:{h}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f}")
+               f"pad={w}:{h}:trunc((ow-iw)*{x:.6f}/2)*2:trunc((oh-ih)*{y:.6f}/2)*2:color=0x101017{_grade(shot)}" if shot.fit else
+               _framing(shot, w, h, x, y))
     if story:
         comic=story.get("comic") is True
         top=round(h*.2/2)*2 if comic else (h-w)//4*2
         bg='0xe6f1f6' if comic else 'black'
-        framing=(f"scale={w}:{w}:force_original_aspect_ratio=increase:flags=lanczos,"
-                 f"crop={w}:{w}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f},pad={w}:{h}:0:{top}:color={bg}")
+        framing=f"{_framing(shot, w, w, x, y)},pad={w}:{h}:0:{top}:color={bg}"
     tempo = atempo(shot.rate)
     rate = 1 if media["still"] else shot.rate
     video = (f"[0:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{rate},fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")
     samples = frames * plan.samples_per_frame
-    if media["audio"] and not media["still"]:
+    volume = f"volume={shot.gain / 100}," if shot.gain != 100 else ""
+    if media["audio"] and not media["still"] and shot.gain:
         audio = (f"[0:a:0]asetpts=PTS-STARTPTS,aresample={SAMPLE_RATE}:async=1:first_pts=0,"
-                 f"aformat=sample_fmts=flt:channel_layouts=stereo,{tempo}apad,atrim=end_sample={samples}")
+                 f"aformat=sample_fmts=flt:channel_layouts=stereo,{tempo}{volume}apad,atrim=end_sample={samples}")
     else:
         audio = f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={samples}"
 
@@ -661,7 +721,7 @@ def _gain_for_mix(ffmpeg: str, inputs: list[str], audio: str, timeout: float) ->
 
 
 def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path | None, out: Path,
-                timeout: float, music=None, normalize=False, layers=None, project=None) -> None:
+                timeout: float, music=None, normalize=False, layers=None, project=None, end_fade=(0, False)) -> None:
     listing = out.parent / "pieces.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file '{p.name}'\n" for p in pieces))
     inputs = ["-f", "concat", "-i", str(listing)]
@@ -695,7 +755,7 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
                   f"{top}[cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
     else:
         graph += f";{top}null[v]"
-    if music and not normalize and not layers:
+    if music and not normalize and not layers and not end_fade[0]:
         probe = _binary(FFPROBE, "ffprobe")
         info = json.loads(_run([probe,"-v","error","-protocol_whitelist","file","-format_whitelist","mov",
                                 "-select_streams","a:0","-show_entries","stream=codec_name,duration","-of","json",music["path"]],timeout=30))
@@ -711,6 +771,13 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
     graph += f";[{track}:a:0]{chain},volume={gain:.4f}dB[a]"
     from .edit_layers import compose
     graph, video_label, audio_label = compose(graph, inputs, plan, layers or [], project, out.parent, plan.fps)
+    fade_video, fade_audio = _fade_filters(plan, end_fade)
+    if fade_video:
+        graph += f";{video_label}{fade_video[1:]}[faded]"
+        video_label = "[faded]"
+    if fade_audio:
+        graph += f";{audio_label}{fade_audio[1:]}[fadeda]"
+        audio_label = "[fadeda]"
     # Multiple animated layers can exceed the platform's per-argument size limit.
     filters = ['-filter_complex', graph]
     if len(graph.encode()) > 96000:
@@ -763,7 +830,9 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         if duration is not None:
             if not _is_int(duration) or not 0<duration<=MAX_TOTAL_MS: raise ValueError('Invalid timeline duration')
             plan=replace(plan,total_frames=max(plan.total_frames,_ms_to_frames(duration,fps)))
-    media = [_probe(ffprobe, shot.path) for shot in plan.shots]
+    end_fade = fade_out(look)
+    probed: dict[str, dict] = {}  # long edits reuse a few sources many times
+    media = [probed.get(shot.path) or probed.setdefault(shot.path, _probe(ffprobe, shot.path)) for shot in plan.shots]
     framing=look.get("framing") if isinstance(look,dict) else None
     if framing is not None and (not isinstance(framing,list) or len(framing)!=len(plan.shots)):
         raise ValueError("Invalid framing")
@@ -791,7 +860,7 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         result = work / "out.mp4"
         if progress:
             progress(0)
-        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve())
+        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade)
         _publish(result, output)
 
     return {

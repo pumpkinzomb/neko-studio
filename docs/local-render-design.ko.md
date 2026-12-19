@@ -34,8 +34,14 @@
 `render_devices`: grant_id(→ mcp_grants), account_id, last_seen_at, info(JSON: 버전, 플랫폼, busy).
 최근 75초 안에 claim/heartbeat를 보낸 기기를 "온라인"으로 본다.
 
-제한: 계정당 열린 작업(queued/claimed/rendering) 10개, 지시서 512 KB, 작업당 미디어 100개, 생성 30회/10분,
+제한: 계정당 열린 작업(queued/claimed/rendering) 10개, 지시서 5 MB, 작업당 미디어 100개, 생성 30회/10분,
 기기 요청 240회/분, 끝난 작업은 계정당 최근 100개·30일까지만 보관.
+
+클립 수: PC 출력과 로컬 출력은 타임라인 상한(`timeline.mjs` `MAX_CLIPS`, 5000)을 따른다. 비용이 서버에 드는 `/api/cut`만
+500개로 낮게 둔다(`cut-route.mjs` `SERVER_SHOTS`). 지시서 5 MB는 스타일 자막·팬·확대·색감이 있는 클립(약 770자) 5000개에
+여유 30%를 둔 값이다. 렌더러는 클립마다 FFmpeg를 따로 돌리고 마지막에 concat 목록 하나로 합치므로 클립 수가 늘어도 동시에
+여는 파일과 필터 그래프 크기는 늘지 않는다. 같은 원본은 한 번만 probe한다. 실측(M-시리즈 Mac, 미리보기 크기): 1000클립 약 91초.
+실제 상한은 저장 크기다. 타임라인 한 버전은 1 MB까지라 스타일 자막이 붙은 클립은 약 1300개, 자막 없는 클립은 약 4000개에서 먼저 막힌다.
 
 ## 작업 생성 시 서버 검증
 - 브라우저는 `makeJob()` 결과(서버 출력 `/api/cut`에 보내던 것과 같은 job)를 보낸다.
@@ -46,6 +52,8 @@
   `{path, startMs}`(클립 소리를 그 트랙의 소리로 바꿈, MOV/MP4 계열만)도 받는다. 서버 출력은 `uploads/*.mp4|mov`만,
   PC 출력은 기기 내용 id(`local/<sha256>.mp4|mov|m4v|m4a`)도 받는다. 대사 구간 더킹과 음악 시작·끝 표시는 서버 출력에도 없다
   (음악 데스크의 미리듣기·JSON 설계 전용).
+  소리는 이 순서로 합친다. 클립별 `muted`/`gain`이 각 클립 소리를 정하고, `job.music`이 있으면 그 결과 전체를 음악으로 바꾼다.
+  타임라인 오디오 트랙은 그 위에 섞이고, `look.fadeOutMs`의 끝 페이드(`fadeOutAudio`면 소리 포함)는 모두 섞은 뒤 마지막에 건다.
 - `render-look.mjs`의 `renderLookProblem(job)`: 렌더러가 키로 바로 읽는 객체 모양을 확인한다. 실패하면
   400 `{error:'invalid_job', field}`이고 브라우저도 등록 전에 같은 함수로 확인한다. 지금 막는 것: `look`/`look.output`
   (해상도·fps·품질 셋 다) 없음, 지원하지 않는 `style`(`social|plain|classic|lyric|focus`만), `social`·`plain`인데

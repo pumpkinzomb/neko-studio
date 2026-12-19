@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest';
 import {arrangement,type Draft} from './manualModel';
-import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
+import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead,MAX_CLIPS} from './playheadEdit';
 
 const clip=(id:string,durationMs=4000,startMs=1000)=>({id,name:id,path:'uploads/a.mp4',startMs,durationMs,fit:true,focusX:.5,cues:[]});
 const draft:Draft={version:1,heading:'',clips:[clip('a'),clip('b'),clip('c',3000,0)]};
@@ -22,8 +22,12 @@ it('splits with the Split button rule',()=>{
  const d:Draft={...draft,clips:[{...draft.clips[0],join:{to:'b',type:'dissolve',durationMs:600}},...draft.clips.slice(1)]};
  expect(canSplitAt(d,1,1100)).toBe(false); // inside the incoming transition handle
  expect(canSplitAt(d,1,1300)).toBe(true);
- const full:Draft={...draft,clips:Array.from({length:40},(_,i)=>clip('x'+i))};
+ // The timeline cap, shared with MCP clip_split and device renders: past the old 40, stops at MAX_CLIPS.
+ expect(canSplitAt({...draft,clips:Array.from({length:41},(_,i)=>clip('x'+i))},0,2000)).toBe(true);
+ const full:Draft={...draft,clips:Array.from({length:MAX_CLIPS},(_,i)=>clip('x'+i))};
+ expect(MAX_CLIPS).toBe(5000);
  expect(canSplitAt(full,0,2000)).toBe(false);
+ expect(splitAtPlayhead(full,0,2000)).toBeUndefined();
 });
 
 it('I trims the selected scene start to the playhead and ripples later scenes',()=>{

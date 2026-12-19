@@ -234,3 +234,172 @@ def test_render_slow_motion_below_half_speed_keeps_sound(media, tmp_path):
     level = subprocess.run([cut_render.FFMPEG, "-v", "info", "-i", str(out), "-af", "volumedetect", "-f", "null", "-"],
                            capture_output=True, text=True).stderr
     assert float(level.split("mean_volume:")[1].split("dB")[0]) > -40
+
+
+# ----------------------------------------------------------------------------- clip look: zoom, grade, audio, end fade
+
+
+def test_plan_reads_zoom_grade_and_clip_audio():
+    plan = plan_cut([shot(zoom=1.385, grade="warm", muted=True), shot(gain=40), shot()], [{"type": "cut", "durationMs": 0}] * 2)
+    assert [(s.zoom, s.grade, s.gain) for s in plan.shots] == [(1.385, "warm", 0), (1.0, None, 40), (1.0, None, 100)]
+
+
+@pytest.mark.parametrize("extra", [{"zoom": 0.9}, {"zoom": 4.5}, {"zoom": "2"}, {"grade": "peach"}, {"muted": 1},
+                                   {"gain": 201}, {"gain": -1}, {"gain": 1.5}])
+def test_plan_rejects_invalid_clip_look(extra):
+    with pytest.raises(ValueError):
+        plan_cut([shot(**extra)], [])
+
+
+def test_framing_scales_cover_by_zoom_then_crops_and_grades():
+    plan = plan_cut([shot(zoom=1.385, grade="lift"), shot()], [{"type": "cut", "durationMs": 0}], portrait=False, resolution=720)
+    zoomed, plain = plan.shots
+    assert cut_render._framing(zoomed, 1280, 720, .31, .5) == (
+        "scale=1772:998:force_original_aspect_ratio=increase:flags=lanczos,crop=1280:720:x=(iw-ow)*0.310000:y=(ih-oh)*0.500000,"
+        "eq=gamma=1.19:contrast=1.025:saturation=1.08,colorbalance=rm=.025:bs=.022")
+    assert cut_render._framing(plain, 1280, 720, .5, .5).startswith("scale=1280:720:force_original_aspect_ratio=increase")
+    assert set(cut_render.GRADES) == {"warm", "lift"}
+
+
+def test_end_fade_filters():
+    plan = plan_cut([shot(2000)], [], portrait=False, fps=24)
+    assert cut_render.fade_out(None) == (0, False)
+    assert cut_render.fade_out({"fadeOutMs": 1750}) == (1750, False)
+    assert cut_render._fade_filters(plan, (1750, False)) == (",fade=t=out:st=0.250000:d=1.750000:color=black", "")
+    assert cut_render._fade_filters(plan, (5000, True)) == (",fade=t=out:st=0.000000:d=2.000000:color=black",
+                                                            ",afade=t=out:st=0.000000:d=2.000000")
+    for bad in ({"fadeOutMs": 50}, {"fadeOutMs": 20000}, {"fadeOutMs": 1000, "fadeOutAudio": "yes"}, {"fadeOutMs": 1.5}):
+        with pytest.raises(ValueError):
+            cut_render.fade_out(bad)
+
+
+def audio_peaks(path, seconds, parts):
+    """Peak absolute sample (0..1) of each of `parts` equal slices of the first `seconds`."""
+    raw = subprocess.run([cut_render.FFMPEG, "-v", "error", "-i", str(path), "-t", str(seconds), "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], check=True, capture_output=True).stdout
+    import array
+    samples = array.array("h", raw)
+    size = len(samples) // parts
+    return [max((abs(v) for v in samples[i * size:(i + 1) * size]), default=0) / 32768 for i in range(parts)]
+
+
+@needs_ffmpeg
+def test_render_zoom_grade_mute_gain_and_end_fade(tmp_path):
+    # Left half red, right half blue, grey stripe at the bottom; a loud 440 Hz tone.
+    src = tmp_path / "split.mp4"
+    ffmpeg("-f", "lavfi", "-i", "color=c=red:s=640x360:r=24:d=3", "-f", "lavfi", "-i", "color=c=blue:s=320x360:r=24:d=3",
+           "-f", "lavfi", "-i", "color=c=0x808080:s=640x40:r=24:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3:sample_rate=48000",
+           "-filter_complex", "[0][1]overlay=320:0[a];[a][2]overlay=0:320[v]", "-map", "[v]", "-map", "3:a",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src))
+    clip = {"path": str(src), "startMs": 0, "durationMs": 1000, "cues": []}
+    shots = [{**clip, "muted": True}, {**clip, "zoom": 2, "grade": "lift", "gain": 50}, clip]
+    framing = [None, {"x": 0, "y": 0.5}, None]
+    out = tmp_path / "look.mp4"
+    look = {"output": {}, "framing": framing, "sourceAspect": 16 / 9, "style": "plain", "fadeOutMs": 500, "fadeOutAudio": True}
+    render_cut(shots, [{"type": "cut", "durationMs": 0}] * 2, out, portrait=False, look=look, resolution=720, fps=24)
+    video, audio = probe(out)
+    assert (video["width"], video["height"], int(video["nb_read_frames"])) == (1280, 720, 72)
+
+    # Zoom 2 at pan x=0 shows only the left (red) half: x=1000 is blue without zoom, red with it.
+    assert pixel(out, 12, 1000, 300)[2] > 150 and pixel(out, 12, 1000, 300)[0] < 100
+    assert pixel(out, 36, 1000, 300)[0] > 150 and pixel(out, 36, 1000, 300)[2] < 100
+    # The lift grade brightens the grey stripe (zoom 2 at y=.5 keeps the bottom quarter out, so compare a crop-free clip below).
+    grey = pixel(out, 60, 640, 680)
+    assert 110 < grey[0] < 150  # ungraded grey in the last clip before the fade
+    # End fade: the last frame is black, a frame before the fade is not.
+    assert max(pixel(out, 71, 100, 100)) < 30 and max(pixel(out, 55, 100, 100)) > 150
+
+    peaks = audio_peaks(out, 2.9, 6)
+    assert peaks[0] < 0.01 and peaks[1] < 0.01  # muted clip
+    assert 0.35 * peaks[4] < peaks[2] < 0.65 * peaks[4]  # gain 50% against the untouched clip (sine peak 0.125)
+    assert peaks[5] < peaks[4]  # audio fade at the end
+
+
+@needs_ffmpeg
+def test_render_lift_grade_brightens_midtones(tmp_path):
+    src = tmp_path / "grey.png"
+    ffmpeg("-f", "lavfi", "-i", "color=c=0x606060:s=320x180", "-frames:v", "1", str(src))
+    out = tmp_path / "graded.mp4"
+    clip = {"path": str(src), "durationMs": 500, "cues": []}
+    render_cut([clip, {**clip, "grade": "lift"}, {**clip, "grade": "warm"}], [{"type": "cut", "durationMs": 0}] * 2, out,
+               portrait=False, preview=True, fps=24)
+    plain, lift, warm = (pixel(out, n, 480, 270) for n in (6, 18, 30))
+    assert sum(lift) > sum(plain) + 30
+    assert sum(lift) > sum(warm) > sum(plain) and warm[0] >= warm[2]  # warm is the gentler lift, never bluer
+
+
+@needs_ffmpeg
+@pytest.mark.skipif(os.environ.get("CI") and not os.environ.get("NEKO_SLOW_RENDER"), reason="slow: ~1000 shots; set NEKO_SLOW_RENDER=1")
+def test_device_render_of_a_thousand_shots(tmp_path):
+    """Device renders follow the timeline cap: 1000 shots through local_render, one source reused."""
+    import time
+    from agent_runtime.local_render import media_id, run_payload
+
+    src = tmp_path / "count.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=4", "-f", "lavfi", "-i", "sine=f=330:d=4", "-shortest",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src))
+    key = media_id(src)
+    count = 1000
+    shots = [{"path": key, "startMs": (i * 37) % 3500, "durationMs": 125, "fit": False, "focusX": .5, "cues": [],
+              **({"zoom": 1.4, "grade": "warm"} if i % 3 == 0 else {}), **({"muted": True} if i % 2 else {})} for i in range(count)]
+    job = {"shots": shots, "transitions": [{"type": "cut", "durationMs": 0}] * (count - 1), "portrait": False, "preview": False,
+           "look": {"output": {"resolution": 720, "fps": 24, "quality": "compact"}, "style": "plain", "sourceAspect": 16 / 9,
+                    "framing": [None] * count, "layers": [], "heading": "", "fadeOutMs": 1000}}
+    out = tmp_path / "many.mp4"
+    started = time.monotonic()
+    result = run_payload({"version": 1, "job": job}, [src], out, preview=True)
+    elapsed = time.monotonic() - started
+    print(f"\n{count} shots rendered in {elapsed:.1f} s ({elapsed / count * 1000:.0f} ms per shot)")
+    assert result["durationMs"] == 125000
+    video, _ = probe(out)
+    assert int(video["nb_read_frames"]) == 3000
+
+
+@needs_ffmpeg
+def test_end_fade_with_a_server_music_track(media, tmp_path):
+    """The /api/cut music path has its own short music fade; the end fade must not collide with it."""
+    out = tmp_path / "music.mp4"
+    clip = {"path": str(media / "talk.mp4"), "startMs": 0, "durationMs": 1500, "cues": [], "muted": True}
+    render_cut([clip], [], out, portrait=False, preview=True, fps=24, music={"path": str(media / "talk.mp4"), "startMs": 0},
+               look={"fadeOutMs": 500, "fadeOutAudio": True})
+    video, audio = probe(out)
+    assert int(video["nb_read_frames"]) == 36 and audio["codec_name"] == "aac"
+    assert max(pixel(out, 35, 100, 100)) < 30
+
+
+@needs_ffmpeg
+def test_device_render_combines_clip_audio_music_and_timeline_track_under_the_fade(tmp_path):
+    """Clip mute/gain shape the main sound, job.music replaces it, a timeline audio track mixes on top, the end fade covers all."""
+    from agent_runtime.local_render import media_id, run_payload
+
+    talk, song, sting = tmp_path / "talk.mp4", tmp_path / "song.m4a", tmp_path / "sting.wav"
+    ffmpeg("-f", "lavfi", "-i", "color=c=gray:s=320x180:r=24:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3", "-shortest",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(talk))
+    ffmpeg("-f", "lavfi", "-i", "sine=f=660:d=4", "-c:a", "aac", str(song))
+    ffmpeg("-f", "lavfi", "-i", "sine=f=880:d=1", str(sting))
+    clip = {"path": media_id(talk), "startMs": 0, "durationMs": 1000, "fit": False, "focusX": .5, "cues": []}
+    job = {"shots": [{**clip, "muted": True}, {**clip, "gain": 50}, clip], "transitions": [{"type": "cut", "durationMs": 0}] * 2,
+           "portrait": False, "preview": False,
+           "look": {"output": {"resolution": 720, "fps": 24, "quality": "compact"}, "style": "plain", "sourceAspect": 16 / 9,
+                    "safe": {"top": .05, "bottom": .05, "left": .04, "right": .04}, "framing": [None] * 3, "heading": "",
+                    "layers": [{"kind": "audio", "timeline": True, "shot": 0, "at": 1000, "duration": 500, "path": media_id(sting), "sourceMs": 0, "gain": 100}],
+                    "fadeOutMs": 500, "fadeOutAudio": True}}
+
+    def peaks(out):
+        return audio_peaks(out, 3.0, 6)
+
+    alone = tmp_path / "clips.mp4"
+    run_payload({"version": 1, "job": job}, [talk, sting], alone, preview=True)
+    a = peaks(alone)
+    assert a[0] < 0.01 and a[1] < 0.01  # muted clip
+    assert a[2] > 0.05  # the timeline track plays over silence-free clip 2
+    tail = audio_peaks(alone, 3.0, 30)
+    assert tail[-1] < 0.25 * tail[23]  # end fade: the last 0.1 s against 2.3 s
+
+    mixed = tmp_path / "music.mp4"
+    run_payload({"version": 1, "job": {**job, "music": {"path": media_id(song), "startMs": 0}}}, [talk, song, sting], mixed, preview=True)
+    m = peaks(mixed)
+    assert m[0] > 0.05 and m[1] > 0.05  # music replaces the clips' sound, so the muted clip is no longer silent
+    assert m[2] > m[0]  # the timeline track mixes on top of the music
+    tail = audio_peaks(mixed, 3.0, 30)
+    assert tail[-1] < 0.25 * tail[23]  # the end fade also covers the music

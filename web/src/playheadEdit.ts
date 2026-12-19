@@ -4,10 +4,12 @@
 // timelineCommit/change and it lands in history like any other edit.
 import {arrangement,splitClip,type Draft} from './manualModel';
 import {trimTo} from './trimModel';
+import {MAX_CLIPS} from '../timeline.mjs';
 
-export const MAX_CLIPS=40;
+// The timeline cap (5000), the same one MCP clip_split and device renders use.
+export {MAX_CLIPS};
 
-/** The Split button's rule: keep 100 ms and both transition handles on each side, at most 40 scenes. */
+/** The Split button's and S key's rule: keep 100 ms and both transition handles on each side, at most MAX_CLIPS scenes. */
 export function canSplitAt(d:Draft,index:number,time:number){
  const c=d.clips[index];
  if(!c||d.clips.length>=MAX_CLIPS)return false;

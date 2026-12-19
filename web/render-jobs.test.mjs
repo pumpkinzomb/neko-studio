@@ -130,6 +130,23 @@ describe('prepareJob', () => {
     expect(await code({job: job([shot('uploads/none.mp4')])})).toEqual([400, 'missing_media', ['uploads/none.mp4']]);
     expect(await code({job: {...job([shot(DEVICE)]), sessionId: 'p2'}})).toEqual([404, 'project_not_found', undefined]);
     expect(await code({job: job([])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot(DEVICE, {zoom: 5})])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot(DEVICE, {grade: 'sepia'})])})).toEqual([400, 'invalid_job', undefined]);
+  });
+
+  test('takes device jobs up to the timeline cap of 5000 clips', async () => {
+    const base = await workFolder(['alice']);
+    const home = path.join(base, 'alice', 'work');
+    const caption = 'I took my chick up to the north\n북쪽으로 내 여자를 데려갔지';
+    const styled = (i) => shot(DEVICE, {id: crypto.randomUUID(), name: i + ' G', startMs: 103853, durationMs: 120, rate: 1.001, fit: false, focusX: 0.31,
+      pan: {x: 0.31, y: 0.5}, zoom: 1.385, grade: 'warm', muted: true, cues: [{startMs: 0, endMs: 100, text: caption, point: {x: 0.5, y: 0.82},
+        direction: {look: 'dialogue', placement: 'lower'}, typography: {face: 'bold', size: 32, leading: 117, ink: '#FFF6E8', shadow: true, outline: 0, intro: 'off', exit: false,
+          marks: {text: caption, runs: [{from: 0, to: 31, ink: '#fbdd21'}, {from: 32, to: 47, scale: 88}]}}}]});
+    const big = job(Array.from({length: 5000}, (_, i) => styled(i)));
+    big.look = {...big.look, style: 'plain', framing: big.shots.map((s) => s.pan), fadeOutMs: 1750};
+    const prepared = await prepareJob({label: 'none', job: big}, {home});
+    expect(prepared.recipe.job.shots).toHaveLength(5000);
+    expect(await prepareJob({job: job(Array.from({length: 5001}, () => shot(DEVICE)))}, {home}).catch((e) => e.code)).toBe('invalid_job');
   });
 });
 

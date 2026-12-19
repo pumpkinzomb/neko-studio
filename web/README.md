@@ -219,7 +219,11 @@ token revokes the device. There is no absolute lifetime cap. Every `/mcp` reques
 grant, so "연결 해제" takes effect on the next call. Scopes are read and edit; `render` is
 reserved and exposes no tools.
 MCP and the chat call the same tool layer (`project-tools.mjs`), so they share revision checks
-and data limits. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
+and data limits. Edits go through `applyTimeline()` in `timeline.mjs`, which the editor also uses,
+so an agent can build a whole edit: `timeline_import` saves a complete timeline as a new revision
+(`dry_run` returns every problem first; sources are media IDs or device content IDs), and
+`timeline_edit` covers single changes such as clip add, split, trim and move, zoom, grade, clip audio,
+the end fade, markers, tracks and layers. Rendering stays in the browser. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
 media, shell, generation or publishing routes. The PostgreSQL stores are in `db/stores.mjs`.
 
 ### Project knowledge (account mode)

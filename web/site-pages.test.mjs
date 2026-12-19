@@ -247,7 +247,8 @@ it('MCP copy matches the shipped tool scope',async()=>{
   const llms=(await crawlerFile('/llms.txt',{})).body;
   expect(llms).toContain('restore earlier revisions');
   expect(llms).toContain('AI PD chat: edits the video title, caption text (including SRT/VTT replacement)');
-  expect(llms).toContain('No cutting or reordering, starting renders, generation, billing or publishing over MCP.');
+  expect(llms).toContain('No starting renders, generation, billing or publishing over MCP.');
+  expect(llms).toContain('build or replace a whole edit in one call');
 });
 
 it('serves llms.txt and llms-full.txt as plain text with every public page and the product limits',async()=>{

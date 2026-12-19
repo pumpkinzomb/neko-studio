@@ -18,7 +18,10 @@ import {limiter, resourceUrl} from './oauth.mjs';
 import {readSessionState, resolveArtifactPath} from './server-lib.mjs';
 import {RENDER_LEASE_MS, RENDER_ONLINE_MS} from './db/render-store.mjs';
 
-export const RECIPE_LIMIT = 512_000;
+// Device jobs follow the timeline cap (5000 clips). A clip with a styled two-line
+// caption, pan, zoom and grade measures about 770 characters in a job, so 5000 of
+// them fit with about 30% headroom.
+export const RECIPE_LIMIT = 5_000_000;
 export const MAX_MEDIA = 100;
 export const CLAIM_WAIT_MAX_S = 25;
 const DEVICE_BODY_LIMIT = 16_384;

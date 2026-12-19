@@ -33,7 +33,24 @@ it('checks the replacement soundtrack per export kind',()=>{
     expect(validateCut({...edit,music},'mixed')).toBe(false);
 });
 
-import {createLocalRenderer,localAllowed} from './cut-route.mjs';
+it('caps server renders lower than device renders, which follow the timeline cap',()=>{
+  const many=n=>({...edit,shots:Array(n).fill({...shot,durationMs:200,cues:[]}),transitions:Array(n-1).fill({type:'cut',durationMs:0}),look:{style:'plain'}});
+  const device=n=>({...many(n),shots:many(n).shots.map(s=>({...s,path:'local/'+'b'.repeat(64)+'.mp4'}))});
+  expect(validateCut(many(SERVER_SHOTS))).toBe(true);
+  expect(validateCut(many(SERVER_SHOTS+1))).toBe(false);
+  expect(validateCut(device(SERVER_SHOTS+1),true)).toBe(true);
+  expect(validateCut(device(DEVICE_SHOTS),'mixed')).toBe(true);
+  expect(validateCut(device(DEVICE_SHOTS+1),'mixed')).toBe(false);
+  expect(DEVICE_SHOTS).toBe(5000);
+});
+it('validates per-shot zoom, grade and clip audio and the end fade',()=>{
+  const look=(s,l={})=>validateCut({...edit,shots:[{...shot,...s},shot],look:l});
+  expect(look({zoom:1.385,grade:'lift',muted:true,gain:150},{fadeOutMs:1750,fadeOutAudio:true})).toBe(true);
+  for(const bad of [{zoom:.5},{zoom:4.1},{grade:'peach-warm'},{muted:'yes'},{gain:201},{gain:1.5}])expect(look(bad)).toBe(false);
+  for(const bad of [{fadeOutMs:99},{fadeOutMs:10001},{fadeOutMs:1000,fadeOutAudio:1}])expect(look({},bad)).toBe(false);
+});
+
+import {createLocalRenderer,localAllowed,SERVER_SHOTS,DEVICE_SHOTS} from './cut-route.mjs';
 import {mkdtemp,mkdir,rm,readFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';

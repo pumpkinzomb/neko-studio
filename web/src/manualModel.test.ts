@@ -37,3 +37,75 @@ it('keeps source time through splits and follows reordered scenes, omitting hidd
  expect(job.look.layers).toEqual([{...b.inserts![0],shot:0,kind:'video'},{...a.inserts![0],shot:1,kind:'video'}]);
  expect(job.shots[0].startMs).toBe(56550);
 });
+
+// ---- clip look and the shared structure edits (timeline.mjs), same for the editor and MCP
+import {applyTimeline,checkTimeline,timelineIssues,MAX_CLIPS} from '../timeline.mjs';
+import {mediaLook,fadeCover} from './clipLook';
+const device=(n:number)=>'local/'+String(n%10).repeat(64)+'.mp4';
+const short=(i:number):Clip=>({id:'s'+i,name:String(i),path:device(i),startMs:i*100,durationMs:500,fit:false,focusX:.5,cues:[]});
+it('makes device jobs past the old 40-scene limit up to the timeline cap',()=>{
+ const many={...draft,heading:'',clips:Array.from({length:77},(_,i)=>({...short(i),zoom:1.385,grade:'warm' as const,muted:true})),fadeOutMs:1750,fadeOutAudio:true};
+ const job=makeJob('p',many,'none',undefined,16/9);
+ expect(job.shots).toHaveLength(77);
+ expect(job.shots[0]).toMatchObject({zoom:1.385,grade:'warm',muted:true});
+ expect(job.look).toMatchObject({fadeOutMs:1750,fadeOutAudio:true});
+ expect(makeJob('p',{...draft,heading:'',clips:Array.from({length:MAX_CLIPS},(_,i)=>short(i))},'none').shots).toHaveLength(MAX_CLIPS);
+ expect(()=>makeJob('p',{...draft,clips:Array.from({length:MAX_CLIPS+1},(_,i)=>short(i))},'none')).toThrow('1–5000 scenes');
+ expect(makeJob('p',draft,'none').look).not.toHaveProperty('fadeOutMs');
+});
+it('applies zoom, grade, clip audio and fade the same way as MCP',()=>{
+ const d:Draft={version:1,heading:'',clips:[short(0),short(1)]};
+ let x=applyTimeline(d,{type:'zoom',clipIds:['s0','s1'],zoom:1.39});
+ x=applyTimeline(x,{type:'grade',clipId:'s1',grade:'lift'});
+ x=applyTimeline(x,{type:'audio',clipId:'s0',muted:true,gain:150});
+ x=applyTimeline(x,{type:'fade',ms:1750});
+ expect(x.clips.map(c=>[c.zoom,c.grade,c.muted,c.gain])).toEqual([[1.39,undefined,true,150],[1.39,'lift',undefined,undefined]]);
+ expect(x.fadeOutMs).toBe(1750);
+ x=applyTimeline(x,{type:'zoom',clipId:'s0',zoom:1});
+ x=applyTimeline(x,{type:'grade',clipId:'s1',grade:null});
+ x=applyTimeline(x,{type:'audio',clipId:'s0',muted:false,gain:100});
+ x=applyTimeline(x,{type:'fade',ms:0});
+ expect(x.clips[0]).toEqual({...short(0)});
+ expect(x.clips[1]).toEqual({...short(1),zoom:1.39});
+ expect(x).not.toHaveProperty('fadeOutMs');
+ for(const bad of [{type:'zoom',clipId:'s0',zoom:4.5},{type:'zoom',clipId:'nope',zoom:2},{type:'grade',clipId:'s0',grade:'peach'},
+   {type:'audio',clipId:'s0'},{type:'audio',clipId:'s0',gain:300},{type:'fade',ms:50},{type:'fade',ms:20000}] as never[])
+   expect(()=>applyTimeline(d,bad)).toThrow();
+ for(const bad of [{zoom:.9},{grade:'x'},{muted:'yes'},{gain:-1}])expect(()=>checkTimeline({...d,clips:[{...short(0),...bad}]})).toThrow();
+ expect(()=>checkTimeline({...d,fadeOutMs:99})).toThrow();
+});
+it('splits and trims like the editor, and edits markers, tracks and layers',()=>{
+ const base:Draft={version:1,heading:'',clips:[{...clip,fit:false,rate:2}]};
+ const split=applyTimeline(base,{type:'clipSplit',clipId:'a',at:3000,newId:'b'});
+ const [a,b]=splitClip({...clip,fit:false,rate:2},3000);
+ expect(split.clips.map(c=>[c.startMs,c.durationMs,c.cues])).toEqual([a,b].map(c=>[c.startMs,c.durationMs,c.cues]));
+ const trimmed=applyTimeline(split,{type:'clipTrim',clipId:'b',startMs:b.startMs+2000,durationMs:4000});
+ expect(trimmed.clips[1]).toMatchObject({startMs:b.startMs+2000,durationMs:4000,cues:[{startMs:0,endMs:1000,text:'test'}]}); // rate 2: 2 s of source is 1 s of timeline
+ const moved=applyTimeline(trimmed,{type:'clipMove',clipId:'b',index:0});
+ expect(moved.clips.map(c=>c.id)).toEqual(['b','a']);
+ expect(applyTimeline(moved,{type:'clipRemove',clipId:'a'}).clips.map(c=>c.id)).toEqual(['b']);
+ const added=applyTimeline(moved,{type:'clipAdd',index:1,clip:{id:'n',path:device(3),durationMs:900,zoom:2}});
+ expect(added.clips[1]).toMatchObject({id:'n',name:'Clip 3',fit:false,focusX:.5,startMs:0,zoom:2,cues:[]});
+ expect(()=>applyTimeline(moved,{type:'clipAdd',clip:{path:'local/'+'1'.repeat(64)+'.m4a',durationMs:900}})).toThrow();
+ let t=applyTimeline(added,{type:'trackAdd',kind:'audio',name:'Music'});
+ expect(t.tracks?.at(-1)).toEqual({id:4,name:'Music',type:'audio',role:'overlay'});
+ t=applyTimeline(t,{type:'layerAdd',layer:{lane:4,path:'local/'+'f'.repeat(64)+'.m4a',at:0,duration:5000,sourceMs:70,gain:100}});
+ expect(t.overlays).toEqual([{lane:4,path:'local/'+'f'.repeat(64)+'.m4a',at:0,duration:5000,sourceMs:70,x:50,y:50,size:100,opacity:100,gain:100}]);
+ expect(()=>applyTimeline(t,{type:'layerAdd',layer:{lane:4,path:'local/'+'f'.repeat(64)+'.m4a',at:4000,duration:5000}})).toThrow();
+ t=applyTimeline(t,{type:'markerAdd',id:'c1',at:1000,label:'Chorus',color:1});
+ expect(t.markers).toEqual([{id:'c1',at:1000,label:'Chorus',color:1}]);
+ t=applyTimeline(applyTimeline(t,{type:'markerRemove',id:'c1'}),{type:'trackRemove',id:4});
+ expect([t.markers,t.overlays,t.tracks?.map(r=>r.id)]).toEqual([[],[],[3,2]]);
+ expect(()=>applyTimeline({...t,tracks:[{id:1,name:'Main',type:'visual',role:'main',locked:true}]},{type:'clipRemove',clipId:'a'})).toThrow();
+});
+it('explains invalid timelines for MCP dry runs',()=>{
+ expect(timelineIssues({version:1,heading:'',clips:[short(0)]})).toEqual([]);
+ expect(timelineIssues({version:1,heading:'',clips:[{...short(0),durationMs:50,zoom:9,cues:[{text:'a',startMs:0,endMs:900}]},{...short(1),id:'s0'}]}))
+   .toEqual(['clips[0].durationMs must be an integer of at least 100','clips[0].zoom must be 1..4','clips[0].cues[0] ends after the clip','clips[1].id must be unique text']);
+});
+it('previews zoom around the pan point, grades and the end fade',()=>{
+ expect(mediaLook({zoom:1.4,fit:false,grade:'warm'})).toMatchObject({transform:'scale(1.4)',transformOrigin:'var(--media-position)',filter:expect.stringContaining('sepia')});
+ expect(mediaLook({zoom:1.4,fit:true})).toEqual({});
+ expect([0,9000,9500,10000].map(at=>fadeCover({fadeOutMs:1000},at,10000))).toEqual([0,0,.5,1]);
+ expect(fadeCover({},9999,10000)).toBe(0);
+});

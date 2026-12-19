@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .cut_render import render_cut
+from .cut_render import MAX_SHOTS, render_cut
 
 MUSIC_SUFFIXES = {'.mp4', '.mov', '.m4v', '.m4a'}
 
@@ -19,7 +19,7 @@ def media_id(file: Path) -> str:
 
 
 def run(recipe: Path, files: list[Path], output: Path, preview=False):
-    if recipe.stat().st_size > 2_097_152:
+    if recipe.stat().st_size > 16_777_216:
         raise ValueError('Oversized recipe')
     payload = json.loads(recipe.read_text(encoding='utf8'))
     return run_payload(payload, files, output, preview)
@@ -29,7 +29,7 @@ def run_payload(payload, files, output, preview=False, progress=None):
     if payload.get('version') != 1:
         raise ValueError('Unknown recipe version')
     job = payload.get('job')
-    if not isinstance(job, dict) or not isinstance(job.get('shots'), list) or not 1 <= len(job['shots']) <= 500:
+    if not isinstance(job, dict) or not isinstance(job.get('shots'), list) or not 1 <= len(job['shots']) <= MAX_SHOTS:
         raise ValueError('Unsupported recipe')
     if output.exists():
         raise FileExistsError(output)

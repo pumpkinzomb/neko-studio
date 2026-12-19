@@ -4,11 +4,24 @@ import {randomUUID} from 'node:crypto';
 import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
-import {MIN_RATE, MAX_RATE} from './timeline.mjs';
+import {GRADES, MAX_CLIPS, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
 export const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
 // local: false = server files only (/api/cut), true = content ids only (/api/local-render),
 // 'mixed' = either, for jobs rendered on the user's PC (render-jobs.mjs).
+// Server renders (/api/cut) run on the Studio host, so they keep a lower cap.
+// Device renders (local and PC jobs) follow the timeline cap (timeline.mjs MAX_CLIPS).
+export const SERVER_SHOTS = 500;
+export const DEVICE_SHOTS = MAX_CLIPS;
+const GRADE_NAMES = new Set(GRADES);
+/** Optional per-shot look (zoom, grade, mute, gain) and the end fade, as read by cut_render.py. */
+function lookValid(shots, look) {
+  if (look?.fadeOutMs !== undefined && (!Number.isInteger(look.fadeOutMs) || look.fadeOutMs < 100 || look.fadeOutMs > 10000)) return false;
+  if (look?.fadeOutAudio !== undefined && typeof look.fadeOutAudio !== 'boolean') return false;
+  return shots.every((s) => (s.zoom === undefined || Number.isFinite(s.zoom) && s.zoom >= 1 && s.zoom <= 4) &&
+    (s.grade === undefined || GRADE_NAMES.has(s.grade)) && (s.muted === undefined || typeof s.muted === 'boolean') &&
+    (s.gain === undefined || Number.isInteger(s.gain) && s.gain >= 0 && s.gain <= 200));
+}
 const pathRule = (local) => local === 'mixed' ? {test: (p) => allowed.test(p) || localPath.test(p)} : local ? localPath : allowed;
 // job.music replaces the cut's sound with the audio of one track from startMs (cut_render._final_pass,
 // MOV/MP4 demuxer only). Server exports take a project upload; PC renders may also use a device content id.
@@ -29,7 +42,7 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
   if (![720,1080,1440,2160].includes(resolution) || ![24,25,30,50,60].includes(fps) ||
       !['compact','standard','high'].includes(quality)) return false;
   if (typeof sessionId !== 'string' || !/^[\w-]{1,96}$/.test(sessionId) || typeof portrait !== 'boolean' || typeof preview !== 'boolean'
-    || !Array.isArray(shots) || shots.length < 1 || shots.length > 40 || !Array.isArray(transitions) || transitions.length !== shots.length - 1) return false;
+    || !Array.isArray(shots) || shots.length < 1 || shots.length > (local ? DEVICE_SHOTS : SERVER_SHOTS) || !Array.isArray(transitions) || transitions.length !== shots.length - 1) return false;
   const limit=look?.style==='plain'?3600000:300000;
   if(look?.timelineMs!=null&&(!Number.isSafeInteger(look.timelineMs)||look.timelineMs<1||look.timelineMs>limit))return false;
   let total = 0;
@@ -41,6 +54,7 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
           c.startMs < 0 || c.endMs <= c.startMs || c.endMs > s.durationMs || typeof c.text !== 'string' || !c.text.trim() || c.text.length > 500)) return false;
     total += s.durationMs;
   }
+  if (!lookValid(shots, look)) return false;
   return total <= limit && transitions.every((t,i) => t && (t.type === 'cut' ? t.durationMs === 0 :
     ['black','wipeleft','slideright','dissolve'].includes(t.type) && Number.isInteger(t.durationMs) &&
       t.durationMs >= 100 && t.durationMs <= Math.min(1500,shots[i].durationMs/2,shots[i+1].durationMs/2)));
@@ -50,10 +64,10 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   const {sessionId,portrait,preview,transitions} = data;
   const base = path.join(await realpath(root), '.working_dir', sessionId);
   if (await realpath(base) !== base) throw Error('Unexpected project location');
-  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX,rate}) => {
+  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX,rate,zoom,grade,muted,gain}) => {
     const file = resolveArtifactPath(root, sessionId, rel);
     if (await realpath(file) !== path.join(base,rel) || !(await lstat(file)).isFile()) throw Error('Invalid source');
-    return {path:file,startMs,durationMs,rate,cues,fit:fit===true,focusX:focusX??0.5};
+    return {path:file,startMs,durationMs,rate,cues,fit:fit===true,focusX:focusX??0.5,zoom,grade,muted,gain};
   }));
   let music;
   if (data.music) {

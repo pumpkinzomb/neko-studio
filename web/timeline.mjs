@@ -16,12 +16,15 @@ export function checkTimeline(d){
       seen.add(m.id);
     }
   }
+  if(draftLookIssue(d))fail();
   const ids=new Set();
   for(const c of d.clips){
     if(!c||!text(c.id,150)||!c.id||ids.has(c.id)||!source(c.path)||!int(c.startMs)||!int(c.durationMs)||!c.durationMs||!Array.isArray(c.cues))fail();
     if(c.rate!==undefined&&badRate(c.rate))fail();
     ids.add(c.id);
     for(const q of c.cues)if(!q||!text(q.text,4000)||!int(q.startMs)||!int(q.endMs)||q.endMs<=q.startMs)fail();
+
+    if(clipLookIssue(c))fail();
   }
   for(const key of ['tracks','overlays'])if(d[key]!==undefined&&!Array.isArray(d[key]))fail();
   for(const layer of [...(d.overlays??[]),...d.clips.flatMap(c=>c.inserts??[])]){
@@ -52,6 +55,7 @@ export function checkTimeline(d){
 }
 export function applyTimeline(d,op){
   checkTimeline(d);
+  if(Object.hasOwn(EDITS,op?.type??''))return checkTimeline(EDITS[op.type](d,op));
   if(op?.type==='subtitles'){
     const c=d.clips.find(x=>x.id===op.clipId);
     if(!c||c.cues.some(q=>q.styleLocked))fail();
@@ -195,4 +199,215 @@ export function formatCaptions(d,format,clipId){
     blocks.push((format==='vtt'?'':blocks.length+1+'\n')+stamp(offset+q.startMs)+' --> '+stamp(offset+end)+'\n'+text);
   }
   return {text:(format==='vtt'?'WEBVTT\n\n':'')+blocks.join('\n\n')+(blocks.length?'\n':''),cues:blocks.length};
+}
+
+// ---------------------------------------------------------------- clip look, structure edits
+// Shared by the Studio editor and the account MCP (project-tools.mjs): every edit
+// here behaves the same from either side. The renderer reads the same fields
+// (agent_runtime/cut_render.py: zoom, grade, muted, gain; look.fadeOutMs).
+export const MAX_CLIPS=5000;
+/** Named colour grades. Filter chains live in cut_render.py GRADES; previews in src/clipLook.ts. */
+export const GRADES=['warm','lift'];
+export const MAX_ZOOM=4,MAX_GAIN=200,MAX_FADE_MS=10000;
+const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
+const bool=v=>v===undefined||typeof v==='boolean';
+/** Why a clip's zoom, grade or audio settings are invalid, or '' when they are fine. */
+export function clipLookIssue(c){
+  if(c.zoom!==undefined&&(!Number.isFinite(c.zoom)||c.zoom<1||c.zoom>MAX_ZOOM))return 'zoom must be 1..'+MAX_ZOOM;
+  if(c.grade!==undefined&&!GRADES.includes(c.grade))return 'grade must be one of '+GRADES.join(', ');
+  if(!bool(c.muted))return 'muted must be true or false';
+  if(c.gain!==undefined&&(!int(c.gain)||c.gain>MAX_GAIN))return 'gain must be an integer 0..'+MAX_GAIN;
+  return '';
+}
+/** Why the end fade is invalid, or ''. */
+export function draftLookIssue(d){
+  if(d.fadeOutMs!==undefined&&(!int(d.fadeOutMs)||d.fadeOutMs<100||d.fadeOutMs>MAX_FADE_MS))return 'fadeOutMs must be an integer 100..'+MAX_FADE_MS;
+  if(!bool(d.fadeOutAudio))return 'fadeOutAudio must be true or false';
+  return '';
+}
+const newId=()=>globalThis.crypto.randomUUID();
+const mainLocked=d=>d.tracks?.some(t=>t.locked&&(t.role==='main'||t.id===1));
+function clipIndex(d,id){
+  const i=d.clips.findIndex(c=>c.id===id);
+  if(i<0||mainLocked(d))fail();
+  return i;
+}
+function picked(d,op){
+  const ids=op.clipIds??(op.clipId!==undefined?[op.clipId]:[]);
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length)fail();
+  ids.forEach(id=>clipIndex(d,id));
+  return new Set(ids);
+}
+const patchClips=(d,op,patch)=>{const ids=picked(d,op);return {...d,clips:d.clips.map(c=>ids.has(c.id)?patch(c):c)}};
+const without=(o,...keys)=>{const out={...o};for(const k of keys)delete out[k];return out};
+/** Scene-relative cut of a clip from a to b (a may be negative: reveals earlier footage). Same rules as sliceScene in src/manualModel.ts. */
+function slice(c,a,b){
+  if(c.inserts?.length)fail();
+  const fx=c.fx?.filter(f=>f.at<b&&f.at+f.duration>a&&(f.kind==='image'||f.kind==='badge'||f.at>=a))
+    .map(f=>({...f,at:Math.max(0,f.at-a),duration:Math.min(f.at+f.duration,b)-Math.max(a,f.at)}));
+  const cues=c.cues.filter(q=>q.startMs<b&&q.endMs>a).map(q=>({...q,startMs:Math.max(0,q.startMs-a),endMs:Math.min(b,q.endMs)-a}));
+  return {...c,startMs:c.startMs+Math.round(a*(c.rate??1)),durationMs:b-a,cues,...(fx?{fx}:{})};
+}
+/** A complete clip from loose fields (MCP import and clip_add). Paths are checked by checkTimeline. */
+export function makeClip(v,n=1){
+  if(!v||typeof v!=='object'||Array.isArray(v))fail();
+  const {id=newId(),name,path,startMs=0,durationMs,rate,fit=false,focusX,pan,zoom,grade,muted,gain,cues=[],...rest}=v;
+  if(pan!=null&&(typeof pan!=='object'||!unit(pan.x)||!unit(pan.y)))fail();
+  if(focusX!==undefined&&!unit(focusX)||typeof fit!=='boolean'||name!==undefined&&!text(name,200))fail();
+  const clip={...rest,id,name:name??'Clip '+n,path,startMs,durationMs,fit,focusX:focusX??pan?.x??.5,cues,
+    ...(pan!=null?{pan:{x:pan.x,y:pan.y}}:{}),...(rate!==undefined&&rate!==1?{rate}:{}),
+    ...(zoom!==undefined&&zoom!==1?{zoom}:{}),...(grade!=null?{grade}:{}),...(muted?{muted:true}:{}),...(gain!==undefined&&gain!==100?{gain}:{})};
+  const issue=clipLookIssue(clip);
+  if(issue)throw new Error(issue);
+  return clip;
+}
+function rows(d){
+  if(d.tracks)return d.tracks;
+  const used=new Set(d.clips.flatMap(c=>c.inserts?.map(v=>v.lane)??[]));
+  return [3,2].filter(id=>!d.lanes||d.lanes.includes(id)||used.has(id)).map(id=>({id,name:'V'+id,type:'visual',role:'overlay'}));
+}
+const SOUND=/\.(mp3|m4a|aac|wav|ogg|flac)$/i;
+const MOVIE=/\.(mp4|mov|m4v|webm)$/i;
+const EDITS={
+  clipAdd(d,op){
+    const index=op.index??d.clips.length;
+    if(!int(index)||index>d.clips.length||mainLocked(d)||d.clips.length>=MAX_CLIPS||SOUND.test(op.clip?.path??''))fail();
+    const clip=makeClip(op.clip,d.clips.length+1);
+    if(d.clips.some(c=>c.id===clip.id))fail();
+    const clips=d.clips.slice();clips.splice(index,0,clip);
+    return {...d,clips};
+  },
+  clipRemove(d,op){
+    const i=clipIndex(d,op.clipId);
+    return {...d,clips:d.clips.filter((_,j)=>j!==i).map((c,j)=>j===i-1&&c.join?without(c,'join'):c)};
+  },
+  clipMove(d,op){
+    const i=clipIndex(d,op.clipId);
+    if(!int(op.index)||op.index>=d.clips.length)fail();
+    const clips=d.clips.slice();clips.splice(op.index,0,...clips.splice(i,1));
+    return {...d,clips};
+  },
+  clipSplit(d,op){
+    const i=clipIndex(d,op.clipId),c=d.clips[i];
+    if(!int(op.at)||op.at<100||c.durationMs-op.at<100||d.clips.length>=MAX_CLIPS)fail();
+    const head=without(slice(c,0,op.at),'join'),tail={...slice(c,op.at,c.durationMs),id:op.newId??newId()};
+    if(!text(tail.id,150)||!tail.id||d.clips.some(x=>x.id===tail.id))fail();
+    return {...d,clips:d.clips.flatMap((x,j)=>j===i?[head,tail]:[x])};
+  },
+  clipTrim(d,op){
+    const i=clipIndex(d,op.clipId),c=d.clips[i];
+    const startMs=op.startMs??c.startMs,durationMs=op.durationMs??c.durationMs;
+    if(!int(startMs)||!int(durationMs)||durationMs<100||durationMs>3600000)fail();
+    const a=Math.round((startMs-c.startMs)/(c.rate??1));
+    return {...d,clips:d.clips.map((x,j)=>j===i?{...slice(c,a,a+durationMs),startMs}:x)};
+  },
+  zoom:(d,op)=>{
+    if(op.zoom!==null&&(!Number.isFinite(op.zoom)||op.zoom<1||op.zoom>MAX_ZOOM))fail();
+    return patchClips(d,op,c=>op.zoom===null||op.zoom===1?without(c,'zoom'):{...c,zoom:op.zoom});
+  },
+  grade:(d,op)=>{
+    if(op.grade!==null&&!GRADES.includes(op.grade))fail();
+    return patchClips(d,op,c=>op.grade===null?without(c,'grade'):{...c,grade:op.grade});
+  },
+  audio:(d,op)=>{
+    if(op.muted===undefined&&op.gain===undefined||!bool(op.muted)||op.gain!==undefined&&(!int(op.gain)||op.gain>MAX_GAIN))fail();
+    return patchClips(d,op,c=>{
+      let next={...c};
+      if(op.muted!==undefined)next=op.muted?{...next,muted:true}:without(next,'muted');
+      if(op.gain!==undefined)next=op.gain===100?without(next,'gain'):{...next,gain:op.gain};
+      return next;
+    });
+  },
+  fade(d,op){
+    if(op.ms===0)return without(d,'fadeOutMs','fadeOutAudio');
+    if(!int(op.ms)||op.ms<100||op.ms>MAX_FADE_MS||!bool(op.audio))fail();
+    return {...without(d,'fadeOutAudio'),fadeOutMs:op.ms,...(op.audio?{fadeOutAudio:true}:{})};
+  },
+  markerAdd(d,op){
+    const marker={id:op.id??newId(),at:op.at,label:op.label??'',color:op.color??0};
+    if((d.markers??[]).some(m=>m.id===marker.id))fail();
+    return {...d,markers:[...(d.markers??[]),marker].sort((a,b)=>a.at-b.at)};
+  },
+  markerRemove(d,op){
+    if(!(d.markers??[]).some(m=>m.id===op.id))fail();
+    return {...d,markers:d.markers.filter(m=>m.id!==op.id)};
+  },
+  trackAdd(d,op){
+    if(!['audio','visual'].includes(op.kind)||op.name!==undefined&&(!text(op.name,60)||!op.name.trim()))fail();
+    const list=rows(d),id=Math.max(d.nextTrack??4,4,...list.map(t=>t.id+1));
+    const row={id,name:op.name?.trim()||(op.kind==='audio'?'Audio ':'Visual ')+(list.filter(t=>t.type===op.kind).length+1),type:op.kind,role:'overlay'};
+    return {...d,tracks:op.kind==='audio'?[...list,row]:[row,...list],nextTrack:id+1,overlays:d.overlays??[]};
+  },
+  trackRemove(d,op){
+    const list=rows(d),row=list.find(t=>t.id===op.id);
+    if(!row||row.locked||row.role!=='overlay'||d.clips.some(c=>c.inserts?.some(v=>v.lane===op.id)))fail();
+    return {...d,tracks:list.filter(t=>t!==row),overlays:(d.overlays??[]).filter(v=>v.lane!==op.id)};
+  },
+  layerAdd(d,op){
+    const v=op.layer;
+    if(!v||typeof v!=='object'||d.clips.some(c=>c.inserts?.length))fail();
+    const row=rows(d).find(t=>t.id===v.lane),path=String(v.path??'');
+    if(!row||row.locked||row.role!=='overlay'||(row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):row.type!=='visual'||SOUND.test(path)))fail();
+    const layer={lane:v.lane,path:v.path,at:v.at,duration:v.duration,sourceMs:v.sourceMs??0,x:v.x??50,y:v.y??50,size:v.size??100,opacity:v.opacity??100,
+      ...(v.gain!==undefined?{gain:v.gain}:{}),...(v.rate!==undefined&&v.rate!==1?{rate:v.rate}:{}),...(v.label!==undefined?{label:v.label}:{})};
+    if(!int(layer.at)||!int(layer.duration)||!layer.duration||!int(layer.sourceMs)||![layer.x,layer.y,layer.size,layer.opacity].every(n=>int(n)&&n<=100)||layer.size<10||
+      layer.gain!==undefined&&(!int(layer.gain)||layer.gain>100)||layer.label!==undefined&&!text(layer.label,80)||
+      (d.overlays??[]).some(x=>x.lane===layer.lane&&x.at<layer.at+layer.duration&&x.at+x.duration>layer.at))fail();
+    return {...d,tracks:d.tracks??rows(d),overlays:[...(d.overlays??[]),layer]};
+  },
+  layerRemove(d,op){
+    const v=d.overlays?.[op.index];
+    if(!int(op.index)||!v||rows(d).find(t=>t.id===v.lane)?.locked)fail();
+    return {...d,overlays:d.overlays.filter((_,i)=>i!==op.index)};
+  },
+};
+
+/**
+ * Readable problems for a whole timeline (MCP import dry runs). Covers the
+ * fields people set by hand; anything else falls back to checkTimeline. Also
+ * applies the render rules makeJob enforces (cues inside the clip, no overlap).
+ */
+export function timelineIssues(d){
+  const out=[];
+  if(!d||typeof d!=='object')return ['timeline must be an object'];
+  if(!text(d.heading,500))out.push('heading must be text up to 500 characters');
+  if(!Array.isArray(d.clips))return [...out,'clips must be a list'];
+  if(d.clips.length>MAX_CLIPS)out.push('at most '+MAX_CLIPS+' clips');
+  const look=draftLookIssue(d);if(look)out.push(look);
+  const seen=new Set();
+  d.clips.forEach((c,i)=>{
+    const at='clips['+i+']';
+    if(!c||typeof c!=='object'){out.push(at+' must be an object');return}
+    if(!text(c.id,150)||!c.id||seen.has(c.id))out.push(at+'.id must be unique text');
+    seen.add(c.id);
+    if(!source(c.path))out.push(at+' needs a source (media_id from media_list or a device content id local/<sha256>.<ext>)');
+    else if(SOUND.test(c.path))out.push(at+' source is audio; put audio on an audio track layer');
+    if(!int(c.startMs))out.push(at+'.startMs must be a non-negative integer');
+    if(!int(c.durationMs)||c.durationMs<100)out.push(at+'.durationMs must be an integer of at least 100');
+    if(c.rate!==undefined&&badRate(c.rate))out.push(at+'.rate must be '+MIN_RATE+'..'+MAX_RATE);
+    const issue=clipLookIssue(c);if(issue)out.push(at+'.'+issue);
+    if(!Array.isArray(c.cues)){out.push(at+'.cues must be a list');return}
+    if(c.cues.length>100)out.push(at+' has more than 100 captions');
+    c.cues.forEach((q,j)=>{
+      if(!q||!text(q.text,500)||!q.text.trim()||!int(q.startMs)||!int(q.endMs)||q.endMs<=q.startMs)out.push(at+'.cues['+j+'] needs text and 0 <= startMs < endMs');
+      else if(int(c.durationMs)&&q.endMs>c.durationMs)out.push(at+'.cues['+j+'] ends after the clip');
+      else if(c.cues.some((o,k)=>k!==j&&o&&q.startMs<o.endMs&&q.endMs>o.startMs))out.push(at+'.cues['+j+'] overlaps another caption');
+    });
+  });
+  const marks=new Set();
+  (Array.isArray(d.markers)?d.markers:[]).forEach((m,i)=>{
+    if(!m||!text(m.id,150)||!m.id||marks.has(m.id))out.push('markers['+i+'].id must be unique text');
+    else if(!int(m.at)||!text(m.label,100)||!int(m.color)||m.color>3)out.push('markers['+i+'] needs at (ms), label (up to 100 characters) and color 0..3');
+    marks.add(m?.id);
+  });
+  const lanes=new Map((Array.isArray(d.tracks)?d.tracks:[]).map(t=>[t?.id,t]));
+  (Array.isArray(d.overlays)?d.overlays:[]).forEach((v,i)=>{
+    const at='overlays['+i+']',row=lanes.get(v?.lane),path=String(v?.path??'');
+    if(!v||!int(v.lane)||d.tracks&&!row)out.push(at+'.lane must name a track');
+    else if(row&&path&&(row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):SOUND.test(path)))out.push(at+' does not match its track type');
+    if(v&&(!int(v.at)||!int(v.duration)||!v.duration))out.push(at+' needs integer at and duration');
+  });
+  if(!out.length)try{checkTimeline(d)}catch{out.push('the timeline has an invalid field (check markers, tracks, keyframes, masks and paths)')}
+  if(!out.length&&arrangeTimeline(d.clips).total>3600000)out.push('the main track is longer than one hour');
+  return out;
 }

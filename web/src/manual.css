@@ -153,3 +153,9 @@
 .manual .m-pc-open{padding:2px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--sidebar);color:var(--ink);cursor:pointer;font-weight:500}
 .manual .m-pc-hint{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
 .manual .m-pc-hint code{user-select:all}
+
+/* Clip look: zoom, grade, clip audio and the end fade (timeline.mjs). */
+.manual .m-look{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px 10px;align-items:end}
+.manual .m-look label{display:grid;gap:3px}.manual .m-look .m-check{display:flex;gap:6px;align-items:center}
+.manual .m-look input[type=range]{width:100%}
+.manual .m-fade{position:absolute;inset:0;background:#000;pointer-events:none;z-index:4}

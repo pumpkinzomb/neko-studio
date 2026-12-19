@@ -16,7 +16,8 @@ import {createLocalStores} from './local-stores.mjs';
 import {createKeywordKnowledge} from './knowledge.mjs';
 import {readSavedProduction} from './production-projects.mjs';
 import {settingsView} from './settings-summary.mjs';
-import {applyTimeline, arrangeTimeline, checkTimeline, formatCaptions} from './timeline.mjs';
+import {applyTimeline, arrangeTimeline, checkTimeline, formatCaptions, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, timelineIssues} from './timeline.mjs';
+import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const schema = (properties = {}, required = []) => ({type: 'object', properties, required, additionalProperties: false});
@@ -31,10 +32,65 @@ const KEY = {type: 'object', properties: {ms: {type: 'integer', minimum: 0, maxi
   size: {type: 'integer', minimum: 10, maximum: 100}, opacity: percent,
   curve: {type: 'array', items: percent, minItems: 2, maxItems: 2}, ease: {type: 'string', enum: ['linear', 'in', 'out', 'smooth']}},
 required: ['ms', 'x', 'y', 'size', 'opacity'], additionalProperties: false};
-const OPERATIONS = ['title', 'caption', 'focus', 'subtitles', 'speed', 'layer_speed', 'mask', 'keyframes'];
+// Media in timeline payloads: a media_id from media_list (a server file) or a
+// device content id (local/<sha256 of 4 MiB block digests>.<ext>, as for renders on the user's PC).
+const SOURCE = {
+  mediaId: {type: 'string', pattern: '^m_[0-9a-f]{24}$', maxLength: 26, description: 'A media_id from media_list, or one timeline_read returned.'},
+  contentId: {type: 'string', pattern: '^local/[a-f0-9]{64}\\.(?:mp4|mov|webm|m4v|png|jpe?g|gif|webp|mp3|wav|aac|m4a|ogg|flac)$', maxLength: 80,
+    description: 'Device content id of a file linked on the creator\'s device (SHA-256 over the SHA-256 of each 4 MiB block, plus the lowercase extension). Used instead of mediaId.'},
+};
+const ms = {type: 'integer', minimum: 0, maximum: 86_400_000};
+const CUE = {type: 'object', additionalProperties: true, description: 'A caption, times relative to its clip. Extra Studio fields (typography, point, direction) are kept.',
+  properties: {text: {type: 'string', minLength: 1, maxLength: 500}, startMs: ms, endMs: ms,
+    point: {type: 'object', properties: {x: {type: 'number', minimum: 0, maximum: 1}, y: {type: 'number', minimum: 0, maximum: 1}}, required: ['x', 'y'], additionalProperties: false}},
+  required: ['text', 'startMs', 'endMs']};
+const LOOK = {
+  zoom: {type: 'number', minimum: 1, maximum: MAX_ZOOM, description: 'Crop factor on top of filling the frame: 1 = fill, 1.4 = 40% closer. Centred on pan.'},
+  grade: {type: 'string', enum: GRADES, description: 'Named colour grade: warm (gentle warm tone) or lift (brighter shadows, warm).'},
+  muted: {type: 'boolean', description: 'Silence the clip\'s own audio (music and other audio layers still play).'},
+  gain: {type: 'integer', minimum: 0, maximum: MAX_GAIN, description: 'Clip audio level in percent (100 = unchanged).'},
+};
+const CLIP = {type: 'object', additionalProperties: true, description: 'One main-track clip. Extra Studio fields (join, fx, credit) are kept.',
+  properties: {id: {type: 'string', minLength: 1, maxLength: 150}, name: {type: 'string', maxLength: 200}, ...SOURCE,
+    startMs: {...ms, description: 'In point in the source, ms.'}, durationMs: {type: 'integer', minimum: 100, maximum: 3_600_000, description: 'Length on the output timeline, ms.'},
+    rate: {type: 'number', description: 'Playback rate (same range as timeline_edit speed). durationMs stays as given.'},
+    fit: {type: 'boolean', description: 'true letterboxes the whole picture; false (default) fills the frame.'},
+    focusX: {type: 'number', minimum: 0, maximum: 1}, pan: {type: 'object', description: 'Crop position, 0..1 each (0.5 = centre).',
+      properties: {x: {type: 'number', minimum: 0, maximum: 1}, y: {type: 'number', minimum: 0, maximum: 1}}, required: ['x', 'y'], additionalProperties: false},
+    ...LOOK, cues: {type: 'array', items: CUE, maxItems: 100}},
+  required: ['durationMs']};
+const LAYER = {type: 'object', additionalProperties: true, description: 'A layer on an overlay track (audio or visual), on output time.',
+  properties: {lane: {type: 'integer', minimum: 2, description: 'Track id.'}, ...SOURCE, at: {...ms, description: 'Output time where the layer starts, ms.'},
+    duration: {type: 'integer', minimum: 1, maximum: 86_400_000}, sourceMs: {...ms, description: 'Offset into the source, ms.'},
+    gain: {...percent, description: 'Audio level in percent.'}, rate: {type: 'number'}, label: {type: 'string', maxLength: 80},
+    x: percent, y: percent, size: {type: 'integer', minimum: 10, maximum: 100}, opacity: percent, keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK},
+  required: ['lane', 'at', 'duration']};
+const TRACK = {type: 'object', additionalProperties: true, properties: {id: {type: 'integer', minimum: 1}, name: {type: 'string', minLength: 1, maxLength: 60},
+  type: {type: 'string', enum: ['visual', 'audio', 'text']}, role: {type: 'string', enum: ['overlay', 'main', 'captions', 'source', 'effects']},
+  locked: {type: 'boolean'}, hidden: {type: 'boolean'}}, required: ['id', 'type']};
+const MARKER = {type: 'object', additionalProperties: false, properties: {id: {type: 'string', minLength: 1, maxLength: 150}, at: ms,
+  label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3}}, required: ['at']};
+const TIMELINE = {type: 'object', additionalProperties: true,
+  description: 'The whole timeline, in the shape timeline_read detail=full returns (that output can be edited and sent back). Computed fields (totalMs, outputStartMs, transitions, layer_index) are ignored.',
+  properties: {heading: {type: 'string', maxLength: 500, description: 'Title shown at the top (empty for none).'},
+    clips: {type: 'array', items: CLIP, minItems: 1, maxItems: MAX_CLIPS}, tracks: {type: 'array', items: TRACK, maxItems: 64},
+    overlays: {type: 'array', items: LAYER, maxItems: 400}, markers: {type: 'array', items: MARKER, maxItems: 500},
+    fadeOutMs: {type: 'integer', minimum: 100, maximum: MAX_FADE_MS, description: 'Fade the picture to black over the last N ms.'},
+    fadeOutAudio: {type: 'boolean', description: 'Also fade the audio out with fadeOutMs.'}},
+  required: ['clips']};
+const OPERATIONS = ['title', 'caption', 'focus', 'subtitles', 'speed', 'layer_speed', 'mask', 'keyframes',
+  'clip_add', 'clip_remove', 'clip_move', 'clip_split', 'clip_trim', 'zoom', 'grade', 'clip_audio', 'fade',
+  'marker_add', 'marker_remove', 'track_add', 'track_remove', 'layer_add', 'layer_remove'];
+// Operations that act on clip_id or a list of clip_ids.
+const TARGETED = new Set(['zoom', 'grade', 'clip_audio']);
 // What each timeline_edit operation reads. Other arguments are ignored.
 const NEEDS = {title: ['text'], caption: ['clip_id', 'cue_index', 'text'], focus: ['clip_id', 'focus_x'], subtitles: ['clip_id', 'subtitles'],
-  speed: ['clip_id', 'rate'], layer_speed: ['layer_index', 'rate'], mask: ['layer_index', 'mask'], keyframes: ['layer_index', 'keys']};
+  speed: ['clip_id', 'rate'], layer_speed: ['layer_index', 'rate'], mask: ['layer_index', 'mask'], keyframes: ['layer_index', 'keys'],
+  clip_add: ['clip'], clip_remove: ['clip_id'], clip_move: ['clip_id', 'index'], clip_split: ['clip_id', 'at_ms'], clip_trim: ['clip_id'],
+  zoom: ['zoom'], grade: ['grade'], clip_audio: [], fade: ['fade_out_ms'], marker_add: ['at_ms'], marker_remove: ['marker_id'],
+  track_add: ['track_type'], track_remove: ['track_id'], layer_add: ['layer'], layer_remove: ['layer_index']};
+// At least one of these per operation.
+const ONE_OF = {clip_trim: ['start_ms', 'duration_ms'], clip_audio: ['muted', 'gain']};
 // The title probe the Studio export review uses for an intro title.
 const TITLE_PROBE = {roi: [0.08, 0.08, 0.84, 0.2], until: 2.5, sample: 0.4};
 const MEDIA_TTL_S = 600;
@@ -108,14 +164,34 @@ const DEFINITIONS = [
       'subtitles (clip_id, subtitles: scene-relative SRT or WebVTT text that replaces the scene\'s unlocked captions); speed (clip_id, rate 0.25..2, captions follow); ' +
       'layer_speed (layer_index, rate 0.25..2 for an audio or video overlay); mask (layer_index, mask object or null to remove); ' +
       'keyframes (layer_index, keys: upsert up to 32 motion keys at overlay-relative ms; x, y, opacity 0..100, size 10..100, text layers 30..100). ' +
+      'clip_add (clip object with mediaId or contentId, startMs, durationMs and optional rate, pan, zoom, grade, muted, gain, cues; index to insert at, default the end); ' +
+      'clip_remove (clip_id); clip_move (clip_id, index); clip_split (clip_id, at_ms clip-relative); clip_trim (clip_id, start_ms new source in point and/or duration_ms; captions follow); ' +
+      'zoom (clip_id or clip_ids, zoom 1..' + MAX_ZOOM + ', 1 resets); grade (clip_id or clip_ids, grade ' + GRADES.join('/') + ' or none); ' +
+      'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
+      'marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio or visual, optional name; returns track_id); ' +
+      'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain); layer_remove (layer_index). ' +
+      'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 1},
       confirmed: {type: 'boolean', description: 'Deprecated and ignored. Approval is handled by the MCP client.'},
       operation: {type: 'string', enum: OPERATIONS}, text: {type: 'string', maxLength: 500},
       clip_id: {type: 'string', maxLength: 150}, cue_index: {type: 'integer', minimum: 0}, focus_x: {type: 'number', minimum: 0, maximum: 1},
       subtitles: {type: 'string', minLength: 1, maxLength: 60_000}, rate: {type: 'number', minimum: 0.25, maximum: 2},
-      layer_index: {type: 'integer', minimum: 0}, mask: MASK, keys: {type: 'array', items: KEY, minItems: 1, maxItems: 32}},
+      layer_index: {type: 'integer', minimum: 0}, mask: MASK, keys: {type: 'array', items: KEY, minItems: 1, maxItems: 32},
+      clip_ids: {type: 'array', items: {type: 'string', maxLength: 150}, minItems: 1, maxItems: MAX_CLIPS},
+      clip: CLIP, layer: LAYER, index: {type: 'integer', minimum: 0}, at_ms: ms, start_ms: ms, duration_ms: {type: 'integer', minimum: 100, maximum: 3_600_000},
+      zoom: LOOK.zoom, grade: {type: 'string', enum: [...GRADES, 'none']}, muted: LOOK.muted, gain: LOOK.gain,
+      fade_out_ms: {type: 'integer', minimum: 0, maximum: MAX_FADE_MS}, fade_audio: {type: 'boolean'},
+      marker_id: {type: 'string', minLength: 1, maxLength: 150}, label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3},
+      track_type: {type: 'string', enum: ['audio', 'visual']}, track_id: {type: 'integer', minimum: 2}, name: {type: 'string', minLength: 1, maxLength: 60}},
     ['project_id', 'revision', 'operation'])},
+  {name: 'timeline_import', title: 'Import timeline', scope: 'edit', hints: WRITE,
+    description: 'Create or replace the whole timeline from one structured payload and save it as a new revision (versioned; timeline_restore brings back any earlier one). ' +
+      'Use it to build an edit from scratch: clips with sources, in points, lengths, rate, pan, zoom, grade, muted/gain and captions; audio and visual overlay tracks with layers (music on an audio track); markers; an end fade. ' +
+      'Pass revision = the current revision (0 when the project has none). dry_run=true validates and returns every issue without saving. ' +
+      'Sources: mediaId from media_list, or contentId (local/<sha256>.<ext>) for files linked on the creator\'s device. Up to ' + MAX_CLIPS + ' clips; the saved timeline must stay under 1 MB.',
+    inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 0, description: 'Current revision from project_read or timeline_read; 0 when no timeline is saved.'},
+      timeline: TIMELINE, dry_run: {type: 'boolean', description: 'Validate only; nothing is saved.'}}, ['project_id', 'revision', 'timeline'])},
   {name: 'timeline_restore', title: 'Restore timeline revision', scope: 'edit', hints: WRITE,
     description: 'Save an earlier revision again as the newest one. History is never rewritten, so the current state stays restorable. Pass current_revision to refuse when someone saved in between.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 1}, current_revision: {type: 'integer', minimum: 1}}, ['project_id', 'revision'])},
@@ -162,10 +238,11 @@ function checkValue(rule, value, key) {
 }
 
 function checkObject(rule, value, prefix) {
-  for (const key of Object.keys(value)) if (!Object.hasOwn(rule.properties, key)) return 'unknown argument ' + prefix + key;
+  // additionalProperties: true keeps Studio fields this schema does not describe; checkTimeline validates them.
+  if (rule.additionalProperties !== true) for (const key of Object.keys(value)) if (!Object.hasOwn(rule.properties, key)) return 'unknown argument ' + prefix + key;
   for (const key of rule.required ?? []) if (value[key] === undefined) return 'missing argument ' + prefix + key;
   for (const [key, item] of Object.entries(value)) {
-    if (item === undefined) continue;
+    if (item === undefined || !Object.hasOwn(rule.properties, key)) continue;
     const issue = checkValue(rule.properties[key], item, prefix + key);
     if (issue) return issue;
   }
@@ -187,13 +264,18 @@ export function toolsForScopes(scopes, services = null) {
 export const mediaIdFor = (projectId, relativePath) =>
   'm_' + createHash('sha256').update('media-v1\n' + projectId + '\n' + relativePath).digest('hex').slice(0, 24);
 
+const DEVICE_ID = new RegExp(SOURCE.contentId.pattern);
 /** A deep copy with every `path` replaced by its media_id. */
 function scrubPaths(value, projectId) {
   if (Array.isArray(value)) return value.map((item) => scrubPaths(item, projectId));
   if (!value || typeof value !== 'object') return value;
   const out = {};
   for (const [key, item] of Object.entries(value)) {
-    if (key === 'path') { if (typeof item === 'string' && item) out.mediaId = mediaIdFor(projectId, item); }
+    if (key === 'path') {
+      if (typeof item === 'string' && item) out.mediaId = mediaIdFor(projectId, item);
+      // A device content id is a file hash, not a host path; it lets the caller send the clip back (timeline_import).
+      if (typeof item === 'string' && DEVICE_ID.test(item)) out.contentId = item;
+    }
     else out[key] = scrubPaths(item, projectId);
   }
   return out;
@@ -203,7 +285,9 @@ function compactTimeline(data) {
   return {
     heading: data.heading,
     totalMs: arrangeTimeline(data.clips).total,
+    ...(data.fadeOutMs ? {fadeOutMs: data.fadeOutMs, ...(data.fadeOutAudio ? {fadeOutAudio: true} : {})} : {}),
     clips: data.clips.map((c) => ({id: c.id, startMs: c.startMs, durationMs: c.durationMs, rate: c.rate ?? 1, focusX: c.focusX,
+      ...Object.fromEntries(['zoom', 'grade', 'muted', 'gain'].filter((k) => c[k] !== undefined).map((k) => [k, c[k]])),
       cues: c.cues.map(({text, startMs, endMs, styleLocked}) => ({text, startMs, endMs, ...(styleLocked ? {locked: true} : {})}))})),
     overlays: (data.overlays ?? []).length,
   };
@@ -394,6 +478,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async timeline_edit(args, ctx, {sessionId: id}) {
       const missing = NEEDS[args.operation].filter((key) => args[key] === undefined);
+      if (TARGETED.has(args.operation) && args.clip_id === undefined && args.clip_ids === undefined) missing.push('clip_id or clip_ids');
+      if (ONE_OF[args.operation]?.every((key) => args[key] === undefined)) missing.push(ONE_OF[args.operation].join(' or '));
       if (missing.length) return {status: 'invalid', reason: args.operation + ' needs ' + missing.join(', ')};
       return timeline(async (db) => {
         const {revision, data} = await db.read(id);
@@ -401,17 +487,49 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         if (args.revision !== revision) return {status: 'conflict', revision};
         let next;
         try {
-          next = checkTimeline(applyTimeline(data, editOperation(args)));
-        } catch {
-          return {status: 'invalid', reason: 'The edit does not apply to this timeline (unknown clip, cue or layer, locked track, out-of-range value, or invalid subtitles).'};
+          const sources = await sourceResolver(id, data);
+          next = checkTimeline(applyTimeline(data, editOperation(args, sources)));
+        } catch (error) {
+          return {status: 'invalid', reason: error?.source ?? (error?.message && error.message !== 'invalid timeline' ? error.message :
+            'The edit does not apply to this timeline (unknown clip, cue, marker, track or layer, locked track, out-of-range value, overlap, or invalid subtitles).')};
         }
-        return save(db, id, revision, next, {operation: args.operation});
+        return save(db, id, revision, next, {operation: args.operation, ...created(data, next)});
+      });
+    },
+    async timeline_import(args, ctx, {sessionId: id}) {
+      return timeline(async (db) => {
+        const {revision, data: current} = await db.read(id);
+        const {draft, issues} = importTimeline(args.timeline, await sourceResolver(id, revision ? current : null));
+        const warnings = [];
+        if (draft) {
+          issues.push(...timelineIssues(draft));
+          if (!issues.length && Buffer.byteLength(JSON.stringify(draft), 'utf8') > EDIT_STORE_MAX_BYTES) issues.push('the timeline is larger than 1 MB');
+          const layers = draft.overlays ?? [];
+          if (layers.length > 40) warnings.push('more than 40 overlay layers: renders refuse this');
+          if (layers.filter((v) => /\.(mp4|mov|m4v|webm|mp3|wav|aac|m4a|ogg|flac)$/i.test(v.path ?? '')).length > 12) warnings.push('more than 12 video or audio layers: renders refuse this');
+        }
+        const summary = draft && !issues.length ? {clips: draft.clips.length, totalMs: arrangeTimeline(draft.clips).total, overlays: (draft.overlays ?? []).length,
+          tracks: (draft.tracks ?? []).length, markers: (draft.markers ?? []).length} : undefined;
+        if (args.dry_run) return {status: issues.length ? 'invalid' : 'valid', dry_run: true, revision, issues: issues.slice(0, 50),
+          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary} : {})};
+        if (issues.length) return {status: 'invalid', reason: issues[0], issues: issues.slice(0, 50)};
+        if (args.revision !== revision) return {status: 'conflict', revision};
+        const result = await save(db, id, revision, draft, {...summary, warnings});
+        if (result.status === 'saved' && draft.clips.length <= 500) result.clipIds = draft.clips.map((c) => c.id);
+        return result;
       });
     },
     async timeline_restore(args, ctx, found) {
       return restoreTimeline(found.sessionId, args.revision, ctx, args.current_revision);
     },
   };
+
+  /** media_id -> project path for the project's files and every path the current timeline uses. */
+  async function sourceResolver(id, data) {
+    const known = new Map((await mediaFiles(id)).map((f) => [f.id, f.file]));
+    if (data) JSON.stringify(data, (key, value) => { if (key === 'path' && typeof value === 'string') known.set(mediaIdFor(id, value), value); return value; });
+    return known;
+  }
 
   async function save(db, id, revision, data, extra = {}) {
     try {
@@ -457,7 +575,68 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     available: (name) => toolsForScopes(['read', 'edit'], services).some((t) => t.name === name)};
 }
 
-function editOperation(args) {
+/** Replaces mediaId / contentId in one clip or layer object with its project path. Throws with .source on an unknown id. */
+function withPath(item, sources, at, optional = false) {
+  const {mediaId, contentId, path: ignored, outputStartMs, layer_index: index, ...rest} = item;
+  if (optional && mediaId === undefined && contentId === undefined) return rest; // text layers have no media
+  if (contentId !== undefined) {
+    if (typeof contentId !== 'string' || !DEVICE_ID.test(contentId)) throw Object.assign(new Error('source'), {source: at + '.contentId is not a device content id'});
+    return {...rest, path: contentId};
+  }
+  if (mediaId === undefined) throw Object.assign(new Error('source'), {source: at + ' needs mediaId or contentId'});
+  const found = sources.get(mediaId);
+  if (!found) throw Object.assign(new Error('source'), {source: at + '.mediaId is not a file of this project (see media_list)'});
+  return {...rest, path: found};
+}
+
+/** Turns an MCP timeline payload into a draft: sources resolved, computed fields dropped, clips completed. */
+function importTimeline(payload, sources) {
+  const issues = [];
+  // The envelope and computed fields of a timeline_read reply are dropped, so that reply can be sent back as is.
+  const {clips = [], overlays, tracks, totalMs, transitions, heading = '', version, status, note, revision, createdAt, ...rest} = payload;
+  const fix = (item, at, optional) => { try { return withPath(item, sources, at, optional); } catch (e) { issues.push(e.source ?? at + ' is invalid'); return null; } };
+  const draft = {...rest, version: 1, heading, clips: clips.map((c, i) => {
+    const clip = fix(c, 'clips[' + i + ']');
+    if (!clip) return null;
+    try { return makeClip(clip, i + 1); } catch (e) { issues.push('clips[' + i + ']: ' + (e.message === 'invalid timeline' ? 'invalid pan, focusX, fit or name' : e.message)); return null; }
+  }), overlays: (overlays ?? []).map((v, i) => fix(v, 'overlays[' + i + ']', true))};
+  if (Array.isArray(rest.markers)) draft.markers = rest.markers.map((m, i) => ({id: 'marker-' + (i + 1), label: '', color: 0, ...m}));
+  if (tracks !== undefined) draft.tracks = tracks;
+  if (draft.tracks) draft.nextTrack = Math.max(rest.nextTrack ?? 4, 4, ...draft.tracks.map((t) => (Number.isSafeInteger(t?.id) ? t.id : 0) + 1));
+  if (!tracks && draft.overlays.some((v) => v && /\.(mp3|wav|aac|m4a|ogg|flac)$/i.test(v.path))) issues.push('audio layers need an audio track in tracks (type audio, role overlay)');
+  const used = new Set();
+  for (const c of draft.clips) if (c) { if (used.has(c.id)) issues.push('clip id ' + c.id + ' is used twice'); used.add(c.id); }
+  return {draft: issues.length ? null : draft, issues};
+}
+
+/** What an edit created, for the reply: a new clip or track id. */
+function created(before, after) {
+  const clipIds = new Set(before.clips.map((c) => c.id));
+  const tracks = new Set((before.tracks ?? []).map((t) => t.id));
+  const clip = after.clips.find((c) => !clipIds.has(c.id));
+  const track = before.tracks ? (after.tracks ?? []).find((t) => !tracks.has(t.id)) : after.tracks?.find((t) => t.id >= (before.nextTrack ?? 4));
+  return {...(clip ? {clip_id: clip.id} : {}), ...(track ? {track_id: track.id} : {})};
+}
+
+function editOperation(args, sources = new Map()) {
+  const targets = args.clip_ids ? {clipIds: args.clip_ids} : {clipId: args.clip_id};
+  switch (args.operation) {
+    case 'clip_add': return {type: 'clipAdd', clip: withPath(args.clip, sources, 'clip'), index: args.index};
+    case 'clip_remove': return {type: 'clipRemove', clipId: args.clip_id};
+    case 'clip_move': return {type: 'clipMove', clipId: args.clip_id, index: args.index};
+    case 'clip_split': return {type: 'clipSplit', clipId: args.clip_id, at: args.at_ms};
+    case 'clip_trim': return {type: 'clipTrim', clipId: args.clip_id, startMs: args.start_ms, durationMs: args.duration_ms};
+    case 'zoom': return {type: 'zoom', ...targets, zoom: args.zoom};
+    case 'grade': return {type: 'grade', ...targets, grade: args.grade === 'none' ? null : args.grade};
+    case 'clip_audio': return {type: 'audio', ...targets, muted: args.muted, gain: args.gain};
+    case 'fade': return {type: 'fade', ms: args.fade_out_ms, audio: args.fade_audio};
+    case 'marker_add': return {type: 'markerAdd', id: args.marker_id, at: args.at_ms, label: args.label, color: args.color};
+    case 'marker_remove': return {type: 'markerRemove', id: args.marker_id};
+    case 'track_add': return {type: 'trackAdd', kind: args.track_type, name: args.name};
+    case 'track_remove': return {type: 'trackRemove', id: args.track_id};
+    case 'layer_add': return {type: 'layerAdd', layer: withPath(args.layer, sources, 'layer')};
+    case 'layer_remove': return {type: 'layerRemove', index: args.layer_index};
+  }
   switch (args.operation) {
     case 'title': return {type: 'title', text: args.text};
     case 'caption': return {type: 'caption', clipId: args.clip_id, index: args.cue_index, text: args.text};

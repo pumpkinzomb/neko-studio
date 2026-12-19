@@ -196,7 +196,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
     // Versioned edits: never destructive, never open-world.
-    timeline_edit: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
+    timeline_edit: 'edit - - - -', timeline_import: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
   });
   for (const tool of TOOL_DEFINITIONS) {
     expect(tool.annotations.title).toBe(tool.title);
@@ -207,6 +207,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
   const required = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, t.inputSchema.required]));
   expect(required.timeline_edit).toEqual(['project_id', 'revision', 'operation']);
   expect(required.timeline_read).toEqual(['project_id']);
+  expect(required.timeline_import).toEqual(['project_id', 'revision', 'timeline']);
   expect(required.conversation_read).toEqual(['project_id']);
 });
 
@@ -485,4 +486,161 @@ describe.skipIf(!testDatabaseUrl)('connection access from Settings', () => {
     await call('/api/mcp-connections?id=' + id, {method: 'DELETE', headers: origin});
     expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: origin})).status).toBe(404);
   });
+});
+
+const sha = (n) => 'local/' + String(n).repeat(64).slice(0, 64);
+/** A Peaches-like edit: many short device clips with zoom, grade and muted film audio, a music track, markers and an end fade. */
+function builtEdit(count = 77) {
+  return {heading: '', fadeOutMs: 1750,
+    clips: Array.from({length: count}, (_, i) => ({id: 'pch-' + i, name: i + 1 + ' ' + 'ABCDEFG'[i % 7], contentId: sha(i % 7) + '.mp4',
+      startMs: 1000 * i, durationMs: 2000 + (i % 3) * 333, rate: i === 61 ? 0.75 : 1.001, pan: {x: 0.31 + (i % 5) / 10, y: 0.5},
+      zoom: i % 7 === 0 ? 1.031 : 1.385, grade: i % 7 === 3 ? 'lift' : 'warm', muted: true,
+      cues: i % 2 ? [] : [{text: 'Peaches\n복숭아', startMs: 100, endMs: 900, typography: {face: 'bold', size: 32, marks: {text: 'Peaches\n복숭아', runs: [{from: 0, to: 7, ink: '#fbdd21'}]}}, point: {x: 0.5, y: 0.82}}]})),
+    tracks: [{id: 4, name: 'Music', type: 'audio', role: 'overlay'}],
+    overlays: [{lane: 4, contentId: sha('f') + '.m4a', at: 0, duration: 150000, sourceMs: 70, gain: 100, x: 50, y: 50, size: 100, opacity: 100, label: 'Song'}],
+    markers: [{id: 'ch0', at: 0, label: 'Intro', color: 0}, {at: 30000, label: 'Chorus', color: 1}]};
+}
+
+describe.skipIf(!testDatabaseUrl)('building a timeline over MCP', () => {
+  it('validates with a dry run, imports, reads back device ids and round-trips the full read', async () => {
+    const {work, stores} = await fakeAccount();
+    const tools = createProjectTools({home: work, stores});
+    const imp = (args) => tools.call('timeline_import', {project_id: 'p2', ...args}, editor);
+
+    const dry = await imp({revision: 0, dry_run: true, timeline: builtEdit()});
+    expect(dry).toMatchObject({status: 'valid', dry_run: true, revision: 0, issues: [], warnings: [], summary: {clips: 77, overlays: 1, tracks: 1, markers: 2}});
+    expect((await tools.call('project_read', {project_id: 'p2'}, reader)).revision).toBe(0);
+
+    const bad = builtEdit(3);
+    bad.clips[0].zoom = 9;
+    bad.clips[1].cues = [{text: 'a', startMs: 0, endMs: 500}, {text: 'b', startMs: 400, endMs: 800}];
+    bad.clips[2] = {...bad.clips[2], contentId: undefined, mediaId: 'm_' + '0'.repeat(24)};
+    expect(await imp({revision: 0, dry_run: true, timeline: bad})).toEqual({status: 'invalid', reason: 'timeline.clips[0].zoom is too large'});
+    bad.clips[0].zoom = 2;
+    const rejected = await imp({revision: 0, dry_run: true, timeline: bad});
+    expect(rejected).toMatchObject({status: 'invalid', dry_run: true, issues: ['clips[2].mediaId is not a file of this project (see media_list)']});
+    bad.clips[2] = builtEdit(3).clips[2];
+    expect((await imp({revision: 0, dry_run: true, timeline: bad})).issues).toEqual(['clips[1].cues[0] overlaps another caption', 'clips[1].cues[1] overlaps another caption']);
+    const noTrack = builtEdit(2);
+    delete noTrack.tracks;
+    expect((await imp({revision: 0, timeline: noTrack})).reason).toMatch(/audio track/);
+    expect((await imp({revision: 0, timeline: {clips: [{durationMs: 1000, contentId: 'local/../x.mp4'}]}})).status).toBe('invalid');
+    expect((await imp({revision: 0, timeline: {clips: [{durationMs: 1000}], extra: 1}}))).toMatchObject({status: 'invalid', reason: 'clips[0] needs mediaId or contentId'});
+
+    const saved = await imp({revision: 0, timeline: builtEdit()});
+    expect(saved).toMatchObject({status: 'saved', revisionBefore: 0, revision: 1, clips: 77});
+    expect(saved.clipIds).toHaveLength(77);
+    expect(await imp({revision: 0, timeline: builtEdit()})).toEqual({status: 'conflict', revision: 1});
+
+    const full = await tools.call('timeline_read', {project_id: 'p2', detail: 'full'}, reader);
+    expect(full).toMatchObject({fadeOutMs: 1750, markers: [{id: 'ch0'}, {label: 'Chorus'}]});
+    expect(full.clips[0]).toMatchObject({contentId: sha(0) + '.mp4', zoom: 1.031, grade: 'warm', muted: true, pan: {x: 0.31, y: 0.5}, outputStartMs: 0});
+    expect(full.overlays[0]).toMatchObject({layer_index: 0, lane: 4, contentId: sha('f') + '.m4a', sourceMs: 70});
+    const compact = await tools.call('timeline_read', {project_id: 'p2'}, reader);
+    expect(compact.clips[3]).toMatchObject({zoom: 1.385, grade: 'lift', muted: true});
+
+    // What timeline_read returns can be edited and sent back.
+    full.clips[5].grade = 'lift';
+    const again = await imp({revision: 1, timeline: full});
+    expect(again).toMatchObject({status: 'saved', revision: 2});
+    const {data: one} = await stores.edits('timeline').readRevision('p2', 1);
+    const {data: two} = await stores.edits('timeline').read('p2');
+    expect(two.clips[5].grade).toBe('lift');
+    expect({...two, clips: two.clips.map((c, i) => i === 5 ? {...c, grade: 'warm'} : c)}).toEqual(one);
+    expect(JSON.stringify(two)).not.toMatch(/outputStartMs|layer_index|mediaId|contentId|totalMs|"note"|"status"/);
+
+    // A media_id from the current timeline resolves back to its server path.
+    const p1 = await tools.call('timeline_import', {project_id: 'p1', revision: 1, timeline: {heading: 'Server', clips: [{mediaId: mediaIdFor('p1', 'uploads/a.mp4'), durationMs: 1500}]}}, editor);
+    expect(p1).toMatchObject({status: 'saved', revision: 2});
+    expect((await stores.edits('timeline').read('p1')).data.clips[0]).toMatchObject({path: 'uploads/a.mp4', fit: false, focusX: 0.5, name: 'Clip 1'});
+  });
+
+  it('imports edits far beyond the old 40-clip limit', async () => {
+    const {work, stores} = await fakeAccount();
+    const tools = createProjectTools({home: work, stores});
+    const big = builtEdit(1200);
+    big.clips.forEach((c) => { c.cues = []; });
+    const result = await tools.call('timeline_import', {project_id: 'p2', revision: 0, timeline: big}, editor);
+    expect(result).toMatchObject({status: 'saved', clips: 1200});
+    expect(result.clipIds).toBeUndefined();
+  });
+
+  it('adds, splits, trims, moves and removes clips and sets zoom, grade, audio, fade, markers, tracks and layers', async () => {
+    const {work, stores} = await fakeAccount();
+    const tools = createProjectTools({home: work, stores});
+    await tools.call('timeline_import', {project_id: 'p2', revision: 0, timeline: builtEdit(2)}, editor);
+    let rev = 1;
+    const edit = async (args, status = 'saved') => {
+      const result = await tools.call('timeline_edit', {project_id: 'p2', revision: rev, ...args}, editor);
+      expect(result, JSON.stringify(args)).toMatchObject({status});
+      if (status === 'saved') rev = result.revision;
+      return result;
+    };
+    const draft = async () => (await stores.edits('timeline').read('p2')).data;
+
+    expect(await edit({operation: 'zoom'}, 'invalid')).toEqual({status: 'invalid', reason: 'zoom needs zoom, clip_id or clip_ids'});
+    expect(await edit({operation: 'clip_audio', clip_id: 'pch-0'}, 'invalid')).toEqual({status: 'invalid', reason: 'clip_audio needs muted or gain'});
+    const added = await edit({operation: 'clip_add', index: 1, clip: {contentId: sha(9) + '.mov', startMs: 500, durationMs: 3000, zoom: 1.5, cues: [{text: 'hi', startMs: 0, endMs: 2500}]}});
+    expect(added.clip_id).toEqual(expect.any(String));
+    expect((await draft()).clips.map((c) => c.id)).toEqual(['pch-0', added.clip_id, 'pch-1']);
+    expect((await edit({operation: 'clip_add', clip: {contentId: sha(9) + '.m4a', durationMs: 1000}}, 'invalid')).status).toBe('invalid');
+    expect((await edit({operation: 'clip_add', clip: {mediaId: 'm_' + '1'.repeat(24), durationMs: 1000}}, 'invalid')).reason).toMatch(/not a file of this project/);
+
+    const split = await edit({operation: 'clip_split', clip_id: added.clip_id, at_ms: 1000});
+    let d = await draft();
+    expect(d.clips[1]).toMatchObject({startMs: 500, durationMs: 1000, zoom: 1.5, cues: [{startMs: 0, endMs: 1000}]});
+    expect(d.clips[2]).toMatchObject({id: split.clip_id, startMs: 1500, durationMs: 2000, cues: [{startMs: 0, endMs: 1500}]});
+    await edit({operation: 'clip_split', clip_id: split.clip_id, at_ms: 50}, 'invalid');
+
+    await edit({operation: 'clip_trim', clip_id: split.clip_id, start_ms: 2000, duration_ms: 800});
+    expect((await draft()).clips[2]).toMatchObject({startMs: 2000, durationMs: 800, cues: [{startMs: 0, endMs: 800}]});
+    await edit({operation: 'clip_move', clip_id: split.clip_id, index: 0});
+    await edit({operation: 'clip_remove', clip_id: added.clip_id});
+    expect((await draft()).clips.map((c) => c.id)).toEqual([split.clip_id, 'pch-0', 'pch-1']);
+
+    await edit({operation: 'zoom', clip_ids: ['pch-0', 'pch-1'], zoom: 2.25});
+    await edit({operation: 'grade', clip_id: 'pch-0', grade: 'none'});
+    await edit({operation: 'clip_audio', clip_ids: ['pch-0', 'pch-1'], muted: false, gain: 40});
+    await edit({operation: 'zoom', clip_id: 'nope', zoom: 2}, 'invalid');
+    d = await draft();
+    expect(d.clips[1]).toMatchObject({zoom: 2.25, gain: 40});
+    expect(d.clips[1].grade).toBeUndefined();
+    expect(d.clips[1].muted).toBeUndefined();
+    expect(d.clips[2]).toMatchObject({zoom: 2.25, grade: 'warm', gain: 40});
+
+    await edit({operation: 'fade', fade_out_ms: 2000, fade_audio: true});
+    expect(await draft()).toMatchObject({fadeOutMs: 2000, fadeOutAudio: true});
+    await edit({operation: 'fade', fade_out_ms: 50}, 'invalid');
+    await edit({operation: 'fade', fade_out_ms: 0});
+    expect((await draft()).fadeOutMs).toBeUndefined();
+
+    await edit({operation: 'marker_add', marker_id: 'm9', at_ms: 1200, label: 'Beat', color: 2});
+    await edit({operation: 'marker_add', marker_id: 'm9', at_ms: 1300}, 'invalid');
+    await edit({operation: 'marker_remove', marker_id: 'ch0'});
+    expect((await draft()).markers.map((m) => m.label)).toEqual(['Beat', 'Chorus']);
+
+    const track = await edit({operation: 'track_add', track_type: 'audio', name: 'Voice'});
+    expect(track.track_id).toBe(5);
+    await edit({operation: 'layer_add', layer: {lane: 5, contentId: sha('a') + '.wav', at: 500, duration: 2000, gain: 80}});
+    await edit({operation: 'layer_add', layer: {lane: 5, contentId: sha('a') + '.wav', at: 1000, duration: 2000}}, 'invalid');
+    await edit({operation: 'layer_add', layer: {lane: 5, contentId: sha('a') + '.png', at: 3000, duration: 2000}}, 'invalid');
+    d = await draft();
+    expect(d.overlays[1]).toMatchObject({lane: 5, path: sha('a') + '.wav', at: 500, gain: 80, sourceMs: 0});
+    await edit({operation: 'layer_remove', layer_index: 0});
+    await edit({operation: 'track_remove', track_id: 5});
+    d = await draft();
+    expect(d.overlays).toEqual([]);
+    expect(d.tracks.map((t) => t.id)).toEqual([4]);
+    expect((await tools.call('timeline_history', {project_id: 'p2'}, reader)).revision).toBe(rev);
+  });
+});
+
+it('keeps Studio fields that a payload schema marks as open', () => {
+  const imp = TOOL_DEFINITIONS.find((t) => t.name === 'timeline_import').inputSchema;
+  const timeline = {clips: [{contentId: sha(1) + '.mp4', durationMs: 1000, join: {type: 'dissolve', durationMs: 300}, cues: [{text: 'x', startMs: 0, endMs: 10, typography: {size: 40}}]}], storyLayout: 'mint'};
+  expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline})).toBeNull();
+  expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline, extra: 1})).toBe('unknown argument extra');
+  expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, zoom: 5}]}})).toBe('timeline.clips[0].zoom is too large');
+  expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, grade: 'peach'}]}})).toMatch(/grade must be one of warm, lift/);
+  expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, pan: {x: 0.5, y: 0.5, z: 1}}]}})).toBe('unknown argument timeline.clips[0].pan.z');
 });

@@ -6,10 +6,13 @@ import {defaultOutput,type OutputSettings} from './outputSettings';
 import {sliceInserts,videoLayers,type Insert} from './videoLayers';
 import type {Caption} from './captionDirection';
 import {safeInsets} from './safeArea/safeModel';
+import {MAX_CLIPS} from '../timeline.mjs';
+/** Server renders (/api/cut) cost the Studio host; device renders follow the timeline cap. Same as SERVER_SHOTS in cut-route.mjs. */
+export const SERVER_CLIPS=500;
 export const platforms={none:'None',shorts:'YouTube Shorts',reels:'Instagram Reels',tiktok:'TikTok'};
 export type Target=keyof typeof platforms;
-export type Clip={rate?:number;credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
-export type Draft={markers?:{id:string;at:number;label:string;color:number}[];storyLayout?:'mint'|'comic';endingTitle?:string;headingStyle?:Typography;overlays?:Insert[];tracks?:Track[];nextTrack?:number;headingPoint?:{x:number;y:number;size?:number};lanes?:number[];version:1;heading:string;clips:Clip[]};
+export type Clip={zoom?:number;grade?:import('../timeline.mjs').Grade;muted?:boolean;gain?:number;rate?:number;credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
+export type Draft={fadeOutMs?:number;fadeOutAudio?:boolean;markers?:{id:string;at:number;label:string;color:number}[];storyLayout?:'mint'|'comic';endingTitle?:string;headingStyle?:Typography;overlays?:Insert[];tracks?:Track[];nextTrack?:number;headingPoint?:{x:number;y:number;size?:number};lanes?:number[];version:1;heading:string;clips:Clip[]};
 // Both trim and split cut the same scene-relative tracks. Negative start reveals earlier footage.
 export function sliceScene(x:Clip,a:number,b:number):Clip {
  const fx=x.fx?.filter(f=>f.at<b&&f.at+f.duration>a&&(f.kind==='image'||f.kind==='badge'||f.at>=a))
@@ -25,14 +28,14 @@ export function splitClip(x:Clip,t:number){
 export function makeJob(sessionId:string,d:Draft,target:Target,output:OutputSettings=defaultOutput,aspect=16/9){
  if(d.clips.some(c=>c.cues.some((q,i)=>q.startMs<0||q.startMs>=q.endMs||c.cues.some((other,j)=>i!==j&&q.startMs<other.endMs&&q.endMs>other.startMs))))throw Error('Check caption timing / 자막 시간 겹침');
  const length=timelineLength(d),limit=target==='none'?3600000:target==='shorts'?180000:300000;
- if(!d.clips.length||d.clips.length>40)throw Error('1–40 scenes');
+ if(!d.clips.length||d.clips.length>MAX_CLIPS)throw Error('1–'+MAX_CLIPS+' scenes');
  if(length>limit)throw Error(platforms[target]+' · '+(limit/1000)+'s max · trim '+Math.ceil((length-limit)/1000)+'s / '+Math.ceil((length-limit)/1000)+'초 줄여 주세요');
  if(d.heading.split('\n').length>2||d.clips.some(x=>x.startMs<0||x.durationMs<100||x.durationMs>limit||x.cues.some(c=>!c.text.trim()||c.endMs>x.durationMs)))throw Error('Check title (2 lines), duration (≥0.1s) and captions');
  const story=d.storyLayout&&target!=='none';
  const comic=d.storyLayout==='comic';
  const layout=story?{story:{comic,credits:d.clips.map(c=>c.credit??''),ending:d.endingTitle??'',at:Math.round(endingAt(length))},
    headingStyle:{...(comic?comicTitle:storyTitle),...d.headingStyle},headingPoint:d.headingPoint??{x:.5,y:comic?.143:.162}}:{};
- return {sessionId,portrait:target!=='none'||aspect<1,preview:false,normalize:false,look:{output,timelineMs:length,sourceAspect:target==='none'?aspect:undefined,framing:d.clips.map(c=>c.pan??null),style:target==='none'?'plain':'social',layers:[...(d.overlays?outputItems(trackView(d)).map(v=>({...v,timeline:true})):d.tracks||d.clips.some(c=>c.inserts?.some(v=>isStill(v.path)))?outputItems(d):videoLayers(d.clips)),...layersFor(d.clips)],heading:d.heading,headingPoint:d.headingPoint,headingStyle:d.headingStyle,...layout,safe:target==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(target)},shots:story?d.clips.map(c=>({...c,fit:false,cues:c.cues.map(q=>{const cue=storyCue(q,comic);return comic&&q.reaction?{...cue,typography:{...cue.typography,reaction:q.reaction}}:cue})})):d.clips,transitions:arrangement(d.clips).transitions};
+ return {sessionId,portrait:target!=='none'||aspect<1,preview:false,normalize:false,look:{output,timelineMs:length,sourceAspect:target==='none'?aspect:undefined,framing:d.clips.map(c=>c.pan??null),...(d.fadeOutMs?{fadeOutMs:d.fadeOutMs,...(d.fadeOutAudio?{fadeOutAudio:true}:{})}:{}),style:target==='none'?'plain':'social',layers:[...(d.overlays?outputItems(trackView(d)).map(v=>({...v,timeline:true})):d.tracks||d.clips.some(c=>c.inserts?.some(v=>isStill(v.path)))?outputItems(d):videoLayers(d.clips)),...layersFor(d.clips)],heading:d.heading,headingPoint:d.headingPoint,headingStyle:d.headingStyle,...layout,safe:target==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(target)},shots:story?d.clips.map(c=>({...c,fit:false,cues:c.cues.map(q=>{const cue=storyCue(q,comic);return comic&&q.reaction?{...cue,typography:{...cue.typography,reaction:q.reaction}}:cue})})):d.clips,transitions:arrangement(d.clips).transitions};
 }
 import {clampTransition, type Transition} from './cut/cutModel';
 export type Fx={kind:'bell'|'pop'|'image'|'badge';label?:string;at:number;duration:number;path?:string;position?:'top'|'bottom'|'center'};
