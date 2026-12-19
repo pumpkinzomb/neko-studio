@@ -38,6 +38,8 @@ export function McpSettings() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
   const [expanded, setExpanded] = useState<string>();
+  // Scopes Settings may add to or remove from a live connection (read is always kept).
+  const [grantable, setGrantable] = useState<string[]>([]);
   const when = (time: number | null, empty: MessageKey = 'mcp.never') =>
     time ? new Date(time).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US', {dateStyle: 'short', timeStyle: 'short'}) : t(empty);
 
@@ -47,6 +49,7 @@ export function McpSettings() {
       if (!r.ok) throw Error();
       const data = await r.json();
       setDevices(data.devices); setEndpoint(data.endpoint);
+      if (Array.isArray(data.grantableScopes)) setGrantable(data.grantableScopes.filter((x: unknown): x is string => typeof x === 'string'));
     } catch { setError(t('mcp.devices.loadFailed')); }
   }
   useEffect(() => { void load(); }, []);
@@ -71,6 +74,15 @@ export function McpSettings() {
     if (!confirm(target ? t('mcp.disconnect.confirm', {name: target.mcpClientName || target.clientName}) : t('mcp.disconnectAll.confirm'))) return;
     const r = await fetch('/api/mcp-connections?' + (target ? 'id=' + encodeURIComponent(target.id) : 'all=1'), {method: 'DELETE'});
     if (!r.ok) setError(t('mcp.disconnect.failed'));
+    await load();
+  }
+  // One click, no OAuth round trip: the device gets the new access on its next request.
+  async function setScope(target: Device, scope: string, on: boolean) {
+    setError('');
+    const scopes = on ? [...new Set([...target.scopes, scope])] : target.scopes.filter(s => s !== scope);
+    const r = await fetch('/api/mcp-connections?id=' + encodeURIComponent(target.id), {method: 'PATCH', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({scopes})}).catch(() => null);
+    if (!r?.ok) setError(t('mcp.access.failed'));
     await load();
   }
   async function copy(id: string, text: string) {
@@ -113,6 +125,11 @@ export function McpSettings() {
           <i>{t(d.scopes.includes('render') ? 'mcp.type.render' : d.source === 'oauth' ? 'mcp.type.oauth' : 'mcp.type.manual')}</i>
         </button>
         <span className="mcp-device-used">{t('mcp.device.lastUsed', {time: when(d.lastUsedAt)})}</span>
+        {d.status === 'active' && !d.scopes.includes('render') && grantable.filter(s => s !== 'read').map(scope =>
+          <label key={scope} className="mcp-device-scope" title={t('mcp.access.hint')}>
+            <input type="checkbox" checked={d.scopes.includes(scope)} onChange={e => void setScope(d, scope, e.currentTarget.checked)}/>
+            {scope === 'edit' ? t('mcp.access.allowEdit') : scope}
+          </label>)}
         {d.status === 'active' && <button type="button" className="studio-secondary" onClick={() => void disconnect(d)}>{t('mcp.disconnect')}</button>}
       </div>
       {open && <dl className="mcp-device-details">

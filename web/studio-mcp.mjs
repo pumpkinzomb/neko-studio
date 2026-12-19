@@ -11,6 +11,7 @@ import {appRoot, readSessionState} from './server-lib.mjs';
 import {runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {createExportReviewer} from './studio-tools.mjs';
 import {readSettingsSummary} from './settings-summary.mjs';
+import {GRANTABLE_SCOPES} from './mcp-auth-store.mjs';
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const BODY_LIMIT = 65_536;
@@ -149,7 +150,8 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, signMedia
   /** /api/mcp-connections — called only behind a signed-in session for `account`. */
   async function manage(req, res, url, account) {
     if (req.method !== 'GET' && req.headers.origin !== url.origin) return reply(res, 403);
-    const info = {endpoint: resourceUrl(url.origin), tokenEndpoint: url.origin + '/oauth/token'};
+    // grantableScopes drives the per-device access toggles in Settings; scopes added later appear there without a reconnect.
+    const info = {endpoint: resourceUrl(url.origin), tokenEndpoint: url.origin + '/oauth/token', grantableScopes: GRANTABLE_SCOPES};
     if (req.method === 'GET') return reply(res, 200, {...info, devices: (await auth.listGrants(account)).map(({accountId, ...device}) => device)});
     if (req.method === 'POST') {
       const {value, error} = await readJson(req, 8192);
@@ -166,12 +168,25 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, signMedia
         return reply(res, e?.statusCode === 400 || e?.statusCode === 409 ? e.statusCode : 500, {error: e?.statusCode ? e.message : 'storage'});
       }
     }
+    if (req.method === 'PATCH') {
+      const {value, error} = await readJson(req, 2048);
+      if (error) return reply(res, error);
+      if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((k) => k !== 'scopes')) return reply(res, 400, {error: 'Invalid request.'});
+      try {
+        const updated = await auth.updateGrantScopes(account, url.searchParams.get('id') ?? '', value.scopes);
+        if (!updated) return reply(res, 404, {error: 'Connection not found.'});
+        const {accountId, ...device} = updated;
+        return reply(res, 200, {device});
+      } catch (e) {
+        return reply(res, e?.statusCode === 400 ? 400 : 500, {error: e?.statusCode === 400 ? e.message : 'storage'});
+      }
+    }
     if (req.method === 'DELETE') {
       if (url.searchParams.get('all') === '1') return reply(res, 200, {revoked: await auth.revokeAll(account)});
       const revoked = await auth.revokeGrant(account, url.searchParams.get('id') ?? '');
       return reply(res, revoked ? 200 : 404, {revoked: revoked ? 1 : 0});
     }
-    return reply(res, 405, undefined, {Allow: 'GET, POST, DELETE'});
+    return reply(res, 405, undefined, {Allow: 'GET, POST, PATCH, DELETE'});
   }
 
   function close() {}

@@ -442,3 +442,47 @@ it('lays out the timeline like the editor (arrangement parity)', async () => {
     [clip('a', 9000, {type: 'slideright', durationMs: 5000, to: 'b'}), clip('b', 9000, {type: 'nope', durationMs: 500, to: 'c'}), clip('c', 900, {type: 'dissolve', to: 'x'})],
   ]) expect(arrangeTimeline(clips)).toEqual(arrangement(clips));
 });
+
+describe.skipIf(!testDatabaseUrl)('connection access from Settings', () => {
+  it('adds or removes edit on a live connection without reconnecting; render PCs and other accounts are refused', async () => {
+    const {base, pg} = await fakeAccount();
+    const mcp = createStudioMcp({auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32)});
+    const server = createServer((req, res) => {
+      const url = new URL(req.url, 'http://alice.localhost');
+      (url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, req.headers['x-account'] || 'alice')).catch(() => { res.statusCode = 500; res.end(); });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    cleanup.push(async () => server.close());
+    const call = async (route, {method = 'POST', body, headers = {}} = {}) => {
+      const res = await fetch('http://127.0.0.1:' + server.address().port + route, {method, headers: {'content-type': 'application/json', ...headers},
+        body: body === undefined ? undefined : JSON.stringify(body)});
+      const text = await res.text();
+      return {status: res.status, json: text ? JSON.parse(text) : undefined};
+    };
+    const origin = {origin: 'http://alice.localhost'};
+    const made = (await call('/api/mcp-connections', {body: {name: 'Paseo', scopes: ['read']}, headers: origin})).json;
+    const token = made.access_token, id = made.device.id;
+    const rpc = (n, method, params) => call('/mcp', {body: {jsonrpc: '2.0', id: n, method, params}, headers: {authorization: 'Bearer ' + token}});
+    const edit = {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, operation: 'title', text: 'Now editable'}};
+    expect((await rpc(1, 'tools/call', edit)).status).toBe(403);
+    expect((await call('/api/mcp-connections', {method: 'GET'})).json.grantableScopes).toEqual(['read', 'edit']);
+
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: {origin: 'http://evil.localhost'}})).status).toBe(403);
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: {...origin, 'x-account': 'bobby'}})).status).toBe(404);
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['edit']}, headers: origin})).status).toBe(400);
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'render']}, headers: origin})).status).toBe(400);
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read'], projects: null}, headers: origin})).status).toBe(400);
+    const granted = await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: origin});
+    expect(granted).toMatchObject({status: 200, json: {device: {id, scopes: ['read', 'edit'], status: 'active'}}});
+    expect(granted.json.device.accountId).toBeUndefined();
+    // The same token, no reconnect: edit tools appear and run.
+    expect((await rpc(2, 'tools/list')).json.result.tools.map((t) => t.name)).toContain('timeline_edit');
+    expect((await rpc(3, 'tools/call', edit)).json.result.structuredContent).toMatchObject({status: 'saved', revision: 2});
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read']}, headers: origin})).json.device.scopes).toEqual(['read']);
+    expect((await rpc(4, 'tools/call', edit)).status).toBe(403);
+
+    await call('/api/mcp-connections?id=' + id, {method: 'DELETE', headers: origin});
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: origin})).status).toBe(404);
+  });
+});

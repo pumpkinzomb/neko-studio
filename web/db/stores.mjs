@@ -329,6 +329,25 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
       return r.rowCount > 0;
     },
 
+    /**
+     * Changes what an active connection may do, from the signed-in Settings page: no OAuth round trip,
+     * effective on the device's next request (scopes are read from the grant on every call).
+     * Render PC grants keep their single scope. Returns the device, or null when not found.
+     */
+    async updateGrantScopes(accountId, id, scopes) {
+      if (typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id)) return null;
+      checkAccount(accountId);
+      return db.tx(async (q) => {
+        const row = await grantRow(q, id, true);
+        if (!row || row.account_id !== accountId || row.revoked_at != null) return null;
+        const current = JSON.parse(row.scopes);
+        if (current.includes('render') || (Array.isArray(scopes) && scopes.includes('render'))) throw invalid('Render PC access cannot be changed.');
+        const access = checkAccess({scopes, projects: row.projects ? JSON.parse(row.projects) : null});
+        await q.query('UPDATE mcp_grants SET scopes = $1 WHERE id = $2', [JSON.stringify(access.scopes), id]);
+        return view(q, await grantRow(q, id));
+      });
+    },
+
     async revokeAll(accountId, reason = 'user') {
       const r = await db.query('UPDATE mcp_grants SET revoked_at = $1, revoke_reason = $2 WHERE account_id = $3 AND revoked_at IS NULL',
         [now(), reason, checkAccount(accountId)]);
