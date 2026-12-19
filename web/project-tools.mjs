@@ -189,7 +189,7 @@ const DEFINITIONS = [
     description: 'Create or replace the whole timeline from one structured payload and save it as a new revision (versioned; timeline_restore brings back any earlier one). ' +
       'Use it to build an edit from scratch: clips with sources, in points, lengths, rate, pan, zoom, grade, muted/gain and captions; audio and visual overlay tracks with layers (music on an audio track); markers; an end fade. ' +
       'Pass revision = the current revision (0 when the project has none). dry_run=true validates and returns every issue without saving. ' +
-      'Sources: mediaId from media_list, or contentId (local/<sha256>.<ext>) for files linked on the creator\'s device. Up to ' + MAX_CLIPS + ' clips; the saved timeline must stay under 1 MB.',
+      'Sources: mediaId from media_list, or contentId (local/<sha256>.<ext>) for files linked on the creator\'s device. Up to ' + MAX_CLIPS + ' clips; the saved timeline must stay under ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 0, description: 'Current revision from project_read or timeline_read; 0 when no timeline is saved.'},
       timeline: TIMELINE, dry_run: {type: 'boolean', description: 'Validate only; nothing is saved.'}}, ['project_id', 'revision', 'timeline'])},
   {name: 'timeline_restore', title: 'Restore timeline revision', scope: 'edit', hints: WRITE,
@@ -503,7 +503,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const warnings = [];
         if (draft) {
           issues.push(...timelineIssues(draft));
-          if (!issues.length && Buffer.byteLength(JSON.stringify(draft), 'utf8') > EDIT_STORE_MAX_BYTES) issues.push('the timeline is larger than 1 MB');
+          if (!issues.length && Buffer.byteLength(JSON.stringify(draft), 'utf8') > EDIT_STORE_MAX_BYTES) issues.push('the timeline is larger than ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB');
           const layers = draft.overlays ?? [];
           if (layers.length > 40) warnings.push('more than 40 overlay layers: renders refuse this');
           if (layers.filter((v) => /\.(mp4|mov|m4v|webm|mp3|wav|aac|m4a|ogg|flac)$/i.test(v.path ?? '')).length > 12) warnings.push('more than 12 video or audio layers: renders refuse this');
@@ -537,7 +537,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return {status: 'saved', ...extra, revisionBefore: revision, revision: saved.revision};
     } catch (error) {
       if (error?.statusCode === 409) return {status: 'conflict', revision: error.currentRevision};
-      if (error?.statusCode === 413) return {status: 'invalid', reason: 'The timeline would be larger than 1 MB.'};
+      if (error?.statusCode === 413) return {status: 'invalid', reason: 'The timeline would be larger than ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB.'};
       throw error;
     }
   }

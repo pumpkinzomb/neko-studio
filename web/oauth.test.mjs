@@ -377,7 +377,7 @@ describe.skipIf(!testDatabaseUrl)('manual connections and storage', () => {
     // The token decides the account, whoever's browser context the request claims.
     const listed = await call('/mcp', {method: 'POST', token: a.access_token, body: rpc(2, 'tools/call', {name: 'projects_list', arguments: {}}), headers: {'x-account': 'bobby'}});
     expect(listed.json.result.structuredContent.projects.map((p) => p.id)).toEqual(['p1', 'p2']);
-    expect((await call('/mcp', {method: 'POST', token: a.access_token, body: {...rpc(1, 'ping'), pad: 'x'.repeat(70_000)}})).status).toBe(413);
+    expect((await call('/mcp', {method: 'POST', token: a.access_token, body: {...rpc(1, 'ping'), pad: 'x'.repeat(10 * 1024 * 1024 + 1)}})).status).toBe(413);
     expect((await call('/oauth/token', {method: 'POST', body: {grant_type: 'refresh_token'}})).status).toBe(400);
     expect((await call('/oauth/token', {method: 'POST', form: {grant_type: 'password'}})).json.error).toBe('unsupported_grant_type');
   });

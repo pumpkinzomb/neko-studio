@@ -1,4 +1,6 @@
 import {checkTimeline} from './timeline.mjs';
+// Edit store snapshots may be up to 8 MiB (edit-store.mjs EDIT_STORE_MAX_BYTES), plus the request envelope.
+const TIMELINE_BODY_LIMIT=8*1024*1024+65536;
 import {lstat,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -27,7 +29,7 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
     const get=!review&&req.method==='GET';
     if(!get&&(req.method!==(review?'POST':'PUT')||req.headers.origin!==url.origin||req.headers['content-type']?.split(';')[0]!=='application/json'))return fail(403,'origin');
     let body;
-    try{body=get?{}:JSON.parse((await readBody(req,review?2048:1048576)).toString())}catch{return fail(400,'body')}
+    try{body=get?{}:JSON.parse((await readBody(req,review?2048:TIMELINE_BODY_LIMIT)).toString())}catch{return fail(400,'body')}
     const id=get?url.searchParams.get('session'):body?.session;
     if(typeof id!=='string'||!/^[A-Za-z0-9][\w-]{0,95}$/.test(id)||!await exists(id))return fail(404,'project');
     if(!review){

@@ -8,7 +8,8 @@ import {closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpat
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
-export const EDIT_STORE_MAX_BYTES = 1024 * 1024;
+// A 5000-clip captioned timeline is ~4 MB of JSON (web/timeline.mjs MAX_CLIPS).
+export const EDIT_STORE_MAX_BYTES = 8 * 1024 * 1024;
 // Same shape as production project (session) ids in production-projects.mjs.
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const SCHEMA_VERSION = 1;

@@ -156,7 +156,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
   it('refuses oversized and non-JSON bodies', async () => {
     const call = await serve(await fakeAccount());
     const {access_token: token} = (await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://alice.localhost'}})).json;
-    expect((await call('/mcp', {body: {jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(3 * 1024 * 1024 + 1)}, token})).status).toBe(413);
+    expect((await call('/mcp', {body: {jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(10 * 1024 * 1024 + 1)}, token})).status).toBe(413);
     expect((await call('/mcp', {body: rpc(1, 'ping'), token, headers: {'content-type': 'text/plain'}})).status).toBe(415);
   });
 });

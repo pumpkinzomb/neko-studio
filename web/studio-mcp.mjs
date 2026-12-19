@@ -14,8 +14,8 @@ import {readSettingsSummary} from './settings-summary.mjs';
 import {GRANTABLE_SCOPES} from './mcp-auth-store.mjs';
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
-// timeline_import carries a whole timeline (the edit store allows 1 MiB of JSON), plus the JSON-RPC envelope.
-export const MCP_BODY_LIMIT = 3 * 1024 * 1024;
+// timeline_import carries a whole timeline (EDIT_STORE_MAX_BYTES of JSON, re-escaped), plus the JSON-RPC envelope.
+export const MCP_BODY_LIMIT = 10 * 1024 * 1024;
 const BODY_LIMIT = MCP_BODY_LIMIT;
 const RATE_LIMIT = 120; // MCP calls per device per minute
 const REVIEW_LIMIT = 6; // export_review scans per device per 10 minutes (CPU heavy)
