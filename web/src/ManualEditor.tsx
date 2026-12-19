@@ -285,6 +285,8 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
      if(!c||e.target instanceof Element&&e.target.closest('.insert-lane'))return false;
      pauseStage();timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index);
    },
+   // Same commit as dragging or the Earlier/Later buttons; at either end it is a no-op but still consumed.
+   moveClip:({dir})=>{if(c&&clips[index+dir])move(index,index+dir)},
    help:()=>setHelp(v=>!v),
  });
  function markAt(edge:'in'|'out'){
@@ -292,7 +294,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
    if(!r){fail(t('이 위치로는 자를 수 없어요. 원본 범위와 최소 길이를 확인하세요.','Cannot trim to this point. Check the source range and minimum length.'));return}
    pauseStage();timelineCommit(r.draft,r.ms);
  }
- const helpActions:ActionType[]=['playPause','step','boundary','start','shuttle','markIn','split','delete','undo','zoom','help'];
+ const helpActions:ActionType[]=['playPause','step','boundary','start','shuttle','markIn','split','delete','moveClip','undo','zoom','help'];
  useEffect(()=>{
    const v=video.current;
    if(!active||!playAll||!c||!current){v?.pause();return}

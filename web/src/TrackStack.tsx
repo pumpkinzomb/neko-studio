@@ -14,6 +14,7 @@ import {useZoom,Zoom,frameStep} from './TimelineZoom';
 import {zoomStep} from './timelineKeys';
 import {usePlayheadScrub,useTimelineKeys} from './usePlayheadScrub';
 import {cutBoundaries} from './playheadEdit';
+import {usePointerReorder} from './usePointerReorder';
 import {rulerTicks} from './cut/cutModel';
 import {direct,defaultDirection,type Direction} from './captionDirection';
 import {useEffect,useMemo,useState,useRef} from 'react';
@@ -67,6 +68,9 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  const {scrub,bind}=usePlayheadScrub({total,fps,points:scrubPoints,seek:ms=>jump(ms),onStart:pause});
  const scrubbers=bind(()=>lanesRef.current?.getBoundingClientRect());
  const playhead=scrub?.ms??at;
+ // Reorder main clips with any pointer (mouse, trackpad, pen, touch long-press); commits through move().
+ const mainLane=useRef<HTMLDivElement>(null);
+ const reorder=usePointerReorder({axis:'x',container:mainLane,scroller:()=>scroll.current,disabled:busy,onMove:move,onStart:pause});
  useTimelineKeys(()=>scroll.current?.closest('.manual'),true,{zoom:({dir})=>scaleZoom(zoomStep(zoom,dir))});
  function locate(el:HTMLElement,x:number){
    const r=el.getBoundingClientRect();
@@ -102,7 +106,7 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  <div className="mx-ruler tl-touch" {...scrubbers}>
  {ticks.ticks.map(ms=><small key={ms} style={{left:pct(ms)}}>{ms/1000}s</small>)}{marks.pins}</div>
  {lane.rows}
- <div className="main-lane">{clips.map((c,i)=><button key={c.id} draggable aria-pressed={selected===i} onDragStart={e=>e.dataTransfer.setData('scene',String(i))} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{if(!e.detail){e.stopPropagation();jump(starts[i])}}} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0))}}>{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),false,c.rate)}</button>)}{trim.handles(1)}</div>
+ <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{if(!e.detail){e.stopPropagation();jump(starts[i])}}} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),false,c.rate)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
  {fxRows.map(row=><div key={row} className={"lane-"+row}>{clips.flatMap((c,i)=>{
  const blocks=row==='text'?c.cues.map(q=>({start:q.startMs,end:q.endMs,label:q.text})):(c.fx||[]).filter(f=>(f.kind==='image'||f.kind==='badge')===(row==='image')).map(f=>({start:f.at,end:f.at+f.duration,label:f.label|| (f.kind==='image'?f.path?.split('/').pop():f.kind)}));
  return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start)}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}

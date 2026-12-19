@@ -1,4 +1,5 @@
-import {useSyncExternalStore} from 'react';
+import {useRef,useSyncExternalStore} from 'react';
+import {usePointerReorder} from './usePointerReorder';
 import {arrangement,type Clip} from './manualModel';
 import {TRANSITION_TYPES,type Transition} from './cut/cutModel';
 export type Live={id:string;clips:Clip[];index:number;pick:(i:number)=>void;move:(a:number,b:number)=>void;join:(i:number,t:Transition)=>void};
@@ -22,8 +23,11 @@ export function Join({clips,i,ko,onChange}:{clips:Clip[];i:number;ko:boolean;onC
 export function LiveGraph({live,ko}:{live:Live;ko:boolean}){
  const {clips,index,pick,move,join}=live;
  const {starts,total}=arrangement(clips);
- return <div className="live-order"><small>{ko?'실제 출력 순서 · 드래그로 이동':'Export order · Drag to move'} · {(total/1000).toFixed(2)}s</small>
- {clips.map((c,i)=><div key={c.id}><button draggable onDragStart={e=>e.dataTransfer.setData('application/x-scene',String(i))} onDragOver={e=>e.preventDefault()} onDrop={e=>{const a=e.dataTransfer.getData('application/x-scene');if(a)move(+a,i)}} aria-pressed={index===i} onClick={()=>pick(i)}>
+ const list=useRef<HTMLDivElement>(null);
+ const reorder=usePointerReorder({axis:'y',container:list,scroller:()=>list.current,onMove:move});
+ return <div className="live-order" ref={list}><small>{ko?'실제 출력 순서 · 드래그로 이동':'Export order · Drag to move'} · {(total/1000).toFixed(2)}s</small>
+ {clips.map((c,i)=><div key={c.id}><button {...reorder.bind(i)} style={reorder.drag?.from===i?{transform:'translateY('+reorder.drag.offset+'px)',position:'relative'}:undefined} aria-pressed={index===i} onClick={()=>pick(i)}>
  <small>{i+1} · {(starts[i]/1000).toFixed(2)}s</small><b>{c.name}</b><small>{c.cues.length} {ko?'자막':'CC'} · {c.fx?.length||0} FX</small></button>
- <Join clips={clips} i={i} ko={ko} onChange={v=>join(i,v)}/></div>)}</div>
+ <Join clips={clips} i={i} ko={ko} onChange={v=>join(i,v)}/></div>)}
+ {reorder.drag&&<span className="reorder-indicator" data-axis="y" data-noop={reorder.drag.noop||undefined} style={{top:reorder.drag.indicator}}/>}</div>
 }

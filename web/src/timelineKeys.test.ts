@@ -61,7 +61,11 @@ describe('key map',()=>{
    expect(timelineAction(key('y','KeyY',{ctrlKey:true}))).toEqual({type:'redo'});
    expect(timelineAction(key('=','Equal',{metaKey:true}))).toBeUndefined();
    expect(timelineAction(key('ArrowLeft','ArrowLeft',{metaKey:true}))).toBeUndefined();
-   expect(timelineAction(key('ArrowLeft','ArrowLeft',{altKey:true}))).toBeUndefined();
+   expect(timelineAction(key('ArrowLeft','ArrowLeft',{altKey:true}))).toEqual({type:'moveClip',dir:-1});
+   expect(timelineAction(key('ArrowRight','ArrowRight',{altKey:true}))).toEqual({type:'moveClip',dir:1});
+   expect(timelineAction(key('ArrowRight','ArrowRight',{altKey:true,shiftKey:true}))).toBeUndefined();
+   expect(timelineAction(key('ArrowRight','ArrowRight',{altKey:true}),input)).toBeUndefined();
+   expect(timelineAction(key('s','KeyS',{altKey:true}))).toBeUndefined();
    expect(timelineAction(key('s','KeyS',{metaKey:true}))).toBeUndefined();
    expect(timelineAction(key('S','KeyS',{shiftKey:true}))).toBeUndefined();
  });

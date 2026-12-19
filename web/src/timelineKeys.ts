@@ -10,6 +10,7 @@ export type TimelineAction =
  | {type:'shuttle';key:'J'|'K'|'L'}
  | {type:'markIn'}|{type:'markOut'}
  | {type:'split'}|{type:'delete'}
+ | {type:'moveClip';dir:-1|1}
  | {type:'undo'}|{type:'redo'}
  | {type:'zoom';dir:-1|1}
  | {type:'help'};
@@ -45,7 +46,11 @@ export function timelineAction(e:KeyLike,target?:ElementLike|null):TimelineActio
    if(!e.shiftKey&&e.code==='KeyB')return {type:'split'};
    return; // Cmd/Ctrl + anything else stays with the browser (Cmd+←, Cmd+= …).
  }
- if(e.altKey)return; // Alt+← is browser Back on Windows; Alt is the snap bypass while dragging.
+ // Alt/Option+←/→ moves the selected clip (handled in scope, so Windows Alt+← Back is not triggered there).
+ if(e.altKey){
+   if(!e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight'))return {type:'moveClip',dir:e.key==='ArrowLeft'?-1:1};
+   return;
+ }
  if(e.key==='?'||(e.code==='Slash'&&e.shiftKey))return {type:'help'};
  switch(e.key){
    case ' ':case 'Spacebar':{
@@ -155,6 +160,7 @@ export const SHORTCUTS:ShortcutRow[]=[
  {action:'markIn',keys:['I','O'],en:'Trim clip start / end to playhead',ko:'클립 시작 / 끝을 재생 위치로'},
  {action:'split',keys:['S'],en:'Split at playhead (also ⌘/Ctrl B)',ko:'재생 위치에서 분할 (⌘/Ctrl B)'},
  {action:'delete',keys:['Delete'],en:'Remove selected clip',ko:'선택한 클립 삭제'},
+ {action:'moveClip',keys:['Alt','←','→'],en:'Move selected clip earlier / later (or drag it)',ko:'선택한 클립 앞 / 뒤로 이동 (끌어도 됨)'},
  {action:'undo',keys:['⌘/Ctrl','Z'],en:'Undo (add Shift to redo)',ko:'실행 취소 (Shift를 더하면 다시 실행)'},
  {action:'zoom',keys:['+','−'],en:'Zoom timeline in / out',ko:'타임라인 확대 / 축소'},
  {action:'help',keys:['?'],en:'Show these shortcuts',ko:'단축키 보기'},

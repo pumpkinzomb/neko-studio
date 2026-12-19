@@ -1,0 +1,11 @@
+/* Pointer reorder (usePointerReorder.ts). Theme variables only. */
+[data-reorder]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;cursor:grab}
+[data-reorder][data-dragging]{cursor:grabbing;opacity:.9;z-index:20 !important;box-shadow:0 6px 20px #0006,0 0 0 2px var(--blue) !important;transition:none}
+.reorder-indicator{position:absolute;z-index:30;pointer-events:none;background:var(--blue);border-radius:2px;box-shadow:0 0 0 1px var(--surface)}
+.reorder-indicator[data-axis=x]{top:-2px;bottom:-2px;width:3px;margin-left:-1.5px}
+.reorder-indicator[data-axis=y]{left:0;right:0;height:3px;margin-top:-1.5px}
+.reorder-indicator[data-noop]{opacity:.35}
+.reorder-dragging,.reorder-dragging *{cursor:grabbing !important}
+/* .mx-lanes styles every span as a full-height block; keep the line visible above clips. */
+.manual .mx-lanes .main-lane>.reorder-indicator{top:0;height:100%;overflow:visible}
+.live-order{position:relative}
