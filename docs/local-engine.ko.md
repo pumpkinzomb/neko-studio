@@ -32,15 +32,15 @@ API와 데이터 모델: [local-render-design.ko.md](local-render-design.ko.md).
     uv run --no-project --with 'mcp>=2.3,<3' --python .venv/bin/python python -B main_timeline_mcp.py --project PROJECT_ID
 
 - timeline_read: 서버에 저장한 버전·제목·클립 ID와 시간·자막을 읽는다. 미디어 바이트나 원본 경로는 반환하지 않는다. 연결한 MCP 클라이언트에 자막은 전달된다.
-- timeline_edit: 명시적인 편집 요청에만 confirmed=true, 읽은 revision과 operation을 전달한다. title(text), caption(clip_id, cue_index, text), focus(clip_id, focus_x: 0~1) 지원. 충돌 시 최신본을 다시 읽고 검토한다.
+- timeline_edit: 읽은 revision과 operation을 전달한다. 편집 승인은 MCP 클라이언트의 승인 설정이 맡고, confirmed는 예전 클라이언트를 위해 받기만 하고 무시한다. title(text), caption(clip_id, cue_index, text), focus(clip_id, focus_x: 0~1) 지원. 충돌 시 최신본을 다시 읽고 검토한다.
 - 이 로컬 진입점은 웹 로그인 우회용이 아니며 계정형 클라우드 원격 MCP는 지원하지 않는다. 공개 네트워크 리스너를 열지 않는다. 유료 생성, 외부 게시 및 자동 렌더는 수행하지 않는다.
 
 ## 레이어 키프레임
 - 보조 영상·이미지·텍스트 레이어의 속성에서 재생 위치에 첫 키를 추가한다. 다른 위치에서 크기, 위치 또는 불투명도를 조정하면 선형 보간 키가 추가된다. 같은 시각의 키는 갱신되며, 키 버튼으로 해당 지점의 키를 삭제한다. **현재 값 고정**은 움직임을 지우고 현재 상태를 유지한다.
 - 키는 클립 시작 기준 밀리초로 저장된다. 트림으로 보이지 않는 키도 다시 늘릴 때를 위해 보존한다. 클립당 최대 32개다. 마름모는 시간 위치를 나타내며 속성의 시간 버튼으로 이동한다.
-- MCP에서 timeline_read로 현재 revision과 layers의 index를 확인하고 timeline_keyframes(revision, layer_index, keys, confirmed=true)로 같은 시각의 키만 갱신한다. 각 키는 정수 ms, x, y, size, opacity다. x/y는 미디어 박스의 남은 여백 기준, 텍스트는 화면 기준이다. 미디어 size는 10~100%, 텍스트는 화면 폭의 30~100‰다. 잠금·오디오·오래된 리비전은 거절한다. 자동 렌더나 유료 생성은 실행하지 않는다.
+- MCP에서 timeline_read로 현재 revision과 layers의 index를 확인하고 timeline_keyframes(revision, layer_index, keys)로 같은 시각의 키만 갱신한다. 각 키는 정수 ms, x, y, size, opacity다. x/y는 미디어 박스의 남은 여백 기준, 텍스트는 화면 기준이다. 미디어 size는 10~100%, 텍스트는 화면 폭의 30~100‰다. 잠금·오디오·오래된 리비전은 거절한다. 자동 렌더나 유료 생성은 실행하지 않는다.
 
 ### 구간별 속도와 마스크
 - 키가 2개 이상이면 앞쪽 키 또는 두 키 사이에서 **다음 키까지 움직임**을 선택한다. 기존 프로젝트는 선형이며 가속(in), 감속(out), 부드러운 시작과 끝(smooth)을 구간별로 설정할 수 있다. MCP timeline_keyframes는 각 키의 ease를 생략하면 기존 설정을 유지한다.
 - 보조 영상·이미지 속성의 **마스크**에서 원형 또는 사각형을 선택한다. 크기는 5~100%, 가장자리 흐림은 0~100%다. 원형의 지름은 원본의 짧은 변을 기준으로 하며, 두 도형 모두 화면이 아닌 소스 중앙을 따른다. 없음으로 되돌리면 원본이 그대로 보인다.
-- MCP timeline_mask는 현재 revision과 layer_index, shape(circle/rect/off), size, feather, confirmed=true를 받는다. 텍스트·오디오·잠금 트랙에는 적용하지 않는다.
+- MCP timeline_mask는 현재 revision과 layer_index, shape(circle/rect/off), size, feather를 받는다. 텍스트·오디오·잠금 트랙에는 적용하지 않는다.
