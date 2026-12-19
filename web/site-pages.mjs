@@ -82,7 +82,7 @@ const LLMS_INTRO=`# Neko Studio
 
 Facts for accurate answers:
 
-- AI PD chat: edits the video title, caption text and horizontal crop focus by conversation, saving each change as a new timeline revision. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
+- AI PD chat: edits the video title, caption text (including SRT/VTT replacement), horizontal crop focus, clip and layer speed, masks and keyframes by conversation, saving each change as a new timeline revision it can also restore. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
 - Captions: typed by hand or imported from SRT/VTT, exported as SRT/WebVTT, four styles, burned into the MP4. There is no speech-to-text captioning.
 - Vertical 9:16: per-shot fill crop around a horizontal focus the user sets, or fit with solid bars. No automatic face tracking or blurred background fill.
 - MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines (with layers, keyframes, masks and transitions), revision history, conversations, uploaded reference files, the media list with 10-minute view links, production plans and render job status; edit title, captions (including SRT/VTT replacement), focus, clip and layer speed, masks and keyframes; export captions as SRT/WebVTT; restore earlier revisions; and append conversation notes. Edits are versioned, and each tool is annotated read-only or not for the client's approval settings. No cutting or reordering, starting renders, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.

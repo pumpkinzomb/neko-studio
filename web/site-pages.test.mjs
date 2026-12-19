@@ -241,11 +241,12 @@ it('MCP copy matches the shipped tool scope',async()=>{
     // Rendering and publishing stay unavailable over MCP until they ship.
     expect(html,file).toMatch(/렌더링|render/i);
   }
-  for(const file of ['mcp-video-editing.html','en/mcp-video-editing.html'])expect(await read(file),file).toMatch(/키프레임|keyframes/);
+  for(const file of ['mcp-video-editing.html','en/mcp-video-editing.html','ai-video-editor.html','en/ai-video-editor.html'])expect(await read(file),file).toMatch(/키프레임|keyframes/);
   for(const file of ['guides/claude-video-editing.html','en/guides/claude-video-editing.html'])
     for(const tool of ['timeline_restore','timeline_history','captions_export','media_list','media_link'])expect(await read(file),file+' '+tool).toContain(tool);
   const llms=(await crawlerFile('/llms.txt',{})).body;
   expect(llms).toContain('restore earlier revisions');
+  expect(llms).toContain('AI PD chat: edits the video title, caption text (including SRT/VTT replacement)');
   expect(llms).toContain('No cutting or reordering, starting renders, generation, billing or publishing over MCP.');
 });
 
