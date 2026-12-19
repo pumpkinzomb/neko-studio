@@ -5,7 +5,10 @@ import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
 
-const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
+export const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
+// local: false = server files only (/api/cut), true = content ids only (/api/local-render),
+// 'mixed' = either, for jobs rendered on the user's PC (render-jobs.mjs).
+const pathRule = (local) => local === 'mixed' ? {test: (p) => allowed.test(p) || localPath.test(p)} : local ? localPath : allowed;
 export function validateCut({shots, transitions, sessionId, portrait, preview, look}, local=false) {
   const settings = look?.output;
   if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings))) return false;
@@ -18,7 +21,7 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
   if(look?.timelineMs!=null&&(!Number.isSafeInteger(look.timelineMs)||look.timelineMs<1||look.timelineMs>limit))return false;
   let total = 0;
   for (const s of shots) {
-    if (!s || typeof s.path !== 'string' || !(local ? localPath : allowed).test(s.path) || s.path.includes('\0') ||
+    if (!s || typeof s.path !== 'string' || !pathRule(local).test(s.path) || s.path.includes('\0') ||
         !Number.isInteger(s.durationMs) || s.durationMs < 100 || s.durationMs > (look?.style==='plain'||look?.style==='social'?limit:60000) ||
         (s.rate!==undefined&&(!Number.isFinite(s.rate)||s.rate<.5||s.rate>2)) || !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
         !Array.isArray(s.cues) || s.cues.length > 100 || s.cues.some(c => !c || !Number.isInteger(c.startMs) || !Number.isInteger(c.endMs) ||
@@ -66,7 +69,7 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   return {url:'/api/artifact?session='+encodeURIComponent(sessionId)+'&path='+encodeURIComponent('exports/'+name),name};
 }
 
-const localPath = /^local\/[a-f0-9]{64}\.(mp4|mov|webm|m4v|png|jpe?g|gif|webp)$/;
+export const localPath = /^local\/[a-f0-9]{64}\.(mp4|mov|webm|m4v|png|jpe?g|gif|webp)$/;
 export function localAllowed(req,host,platform=process.platform,env=process.env){
   const loopback=['localhost','127.0.0.1','::1'];
   return platform==='darwin' && !env.NEKO_SOCKET && !env.NEKO_DOMAIN &&

@@ -10,6 +10,10 @@ import {createHash} from 'node:crypto';
 
 export const MCP_SCOPES = ['read', 'edit', 'render'];
 export const GRANTABLE_SCOPES = ['read', 'edit'];
+// A render device (integrations/neko-studio-renderer) holds `render` alone: it
+// pulls render jobs and never sees MCP tools, and read/edit grants never pull jobs.
+export const RENDER_SCOPE = 'render';
+export const isRenderGrant = (grant) => grant?.scopes?.length === 1 && grant.scopes[0] === RENDER_SCOPE;
 // Per grant type. OAuth clients refresh on their own, so their access tokens
 // stay short. Manual tokens are pasted by hand, so they last a week. Both
 // refresh tokens rotate and slide: each refresh issues a fresh 30-day token.
@@ -37,6 +41,10 @@ export function summarizeUserAgent(ua) {
 /** Normalizes scopes and an optional project allowlist. Throws 400. */
 export function checkAccess({scopes, projects = null}) {
   if (!Array.isArray(scopes) || scopes.some((s) => !MCP_SCOPES.includes(s))) throw invalid('Invalid scopes.');
+  if (scopes.includes(RENDER_SCOPE)) {
+    if (scopes.some((s) => s !== RENDER_SCOPE) || projects !== null) throw invalid('The render scope cannot be combined.');
+    return {scopes: [RENDER_SCOPE], projects: null};
+  }
   const granted = GRANTABLE_SCOPES.filter((s) => scopes.includes(s));
   if (!granted.includes('read')) throw invalid('The read scope is required.');
   if (projects !== null) {

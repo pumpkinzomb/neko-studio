@@ -7,6 +7,7 @@ import {CONVERSATION_MAX_SUMMARY, CONVERSATION_ROLES, checkMessage} from '../con
 import {serializeEditData, validateProjectId} from '../edit-store.mjs';
 import {measure, projectKey} from '../pd-usage.mjs';
 import {createPgKnowledgeStore} from './knowledge-store.mjs';
+import {createPgRenderStore} from './render-store.mjs';
 import {CODE_TTL_MS, MAX_ACTIVE_GRANTS, TOKEN_TTL_MS, checkAccess, hashSecret, summarizeUserAgent} from '../mcp-auth-store.mjs';
 
 const ACCOUNT_ID = /^[a-z][a-z0-9-]{2,29}$/;
@@ -354,8 +355,9 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
 export function createPgStores(db, {now = Date.now} = {}) {
   const accounts = createAccountStore(db);
   const auth = createPgAuthStore(db, {now});
+  const renders = createPgRenderStore(db, {now});
   return {
-    db, accounts, auth,
+    db, accounts, auth, renders,
     forAccount(accountId) {
       checkAccount(accountId);
       return {

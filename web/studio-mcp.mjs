@@ -65,6 +65,8 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, now = Dat
     const verified = await auth.verifyAccess(token);
     if (verified.status !== 'ok' || verified.grant.resource !== resourceUrl(url.origin)) return challenge(res, url, 401, 'invalid_token');
     const grant = verified.grant;
+    // A render PC (scope `render` only) has no MCP access at all.
+    if (!grant.scopes.includes('read')) return challenge(res, url, 403, 'insufficient_scope');
     const account = grant.accountId;
     if (req.method !== 'POST') return reply(res, 405, undefined, {Allow: 'POST'});
     const version = req.headers['mcp-protocol-version'];
@@ -126,6 +128,8 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, now = Dat
       if (error) return reply(res, error);
       const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : null;
       if (!keys || keys.some((k) => !['name', 'scopes', 'projects'].includes(k))) return reply(res, 400, {error: 'Invalid request.'});
+      // Render PCs connect only through OAuth (integrations/neko-studio-renderer), never by pasted token.
+      if (Array.isArray(value.scopes) && value.scopes.includes('render')) return reply(res, 400, {error: 'Invalid scopes.'});
       try {
         const {grant: {accountId, ...grant}, tokens} = await auth.createGrant({accountId: account, clientId: MANUAL_CLIENT_ID, clientName: value.name,
           scopes: value.scopes, projects: value.projects ?? null, resource: info.endpoint, source: 'manual'});

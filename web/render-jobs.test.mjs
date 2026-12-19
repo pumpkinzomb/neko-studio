@@ -1,0 +1,249 @@
+import {afterEach, describe, expect, it as test} from 'vitest';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
+import {createPgAuthStore} from './db/stores.mjs';
+import {createPgRenderStore, MAX_ATTEMPTS, MAX_OPEN_JOBS, RENDER_LEASE_MS} from './db/render-store.mjs';
+import {createRenderJobs, mediaId, prepareJob} from './render-jobs.mjs';
+import {checkAccess} from './mcp-auth-store.mjs';
+
+const it = test.skipIf(!testDatabaseUrl);
+const ORIGIN = 'http://localhost:4174';
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const cleanup = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+async function workFolder(accounts = ['alice', 'bobby']) {
+  const base = await mkdtemp(path.join(tmpdir(), 'studio-render-'));
+  cleanup.push(() => rm(base, {recursive: true, force: true}));
+  for (const name of accounts) {
+    const work = path.join(base, name, 'work');
+    await mkdir(path.join(work, '.vimax'), {recursive: true});
+    await mkdir(path.join(work, '.working_dir', 'p1', 'uploads'), {recursive: true});
+    await writeFile(path.join(work, '.vimax', 'sessions.json'), JSON.stringify({sessions: {p1: {session_id: 'p1', project_name: 'My film / 1'}}}));
+  }
+  return base;
+}
+
+const shot = (p, extra = {}) => ({path: p, startMs: 0, durationMs: 1000, cues: [], fit: true, ...extra});
+const job = (shots, layers = []) => ({sessionId: 'p1', portrait: true, preview: false, normalize: false,
+  look: {output: {resolution: 720, fps: 24, quality: 'standard'}, style: 'social', layers},
+  shots, transitions: shots.slice(1).map(() => ({type: 'cut', durationMs: 0}))});
+const DEVICE = 'local/' + 'a'.repeat(64) + '.mp4';
+
+describe('content ids', () => {
+  test('match agent_runtime.local_render.media_id across 4 MiB blocks', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'studio-media-id-'));
+    cleanup.push(() => rm(dir, {recursive: true, force: true}));
+    const file = path.join(dir, 'Clip.MP4');
+    await writeFile(file, randomBytes(9 * 1024 * 1024 + 17));
+    const id = await mediaId(file);
+    expect(id).toMatch(/^local\/[a-f0-9]{64}\.mp4$/);
+    let python;
+    try {
+      python = execFileSync('python3', ['-I', '-c', 'import sys;sys.path.insert(0,sys.argv[1]);from pathlib import Path;from agent_runtime.local_render import media_id;print(media_id(Path(sys.argv[2])))',
+        repoRoot, file], {encoding: 'utf8'}).trim();
+    } catch { return; } // no python3 here: the renderer end-to-end test covers it
+    expect(id).toBe(python);
+  });
+});
+
+describe('prepareJob', () => {
+  test('replaces server paths by content ids and keeps device ids', async () => {
+    const base = await workFolder(['alice']);
+    const home = path.join(base, 'alice', 'work');
+    await writeFile(path.join(home, '.working_dir/p1/uploads/a.MP4'), 'video-bytes');
+    await writeFile(path.join(home, '.working_dir/p1/uploads/tone.wav'), 'audio-bytes');
+    const prepared = await prepareJob({label: 'shorts', job: job([shot('uploads/a.MP4'), shot(DEVICE)], [{kind: 'sound', path: 'uploads/tone.wav', at: 0, duration: 500, timeline: true}])}, {home});
+    const serverId = await mediaId(path.join(home, '.working_dir/p1/uploads/a.MP4'));
+    expect(serverId.endsWith('.mp4')).toBe(true);
+    expect(prepared.projectId).toBe('p1');
+    expect(prepared.recipe.version).toBe(1);
+    expect(prepared.recipe.job.shots.map((s) => s.path)).toEqual([serverId, DEVICE]);
+    expect(prepared.recipe.job.look.layers[0].path).toMatch(/^local\/[a-f0-9]{64}\.wav$/);
+    expect(JSON.stringify(prepared.recipe)).not.toContain('uploads/');
+    expect(prepared.media).toEqual(expect.arrayContaining([{id: serverId, source: 'server', path: 'uploads/a.MP4', bytes: 11}, {id: DEVICE, source: 'device'}]));
+  });
+
+  test('rejects music, foreign paths, missing files and unknown projects', async () => {
+    const base = await workFolder(['alice']);
+    const home = path.join(base, 'alice', 'work');
+    const code = (body) => prepareJob(body, {home}).then(() => 'ok', (e) => [e.statusCode, e.code, e.missing]);
+    expect(await code({job: {...job([shot(DEVICE)]), music: {path: 'uploads/m.mp4', startMs: 0}}})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot('../../etc/passwd.mp4')])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot(DEVICE)], [{kind: 'image', path: '/Users/me/secret.png'}])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot(DEVICE)], [{kind: 'image', path: 'https://evil.example/x.png'}])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({label: 'Bad Label', job: job([shot(DEVICE)])})).toEqual([400, 'invalid_job', undefined]);
+    expect(await code({job: job([shot('uploads/none.mp4')])})).toEqual([400, 'missing_media', ['uploads/none.mp4']]);
+    expect(await code({job: {...job([shot(DEVICE)]), sessionId: 'p2'}})).toEqual([404, 'project_not_found', undefined]);
+    expect(await code({job: job([])})).toEqual([400, 'invalid_job', undefined]);
+  });
+});
+
+test('the render scope stands alone', () => {
+  expect(checkAccess({scopes: ['render']})).toEqual({scopes: ['render'], projects: null});
+  expect(() => checkAccess({scopes: ['read', 'render']})).toThrow();
+  expect(() => checkAccess({scopes: ['render'], projects: ['p1']})).toThrow();
+});
+
+/** Account server routes for render jobs over a real database, with a controllable clock. */
+async function setup() {
+  const base = await workFolder();
+  const pg = await freshDatabase();
+  cleanup.push(() => pg.drop());
+  for (const id of ['alice', 'bobby']) await pg.stores.accounts.ensure(id);
+  const clock = {t: Date.parse('2026-12-19T00:00:00Z')};
+  const now = () => clock.t;
+  const auth = createPgAuthStore(pg.db, {now});
+  const renders = createPgRenderStore(pg.db, {now});
+  const signed = [];
+  const routes = createRenderJobs({renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
+    signMedia: (account, project, file) => { signed.push([account, project, file]); return `http://127.0.0.1:9/media/${account}?session=${project}&path=${encodeURIComponent(file)}`; }});
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, ORIGIN);
+    const run = url.pathname.startsWith('/api/render-device/') ? routes.device(req, res, url) : routes.browser(req, res, url, req.headers['x-account'] || 'alice');
+    run.catch((e) => { console.error(e); res.statusCode = 500; res.end(); });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  cleanup.push(() => new Promise((r) => { server.closeAllConnections(); server.close(r); }));
+  const port = server.address().port;
+  async function call(route, {method = 'GET', body, token, account, origin = ORIGIN} = {}) {
+    const res = await fetch('http://127.0.0.1:' + port + route, {method, headers: {...(body !== undefined ? {'content-type': 'application/json'} : {}),
+      ...(token ? {authorization: 'Bearer ' + token} : {}), ...(account ? {'x-account': account} : {}), ...(method !== 'GET' && !token ? {origin} : {})},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+    const text = await res.text();
+    return {status: res.status, json: text ? JSON.parse(text) : undefined, headers: res.headers};
+  }
+  const grant = async (accountId, scopes) => (await auth.createGrant({accountId, clientId: 'dcr.test', clientName: 'PC ' + scopes.join('+'), userAgent: 'test',
+    scopes, projects: null, resource: ORIGIN + '/mcp', source: 'oauth'}));
+  const upload = (account, name, data) => writeFile(path.join(base, account, 'work', '.working_dir/p1/uploads', name), data);
+  return {call, grant, clock, signed, upload, auth, renders};
+}
+
+describe('render job API', () => {
+  it('queues a job, hands it to the render PC of the same account only, and records the result', async () => {
+    const {call, grant, signed, upload} = await setup();
+    await upload('alice', 'a.mp4', 'server-video');
+    const pc = await grant('alice', ['render']);
+    const mcp = await grant('alice', ['read', 'edit']);
+    const other = await grant('bobby', ['render']);
+    expect((await call('/api/render-jobs')).json).toMatchObject({online: false, devices: [], jobs: []});
+
+    // Only render grants pull jobs; read/edit MCP grants are refused.
+    expect((await call('/api/render-device/claim', {method: 'POST', body: {}, token: mcp.tokens.access_token})).status).toBe(403);
+    expect((await call('/api/render-device/claim', {method: 'POST', body: {}})).status).toBe(401);
+    expect((await call('/api/render-device/claim', {method: 'POST', body: {}, token: 'nka_' + '0'.repeat(64)})).status).toBe(401);
+    expect((await call('/api/render-device/claim', {method: 'POST', body: {}, token: pc.tokens.access_token})).status).toBe(204);
+
+    // Browser create needs the same origin.
+    expect((await call('/api/render-jobs', {method: 'POST', body: {label: 'shorts', job: job([shot('uploads/a.mp4'), shot(DEVICE)])}, origin: 'http://evil.test'})).status).toBe(403);
+    const created = await call('/api/render-jobs', {method: 'POST', body: {label: 'shorts', job: job([shot('uploads/a.mp4'), shot(DEVICE)])}});
+    expect(created.status).toBe(201);
+    expect(created.json.job).toMatchObject({projectId: 'p1', label: 'shorts', status: 'queued'});
+    expect(JSON.stringify(created.json)).not.toContain('recipe');
+
+    // Another account's PC sees nothing.
+    expect((await call('/api/render-device/claim', {method: 'POST', body: {}, token: other.tokens.access_token})).status).toBe(204);
+    const claimed = await call('/api/render-device/claim', {method: 'POST', body: {version: '1.0.0', platform: 'darwin-arm64'}, token: pc.tokens.access_token});
+    expect(claimed.status).toBe(200);
+    const j = claimed.json.job;
+    expect(j).toMatchObject({id: created.json.job.id, projectId: 'p1', projectName: 'My film / 1', label: 'shorts', leaseMs: RENDER_LEASE_MS});
+    expect(JSON.stringify(j.recipe)).not.toContain('uploads/');
+    const server = j.media.find((m) => m.url);
+    expect(server).toMatchObject({bytes: 12});
+    expect(j.media.find((m) => !m.url)).toEqual({id: DEVICE});
+    expect(signed).toEqual([['alice', 'p1', 'uploads/a.mp4']]);
+
+    const listed = await call('/api/render-jobs?project=p1');
+    expect(listed.json.online).toBe(true);
+    expect(listed.json.devices).toMatchObject([{id: pc.grant.id, name: 'PC render', platform: 'darwin-arm64', online: true, busy: true}]);
+    expect((await call('/api/render-jobs', {account: 'bobby'})).json.jobs).toEqual([]);
+
+    // Progress, scoped to the holder.
+    const hb = (token, body = {}) => call(`/api/render-device/jobs/${j.id}/heartbeat`, {method: 'POST', body, token});
+    expect((await hb(other.tokens.access_token)).status).toBe(404);
+    expect((await hb(pc.tokens.access_token, {stage: 'render', done: 1, total: 2})).json).toEqual({status: 'rendering', leaseMs: RENDER_LEASE_MS});
+    expect((await call('/api/render-jobs')).json.jobs[0]).toMatchObject({status: 'rendering', stage: 'render', done: 1, total: 2});
+    expect((await call(`/api/render-device/jobs/${j.id}/media`, {method: 'POST', body: {}, token: pc.tokens.access_token})).json.media).toHaveLength(2);
+
+    // Result: metadata only, validated.
+    const complete = (body) => call(`/api/render-device/jobs/${j.id}/complete`, {method: 'POST', body, token: pc.tokens.access_token});
+    const result = {width: 720, height: 1280, fps: 24, durationMs: 2000, bytes: 1234, sha256: 'b'.repeat(64), filename: 'shorts-20261219-000000.mp4'};
+    expect((await complete({...result, filename: '../../evil.mp4'})).status).toBe(400);
+    expect((await complete({...result, sha256: 'xyz'})).status).toBe(400);
+    expect((await complete(result)).json).toEqual({status: 'done'});
+    expect((await complete(result)).status).toBe(409);
+    expect((await call('/api/render-jobs')).json.jobs[0]).toMatchObject({status: 'done', result, done: 2});
+  });
+
+  it('cancels, fails with a filtered missing list, requeues lost jobs and caps open jobs', async () => {
+    const {call, grant, clock, auth} = await setup();
+    const pc = await grant('alice', ['render']);
+    const pc2 = await grant('alice', ['render']);
+    const create = () => call('/api/render-jobs', {method: 'POST', body: {label: 'reels', job: job([shot(DEVICE)])}});
+    const claim = (g) => call('/api/render-device/claim', {method: 'POST', body: {}, token: g.tokens.access_token});
+
+    // Cancel while rendering: the next heartbeat tells the PC to stop.
+    const a = (await create()).json.job;
+    expect((await claim(pc)).json.job.id).toBe(a.id);
+    expect((await call(`/api/render-jobs/${a.id}/cancel`, {method: 'POST', account: 'bobby'})).status).toBe(404);
+    expect((await call(`/api/render-jobs/${a.id}/cancel`, {method: 'POST'})).json.job.status).toBe('canceled');
+    expect((await call(`/api/render-device/jobs/${a.id}/heartbeat`, {method: 'POST', body: {}, token: pc.tokens.access_token})).json).toEqual({status: 'canceled'});
+
+    // Failure with missing media: only ids of this job are kept.
+    const b = (await create()).json.job;
+    expect((await claim(pc)).json.job.id).toBe(b.id);
+    const failed = await call(`/api/render-device/jobs/${b.id}/fail`, {method: 'POST', token: pc.tokens.access_token,
+      body: {code: 'missing_media', message: 'Not found', missing: [DEVICE, 'local/' + 'c'.repeat(64) + '.mp4', '/etc/passwd']}});
+    expect(failed.json).toEqual({status: 'failed'});
+    expect((await call('/api/render-jobs')).json.jobs.find((x) => x.id === b.id)).toMatchObject({status: 'failed', error: 'missing_media: Not found', missing: [DEVICE]});
+
+    // A PC that stops sending heartbeats loses the job after the lease; another PC gets it.
+    const c = (await create()).json.job;
+    expect((await claim(pc)).json.job.id).toBe(c.id);
+    expect((await claim(pc2)).status).toBe(204);
+    clock.t += RENDER_LEASE_MS + 1;
+    expect((await claim(pc2)).json.job.id).toBe(c.id);
+    expect((await call(`/api/render-device/jobs/${c.id}/heartbeat`, {method: 'POST', body: {}, token: pc.tokens.access_token})).status).toBe(404);
+    // After MAX_ATTEMPTS lost leases the job fails instead of looping.
+    for (let i = 2; i < MAX_ATTEMPTS; i++) { clock.t += RENDER_LEASE_MS + 1; expect((await claim(pc)).json.job.id).toBe(c.id); }
+    clock.t += RENDER_LEASE_MS + 1;
+    expect((await claim(pc2)).status).toBe(204);
+    expect((await call('/api/render-jobs')).json.jobs.find((x) => x.id === c.id)).toMatchObject({status: 'failed', error: 'device_lost'});
+
+    // A restarted PC gives back what it held before taking the next job.
+    const d = (await create()).json.job;
+    expect((await claim(pc)).json.job.id).toBe(d.id);
+    expect((await claim(pc)).json.job.id).toBe(d.id);
+
+    // Revoked PCs are refused right away.
+    await auth.revokeGrant('alice', pc.grant.id);
+    expect((await claim(pc)).status).toBe(401);
+    expect((await call('/api/render-jobs')).json.devices.map((x) => x.id)).toEqual([pc2.grant.id]);
+
+    // Open-job cap per account.
+    const open = (await call('/api/render-jobs')).json.jobs.filter((x) => ['queued', 'claimed', 'rendering'].includes(x.status)).length;
+    for (let i = open; i < MAX_OPEN_JOBS; i++) expect((await create()).status).toBe(201);
+    expect((await create()).json).toEqual({error: 'too_many_jobs'});
+  });
+
+  it('long-polls until a job arrives', async () => {
+    const {call, grant} = await setup();
+    const pc = await grant('alice', ['render']);
+    const waiting = call('/api/render-device/claim', {method: 'POST', body: {wait: 5}, token: pc.tokens.access_token});
+    await new Promise((r) => setTimeout(r, 150));
+    const created = (await call('/api/render-jobs', {method: 'POST', body: {label: 'none', job: job([shot(DEVICE)])}})).json.job;
+    const started = Date.now();
+    const claimed = await waiting;
+    expect(claimed.status).toBe(200);
+    expect(claimed.json.job.id).toBe(created.id);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});

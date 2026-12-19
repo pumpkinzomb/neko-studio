@@ -116,7 +116,7 @@ describe.skipIf(!testDatabaseUrl)('metadata documents', () => {
   it('publishes RFC 9728 and RFC 8414 metadata for the account host', async () => {
     const {call} = await setup();
     for (const route of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
-      expect((await call(route)).json).toEqual({resource: ORIGIN + '/mcp', authorization_servers: [ORIGIN], scopes_supported: ['read', 'edit'],
+      expect((await call(route)).json).toEqual({resource: ORIGIN + '/mcp', authorization_servers: [ORIGIN], scopes_supported: ['read', 'edit', 'render'],
         bearer_methods_supported: ['header'], resource_name: 'Neko Studio'});
     }
     const as = (await call('/.well-known/oauth-authorization-server')).json;
@@ -387,5 +387,34 @@ describe.skipIf(!testDatabaseUrl)('manual connections and storage', () => {
     let last;
     for (let i = 0; i < 61; i++) last = await call('/oauth/token', {method: 'POST', form: {grant_type: 'refresh_token', refresh_token: 'x', client_id: 'manual'}});
     expect(last.status).toBe(429);
+  });
+});
+
+describe.skipIf(!testDatabaseUrl)('render devices', () => {
+  it('grants `render` alone through its own consent, with no MCP access and no manual tokens', async () => {
+    const {call} = await setup();
+    const clientId = await register(call, 'Neko Studio Renderer');
+    const verifier = verifierFor();
+    const query = authorizeQuery(clientId, pkceChallenge(verifier), {scope: 'render'});
+    const page = await call(query, {headers: signedIn});
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('렌더 PC 연결 승인');
+    expect(page.text).toContain('Approve render PC');
+    expect(page.text).not.toContain('name="grant_edit"');
+    expect(page.text).not.toContain('name="project"');
+    const csrf = /name="csrf" value="([a-f0-9]{64})"/.exec(page.text)[1];
+    // Edit and a project list in the form are ignored for a render request.
+    const res = await decide(call, new URL(query, ORIGIN).searchParams, [['csrf', csrf], ['decision', 'allow'], ['grant_edit', '1'], ['project_mode', 'selected'], ['project', 'p1']]);
+    expect(res.status).toBe(303);
+    const tokens = await exchange(call, clientId, new URL(res.headers.get('location')).searchParams.get('code'), verifier);
+    expect(tokens.json.scope).toBe('render');
+    expect((await devices(call)).find((d) => d.clientName === 'Neko Studio Renderer')).toMatchObject({scopes: ['render'], projects: null});
+    const mcp = await list(call, tokens.json.access_token);
+    expect(mcp.status).toBe(403);
+    expect(mcp.headers.get('www-authenticate')).toContain('error="insufficient_scope"');
+    // Mixed scopes are refused back to the client; manual tokens cannot carry `render`.
+    const mixed = await call(authorizeQuery(clientId, pkceChallenge(verifier), {scope: 'read render'}), {headers: signedIn});
+    expect(new URL(mixed.headers.get('location')).searchParams.get('error')).toBe('invalid_scope');
+    expect((await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: {name: 'x', scopes: ['render']}})).status).toBe(400);
   });
 });

@@ -11,6 +11,7 @@ import {serveWorkerStores} from './worker-stores.mjs';
 import {createSessionStore} from './session-store.mjs';
 import {checkMediaOrigin,createMediaSigner,serveMedia} from './media-origin.mjs';
 import {resourceUrl} from './oauth.mjs';
+import {createRenderJobs,isRenderDevicePath,isRenderJobsPath} from './render-jobs.mjs';
 import {parseEnv} from 'node:util';
 import {homedir} from 'node:os';
 import {createServer,request} from 'node:http';
@@ -110,6 +111,8 @@ async function secretFile(file){
 }
 const mcp=createStudioMcp({...accountPaths(base),auth:stores.auth,storesFor:id=>stores.forAccount(id),secretKey:await secretFile('.vimax/mcp-client.key')});
 const media=createMediaSigner({key:await secretFile('.vimax/media.key'),origin:()=>mediaOrigin()});
+// Render jobs for the user's own PC (integrations/neko-studio-renderer). The PC gets signed media URLs for its job's files only.
+const renderJobs=createRenderJobs({renders:stores.renders,auth:stores.auth,workHome:accountPaths(base).workHome,signMedia:(account,project,file)=>media.sign(account,project,file)});
 const terms='<a href="/site/privacy.html" target="_blank" rel="noreferrer">개인정보처리방침</a> · <a href="/site/terms.html" target="_blank" rel="noreferrer">이용약관</a>';
 /** Production social buttons, or the legacy local name/password page (NEKO_LOGIN_MODE=password). */
 function page(note='',signup=false){
@@ -276,6 +279,8 @@ async function handle(req,res){
       return await social.handle({req,res,url,send,redirect,login:async(...args)=>{await login(...args);return redirect('/')}});
     // MCP, OAuth metadata, token, revoke and registration: never cookie-authenticated, checked before sessions.
     if(isPublicMcpPath(url.pathname))return await mcp.handlePublic(req,res,url);
+    // Render PCs: bearer render token only, never a cookie.
+    if(isRenderDevicePath(url.pathname))return await renderJobs.device(req,res,url);
     if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==url.origin)return send(403);
     const session=await currentSession(req);
     // Consent needs the signed-in session (and its CSRF token); signed-out visitors get a sign-in prompt.
@@ -329,6 +334,7 @@ async function handle(req,res){
       await publishingGateway.handle(req,res,url,session,session.id);return;
     }
     if(url.pathname==='/api/mcp-connections')return await mcp.manage(req,res,url,name);
+    if(isRenderJobsPath(url.pathname))return await renderJobs.browser(req,res,url,name);
     if(url.pathname==='/api/account'&&req.method==='GET'){
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
       return res.end(JSON.stringify({name,...(session.profile??{provider:'password'})}));
