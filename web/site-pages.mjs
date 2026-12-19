@@ -11,11 +11,14 @@ export const withSiteOrigin=(html,origin=SITE_ORIGIN)=>html.replaceAll(AUTHORED_
 
 const pair=(ko,en)=>({ko,en});
 const landing=[pair('/ai-video-editor','/en/ai-video-editor'),pair('/shorts-editor','/en/shorts-editor'),pair('/mcp-video-editing','/en/mcp-video-editing')];
+// Slugs come from the keyword research in docs/seo/RESEARCH.ko.md. Never start one with a private prefix (see robotsTxt).
+const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cursor-video-editing','ai-subtitle-editing','horizontal-to-vertical-video']
+  .map(slug=>pair('/guides/'+slug,'/en/guides/'+slug))];
 
 // file: path under public/site. Bump lastmod when a page's visible content changes.
 export const sitePages=[
   {path:'/',lastmod:'2026-12-19'},
-  ...landing.flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-19'}))),
+  ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-19'}))),
   ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-19'})),
 ];
 

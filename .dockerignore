@@ -80,6 +80,10 @@ ops/**
 !web/public/site/*.html
 !web/public/site/en/
 !web/public/site/en/*.html
+!web/public/site/guides/
+!web/public/site/guides/*.html
+!web/public/site/en/guides/
+!web/public/site/en/guides/*.html
 !web/public/site/og.png
 
 !web/public/site/*.woff2

@@ -6,6 +6,8 @@ import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,
 const read=async file=>withSiteOrigin(await readFile(new URL('./public/site/'+file,import.meta.url),'utf8'));
 const meta=(html,attr,name)=>html.match(new RegExp('<meta '+attr+'="'+name+'" content="([^"]*)"'))?.[1];
 const jsonLd=html=>[...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m=>JSON.parse(m[1]));
+const escText=text=>text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#x27;').replace(/"/g,'&quot;');
+const GUIDES=['claude-video-editing','codex-cursor-video-editing','ai-subtitle-editing','horizontal-to-vertical-video'];
 
 // Google-style robots.txt matching (RFC 9309): rules of the `User-agent: *` group; the longest matching pattern wins,
 // Allow wins a tie; `*` matches any run of characters and a trailing `$` anchors the end.
@@ -62,6 +64,11 @@ it('indexes listed root-host URLs only, without query strings',()=>{
   expect(isIndexable(true,url('/api/config'))).toBe(false);
   expect(isIndexable(false,url('/'))).toBe(false);
   expect(landingFile('/en/mcp-video-editing')).toBe('en/mcp-video-editing.html');
+  expect(isIndexable(true,url('/guides/claude-video-editing'))).toBe(true);
+  expect(landingFile('/guides')).toBe('guides.html');
+  expect(landingFile('/en/guides/ai-subtitle-editing')).toBe('en/guides/ai-subtitle-editing.html');
+  expect(landingFile('/guides/')).toBe(null);
+  expect(landingFile('/guides/../accounts')).toBe(null);
   expect(landingFile('/site/privacy.html')).toBe(null);
   expect(landingFile('/../accounts.mjs')).toBe(null);
 });
@@ -73,6 +80,10 @@ it('sitemap lists every page with reciprocal hreflang links',()=>{
   expect(xml.match(/<\/url>/g).length).toBe(sitePages.length);
   for(const page of sitePages)expect(xml).toContain('<loc>'+SITE_ORIGIN+page.path+'</loc>');
   expect(xml).toContain('<xhtml:link rel="alternate" hreflang="x-default" href="'+SITE_ORIGIN+'/shorts-editor"/>');
+  for(const slug of GUIDES){
+    expect(xml).toContain('<loc>'+SITE_ORIGIN+'/guides/'+slug+'</loc>');
+    expect(xml).toContain('<xhtml:link rel="alternate" hreflang="en" href="'+SITE_ORIGIN+'/en/guides/'+slug+'"/>');
+  }
 });
 
 it('every public page has unique metadata, a matching canonical and valid JSON-LD',async()=>{
@@ -93,10 +104,21 @@ it('every public page has unique metadata, a matching canonical and valid JSON-L
         expect(html).toContain('<link rel="alternate" hreflang="'+lang+'" href="'+SITE_ORIGIN+path+'">');
       expect(html).toContain('<link rel="alternate" hreflang="x-default" href="'+SITE_ORIGIN+page.alternates.ko+'">');
       expect(html.match(/<h1>/g).length).toBe(1);
+      expect(html).toContain('<a class="cta" href="/site/contact.html#invite">');
       const [data]=jsonLd(html);
+      const types=data['@graph'].map(node=>node['@type']);
+      expect(types).toContain('BreadcrumbList');
+      const crumbs=data['@graph'].find(node=>node['@type']==='BreadcrumbList').itemListElement;
+      expect(crumbs.at(-1).item).toBe(SITE_ORIGIN+page.path);
+      // FAQ and HowTo structured data must mirror text visible on the page.
       const faq=data['@graph'].find(node=>node['@type']==='FAQPage');
-      // FAQ structured data must mirror questions visible on the page.
-      for(const q of faq.mainEntity)expect(html).toContain('<h3>'+q.name.replace(/&/g,'&amp;').replace(/'/g,'&#x27;').replace(/"/g,'&quot;')+'</h3>');
+      for(const q of faq?.mainEntity??[]){
+        expect(html).toContain('<h3>'+escText(q.name)+'</h3>');
+        expect(html).toContain('<p>'+escText(q.acceptedAnswer.text)+'</p>');
+      }
+      const howTo=data['@graph'].find(node=>node['@type']==='HowTo');
+      for(const step of howTo?.step??[])expect(html).toContain('<li id="step-'+step.position+'">'+escText(step.text)+'</li>');
+      if(page.path.includes('/guides/'))expect(howTo&&faq).toBeTruthy();
     }
   }
   const [home]=jsonLd(homeHead());
@@ -120,4 +142,47 @@ it('canonical URLs follow NEKO_DOMAIN; local runs keep the production origin',as
   const html=withSiteOrigin(await readFile(new URL('./public/site/shorts-editor.html',import.meta.url),'utf8'),'https://studio.example.test');
   expect(html).toContain('<link rel="canonical" href="https://studio.example.test/shorts-editor">');
   expect(html).not.toContain('studio.nekochat.xyz');
+});
+
+it('every internal link on the public pages points at a page or asset that exists',async()=>{
+  const known=new Set(sitePages.map(page=>page.path));
+  for(const page of sitePages.filter(p=>p.file)){
+    const html=await read(page.file);
+    for(const [,href] of html.matchAll(/href="(\/[^"#?]*)/g)){
+      if(href==='/'||known.has(href))continue;
+      expect(href,page.path+' → '+href).toMatch(/^\/site\/(site\.js|studio\.css|favicon\.svg|space-grotesk\.woff2|og\.png)$/);
+    }
+  }
+});
+
+it('guides are linked from the landings and the hub, and every landing links the guides hub',async()=>{
+  const hub=await read('guides.html'),hubEn=await read('en/guides.html');
+  for(const slug of GUIDES){
+    expect(hub).toContain('href="/guides/'+slug+'"');
+    expect(hubEn).toContain('href="/en/guides/'+slug+'"');
+  }
+  const landings=['ai-video-editor','shorts-editor','mcp-video-editing'];
+  const linked=new Set();
+  for(const slug of landings)for(const prefix of ['','en/']){
+    const html=await read(prefix+slug+'.html');
+    expect(html).toContain(prefix?'href="/en/guides"':'href="/guides"');
+    expect(html).toContain('href="/site/contact.html#invite"');
+    for(const g of GUIDES)if(html.includes('/guides/'+g+'"'))linked.add(prefix+g);
+  }
+  for(const g of GUIDES)expect(linked.has(g)&&linked.has('en/'+g),g).toBe(true);
+  expect(await read('contact.html')).toContain('id="invite"');
+});
+
+it('guide copy stays inside the product facts',async()=>{
+  for(const page of sitePages.filter(p=>p.path.includes('guides'))){
+    const text=(await read(page.file)).replace(/<[^>]+>/g,' ');
+    // No pricing, no face tracking or blur fill claims, no official-partner claims (see docs/seo/RESEARCH.ko.md).
+    expect(text,page.path).not.toMatch(/무료|free trial|공식 지원|officially supported|자동으로 따라갑니다|tracks faces automatically/i);
+  }
+});
+
+it('every page directory is shipped in the container image',async()=>{
+  const ignore=await readFile(new URL('../.dockerignore',import.meta.url),'utf8');
+  for(const dir of new Set(sitePages.filter(p=>p.file).map(p=>p.file.split('/').slice(0,-1).join('/'))))
+    expect(ignore,dir||'site root').toContain('!web/public/site/'+(dir?dir+'/':'')+'*.html\n');
 });
