@@ -59,7 +59,7 @@ jobs:
           # The storyboard tests import OpenCV, which needs the same system libraries the image installs.
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgl1 libglib2.0-0
           pipx install uv==0.9.18
-          UV_PYTHON_DOWNLOADS=never ~/.local/bin/uv sync --frozen --no-dev --no-install-project --python python3.12
+          UV_PYTHON_DOWNLOADS=never "$(command -v uv)" sync --frozen --no-dev --no-install-project --python python3.12
           .venv/bin/python -c "import cv2; from agent_runtime import studio_board; import agents.camera_image_generator"
           .venv/bin/python -m unittest tests/test_studio_board.py
       - working-directory: web
