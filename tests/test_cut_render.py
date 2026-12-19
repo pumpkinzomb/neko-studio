@@ -208,3 +208,29 @@ def test_render_burns_frame_exact_korean_captions(media, tmp_path):
 
     assert [caption_visible(n) for n in (8, 9, 17, 18, 23, 24, 38, 39)] == [
         False, True, True, False, False, True, True, False]
+
+
+def test_atempo_chains_below_half_speed():
+    assert cut_render.atempo(1) == ""
+    assert cut_render.atempo(1.5) == "atempo=1.5,"
+    assert cut_render.atempo(0.5) == "atempo=0.5,"
+    assert cut_render.atempo(0.34) == "atempo=0.5,atempo=0.68,"
+    assert cut_render.atempo(0.25) == "atempo=0.5,atempo=0.5,"
+    plan = plan_cut([shot(rate=0.25)], [])
+    assert plan.shots[0].rate == 0.25
+    with pytest.raises(ValueError, match="playback rate"):
+        plan_cut([shot(rate=0.2)], [])
+
+
+@needs_ffmpeg
+def test_render_slow_motion_below_half_speed_keeps_sound(media, tmp_path):
+    out = tmp_path / "slow.mp4"
+    # 0.34x: 2 s of output reads 0.68 s of the source; the sound is stretched, not muted.
+    result = render_cut([{"path": str(media / "talk.mp4"), "startMs": 0, "durationMs": 2000, "rate": 0.34, "cues": []}], [], out, preview=True)
+    assert result["durationMs"] == 2000
+    video, audio = probe(out)
+    assert int(video["nb_read_frames"]) == 60
+    assert abs(float(audio["duration"]) - 2.0) < 0.05
+    level = subprocess.run([cut_render.FFMPEG, "-v", "info", "-i", str(out), "-af", "volumedetect", "-f", "null", "-"],
+                           capture_output=True, text=True).stderr
+    assert float(level.split("mean_volume:")[1].split("dB")[0]) > -40

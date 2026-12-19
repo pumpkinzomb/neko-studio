@@ -22,7 +22,8 @@ def compose(graph, inputs, plan, layers, project, work, fps):
         kind=item.get('kind')
         if kind in ('image','badge'):
             from PIL import Image,ImageDraw,ImageOps
-            center={'top':.26,'center':.47,'bottom':.61}[item['position']]
+            center={'top':.26,'center':.47,'bottom':.61}.get(item.get('position'))
+            if center is None: raise ValueError('Invalid layer position')
             temp=work/f'graphic{i}.png'
             if kind=='badge':
                 from .cut_render import _font
@@ -50,7 +51,8 @@ def compose(graph, inputs, plan, layers, project, work, fps):
         elif kind=='audio':
             source=_source(project,item.get('path'),r'mp4|mov|m4v|webm|mp3|wav|aac|m4a|ogg|flac')
             rate=_rate(item)
-            tempo=f'atempo={rate},' if rate!=1 else ''
+            from .cut_render import atempo
+            tempo=atempo(rate)
             gain=item.get('gain',100)
             offset=item.get('sourceMs')
             if type(gain)!=int or not 0<=gain<=100 or type(offset)!=int or not 0<=offset<=86400000:
@@ -87,7 +89,8 @@ def _source(project,path,formats):
 
 def _rate(v):
     rate = v.get('rate',1)
-    if type(rate) not in (int,float) or not .5<=rate<=2:
+    from .cut_render import MIN_RATE,MAX_RATE
+    if type(rate) not in (int,float) or not MIN_RATE<=rate<=MAX_RATE:
         raise ValueError('Invalid layer rate')
     return rate
 

@@ -18,6 +18,21 @@ it('allows only supported export profiles',()=>{
     expect(validateCut({...edit,look:{output:option}})).toBe(false);
 });
 
+it('allows slow motion down to 0.25x',()=>{
+  for(const rate of [.25,.34,.5,2])expect(validateCut({...edit,shots:[{...shot,rate},shot]})).toBe(true);
+  for(const rate of [.2,0,2.1,Number.NaN])expect(validateCut({...edit,shots:[{...shot,rate},shot]})).toBe(false);
+});
+it('checks the replacement soundtrack per export kind',()=>{
+  const song='local/'+'c'.repeat(64)+'.m4a';
+  expect(validateCut({...edit,music:{path:'uploads/song.mov',startMs:0}})).toBe(true);
+  expect(validateCut({...edit,music:{path:song,startMs:0}})).toBe(false);
+  expect(validateCut({...edit,music:{path:song,startMs:0}},'mixed')).toBe(true);
+  expect(validateCut({...edit,music:{path:'uploads/song.mp4',startMs:250}},'mixed')).toBe(true);
+  for(const music of [null,'uploads/song.mov',{path:'uploads/song.mp3',startMs:0},{path:'uploads/song.mov',startMs:-1},
+    {path:'uploads/song.mov',startMs:1.5},{path:'uploads/song.mov',startMs:0,extra:1},{path:'production/vimax/scene_0/shots/1/video.mp4',startMs:0}])
+    expect(validateCut({...edit,music},'mixed')).toBe(false);
+});
+
 import {createLocalRenderer,localAllowed} from './cut-route.mjs';
 import {mkdtemp,mkdir,rm,readFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';

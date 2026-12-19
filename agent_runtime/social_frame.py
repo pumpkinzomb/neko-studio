@@ -4,11 +4,12 @@ from .portrait_layout import balanced_lines, centered_width
 
 def social_layer(size, look, text, font, direction=("dialogue","lower"),point=None,typography=None):
     w,h=size
-    safe=look["safe"]
+    safe=look.get("safe")
     if not isinstance(safe,dict) or not all(type(safe.get(k)) in (float,int) and 0<=safe[k]<=.30 for k in ('top','bottom','left','right')):
         raise ValueError("Invalid social margins")
     limit=centered_width(w,safe["left"],safe["right"],.012)
     story=look.get('story')
+    if story and not isinstance(story,dict): raise ValueError('Invalid story')
     comic=bool(story and story.get('comic'))
     if story: limit=w*.82
     img=Image.new("RGBA",size)

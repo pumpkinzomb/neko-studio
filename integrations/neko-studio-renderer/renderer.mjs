@@ -14,8 +14,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {ReauthError, http, login as bridgeLogin, logout as bridgeLogout, readCredentials, refreshCredentials, validCredentials} from '../neko-studio-mcp-bridge/bridge.mjs';
 import {writePrivateJson} from './media.mjs';
 import {runJob} from './run.mjs';
+import {createResultServer} from './results.mjs';
+import {installAgent, uninstallAgent} from './launch-agent.mjs';
 
-export const RENDERER_VERSION = '1.0.0';
+export const RENDERER_VERSION = '1.1.0';
 const CLAIM_WAIT_S = 25;
 const USER_AGENT = `neko-studio-renderer/${RENDERER_VERSION} node/${process.versions.node}`;
 const log = (...parts) => process.stderr.write('[neko-studio-renderer] ' + parts.join(' ') + '\n');
@@ -24,12 +26,16 @@ const sleep = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true});
 });
 class UsageError extends Error {}
+// Under the LaunchAgent (KeepAlive), wait before exiting on a login problem so
+// launchd does not restart a renderer that cannot work every 30 seconds.
+const AGENT_RETRY_MS = 10 * 60_000;
+const agentPause = (signal, env = process.env) => env.NEKO_RENDERER_AGENT === '1' ? sleep(AGENT_RETRY_MS, signal) : Promise.resolve();
 
 /** Where everything lives. NEKO_RENDERER_HOME moves the config folder (tests, several accounts). */
 export function paths(env = process.env) {
   const home = env.NEKO_RENDERER_HOME ? path.resolve(env.NEKO_RENDERER_HOME) : path.join(os.homedir(), '.config', 'neko-studio-renderer');
   return {home, credentials: path.join(home, 'credentials.json'), config: path.join(home, 'config.json'), index: path.join(home, 'media-index.json'),
-    pid: path.join(home, 'serve.pid'),
+    pid: path.join(home, 'serve.pid'), results: path.join(home, 'results.json'),
     cache: env.NEKO_RENDERER_CACHE ? path.resolve(env.NEKO_RENDERER_CACHE) : path.join(os.homedir(), '.cache', 'neko-studio-renderer', 'media'),
     output: env.NEKO_RENDERER_OUTPUT ? path.resolve(env.NEKO_RENDERER_OUTPUT) : path.join(os.homedir(), 'Movies', 'Neko Studio')};
 }
@@ -155,14 +161,25 @@ async function singleInstance(p) {
 }
 
 /** Pulls and renders jobs, one at a time, until `signal` aborts (or after one job with `once`). */
-export async function serve({p = paths(), studioRoot, python, once = false, wait = CLAIM_WAIT_S, signal, print = log, heartbeatMs, fetchImpl} = {}) {
+export async function serve({p = paths(), studioRoot, python, once = false, wait = CLAIM_WAIT_S, signal, print = log, heartbeatMs, fetchImpl, play = true} = {}) {
   const runtime = await studioRuntime({studioRoot, python});
   await ensureHome(p);
-  if (!(await readCredentials(p.credentials))) throw new UsageError('Not connected. Run: renderer.mjs login --url https://nekostudio.app');
+  if (!(await readCredentials(p.credentials))) {
+    print('Not connected. Run: renderer.mjs login --url https://nekostudio.app');
+    await agentPause(signal);
+    throw new UsageError('Not connected.');
+  }
   const release = await singleInstance(p);
   const api = createApi(p.credentials);
   let backoff = 1000;
-  print(`serving render jobs · studio ${runtime.studioRoot} · output ${p.output}`);
+  // Studio plays finished renders from this PC through 127.0.0.1 (results.mjs).
+  let results = null;
+  if (play) {
+    const creds = await readCredentials(p.credentials);
+    results = createResultServer({origin: new URL(creds.resource).origin, file: p.results, log: print});
+    try { await results.start(); } catch (e) { print('play links off: ' + e.message); results = null; }
+  }
+  print(`serving render jobs · studio ${runtime.studioRoot} · output ${p.output}` + (results ? ` · play links on 127.0.0.1:${results.port}` : ''));
   try {
     while (!signal?.aborted) {
       let job;
@@ -170,7 +187,7 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
         job = await api.claim(wait);
         backoff = 1000;
       } catch (e) {
-        if (e instanceof ReauthError) { print(e.message); return 1; }
+        if (e instanceof ReauthError) { print(e.message); await agentPause(signal); return 1; }
         print(`server unreachable (${e.message}); retrying in ${Math.round(backoff / 1000)}s`);
         await sleep(backoff, signal);
         backoff = Math.min(60_000, backoff * 2);
@@ -180,12 +197,13 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
       print(`job ${job.id} · ${job.projectName ?? job.projectId} · ${job.label || 'render'}`);
       const config = await readConfig(p);
       const outcome = await runJob(job, api, {folders: config.folders, indexFile: p.index, cacheDir: p.cache, outputRoot: p.output,
-        studioRoot: runtime.studioRoot, python: runtime.python, signal, log: print, heartbeatMs, fetchImpl});
+        studioRoot: runtime.studioRoot, python: runtime.python, signal, log: print, heartbeatMs, fetchImpl, results});
       print(`job ${job.id} ${outcome}`);
       if (once) return outcome === 'done' ? 0 : 1;
     }
     return 0;
   } finally {
+    await results?.close();
     await release();
   }
 }
@@ -220,6 +238,7 @@ function parseArgs(argv) {
     if (a === '--open') opts.open = true;
     else if (a === '--offline') opts.offline = true;
     else if (a === '--once') opts.once = true;
+    else if (a === '--no-play') opts.play = false;
     else if (['--url', '--studio-root', '--python', '--name'].includes(a)) { opts[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = value(i, a); i++; }
     else if (a.startsWith('--')) throw new UsageError('Unknown option ' + a);
     else opts._.push(a);
@@ -229,7 +248,9 @@ function parseArgs(argv) {
 
 const USAGE = `Usage: renderer.mjs <command>
   login --url https://nekostudio.app [--name <device name>] [--open]   connect this PC (render permission only)
-  serve [--studio-root <dir>] [--python <exe>] [--once]                pull and render jobs
+  serve [--studio-root <dir>] [--python <exe>] [--once] [--no-play]    pull and render jobs; --no-play: no 127.0.0.1 play links
+  install-agent [--studio-root <dir>] [--python <exe>]                 macOS: start serve at login and keep it running (LaunchAgent)
+  uninstall-agent                                                      macOS: stop it and remove the LaunchAgent
   status [--offline]                                                   show the connection
   logout                                                               disconnect and delete the credentials
   folders add|list|remove [<dir>]                                      folders searched for media linked from this device
@@ -250,7 +271,17 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'serve') {
     const controller = new AbortController();
     for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => { log('stopping…'); controller.abort(); });
-    return serve({p, studioRoot: opts.studioRoot, python: opts.python, once: opts.once, signal: controller.signal});
+    return serve({p, studioRoot: opts.studioRoot, python: opts.python, once: opts.once, play: opts.play !== false, signal: controller.signal});
+  }
+  if (command === 'install-agent') {
+    const runtime = await studioRuntime({studioRoot: opts.studioRoot, python: opts.python});
+    if (!(await readCredentials(p.credentials))) throw new UsageError('Not connected. Run: renderer.mjs login --url https://nekostudio.app');
+    await installAgent({script: fileURLToPath(import.meta.url), studioRoot: runtime.studioRoot, python: opts.python ? runtime.python : undefined, env: process.env, print: console.log});
+    return 0;
+  }
+  if (command === 'uninstall-agent') {
+    await uninstallAgent({print: console.log});
+    return 0;
   }
   if (command === 'status') return status({p, offline: opts.offline});
   if (command === 'logout') { await bridgeLogout({file: p.credentials}); return 0; }
@@ -261,7 +292,8 @@ export async function main(argv = process.argv.slice(2)) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   main().then((code) => { process.exitCode = code; }, (e) => {
-    log(e instanceof UsageError ? e.message : 'error: ' + e.message);
-    process.exitCode = e instanceof UsageError ? 2 : 1;
+    const usage = e instanceof UsageError || e.usage === true;
+    log(usage ? e.message : 'error: ' + e.message);
+    process.exitCode = usage ? 2 : 1;
   });
 }

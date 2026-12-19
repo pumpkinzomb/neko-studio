@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {platforms, type Target} from './manualModel';
-import {UNSUPPORTED, isOpen, jobLine, parseRenderState, pollDelay, visibleJobs, type RenderState} from './renderDevice';
+import {UNSUPPORTED, isOpen, jobLine, parseRenderState, playLink, pollDelay, visibleJobs, type RenderJob, type RenderState} from './renderDevice';
 
 type T = (ko: string, en: string) => string;
 
@@ -32,7 +32,7 @@ export function useRenderJobs(project: string, active: boolean) {
   async function create(label: string, job: unknown) {
     const r = await fetch('/api/render-jobs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label, job})});
     const data = await r.json().catch(() => null);
-    if (!r.ok || !data?.job?.id) throw Object.assign(new Error(data?.error || String(r.status)), {missing: data?.missing as string[] | undefined});
+    if (!r.ok || !data?.job?.id) throw Object.assign(new Error(data?.error || String(r.status)), {missing: data?.missing as string[] | undefined, field: data?.field as string | undefined});
     setMine(m => [data.job.id, ...m]);
     poke(x => x + 1);
   }
@@ -50,12 +50,42 @@ export function createError(e: unknown, t: T) {
   if (code === 'missing_media') return t('서버에 없는 파일이 있어요', 'Some files are missing on the server') + (missing?.length ? ' · ' + missing.join(', ') : '');
   if (code === 'too_many_jobs') return t('진행 중인 PC 작업이 너무 많아요. 끝나거나 취소한 뒤 다시 시도하세요.', 'Too many PC jobs in progress. Wait or cancel one.');
   if (code === 'slow_down') return t('잠시 후 다시 시도하세요.', 'Try again shortly.');
+  const field = (e as {field?: string})?.field;
+  if (code === 'invalid_job' && field) return t('PC 렌더러가 읽을 수 없는 편집 설정이에요', 'The PC renderer cannot read this edit setting') + ' · ' + field;
   if (code === 'invalid_job' || code === 'too_large') return t('PC 출력에 쓸 수 없는 편집이에요. 클립 길이와 자막을 확인하세요.', 'This edit cannot be rendered on a PC. Check clip and caption timing.');
   return t('PC 작업을 등록하지 못했어요', 'Could not queue the PC render') + (code ? ' · ' + code : '');
 }
 
+/** Plays a source in the editor's review player; onFail runs if the player cannot load it. */
+export type PlayResult = (src: string, onFail?: () => void) => void;
+
+/**
+ * A finished PC render: play it from the render PC (127.0.0.1 link), or, when the
+ * browser cannot reach it, open the file from disk as a blob URL. Nothing is uploaded.
+ */
+function PcResult({job, t, play}: {job: RenderJob; t: T; play: PlayResult}) {
+  const [blocked, setBlocked] = useState(false);
+  const blob = useRef('');
+  const link = playLink(job);
+  const open = (file?: File) => {
+    if (!file) return;
+    if (blob.current) URL.revokeObjectURL(blob.current);
+    blob.current = URL.createObjectURL(file);
+    play(blob.current);
+  };
+  const location = job.result?.location;
+  return <>
+    {link && !blocked && <button type="button" onClick={() => play(link, () => setBlocked(true))}>{t('재생', 'Play')}</button>}
+    <label className="m-pc-open">{t('파일 열기', 'Open file')}<input type="file" hidden accept="video/mp4,video/*" onChange={e => { open(e.target.files?.[0]); e.target.value = ''; }}/></label>
+    {(blocked || !link) && <small className="m-pc-hint">{blocked
+      ? t('브라우저가 렌더 PC에 연결하지 못했어요. 파일 열기로 결과를 고르세요(업로드 안 함).', 'The browser could not reach the render PC. Pick the result with Open file (no upload).')
+      : t('PC 재생 링크가 없거나 만료됐어요. 파일 열기로 결과를 고르세요(업로드 안 함).', 'No live play link from the PC. Pick the result with Open file (no upload).')}</small>}
+    {location && <small className="m-pc-hint" title={location}>{t('Finder에서 보기: ', 'Show in Finder: ')}<code>{location}</code></small>}
+  </>;
+}
+
 /** Render PC status and this project's recent PC jobs, inside the export footer. */
-export function PcRenderStatus({pc, t, clips, ko}: {pc: ReturnType<typeof useRenderJobs>; t: T; clips: {name: string; path: string}[]; ko: boolean}) {
+export function PcRenderStatus({pc, t, clips, ko, play}: {pc: ReturnType<typeof useRenderJobs>; t: T; clips: {name: string; path: string}[]; ko: boolean; play: PlayResult}) {
   const {state} = pc;
   if (!state.supported) return null;
   const device = state.devices.find(d => d.online) ?? state.devices[0];
@@ -69,6 +99,7 @@ export function PcRenderStatus({pc, t, clips, ko}: {pc: ReturnType<typeof useRen
     {jobs.map(job => <small key={job.id} className={'m-pc-job is-' + job.status}>
       <b>{job.label === 'none' ? t('원본 비율', 'Original') : platforms[job.label as Target] ?? job.label}</b> {jobLine(job, t, clips)}
       {isOpen(job) && <button type="button" className="m-secondary" onClick={() => void pc.cancel(job.id)}>{t('취소', 'Cancel')}</button>}
+      {job.status === 'done' && job.result && <PcResult job={job} t={t} play={play}/>}
     </small>)}
   </div>;
 }

@@ -3,6 +3,9 @@ const int=n=>Number.isSafeInteger(n)&&n>=0;
 const text=(v,n)=>typeof v==='string'&&v.length<=n;
 const source=p=>text(p,512)&&/^(?:local|uploads|production)\/[^`:\\\x00-\x1f]+$/.test(p)&&!p.split('/').some(x=>!x||x==='.'||x==='..');
 const fail=()=>{throw new Error('invalid timeline')};
+// Playback rates of clips and overlays; agent_runtime/cut_render.py MIN_RATE/MAX_RATE match.
+export const MIN_RATE=.25,MAX_RATE=2;
+const badRate=r=>!Number.isFinite(r)||r<MIN_RATE||r>MAX_RATE;
 export function checkTimeline(d){
   if(!d||d.version!==1||!text(d.heading,500)||!Array.isArray(d.clips)||d.clips.length>5000)fail();
   if(d.markers!==undefined){
@@ -16,14 +19,14 @@ export function checkTimeline(d){
   const ids=new Set();
   for(const c of d.clips){
     if(!c||!text(c.id,150)||!c.id||ids.has(c.id)||!source(c.path)||!int(c.startMs)||!int(c.durationMs)||!c.durationMs||!Array.isArray(c.cues))fail();
-    if(c.rate!==undefined&&(!Number.isFinite(c.rate)||c.rate<.5||c.rate>2))fail();
+    if(c.rate!==undefined&&badRate(c.rate))fail();
     ids.add(c.id);
     for(const q of c.cues)if(!q||!text(q.text,4000)||!int(q.startMs)||!int(q.endMs)||q.endMs<=q.startMs)fail();
   }
   for(const key of ['tracks','overlays'])if(d[key]!==undefined&&!Array.isArray(d[key]))fail();
   for(const layer of [...(d.overlays??[]),...d.clips.flatMap(c=>c.inserts??[])]){
     if(!layer||typeof layer!=='object')fail();
-    if(layer.rate!==undefined&&(!Number.isFinite(layer.rate)||layer.rate<.5||layer.rate>2))fail();
+    if(layer.rate!==undefined&&badRate(layer.rate))fail();
     const mask=layer.mask;
     if(mask!==undefined&&(!mask||!['circle','rect','diamond','ellipse'].includes(mask.shape)||!int(mask.size)||mask.size<5||mask.size>100||
        !['cx','cy'].every(k=>mask[k]===undefined||int(mask[k])&&mask[k]<=100)||
@@ -63,7 +66,7 @@ export function applyTimeline(d,op){
   }
   if(op?.type==='speed'){
     const c=d.clips.find(x=>x.id===op.clipId),rate=op.rate;
-    if(!c||!Number.isFinite(rate)||rate<.5||rate>2||c.inserts?.length)fail();
+    if(!c||badRate(rate)||c.inserts?.length)fail();
     const scale=t=>Math.round(t*(c.rate??1)/rate);
     const durationMs=scale(c.durationMs);
     if(durationMs<100||durationMs>3600000)fail();

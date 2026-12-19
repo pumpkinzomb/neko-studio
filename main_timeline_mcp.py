@@ -84,7 +84,7 @@ def build(project: str):
                        "op":{"type":"mask","index":layer_index,"mask":mask}})
     @studio.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False))
     def timeline_speed(revision: StrictInt, clip_id: str, rate: float, confirmed: StrictBool = False) -> dict[str, Any]:
-        """Change main clip speed (0.5 to 2), preserving pitch. Cues follow; independent overlays keep absolute time."""
+        """Change main clip speed (0.25 to 2), preserving pitch. Cues follow; independent overlays keep absolute time."""
         return invoke({"action":"edit","revision":revision,"op":{"type":"speed","clipId":clip_id,"rate":rate}})
 
     @studio.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False))
@@ -93,7 +93,7 @@ def build(project: str):
         return invoke({"action":"edit","revision":revision,"op":{"type":"subtitles","clipId":clip_id,"text":subtitles}})
     @studio.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False))
     def timeline_layer_speed(revision: StrictInt, layer_index: StrictInt, rate: float, confirmed: StrictBool = False) -> dict[str, Any]:
-        """Retime audio or video overlay (0.5..2) without moving its timeline boundaries."""
+        """Retime audio or video overlay (0.25..2) without moving its timeline boundaries."""
         return invoke({"action":"edit","revision":revision,"op":{"type":"layerSpeed","index":layer_index,"rate":rate}})
     return studio
 

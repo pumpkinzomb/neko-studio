@@ -6,7 +6,9 @@ export type RenderJob = {
   id: string; projectId: string; label: string;
   status: 'queued' | 'claimed' | 'rendering' | 'done' | 'failed' | 'canceled';
   stage: string | null; done: number; total: number;
-  result: {width: number; height: number; fps: number; durationMs: number; bytes: number; sha256: string; filename: string} | null;
+  result: {width: number; height: number; fps: number; durationMs: number; bytes: number; sha256: string; filename: string;
+    /** Play link served by the render PC on 127.0.0.1 (results.mjs), valid until localUntil (ms). */
+    localUrl?: string; localUntil?: number; location?: string} | null;
   error: string | null; missing: string[] | null; createdAt: number; updatedAt: number;
 };
 export type RenderDevice = {id: string; name: string; platform: string; lastSeenAt: number; online: boolean; busy: boolean};
@@ -67,6 +69,13 @@ export function jobLine(job: RenderJob, t: T, clips: {name: string; path: string
       return t('PC 출력 실패', 'PC render failed') + (job.error ? ' · ' + job.error : '');
     }
   }
+}
+
+const LOOPBACK_PLAY = /^http:\/\/127\.0\.0\.1:\d{4,5}\/r\/[A-Za-z0-9_-]{43}\.mp4$/;
+/** The render PC's play link for a finished job while it is valid, else null. */
+export function playLink(job: RenderJob, now = Date.now()) {
+  const r = job.result;
+  return job.status === 'done' && r?.localUrl && LOOPBACK_PLAY.test(r.localUrl) && (r.localUntil ?? 0) > now ? r.localUrl : null;
 }
 
 /** Which export the footer leads with. */

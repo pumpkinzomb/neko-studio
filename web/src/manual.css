@@ -150,3 +150,6 @@
 .manual .m-pc-job{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .manual .m-pc-job.is-failed{color:var(--red)}
 .manual .m-pc button{padding:2px 8px;font-weight:500}
+.manual .m-pc-open{padding:2px 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--sidebar);color:var(--ink);cursor:pointer;font-weight:500}
+.manual .m-pc-hint{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
+.manual .m-pc-hint code{user-select:all}

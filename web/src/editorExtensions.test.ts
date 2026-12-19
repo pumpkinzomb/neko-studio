@@ -15,6 +15,8 @@ it('preserves source range, cue timing and absolute layers',()=>{
  expect(splitClip(next.clips[0],500)[1].startMs).toBe(1500);
  expect(makeJob('session',next,'none').shots[0].rate).toBe(2);
  expect(()=>applyTimeline(d,{type:'speed',rate:0,clipId:'c'})).toThrow();
+ expect(applyTimeline(d,{type:'speed',rate:.25,clipId:'c'}).clips[0].rate).toBe(.25);
+ expect(()=>applyTimeline(d,{type:'speed',rate:.2,clipId:'c'})).toThrow();
 });
 it('imports both formats and rejects overlapping, locked or overflowing cues',()=>{
  const sub=(text:string,base=d)=>applyTimeline(base,{type:'subtitles',clipId:'c',text});

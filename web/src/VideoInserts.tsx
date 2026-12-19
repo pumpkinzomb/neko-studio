@@ -116,7 +116,7 @@ export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko
        </label>)}
        {!text&&!isStill(v.path)&&<label>{t('속도 · 길이 고정','Speed · fixed duration')}
         <select disabled={row.locked} value={v.rate??1} onChange={e=>{pause();put({rate:+e.target.value})}}>
-         {[.5,.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
+         {[.25,.5,.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
         </select></label>}
        {text?<RangeInput disabled={row.locked} limit={100} label={row.name} value={v.label??''} style={v.typography} put={(label,typography)=>put({label,typography})}/>:null}
        {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}

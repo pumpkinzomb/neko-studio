@@ -4,12 +4,25 @@ import {randomUUID} from 'node:crypto';
 import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
+import {MIN_RATE, MAX_RATE} from './timeline.mjs';
 
 export const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
 // local: false = server files only (/api/cut), true = content ids only (/api/local-render),
 // 'mixed' = either, for jobs rendered on the user's PC (render-jobs.mjs).
 const pathRule = (local) => local === 'mixed' ? {test: (p) => allowed.test(p) || localPath.test(p)} : local ? localPath : allowed;
-export function validateCut({shots, transitions, sessionId, portrait, preview, look}, local=false) {
+// job.music replaces the cut's sound with the audio of one track from startMs (cut_render._final_pass,
+// MOV/MP4 demuxer only). Server exports take a project upload; PC renders may also use a device content id.
+export const serverMusic = /^uploads\/[^/\\]+\.(?:mp4|mov)$/i;
+export const deviceMusic = /^local\/[a-f0-9]{64}\.(?:mp4|mov|m4v|m4a)$/;
+export function validMusic(music, local=false) {
+  if (music === undefined) return true;
+  if (!music || typeof music !== 'object' || Array.isArray(music) || Object.keys(music).some(k => k !== 'path' && k !== 'startMs')) return false;
+  const {path: p, startMs} = music;
+  const rule = local === 'mixed' ? (v) => serverMusic.test(v) || deviceMusic.test(v) : local ? (v) => deviceMusic.test(v) : (v) => serverMusic.test(v);
+  return typeof p === 'string' && rule(p) && Number.isInteger(startMs) && startMs >= 0 && startMs <= 86400000;
+}
+export function validateCut({shots, transitions, sessionId, portrait, preview, look, music}, local=false) {
+  if (!validMusic(music, local)) return false;
   const settings = look?.output;
   if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings))) return false;
   const {resolution=1080,fps=30,quality='standard'} = settings ?? {};
@@ -23,7 +36,7 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
   for (const s of shots) {
     if (!s || typeof s.path !== 'string' || !pathRule(local).test(s.path) || s.path.includes('\0') ||
         !Number.isInteger(s.durationMs) || s.durationMs < 100 || s.durationMs > (look?.style==='plain'||look?.style==='social'?limit:60000) ||
-        (s.rate!==undefined&&(!Number.isFinite(s.rate)||s.rate<.5||s.rate>2)) || !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
+        (s.rate!==undefined&&(!Number.isFinite(s.rate)||s.rate<MIN_RATE||s.rate>MAX_RATE)) || !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
         !Array.isArray(s.cues) || s.cues.length > 100 || s.cues.some(c => !c || !Number.isInteger(c.startMs) || !Number.isInteger(c.endMs) ||
           c.startMs < 0 || c.endMs <= c.startMs || c.endMs > s.durationMs || typeof c.text !== 'string' || !c.text.trim() || c.text.length > 500)) return false;
     total += s.durationMs;
@@ -45,8 +58,7 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   let music;
   if (data.music) {
     const {path:rel, startMs} = data.music;
-    if (typeof rel !== 'string' || !allowed.test(rel) || !rel.startsWith('uploads/') || !/\.(mp4|mov)$/i.test(rel)
-        || !Number.isInteger(startMs) || startMs < 0 || startMs > 86400000) throw Error('Invalid music');
+    if (!validMusic(data.music)) throw Error('Invalid music');
     const file = resolveArtifactPath(root, sessionId, rel);
     if (await realpath(file) !== path.join(base,rel) || !(await lstat(file)).isFile()) throw Error('Invalid music');
     music = {path:file,startMs};

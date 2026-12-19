@@ -5,7 +5,7 @@
 // Skips with the reason when PostgreSQL, web/node_modules, FFmpeg or a Python
 // with Pillow is missing. NEKO_RENDERER_PYTHON picks the Python.
 import assert from 'node:assert/strict';
-import {execFileSync, spawn} from 'node:child_process';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
@@ -116,4 +116,74 @@ it('renders a server upload plus a device-linked file on this PC', {timeout: 300
   assert.ok(Math.abs(Number(probe.format.duration) - 2) < 0.3, 'duration ' + probe.format.duration);
   // The server upload was verified into the content-addressed cache.
   assert.equal((await readdir(path.join(dir, 'cache'))).length, 1);
+});
+
+it('renders music (device soundtrack + server timeline audio), 0.34x slow motion, and serves a play link', {timeout: 300_000}, async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  // Same renderer home as the first test: already logged in, folder linked.
+  const env = {NEKO_RENDERER_HOME: path.join(dir, 'home'), NEKO_RENDERER_OUTPUT: path.join(dir, 'Movies2'), NEKO_RENDERER_CACHE: path.join(dir, 'cache'),
+    NEKO_RENDERER_STUDIO_ROOT: repo, NEKO_RENDERER_PYTHON: py};
+  const uploads = path.join(studio.home, '.vimax/accounts/alice/work/.working_dir/demo-short/uploads');
+  await mkdir(uploads, {recursive: true});
+  // A timeline music layer from the server (an audio overlay, as the editor saves it) ...
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=330:d=6', '-c:a', 'aac', path.join(uploads, 'bgm.m4a')]);
+  // ... and a replacement soundtrack only on this PC (job.music, content id).
+  const linked = path.join(dir, 'linked');
+  await mkdir(linked, {recursive: true});
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=880:d=6', '-c:a', 'aac', path.join(linked, 'song.m4a')]);
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=24', '-f', 'lavfi', '-i', 'sine=f=220:d=2', '-t', '2',
+    '-pix_fmt', 'yuv420p', '-shortest', path.join(uploads, 'talk.mp4')]);
+  const songId = await mediaId(path.join(linked, 'song.m4a'));
+  assert.equal((await run(['folders', 'add', linked], env).done).code, 0);
+
+  const job = {sessionId: 'demo-short', portrait: false, preview: true, normalize: false,
+    shots: [{path: 'uploads/talk.mp4', startMs: 0, durationMs: 2000, rate: 0.34, fit: true, cues: []}], transitions: [],
+    music: {path: songId, startMs: 500},
+    look: {style: 'plain', heading: '', safe: {top: .05, bottom: .05, left: .04, right: .04}, output: {resolution: 720, fps: 24, quality: 'compact'},
+      layers: [{kind: 'audio', shot: 0, at: 0, duration: 2000, timeline: true, path: 'uploads/bgm.m4a', sourceMs: 0, gain: 60}]}};
+  const browser = (route, init = {}) => fetch(studio.origin + route, {...init, headers: {cookie: studio.cookie, origin: studio.origin, 'content-type': 'application/json', ...init.headers}});
+  // A look the renderer cannot read is refused when queued, not on the PC.
+  const refused = await browser('/api/render-jobs', {method: 'POST', body: JSON.stringify({label: 'none', job: {...job, look: {...job.look, safe: undefined}}})});
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await refused.json(), {error: 'invalid_job', field: 'look.safe'});
+  const created = await browser('/api/render-jobs', {method: 'POST', body: JSON.stringify({label: 'none', job})});
+  assert.equal(created.status, 201, await created.clone().text());
+  const {job: queued} = await created.json();
+
+  // A long-running serve (as under the LaunchAgent): the play link works while it runs.
+  const serving = run(['serve'], env);
+  let done;
+  try {
+    for (let i = 0; i < 240 && !done; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const state = await (await browser('/api/render-jobs?project=demo-short')).json();
+      const j = state.jobs.find((x) => x.id === queued.id);
+      if (j?.status === 'failed') assert.fail(JSON.stringify(j));
+      if (j?.status === 'done') done = j;
+    }
+    assert.ok(done, 'render did not finish');
+    const file = path.join(dir, 'Movies2', 'Demo short film', done.result.filename);
+    assert.equal(done.result.location, file.startsWith(os.homedir() + path.sep) ? '~' + file.slice(os.homedir().length) : file);
+    assert.match(done.result.localUrl, /^http:\/\/127\.0\.0\.1:\d+\/r\/[A-Za-z0-9_-]{43}\.mp4$/);
+    const bytes = await readFile(file);
+    const ranged = await fetch(done.result.localUrl, {headers: {range: 'bytes=0-99', origin: studio.origin}});
+    assert.equal(ranged.status, 206);
+    assert.equal(ranged.headers.get('access-control-allow-origin'), studio.origin);
+    assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), bytes.subarray(0, 100));
+
+    const probe = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', file], {encoding: 'utf8'}));
+    const audio = probe.streams.find((s) => s.codec_type === 'audio');
+    assert.ok(Math.abs(Number(audio.duration) - 2) < 0.1, 'audio ' + audio.duration);
+    // The soundtrack (880 Hz) replaced the clip's 220 Hz sound; the 330 Hz layer is mixed on top.
+    const level = (f) => {
+      const r = spawnSync(ffmpeg, ['-v', 'info', '-i', file, '-af', `bandpass=f=${f}:width_type=q:w=8,volumedetect`, '-f', 'null', '-'], {encoding: 'utf8'});
+      return Number(/mean_volume: (-?[\d.]+) dB/.exec(r.stderr)?.[1] ?? -99);
+    };
+    assert.ok(level(880) > -35, '880 Hz ' + level(880));
+    assert.ok(level(330) > -40, '330 Hz ' + level(330));
+    assert.ok(level(220) < level(880) - 20, `clip sound should be replaced: 220 Hz ${level(220)} vs 880 Hz ${level(880)}`);
+  } finally {
+    serving.child.kill('SIGTERM');
+    await serving.done;
+  }
 });

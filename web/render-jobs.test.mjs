@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
 import {createPgAuthStore} from './db/stores.mjs';
 import {createPgRenderStore, MAX_ATTEMPTS, MAX_OPEN_JOBS, RENDER_LEASE_MS} from './db/render-store.mjs';
-import {createRenderJobs, mediaId, prepareJob} from './render-jobs.mjs';
+import {checkResult, createRenderJobs, mediaId, prepareJob} from './render-jobs.mjs';
 import {checkAccess} from './mcp-auth-store.mjs';
 
 const it = test.skipIf(!testDatabaseUrl);
@@ -33,7 +33,7 @@ async function workFolder(accounts = ['alice', 'bobby']) {
 
 const shot = (p, extra = {}) => ({path: p, startMs: 0, durationMs: 1000, cues: [], fit: true, ...extra});
 const job = (shots, layers = []) => ({sessionId: 'p1', portrait: true, preview: false, normalize: false,
-  look: {output: {resolution: 720, fps: 24, quality: 'standard'}, style: 'social', layers},
+  look: {output: {resolution: 720, fps: 24, quality: 'standard'}, style: 'social', safe: {top: .1, bottom: .1, left: .05, right: .05}, layers},
   shots, transitions: shots.slice(1).map(() => ({type: 'cut', durationMs: 0}))});
 const DEVICE = 'local/' + 'a'.repeat(64) + '.mp4';
 
@@ -71,11 +71,58 @@ describe('prepareJob', () => {
     expect(prepared.media).toEqual(expect.arrayContaining([{id: serverId, source: 'server', path: 'uploads/a.MP4', bytes: 11}, {id: DEVICE, source: 'device'}]));
   });
 
-  test('rejects music, foreign paths, missing files and unknown projects', async () => {
+  test('music from the server or the device becomes a content id', async () => {
+    const base = await workFolder(['alice']);
+    const home = path.join(base, 'alice', 'work');
+    await writeFile(path.join(home, '.working_dir/p1/uploads/song.mov'), 'song-bytes');
+    const server = await prepareJob({label: 'shorts', job: {...job([shot(DEVICE)]), music: {path: 'uploads/song.mov', startMs: 1500}}}, {home});
+    const id = await mediaId(path.join(home, '.working_dir/p1/uploads/song.mov'));
+    expect(server.recipe.job.music).toEqual({path: id, startMs: 1500});
+    expect(server.media).toEqual(expect.arrayContaining([{id, source: 'server', path: 'uploads/song.mov', bytes: 10}]));
+    const song = 'local/' + 'b'.repeat(64) + '.m4a';
+    const device = await prepareJob({job: {...job([shot(DEVICE)]), music: {path: song, startMs: 0}}}, {home});
+    expect(device.recipe.job.music).toEqual({path: song, startMs: 0});
+    expect(device.media).toEqual(expect.arrayContaining([{id: song, source: 'device'}]));
+    const code = (music) => prepareJob({job: {...job([shot(DEVICE)]), music}}, {home}).then(() => 'ok', (e) => [e.statusCode, e.code, e.missing]);
+    expect(await code({path: 'uploads/none.mp4', startMs: 0})).toEqual([400, 'missing_media', ['uploads/none.mp4']]);
+    for (const bad of [{path: 'uploads/song.wav', startMs: 0}, {path: 'local/' + 'b'.repeat(64) + '.mp3', startMs: 0}, {path: 'uploads/song.mov', startMs: -1},
+      {path: 'uploads/song.mov', startMs: 0, url: 'https://evil.example'}, {path: '/Users/me/song.mov', startMs: 0}, 'uploads/song.mov', null]) {
+      expect(await code(bad)).toEqual([400, 'invalid_job', undefined]);
+    }
+  });
+
+  test('refuses looks that would crash the renderer', async () => {
+    const base = await workFolder(['alice']);
+    const home = path.join(base, 'alice', 'work');
+    const field = (change) => {
+      const value = job([shot(DEVICE, {cues: [{startMs: 0, endMs: 500, text: 'hi'}]})]);
+      value.look.safe = {top: .1, bottom: .1, left: .05, right: .05};
+      change(value);
+      return prepareJob({job: value}, {home}).then(() => 'ok', (e) => [e.statusCode, e.code, e.field]);
+    };
+    expect(await field(() => {})).toBe('ok');
+    // Each of these raised KeyError/AttributeError in agent_runtime.local_render before.
+    expect(await field((j) => { delete j.look; })).toEqual([400, 'invalid_job', 'look']);
+    expect(await field((j) => { delete j.look.output; })).toEqual([400, 'invalid_job', 'look.output']);
+    expect(await field((j) => { j.look.output = {resolution: 720}; })).toEqual([400, 'invalid_job', 'look.output']);
+    expect(await field((j) => { delete j.look.safe; })).toEqual([400, 'invalid_job', 'look.safe']);
+    expect(await field((j) => { j.look.style = 'plain'; delete j.look.safe; })).toEqual([400, 'invalid_job', 'look.safe']);
+    expect(await field((j) => { j.look.safe.top = .5; })).toEqual([400, 'invalid_job', 'look.safe']);
+    expect(await field((j) => { j.look.layers = 'x'; })).toEqual([400, 'invalid_job', 'look.layers']);
+    expect(await field((j) => { j.look.layers = [null]; })).toEqual([400, 'invalid_job', 'look.layers']);
+    expect(await field((j) => { j.look.layers = [{kind: 'image', shot: 0, at: 0, duration: 100, path: DEVICE.replace('.mp4', '.png')}]; })).toEqual([400, 'invalid_job', 'look.layers.position']);
+    expect(await field((j) => { j.look.style = 'plain'; j.look.story = 'x'; })).toEqual([400, 'invalid_job', 'look.story']);
+    expect(await field((j) => { j.look.story = {credits: [], at: 0}; })).toEqual([400, 'invalid_job', 'look.story.credits']);
+    expect(await field((j) => { j.look.story = {credits: ['a']}; })).toEqual([400, 'invalid_job', 'look.story.at']);
+    expect(await field((j) => { j.look.style = 'classic'; j.shots[0].cues[0].typography = 'x'; })).toEqual([400, 'invalid_job', 'cue']);
+    expect(await field((j) => { j.look.style = 'neon'; })).toEqual([400, 'invalid_job', 'look.style']);
+    expect(await field((j) => { j.look.style = 'classic'; delete j.look.safe; })).toBe('ok');
+  });
+
+  test('rejects foreign paths, missing files and unknown projects', async () => {
     const base = await workFolder(['alice']);
     const home = path.join(base, 'alice', 'work');
     const code = (body) => prepareJob(body, {home}).then(() => 'ok', (e) => [e.statusCode, e.code, e.missing]);
-    expect(await code({job: {...job([shot(DEVICE)]), music: {path: 'uploads/m.mp4', startMs: 0}}})).toEqual([400, 'invalid_job', undefined]);
     expect(await code({job: job([shot('../../etc/passwd.mp4')])})).toEqual([400, 'invalid_job', undefined]);
     expect(await code({job: job([shot(DEVICE)], [{kind: 'image', path: '/Users/me/secret.png'}])})).toEqual([400, 'invalid_job', undefined]);
     expect(await code({job: job([shot(DEVICE)], [{kind: 'image', path: 'https://evil.example/x.png'}])})).toEqual([400, 'invalid_job', undefined]);
@@ -84,6 +131,22 @@ describe('prepareJob', () => {
     expect(await code({job: {...job([shot(DEVICE)]), sessionId: 'p2'}})).toEqual([404, 'project_not_found', undefined]);
     expect(await code({job: job([])})).toEqual([400, 'invalid_job', undefined]);
   });
+});
+
+test('results keep a loopback play link and a location, never anything else', () => {
+  const now = 1_000_000;
+  const base = {width: 1280, height: 720, fps: 24, durationMs: 2000, bytes: 10, sha256: 'a'.repeat(64), filename: 'none-1.mp4'};
+  const url = 'http://127.0.0.1:51234/r/' + 'A'.repeat(43) + '.mp4';
+  expect(checkResult({...base, localUrl: url, localUntil: now + 3600_000, location: '~/Movies/Neko Studio/Film/none-1.mp4'}, now))
+    .toEqual({...base, localUrl: url, localUntil: now + 3600_000, location: '~/Movies/Neko Studio/Film/none-1.mp4'});
+  for (const localUrl of ['http://localhost:51234/r/' + 'A'.repeat(43) + '.mp4', 'https://evil.example/r/' + 'A'.repeat(43) + '.mp4',
+    'http://127.0.0.1:51234/r/short.mp4', 'http://127.0.0.1:80/r/' + 'A'.repeat(43) + '.mp4', 'javascript:alert(1)']) {
+    expect(checkResult({...base, localUrl, localUntil: now + 1000}, now)).toEqual(base);
+  }
+  expect(checkResult({...base, localUrl: url, localUntil: now - 1}, now)).toEqual(base);
+  expect(checkResult({...base, localUrl: url, localUntil: now + 25 * 3600_000}, now)).toEqual(base);
+  expect(checkResult({...base, location: 'relative/x.mp4'}, now)).toEqual(base);
+  expect(checkResult({...base, location: '~/x\n.mp4'}, now)).toEqual(base);
 });
 
 test('the render scope stands alone', () => {

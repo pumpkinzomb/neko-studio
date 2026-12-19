@@ -3,3 +3,4 @@ export function applyTimeline(d:Draft,op:{type:'subtitles';clipId:string;text:st
 export function checkTimeline(d:unknown):Draft;
 export function arrangeTimeline(clips:Draft['clips']):{starts:number[];total:number;transitions:{type:string;durationMs:number}[]};
 export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:string;cues:number};
+export const MIN_RATE:number, MAX_RATE:number;

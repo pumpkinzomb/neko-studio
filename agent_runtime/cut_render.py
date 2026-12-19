@@ -42,6 +42,8 @@ MIN_TRANSITION_MS = 100
 MAX_TRANSITION_MS = 1500
 MAX_SHOTS = 500
 MAX_TOTAL_MS = 60 * 60 * 1000
+# Playback rates of shots and layers. FFmpeg's atempo takes 0.5..100 per filter, so slower rates chain two.
+MIN_RATE, MAX_RATE = .25, 2
 _STILL_FORMATS = {"image2", "png_pipe", "jpeg_pipe", "webp_pipe", "bmp_pipe", "tiff_pipe"}
 _STILL_CODECS = {"png", "mjpeg", "webp", "bmp", "tiff", "jpegls", "jpeg2000"}
 _LOG_TAIL = 2000
@@ -100,6 +102,17 @@ class CutPlan:
     @property
     def duration_ms(self) -> int:
         return _frames_to_ms(self.total_frames, self.fps)
+
+
+def atempo(rate) -> str:
+    """Pitch-preserving tempo filters for ``rate``, with a trailing comma, or "" at normal speed."""
+    if rate == 1:
+        return ""
+    steps = []
+    while rate < .5:
+        steps.append("atempo=0.5")
+        rate /= .5
+    return "".join(f"{s}," for s in steps) + f"atempo={rate:.6g},"
 
 
 def _ms_to_frames(ms: int, fps: int = FPS) -> int:
@@ -199,7 +212,7 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         if frames < max(1, head+tail):
             raise ValueError("Shot is too short for its transitions")
         rate = shots[i].get("rate", 1)
-        if type(rate) not in (int, float) or not .5 <= rate <= 2:
+        if type(rate) not in (int, float) or not MIN_RATE <= rate <= MAX_RATE:
             raise ValueError("Invalid playback rate")
         shot_plans.append(ShotPlan(i, path, start_ms, frames, focus_x, shots[i].get("fit") is True, head, tail, start_frame, cues, rate))
         cursor = start_frame + frames
@@ -234,6 +247,8 @@ def _parse_cues(shot_index: int, cues: Any, duration_ms: int) -> tuple[Cue, ...]
             direction = (style.get("look", "dialogue"), style.get("placement", "lower"))
             if direction[0] not in ("dialogue", "emphasis", "aside") or direction[1] not in ("lower", "picture", "middle"):
                 raise ValueError("Invalid caption direction")
+            if cue.get("typography") is not None and not isinstance(cue["typography"], dict):
+                raise ValueError("Invalid caption typography")
             result.append(Cue(start, end, text, direction, cue.get("point"), cue.get("typography")))
     return tuple(sorted(result, key=lambda c: (c.start_ms, c.end_ms)))
 
@@ -584,7 +599,7 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
         bg='0xe6f1f6' if comic else 'black'
         framing=(f"scale={w}:{w}:force_original_aspect_ratio=increase:flags=lanczos,"
                  f"crop={w}:{w}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f},pad={w}:{h}:0:{top}:color={bg}")
-    tempo = f"atempo={shot.rate}," if shot.rate != 1 else ""
+    tempo = atempo(shot.rate)
     rate = 1 if media["still"] else shot.rate
     video = (f"[0:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{rate},fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")

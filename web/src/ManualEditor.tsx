@@ -19,6 +19,7 @@ import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
 import {ExportSettings,useOutput} from './ExportSettings';
 import {PcRenderStatus,createError,useRenderJobs} from './PcRender';
+import {renderLookProblem} from '../render-look.mjs';
 import {exportChoice} from './renderDevice';
 import {tracks,activeItems,lockedChange,isSound} from './tracks';
 import {InsertControls,InsertPreview} from './VideoInserts';
@@ -280,6 +281,12 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  useEffect(()=>{if(active)pool(files)},[active,files]);
  const [checks,review]=useState<string[]>([]);
  const [proof,proofUrl]=useState('');
+ // A PC render played from the render PC's 127.0.0.1 link: if the player cannot load it, the row offers Open file.
+ // Loaded with crossorigin so the renderer sees Studio's Origin (it refuses requests without it).
+ const proofFail=useRef<{src:string;fail:()=>void}|null>(null);
+ const playPc=(src:string,fail?:()=>void)=>{proofFail.current=fail?{src,fail}:null;proofUrl(src)};
+ const proofCors=proofFail.current?.src===proof?'anonymous':undefined;
+ const proofError=()=>{const f=proofFail.current;if(f&&f.src===proof){proofFail.current=null;proofUrl('');f.fail()}};
  // Render on my PC: the account server queues the job, the user's render PC renders it (web/render-jobs.mjs).
  const pc=useRenderJobs(id,active&&ready);
  const onLocalhost=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -292,6 +299,8 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
      // Device-linked files are found by the PC itself; server files must exist here.
      if(clips.some(x=>!x.path.startsWith('local/')&&!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
      const body=makeJob(id,draft,p,output,ratio);body.preview=false;
+     const problem=renderLookProblem(JSON.parse(JSON.stringify(body)));
+     if(problem)throw Error(t('PC 렌더러가 읽을 수 없는 편집 설정이에요','The PC renderer cannot read this edit setting')+' · '+problem);
      try{await pc.create(p,body)}catch(e){throw Error(createError(e,t))}
    }
  }catch(e){fail(e instanceof Error?e.message:String(e))}finally{status('')}}
@@ -448,7 +457,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  <select disabled={!!progress} value={c.rate??1} onChange={e=>{
    try{pauseStage();timelineCommit(applyTimeline(draft,{type:'speed',clipId:c.id,rate:+e.target.value}),before)}
    catch{fail(t('클립 길이와 연결된 레이어를 확인하세요.','Check clip length and linked layers.'))}
- }}>{[...new Set([.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
+ }}>{[...new Set([.25,.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
  {!c.fit&&<input aria-label="Focus X" type="range" min={0} max={1} step=".01" value={c.focusX} onChange={e=>change(applyTimeline(draft,{type:'focus',clipId:c.id,x:+e.target.value}))}/>}
  <Join clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
  <InsertControls effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={rows} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/>
@@ -471,12 +480,12 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  })}
  {c&&!progress&&<><button aria-label="Earlier"  onClick={()=>move(index,index-1)}><ArrowLeft size={15}/></button><button disabled={time<Math.max(100,2*(transitions[index-1]?.durationMs||0))||time>c.durationMs-Math.max(100,2*(transitions[index]?.durationMs||0))||clips.length>=40} onClick={()=>change({...draft,clips:clips.flatMap(x=>x===c?splitClip(c,Math.round(time)):x)},index+1)}><Scissors size={15}/>{t('분할','Split')}</button><button aria-label="Later" onClick={()=>move(index,index+1)}><ArrowRight size={15}/></button><button aria-label="Remove scene" onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={15}/></button></>}</div>
  {clips.length>0&&active&&<TrackStack energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>}</div>
- {proof&&active&&<div className="mx-proof"><video controls playsInline src={proof} onLoadStart={initPreviewVolume}/><button onClick={()=>proofUrl('')}>×</button></div>}
+ {proof&&active&&<div className="mx-proof"><video key={proof} controls playsInline crossOrigin={proofCors} src={proof} onLoadStart={initPreviewVolume} onError={proofError}/><button onClick={()=>proofUrl('')}>×</button></div>}
  <ExportSettings output={output} onChange={v=>{configure(v);proofUrl('');link([])}} ko={ko} portrait busy={!!progress}/>
  <footer>{linked.length>0&&<button type="button" disabled={!!progress||!c||!!missingLocal.length} title={t('현재 화면 비율 · 로컬 엔진에서 실행','Current layout · run in the local engine')} onClick={exportRecipe}>{t('로컬 렌더 지시서 저장','Save local render recipe')}</button>}<button disabled={!!progress||!c||!!missingLocal.length} onClick={()=>render(true)}>{t('전환·효과 미리보기','Preview mix')}</button>{(Object.keys(platforms) as Target[]).filter(p=>view==='none'?p==='none':p!=='none').map(p=><label key={p}><input type="checkbox" disabled={!!progress} checked={targets.includes(p)} onChange={()=>check(targets.includes(p)?targets.filter(x=>x!==p):[...targets,p])}/>{p==='none'?t('원본 비율','Original'):platforms[p]}</label>)}
  {pc.state.supported&&<button type="button" className={choice==='pc'?undefined:'m-secondary'} disabled={!targets.length||!clips.length||!!progress} title={t('계정 서버가 작업을 보내고 내 PC가 출력해요','The server sends the job and your PC renders it')} onClick={()=>void renderOnPc()}>{t('내 PC에서 출력','Render on my PC')}</button>}
  <button className={choice==='pc'?'m-secondary':undefined} disabled={!targets.length||!clips.length||!!progress||!!missingLocal.length} onClick={()=>render()}>{progress||(linked.length?t('로컬 출력','Render locally'):t('선택 출력','Export selected'))}</button>
  {links.map(x=><a key={x.label} download={id+'-'+x.label+'.mp4'} href={x.url}>↓ {x.label}</a>)}
- <PcRenderStatus pc={pc} t={t} clips={clips} ko={ko}/>
+ <PcRenderStatus pc={pc} t={t} clips={clips} ko={ko} play={playPc}/>
  {err&&<small role="alert">{err}</small>}</footer></section>
 }

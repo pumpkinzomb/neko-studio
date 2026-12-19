@@ -105,15 +105,15 @@ const DEFINITIONS = [
   {name: 'timeline_edit', title: 'Edit timeline', scope: 'edit', hints: WRITE,
     description: 'Apply one edit at the exact saved revision and save it as a new revision (versioned; timeline_restore undoes it). Operations and their arguments: ' +
       'title (text, max 70 chars, 2 lines); caption (clip_id, cue_index from 0, text); focus (clip_id, focus_x 0..1); ' +
-      'subtitles (clip_id, subtitles: scene-relative SRT or WebVTT text that replaces the scene\'s unlocked captions); speed (clip_id, rate 0.5..2, captions follow); ' +
-      'layer_speed (layer_index, rate 0.5..2 for an audio or video overlay); mask (layer_index, mask object or null to remove); ' +
+      'subtitles (clip_id, subtitles: scene-relative SRT or WebVTT text that replaces the scene\'s unlocked captions); speed (clip_id, rate 0.25..2, captions follow); ' +
+      'layer_speed (layer_index, rate 0.25..2 for an audio or video overlay); mask (layer_index, mask object or null to remove); ' +
       'keyframes (layer_index, keys: upsert up to 32 motion keys at overlay-relative ms; x, y, opacity 0..100, size 10..100, text layers 30..100). ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 1},
       confirmed: {type: 'boolean', description: 'Deprecated and ignored. Approval is handled by the MCP client.'},
       operation: {type: 'string', enum: OPERATIONS}, text: {type: 'string', maxLength: 500},
       clip_id: {type: 'string', maxLength: 150}, cue_index: {type: 'integer', minimum: 0}, focus_x: {type: 'number', minimum: 0, maximum: 1},
-      subtitles: {type: 'string', minLength: 1, maxLength: 60_000}, rate: {type: 'number', minimum: 0.5, maximum: 2},
+      subtitles: {type: 'string', minLength: 1, maxLength: 60_000}, rate: {type: 'number', minimum: 0.25, maximum: 2},
       layer_index: {type: 'integer', minimum: 0}, mask: MASK, keys: {type: 'array', items: KEY, minItems: 1, maxItems: 32}},
     ['project_id', 'revision', 'operation'])},
   {name: 'timeline_restore', title: 'Restore timeline revision', scope: 'edit', hints: WRITE,

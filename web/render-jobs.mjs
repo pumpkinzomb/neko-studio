@@ -12,6 +12,7 @@ import {open, realpath, stat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {validateCut} from './cut-route.mjs';
+import {renderLookProblem} from './render-look.mjs';
 import {isRenderGrant} from './mcp-auth-store.mjs';
 import {limiter, resourceUrl} from './oauth.mjs';
 import {readSessionState, resolveArtifactPath} from './server-lib.mjs';
@@ -86,7 +87,10 @@ export async function prepareJob(body, {home, hashes = new Map()}) {
   const {job} = body;
   const label = body.label ?? '';
   if (typeof label !== 'string' || !LABEL.test(label)) throw invalid('invalid_job');
-  if (!job || typeof job !== 'object' || Array.isArray(job) || job.music || !validateCut(job, 'mixed')) throw invalid('invalid_job');
+  if (!job || typeof job !== 'object' || Array.isArray(job) || !validateCut(job, 'mixed')) throw invalid('invalid_job');
+  // Shapes the PC renderer reads by key (render-look.mjs): refuse here instead of failing on the PC.
+  const problem = renderLookProblem(job);
+  if (problem) throw invalid('invalid_job', {field: problem});
   if (JSON.stringify(job).length > RECIPE_LIMIT) throw invalid('too_large');
   const paths = mediaPaths(job);
   if (paths.length > MAX_MEDIA) throw invalid('too_many_media');
@@ -144,15 +148,26 @@ async function readJson(req, limit) {
 }
 
 const isInt = (v, min, max) => Number.isSafeInteger(v) && v >= min && v <= max;
-/** Metadata a device may report for a finished render. Never a path. */
-export function checkResult(value) {
+// The renderer's play link (integrations/neko-studio-renderer/results.mjs): loopback only, one random token.
+const LOCAL_URL = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/r\/[A-Za-z0-9_-]{43}\.mp4$/;
+export const LOCAL_URL_MAX_MS = 24 * 3600_000;
+/** Play link and where the file is (home shown as ~), both optional; dropped when malformed. */
+function localResult({localUrl, localUntil, location}, now) {
+  const extra = {};
+  const port = typeof localUrl === 'string' ? Number(LOCAL_URL.exec(localUrl)?.[1]) : 0;
+  if (port && port <= 65535 && isInt(localUntil, now + 1, now + LOCAL_URL_MAX_MS)) Object.assign(extra, {localUrl, localUntil});
+  if (typeof location === 'string' && location.length <= 400 && !/[\u0000-\u001f\u007f]/.test(location) && /^(?:~|\/|[A-Za-z]:\\)/.test(location)) extra.location = location;
+  return extra;
+}
+/** Metadata a device may report for a finished render, plus its optional play link and location. */
+export function checkResult(value, now = Date.now()) {
   if (!value || typeof value !== 'object') return null;
   const {width, height, fps, durationMs, bytes, sha256, filename} = value;
   const name = typeof filename === 'string' ? filename.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
   if (!isInt(width, 1, 16384) || !isInt(height, 1, 16384) || typeof fps !== 'number' || !(fps > 0 && fps <= 240) ||
       !isInt(durationMs, 1, 86_400_000) || !isInt(bytes, 1, Number.MAX_SAFE_INTEGER) || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
       !name || name.length > 200 || /[/\\]/.test(name)) return null;
-  return {width, height, fps, durationMs, bytes, sha256, filename: name};
+  return {width, height, fps, durationMs, bytes, sha256, filename: name, ...localResult(value, now)};
 }
 
 /**
@@ -240,7 +255,7 @@ export function createRenderJobs({renders, auth, workHome, signMedia, now = Date
       return reply(res, 200, {media: signedMedia(job)});
     }
     if (action === 'complete') {
-      const result = checkResult(value);
+      const result = checkResult(value, now());
       if (!result) return reply(res, 400, {error: 'invalid_result'});
       const outcome = await renders.finish(grant, id, {result});
       return outcome ? reply(res, outcome.changed ? 200 : 409, {status: outcome.status}) : reply(res, 404);
@@ -272,7 +287,7 @@ export function createRenderJobs({renders, auth, workHome, signMedia, now = Date
       try {
         prepared = await prepareJob(value, {home: workHome(account), hashes});
       } catch (e) {
-        if (e?.statusCode) return reply(res, e.statusCode, {error: e.code, ...(e.missing ? {missing: e.missing} : {})});
+        if (e?.statusCode) return reply(res, e.statusCode, {error: e.code, ...(e.missing ? {missing: e.missing} : {}), ...(e.field ? {field: e.field} : {})});
         throw e;
       }
       try {

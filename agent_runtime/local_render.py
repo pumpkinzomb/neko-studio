@@ -7,6 +7,8 @@ from pathlib import Path
 
 from .cut_render import render_cut
 
+MUSIC_SUFFIXES = {'.mp4', '.mov', '.m4v', '.m4a'}
+
 
 def media_id(file: Path) -> str:
     digest = hashlib.sha256()
@@ -26,8 +28,8 @@ def run(recipe: Path, files: list[Path], output: Path, preview=False):
 def run_payload(payload, files, output, preview=False, progress=None):
     if payload.get('version') != 1:
         raise ValueError('Unknown recipe version')
-    job = payload['job']
-    if job.get('music') or not 1 <= len(job['shots']) <= 500:
+    job = payload.get('job')
+    if not isinstance(job, dict) or not isinstance(job.get('shots'), list) or not 1 <= len(job['shots']) <= 500:
         raise ValueError('Unsupported recipe')
     if output.exists():
         raise FileExistsError(output)
@@ -44,14 +46,30 @@ def run_payload(payload, files, output, preview=False, progress=None):
                 '.mp4', '.mov', '.m4v', '.webm', '.png', '.jpg', '.jpeg', '.gif', '.webp'}:
             raise ValueError('Select all matching local originals')
         shots.append({**shot, 'path': str(media[key])})
-    look = job['look']
-    for layer in look.get('layers', []):
+    look = job.get('look')
+    if not isinstance(look, dict):
+        raise ValueError('Invalid look')
+    layers = look.get('layers', [])
+    if not isinstance(layers, list) or not all(isinstance(layer, dict) for layer in layers):
+        raise ValueError('Invalid layers')
+    for layer in layers:
         if layer.get('path') and layer['path'] not in media:
             raise ValueError('Select all matching layer files')
-    settings = look['output']
-    return render_cut(shots, job['transitions'], output.resolve(), portrait=job['portrait'],
-                      look=look, local_media=media, preview=preview, normalize=False, progress=progress,
-                      resolution=settings['resolution'], fps=settings['fps'], quality=settings['quality'])
+    settings = look.get('output', {})
+    if not isinstance(settings, dict):
+        raise ValueError('Invalid output settings')
+    music = job.get('music')
+    if music is not None:
+        # The replacement soundtrack, by content id like every other file (cut_render._final_pass).
+        start = music.get('startMs') if isinstance(music, dict) else None
+        key = music.get('path') if isinstance(music, dict) else None
+        if (not isinstance(key, str) or key not in media or media[key].suffix.lower() not in MUSIC_SUFFIXES
+                or type(start) is not int or not 0 <= start <= 86_400_000):
+            raise ValueError('Select the matching music file')
+        music = {'path': str(media[key]), 'startMs': start}
+    return render_cut(shots, job.get('transitions'), output.resolve(), portrait=job.get('portrait') is True,
+                      look=look, local_media=media, preview=preview, normalize=False, progress=progress, music=music,
+                      resolution=settings.get('resolution', 1080), fps=settings.get('fps', 30), quality=settings.get('quality', 'standard'))
 
 
 if __name__ == '__main__':

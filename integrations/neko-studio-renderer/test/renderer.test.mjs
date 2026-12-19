@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fetchToCache, findInFolders, mediaId, MediaError} from '../media.mjs';
-import {checkRecipe, publishUnique, runJob, safeName} from '../run.mjs';
+import {checkRecipe, displayPath, publishUnique, runJob, safeName} from '../run.mjs';
+import {createResultServer, parseRange} from '../results.mjs';
+import {agentPaths, agentPlist, installAgent, uninstallAgent} from '../launch-agent.mjs';
 import {folders, paths, serve} from '../renderer.mjs';
 
 let dir;
@@ -165,9 +167,17 @@ describe('runJob', () => {
     const job = {id: '0123456789abcdef', projectId: 'p1', projectName: 'My film / 1', label: 'shorts', media: [{id}],
       recipe: {version: 1, job: {shots: [{path: id}], preview: false}}};
     const api = fakeApi(job);
-    const ctx = {folders: [media], indexFile: path.join(dir, 'idx.json'), cacheDir: path.join(dir, 'c2'), outputRoot, studioRoot: await fakeStudio(), python};
+    const results = createResultServer({origin: 'https://studio.example'});
+    await results.start();
+    const ctx = {folders: [media], indexFile: path.join(dir, 'idx.json'), cacheDir: path.join(dir, 'c2'), outputRoot, studioRoot: await fakeStudio(), python, results};
     assert.equal(await runJob(job, api, ctx), 'done');
     const [, result] = api.calls.find((c) => c[0] === 'complete');
+    // Studio gets a play link for exactly this file, and where it is.
+    assert.match(result.localUrl, new RegExp(`^http://127\\.0\\.0\\.1:${results.port}/r/[A-Za-z0-9_-]{43}\\.mp4$`));
+    assert.ok(result.localUntil > Date.now());
+    assert.equal(result.location, displayPath(path.join(outputRoot, 'My film 1', result.filename)));
+    assert.equal(await (await fetch(result.localUrl, {headers: {origin: 'https://studio.example'}})).text(), 'rendered-video');
+    await results.close();
     assert.match(result.filename, /^shorts-\d{8}-\d{6}\.mp4$/);
     assert.equal(result.bytes, 14);
     assert.equal(result.sha256, createHash('sha256').update('rendered-video').digest('hex'));
@@ -255,5 +265,142 @@ describe('serve', () => {
     assert.equal(creds.refreshToken, 'nkr_' + '3'.repeat(64));
     assert.equal((await stat(p.credentials)).mode & 0o777, 0o600);
     await assert.rejects(stat(p.pid));
+  });
+});
+
+describe('play links (results.mjs)', () => {
+  const ORIGIN = 'https://studio.example';
+  const raw = (port, route, {method = 'GET', headers = {}} = {}) => new Promise((resolve, reject) => {
+    // node:http so Host and Origin can be set freely.
+    import('node:http').then(({request}) => {
+      const req = request({host: '127.0.0.1', port, path: route, method, headers}, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString()}));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  });
+
+  it('parses single byte ranges', () => {
+    assert.equal(parseRange(undefined, 10), null);
+    assert.deepEqual(parseRange('bytes=0-3', 10), {start: 0, end: 3});
+    assert.deepEqual(parseRange('bytes=5-', 10), {start: 5, end: 9});
+    assert.deepEqual(parseRange('bytes=-4', 10), {start: 6, end: 9});
+    assert.deepEqual(parseRange('bytes=8-100', 10), {start: 8, end: 9});
+    for (const bad of ['bytes=10-', 'bytes=4-2', 'bytes=-0', 'bytes=-', 'items=0-1', 'bytes=0-1,3-4']) assert.equal(parseRange(bad, 10), 'invalid', bad);
+  });
+
+  it('serves only its own files, with ranges, CORS for Studio only and the local network preflight', async () => {
+    const d = await sub('play');
+    const file = path.join(d, 'out.mp4');
+    await writeFile(file, '0123456789');
+    let t = Date.now();
+    const results = createResultServer({origin: ORIGIN, now: () => t, ttlMs: 60_000});
+    const port = await results.start();
+    const {url, expiresAt} = await results.add(file);
+    assert.equal(expiresAt, t + 60_000);
+    const route = new URL(url).pathname;
+    const host = {host: `127.0.0.1:${port}`};
+
+    const whole = await raw(port, route, {headers: {...host, origin: ORIGIN}});
+    assert.equal(whole.status, 200);
+    assert.equal(whole.body, '0123456789');
+    assert.equal(whole.headers['content-type'], 'video/mp4');
+    assert.equal(whole.headers['accept-ranges'], 'bytes');
+    assert.equal(whole.headers['access-control-allow-origin'], ORIGIN);
+    // Studio's <video crossorigin> sends Range requests with its Origin.
+    const studio = {...host, origin: ORIGIN};
+    const media = await raw(port, route, {headers: {...studio, range: 'bytes=2-5'}});
+    assert.equal(media.status, 206);
+    assert.equal(media.body, '2345');
+    assert.equal(media.headers['content-range'], 'bytes 2-5/10');
+    assert.equal((await raw(port, route, {headers: {...studio, range: 'bytes=20-'}})).status, 416);
+    const head = await raw(port, route, {method: 'HEAD', headers: studio});
+    assert.equal(head.headers['content-length'], '10');
+
+    // Preflight (Private Network Access / Local Network Access).
+    const pre = await raw(port, route, {method: 'OPTIONS', headers: {...host, origin: ORIGIN, 'access-control-request-method': 'GET',
+      'access-control-request-headers': 'range', 'access-control-request-private-network': 'true'}});
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers['access-control-allow-private-network'], 'true');
+    assert.equal(pre.headers['access-control-allow-origin'], ORIGIN);
+    assert.match(pre.headers['access-control-allow-headers'], /Range/);
+
+    // No Origin (a plain tab or another site's no-cors <video>), other sites, other host names
+    // (DNS rebinding), guessed tokens, other methods.
+    assert.equal((await raw(port, route, {headers: host})).status, 403);
+    assert.equal((await raw(port, route, {headers: {...host, origin: 'https://evil.example'}})).status, 403);
+    assert.equal((await raw(port, route, {method: 'OPTIONS', headers: {...host, origin: 'https://evil.example', 'access-control-request-private-network': 'true'}})).status, 403);
+    assert.equal((await raw(port, route, {headers: {host: `localhost:${port}`, origin: ORIGIN}})).status, 421);
+    assert.equal((await raw(port, route, {headers: {host: `rebind.example:${port}`, origin: ORIGIN}})).status, 421);
+    assert.equal((await raw(port, '/r/' + 'A'.repeat(43) + '.mp4', {headers: studio})).status, 404);
+    assert.equal((await raw(port, '/' + path.basename(file), {headers: studio})).status, 404);
+    assert.equal((await raw(port, route, {method: 'POST', headers: studio})).status, 405);
+
+    // A file swapped for a link is not followed.
+    await rm(file);
+    await symlink('/etc/hosts', file);
+    assert.equal((await raw(port, route, {headers: studio})).status, 404);
+    await rm(file);
+    await writeFile(file, 'again');
+    assert.equal((await raw(port, route, {headers: studio})).status, 200);
+    // Links expire.
+    t += 60_001;
+    assert.equal((await raw(port, route, {headers: studio})).status, 404);
+    await results.close();
+  });
+
+  it('keeps unexpired links across a restart on the same port', async () => {
+    const d = await sub('play-restart');
+    const file = path.join(d, 'out.mp4');
+    await writeFile(file, 'video');
+    const store = path.join(d, 'results.json');
+    const first = createResultServer({origin: ORIGIN, file: store});
+    const port = await first.start();
+    const {url} = await first.add(file);
+    await first.close();
+    assert.equal((await stat(store)).mode & 0o777, 0o600);
+    const second = createResultServer({origin: ORIGIN, file: store});
+    assert.equal(await second.start(), port);
+    assert.equal(await (await fetch(url, {headers: {origin: ORIGIN}})).text(), 'video');
+    await second.close();
+  });
+});
+
+describe('LaunchAgent (install-agent)', () => {
+  it('writes a per-user plist with absolute paths, KeepAlive and logs under ~/Library/Logs', () => {
+    const home = '/Users/me';
+    const plist = agentPlist({node: '/opt/homebrew/bin/node', script: '/Studio & Co/integrations/neko-studio-renderer/renderer.mjs', studioRoot: '/Studio & Co',
+      env: {NEKO_RENDERER_OUTPUT: '/Volumes/Work/Renders', SECRET: 'x'}, home});
+    assert.match(plist, /<key>Label<\/key><string>app\.nekostudio\.renderer<\/string>/);
+    assert.match(plist, /<string>\/opt\/homebrew\/bin\/node<\/string>\s*<string>\/Studio &amp; Co\/integrations\/neko-studio-renderer\/renderer\.mjs<\/string>\s*<string>serve<\/string>/);
+    assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
+    assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
+    assert.match(plist, /<string>\/Users\/me\/Library\/Logs\/neko-studio-renderer\/renderer\.log<\/string>/);
+    assert.match(plist, /<key>NEKO_RENDERER_OUTPUT<\/key><string>\/Volumes\/Work\/Renders<\/string>/);
+    assert.match(plist, /<key>NEKO_RENDERER_AGENT<\/key><string>1<\/string>/);
+    assert.doesNotMatch(plist, /SECRET/);
+    assert.throws(() => agentPlist({node: 'node', script: '/a.mjs', studioRoot: '/s', home}), /absolute/);
+  });
+
+  it('installs into gui/<uid> with launchctl and uninstalls, without sudo', async () => {
+    const home = await sub('agent-home');
+    const calls = [];
+    const exec = async (file, args) => { calls.push([file, ...args]); return {code: 0, stdout: '', stderr: ''}; };
+    const plist = await installAgent({script: '/s/integrations/neko-studio-renderer/renderer.mjs', studioRoot: '/s', node: '/usr/local/bin/node', home, uid: 501, platform: 'darwin', exec, env: {}});
+    assert.equal(plist, agentPaths(home).plist);
+    assert.equal((await stat(plist)).mode & 0o777, 0o644);
+    assert.ok((await stat(agentPaths(home).logs)).isDirectory());
+    assert.deepEqual(calls, [['/bin/launchctl', 'bootout', 'gui/501/app.nekostudio.renderer'], ['/bin/launchctl', 'bootstrap', 'gui/501', plist]]);
+    assert.ok(calls.every((c) => !c.includes('sudo')));
+    await assert.rejects(installAgent({script: '/s/r.mjs', studioRoot: '/s', home, uid: 501, platform: 'darwin', env: {},
+      exec: async (f, a) => ({code: a[0] === 'bootstrap' ? 5 : 0, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error'})}), /Input\/output error/);
+    calls.length = 0;
+    await uninstallAgent({home, uid: 501, platform: 'darwin', exec});
+    assert.deepEqual(calls, [['/bin/launchctl', 'bootout', 'gui/501/app.nekostudio.renderer']]);
+    await assert.rejects(stat(plist), {code: 'ENOENT'});
+    await assert.rejects(installAgent({script: '/s/r.mjs', studioRoot: '/s', home, platform: 'linux', exec}), /macOS/);
   });
 });

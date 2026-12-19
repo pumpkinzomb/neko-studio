@@ -3,6 +3,7 @@
 // file under the output folder (never overwriting), report metadata.
 import {spawn} from 'node:child_process';
 import {link, mkdir, rm, stat, unlink} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {MEDIA_ID, MediaError, fetchToCache, findInFolders, sha256File} from './media.mjs';
@@ -34,6 +35,11 @@ export async function publishUnique(source, dir, base) {
   throw new Error('No free output name');
 }
 
+/** Where the result is, for the user to find it: the home folder shown as `~`. */
+export function displayPath(file, home = os.homedir()) {
+  return home && (file === home || file.startsWith(home + path.sep)) ? '~' + file.slice(home.length) : file;
+}
+
 /** Every `path` in the recipe must be one of the job's content ids. */
 export function checkRecipe(recipe, ids) {
   if (!recipe || recipe.version !== 1 || !recipe.job || typeof recipe.job !== 'object' || !Array.isArray(recipe.job.shots)) return false;
@@ -47,7 +53,8 @@ export function checkRecipe(recipe, ids) {
 
 /**
  * job: the claim response job. api: {heartbeat(id, body), media(id), complete(id, body), fail(id, body)}.
- * ctx: {folders, indexFile, cacheDir, outputRoot, studioRoot, python, signal, log, fetchImpl, heartbeatMs}
+ * ctx: {folders, indexFile, cacheDir, outputRoot, studioRoot, python, signal, log, fetchImpl, heartbeatMs,
+ *       results (results.mjs server: a play link for Studio, optional)}
  * Returns 'done' | 'failed' | 'canceled' | 'lost'.
  */
 export async function runJob(job, api, ctx) {
@@ -159,9 +166,13 @@ export async function runJob(job, api, ctx) {
     const sha256 = await sha256File(output);
     const filename = await publishUnique(output, projectDir, safeName(job.label, 'render') + '-' + stamp(new Date()));
     progress = {stage: 'done', done: total, total};
+    const saved = path.join(projectDir, filename);
+    let play = null;
+    try { play = await ctx.results?.add(saved); } catch (e) { log('no play link: ' + e.message); }
     const reply = await api.complete(job.id, {width: result.width, height: result.height, fps: result.fps, durationMs: result.durationMs,
-      bytes: info.size, sha256, filename});
-    log(`saved ${path.join(projectDir, filename)}` + (reply ? '' : ' (the job was no longer held by this PC)'));
+      bytes: info.size, sha256, filename, location: displayPath(saved),
+      ...(play ? {localUrl: play.url, localUntil: play.expiresAt} : {})});
+    log(`saved ${saved}` + (reply ? '' : ' (the job was no longer held by this PC)'));
     return reply ? 'done' : 'lost';
   } catch (e) {
     log('job error: ' + e.message);

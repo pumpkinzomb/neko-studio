@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {UNSUPPORTED, exportChoice, jobLine, missingNames, parseRenderState, pollDelay, visibleJobs, type RenderJob, type RenderState} from './renderDevice';
+import {UNSUPPORTED, exportChoice, jobLine, missingNames, parseRenderState, playLink, pollDelay, visibleJobs, type RenderJob, type RenderState} from './renderDevice';
 import {createError} from './PcRender';
 
 const ko = (a: string) => a, en = (_: string, b: string) => b;
@@ -51,5 +51,21 @@ describe('render PC state', () => {
   it('explains create errors', () => {
     expect(createError(Object.assign(new Error('missing_media'), {missing: ['uploads/a.mp4']}), en)).toBe('Some files are missing on the server · uploads/a.mp4');
     expect(createError(new Error('too_many_jobs'), ko)).toContain('진행 중인 PC 작업이 너무 많아요');
+  });
+});
+
+describe('playing a PC result', () => {
+  const result = {width: 1280, height: 720, fps: 24, durationMs: 2000, bytes: 10, sha256: 'a'.repeat(64), filename: 'none.mp4'};
+  const url = 'http://127.0.0.1:51234/r/' + 'A'.repeat(43) + '.mp4';
+  it('offers the render PC link only while it is valid', () => {
+    expect(playLink(job({status: 'done', result: {...result, localUrl: url, localUntil: NOW + 1}}), NOW)).toBe(url);
+    expect(playLink(job({status: 'done', result: {...result, localUrl: url, localUntil: NOW}}), NOW)).toBeNull();
+    expect(playLink(job({status: 'done', result}), NOW)).toBeNull();
+    expect(playLink(job({status: 'done', result: {...result, localUrl: 'https://evil.example/x.mp4', localUntil: NOW + 1}}), NOW)).toBeNull();
+    expect(playLink(job({status: 'failed', result: {...result, localUrl: url, localUntil: NOW + 1}}), NOW)).toBeNull();
+  });
+  it('names the field a refused job could not use', () => {
+    expect(createError(Object.assign(new Error('invalid_job'), {field: 'look.safe'}), ko)).toContain('look.safe');
+    expect(createError(Object.assign(new Error('invalid_job'), {field: 'look.safe'}), en)).toBe('The PC renderer cannot read this edit setting · look.safe');
   });
 });

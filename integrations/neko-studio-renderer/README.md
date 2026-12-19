@@ -20,7 +20,30 @@ Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 출력**�
 - `status`, `logout`(서버 연결 해제 후 자격 증명 삭제).
 
 결과는 `~/Movies/Neko Studio/<프로젝트>/<템플릿>-<날짜-시각>.mp4`로 저장하고 기존 파일을 덮어쓰지 않는다.
-브라우저에는 파일 이름, 크기, 해시 같은 메타데이터만 보낸다. 1차에서는 결과를 업로드하지 않는다.
+결과를 업로드하지 않는다. 서버에는 파일 이름, 크기, 해시, PC 안 경로(홈은 `~`)와 재생 링크만 보낸다.
+
+## Studio에서 결과 재생
+`serve`는 127.0.0.1의 임의 포트에서 자기가 만든 결과만 파일별 임의 토큰으로 6시간 동안 내준다(`results.mjs`). Studio 편집기의
+PC 작업 줄에서 **재생**을 누르면 그 링크를 검수 플레이어로 연다. 요청은 Studio 출처(`Origin`)가 있어야 하고 `Host`는
+`127.0.0.1:<port>`여야 한다. 끄려면 `serve --no-play`.
+- Chrome: 공개 사이트(https://nekostudio.app)에서 127.0.0.1을 열려면 로컬 네트워크 접근 권한이 필요하다. 처음 재생할 때 Chrome이
+  묻는 창에서 허용한다. 거부했거나 링크가 만료됐거나 렌더러가 꺼져 있으면 **파일 열기**로 결과 파일을 고른다(업로드 없음).
+  경로는 "Finder에서 보기"에 나온다. 확인한 동작은 [설계 문서](../../docs/local-render-design.ko.md#결과-재생-pc의-127001-링크-안-되면-파일-열기)에 있다.
+- Safari는 확인하지 않았다. 막히면 파일 열기를 쓴다.
+
+## macOS 자동 시작 (LaunchAgent)
+    node integrations/neko-studio-renderer/renderer.mjs install-agent
+    node integrations/neko-studio-renderer/renderer.mjs uninstall-agent
+
+- `install-agent`는 `~/Library/LaunchAgents/app.nekostudio.renderer.plist`를 쓰고 `launchctl bootstrap gui/<uid>`로 올린다.
+  sudo가 필요 없다. 로그인하면 `serve`가 시작되고, 멈추면 다시 시작한다(KeepAlive, 30초 간격).
+- 먼저 `login`을 해 둔다. `--studio-root`, `--python`과 설치하는 셸의 `NEKO_RENDERER_*` 환경 변수, `LANG`을 plist에 적는다.
+  launchd는 PATH를 거의 비워서 시작하므로 PATH는 `/opt/homebrew/bin:/usr/local/bin:…`로 정한다(FFmpeg).
+- Node는 절대 경로로 적는다. Homebrew의 `/opt/homebrew/bin/node`처럼 같은 파일을 가리키는 고정 링크가 있으면 그것을 쓴다.
+  Node를 옮기거나 버전 관리자(nvm 등)로 바꿨으면 `install-agent`를 다시 실행한다.
+- 로그: `~/Library/Logs/neko-studio-renderer/renderer.log`. 상태: `launchctl print gui/$(id -u)/app.nekostudio.renderer`.
+- 로그인이 풀리면 렌더러는 10분 기다렸다가 끝나므로 launchd가 30초마다 다시 띄우지 않는다. 그동안 `login`을 하면 다음 시작부터 쓴다.
+- 자동 시작 중에 터미널에서 `serve`를 또 실행하면 "이미 실행 중"으로 멈춘다(설정 폴더당 하나).
 
 ## 파일 위치
 | 경로 | 내용 | 바꾸기 |
@@ -29,6 +52,8 @@ Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 출력**�
 | `~/.config/neko-studio-renderer/config.json`, `media-index.json` | 폴더 목록, 경로+크기+수정 시각별 해시 캐시 | `NEKO_RENDERER_HOME` |
 | `~/.cache/neko-studio-renderer/media/` | 서버 미디어 캐시. 이름이 내용 해시이며 받을 때 검증 | `NEKO_RENDERER_CACHE` |
 | `~/Movies/Neko Studio/` | 결과 | `NEKO_RENDERER_OUTPUT` |
+| `~/.config/neko-studio-renderer/results.json` | 재생 링크 토큰과 포트(0600) | `NEKO_RENDERER_HOME` |
+| `~/Library/LaunchAgents/app.nekostudio.renderer.plist`, `~/Library/Logs/neko-studio-renderer/` | 자동 시작, 로그 | `install-agent` 다시 실행 |
 
 로그인·토큰 갱신·잠금 코드는 [MCP 브리지](../neko-studio-mcp-bridge/bridge.mjs)와 같다. 연결은 Studio 설정 › MCP 연결에
 "렌더 PC"로 보이고 거기서 해제할 수 있다. 해제하면 다음 요청부터 거절되고, 받던 작업은 임대(2분)가 끝나면 큐로 돌아간다.
@@ -38,4 +63,5 @@ Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 출력**�
     NEKO_TEST_DATABASE_URL=postgres://… node --test test/e2e.test.mjs
 
 e2e는 실제 계정 서버, PostgreSQL, FFmpeg와 Pillow가 있는 Python(`.venv`, `NEKO_RENDERER_PYTHON`, 또는 `uv`)으로
-서버 업로드 하나와 기기 파일 하나를 실제로 렌더한다. 조건이 없으면 이유를 남기고 건너뛴다.
+서버 업로드 하나와 기기 파일 하나를 실제로 렌더한다. 두 번째 작업은 음악(기기의 `job.music`, 서버의 타임라인 오디오 트랙)과
+0.34배속 슬로모션을 렌더하고, 계속 실행 중인 `serve`의 재생 링크를 Range로 받아 본다. 조건이 없으면 이유를 남기고 건너뛴다.
