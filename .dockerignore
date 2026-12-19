@@ -47,6 +47,11 @@ web/**
 !web/publishing/
 web/publishing/**
 !web/publishing/*.mjs
+!web/db/
+web/db/**
+!web/db/*.mjs
+!web/db/migrations/
+!web/db/migrations/*.sql
 !web/src/
 web/src/**
 !web/src/**/*.tsx
