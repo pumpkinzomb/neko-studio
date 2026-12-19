@@ -96,15 +96,23 @@ In an applied production, use **Captions** to add shot-relative cues and preview
 **Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for private YouTube uploads and TikTok inbox drafts. Connections are optional and posting is never automatic.
 
 ### Local account preview (BYOK)
-Use the managed studio-accounts service (127.0.0.1:4174, built web/dist).
+Use the managed studio-accounts service (http://localhost:4174, built web/dist).
 The original single-user Studio on 4173 remains separate. Do not expose either to the internet.
+It shows the same Google landing as production. Copy `web/.env.local.example` to
+`web/.env.local` (chmod 600) for real Google sign-in; `accounts.mjs` loads it when
+`NEKO_LOGIN_FILE` is unset and `NEKO_DOMAIN` is empty. `NEKO_DEV_LOGIN=1` adds a
+password-free "개발용 로그인" button for the `dev-local` workspace; startup refuses it with
+`NEKO_DOMAIN` or a non-loopback listener. Setup and Google Cloud origins:
+[local Google login](../docs/local-google-login.ko.md). The legacy name/password page
+(existing local password accounts) needs `NEKO_LOGIN_MODE=password`.
 Each account uses its own name.localhost origin, short-lived server session, child process,
 project files, and SQLite history under ~/.neko-studio/.vimax/accounts/<name>/work.
 Browser-only preferences and unsaved drafts stay in that browser profile. Use separate
 OS/browser profiles on shared computers. No existing projects or keys are imported.
 Sign out in Settings. There is no password reset or vault recovery yet.
 
-Account mode uses a password-derived AES-GCM vault, not the personal YAML. The AI director
+Password accounts use a password-derived AES-GCM vault, Google and dev accounts a key
+derived from NEKO_LOGIN_MASTER (locally `.vimax/login-master.key` when unset), not the personal YAML. The AI director
 requires the signed-in account's LLM connection and explicit BYOK request. Provider usage
 is paid to the provider. Image/video credentials can be stored but are not wired to paid
 generation here. Local shell agent and shot actions are disabled in this mode.

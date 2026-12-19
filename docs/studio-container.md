@@ -124,8 +124,10 @@ outside Git and outside studio-data. Do not paste credentials into logs or chats
 
 Use ops/Caddyfile.google with the login overlay. Set NEKO_LOGIN_MODE=google,
 NEKO_GOOGLE_CLIENT_ID (public GIS web ID), NEKO_LOGIN_MASTER and NEKO_LOGIN_EMAILS
-in /etc/neko/login.env. Requires the nekochat.xyz Workspace hosted domain and a
-verified invited address. This mode does not use Google client secrets, passwords,
+in /etc/neko/login.env. Requires the nekochat.xyz Workspace hosted domain (override
+with NEKO_GOOGLE_HD; leave it unset in production) and a verified invited address.
+The same landing runs locally on http://localhost:<port>; see
+[local Google login](local-google-login.ko.md). This mode does not use Google client secrets, passwords,
 guest sessions, Apple or channel permissions. The canonical HTTPS origin is
 https://studio.nekochat.xyz and GIS redirects to /auth/social/google/callback.
 The wildcard DNS record points to the VM. On-demand TLS checks the private

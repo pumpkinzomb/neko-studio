@@ -1,11 +1,11 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {homeHead} from './site-pages.mjs';
+import {loginSite,isLoopbackAddress,isLoopbackHost} from './login-site.mjs';
 
 const uid=()=>randomBytes(32).toString('hex');
-const attr='; Path=/; Secure; HttpOnly; SameSite=Lax';
-const nonceCookie='__Host-studio_nonce';
-const returnCookie='__Host-studio_home';
+// Fixed name for the local dev sign-in workspace. Never derived from request input.
+export const DEV_ACCOUNT='dev-local';
 function cookie(req,key){
   const values=(req.headers.cookie||'').split(/;\s*/).filter(v=>v.startsWith(key+'='));
   return values.length===1?values[0].slice(key.length+1):'';
@@ -16,62 +16,119 @@ async function readForm(req){
   for await(const part of req){n+=part.length;if(n>16384)throw Error();chunks.push(Buffer.from(part))}
   return new URLSearchParams(Buffer.concat(chunks).toString());
 }
-export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))){
-  const origin='https://'+domain,client=env.NEKO_GOOGLE_CLIENT_ID,master=env.NEKO_LOGIN_MASTER;
+const autoPost=(action,name,value,label)=>'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio</title><body style="background:#090a0c;color:#eef1f4;display:grid;min-height:95vh;place-items:center;font:14px system-ui"><form method="post" action="'+action+'"><input type="hidden" name="'+name+'" value="'+value+'">'+label+'<noscript><button>계속</button></noscript></form>';
+// `where` is a production domain string or a loginSite() descriptor (local http://localhost:<port>).
+// `dev` adds the local-only dev sign-in; accounts.mjs decides it through devLoginEnabled().
+export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs')),{dev=false}={}){
+  const site=typeof where==='string'?loginSite({domain:where}):where;
+  if(dev&&site.secure)throw Error('Dev sign-in is local only');
+  const origin=site.origin,client=env.NEKO_GOOGLE_CLIENT_ID,master=env.NEKO_LOGIN_MASTER;
   const invited=new Set((env.NEKO_LOGIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
-  if(!/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(client)||!/^[a-f0-9]{64}$/.test(master||'')||!invited.size)throw Error('Incomplete Google login configuration');
-  const handoffs=new Map(),homes=new Map();
+  // Unset keeps the production Workspace domain. Empty (local testing only) accepts any invited address.
+  const hd=env.NEKO_GOOGLE_HD===undefined?'nekochat.xyz':env.NEKO_GOOGLE_HD.trim().toLowerCase();
+  const configured=/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(client||'')&&invited.size>0;
+  if(!/^[a-f0-9]{64}$/.test(master||'')||((site.secure||client||invited.size)&&!configured))throw Error('Incomplete Google login configuration');
+  const nonceCookie=site.cookie('studio_nonce'),returnCookie=site.cookie('studio_home');
+  const attr=site.attrs+'; SameSite=Lax';
+  const accountOrigin=name=>origin.slice(0,origin.indexOf('//')+2)+site.account(name);
+  const handoffs=new Map(),homes=new Map(),pending=new Map();
   const sign=(purpose,value)=>createHmac('sha256',Buffer.from(master,'hex')).update(JSON.stringify([purpose,'https://accounts.google.com',value])).digest('hex');
   function allowed(host){
-    return [...handoffs.values(),...homes.values()].some(x=>x.until>Date.now()&&host===x.name+'.'+domain);
+    return [...handoffs.values(),...homes.values()].some(x=>x.until>Date.now()&&host===site.account(x.name));
   }
+  // Everything except the browser binding (nonce cookie and g_csrf_token), which the caller checks.
+  async function verified(credential){
+    const {payload:p}=await jwtVerify(credential,keys,{issuer:['https://accounts.google.com','accounts.google.com'],audience:client,
+      algorithms:['RS256'],requiredClaims:['iat','exp','sub','nonce'],maxTokenAge:'10m'});
+    if(typeof p.sub!=='string'||!p.sub||p.aud!==client||(p.azp&&p.azp!==client)||
+      p.email_verified!==true||!invited.has(p.email?.toLowerCase())||(hd&&p.hd!==hd))return null;
+    return p;
+  }
+  function open(res,send,{name,key,profile}){
+    const ticket=uid(),home=uid(),script=uid();
+    handoffs.set(ticket,{name,key,home,profile,until:Date.now()+120000});
+    const target=accountOrigin(name);
+    res.setHeader('Set-Cookie',[nonceCookie+'='+attr+'; Max-Age=0',returnCookie+'='+home+attr+'; Max-Age=28800']);
+    res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+target);
+    return send(200,autoPost(target+'/auth/social/finish','ticket',ticket,'작업 공간을 여는 중…')+'<script nonce="'+script+'">document.forms[0].submit()</script></body></html>');
+  }
+  const google=p=>({name:'id-'+sign('name',p.sub).slice(0,26),key:sign('vault',p.sub),
+    // Only claims from the verified ID token above, for display in Studio settings.
+    profile:{provider:'google',email:p.email,name:typeof p.name==='string'?p.name:''}});
   async function handle({req,res,url,redirect,send,login}){
-    const {hostname,pathname:route}=url;
+    const {host,pathname:route}=url;
     const now=Date.now();
-    for(const map of [handoffs,homes])for(const [k,v] of map)if(v.until<=now)map.delete(k);
+    for(const map of [handoffs,homes,pending])for(const [k,v] of map)if(v.until<=now)map.delete(k);
     const fail=()=>redirect(origin+'/?error=login');
     res.setHeader('Referrer-Policy','strict-origin');
-    if(hostname===domain&&route==='/'&&req.method==='GET'){
+    if(host===site.root&&route==='/'&&req.method==='GET'){
       const home=homes.get(cookie(req,returnCookie));
-      if(home&&!url.searchParams.has('error'))return redirect('https://'+home.name+'.'+domain+'/');
-      const id=uid(),nonce=sign('nonce',id);
-      res.setHeader('Set-Cookie',nonceCookie+'='+id+'; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=600');
+      if(home&&!url.searchParams.has('error'))return redirect(accountOrigin(home.name)+'/');
+      let nonce='';
+      if(configured){
+        const id=uid();nonce=sign('nonce',id);
+        // Production: the GSI redirect is a cross-site POST, so the nonce cookie must be SameSite=None (needs Secure).
+        // Local http: Lax, checked on the same-site confirm step instead.
+        res.setHeader('Set-Cookie',nonceCookie+'='+id+site.attrs+(site.secure?'; SameSite=None':'; SameSite=Lax')+'; Max-Age=600');
+      }
       res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; font-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
-      return send(200,screen(client,nonce,origin,url.searchParams.has('error'),env));
+      return send(200,screen({client:configured?client:'',nonce,origin,error:url.searchParams.has('error'),dev,env}));
     }
     if(req.method!=='POST')return send(404);
-    if(route==='/auth/social/finish'&&hostname!==domain){
+    if(route==='/auth/social/finish'&&host!==site.root){
       if(req.headers.origin!==origin)return send(403);
       const ticket=(await readForm(req)).get('ticket');
       const entry=handoffs.get(ticket);
-      if(!entry||hostname!==entry.name+'.'+domain)return send(403);
+      if(!entry||host!==site.account(entry.name))return send(403);
       handoffs.delete(ticket);
       await login(entry.name,entry.key,entry.home,entry.profile);
       homes.set(entry.home,{name:entry.name,until:Date.now()+28800000});
       return redirect('/');
     }
-    if(hostname!==domain||route!=='/auth/social/google/callback')return send(404);
+    if(host!==site.root)return send(404);
+    if(route==='/auth/dev/start'&&dev){
+      // Re-checked per request: loopback Host, loopback peer and same-origin form only.
+      if(site.secure||!isLoopbackHost(host)||!isLoopbackAddress(req.socket?.remoteAddress)||req.headers.origin!==origin)return send(403);
+      return open(res,send,{name:DEV_ACCOUNT,key:sign('vault','dev:'+DEV_ACCOUNT),profile:{provider:'dev',email:'',name:'Dev (local)'}});
+    }
+    if(!configured)return send(404);
     try{
-      const fields=await readForm(req), csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
-      if(!csrf||fields.get('g_csrf_token')!==csrf||!/^([a-f0-9]{64})$/.test(id))return fail();
-      const {payload:p}=await jwtVerify(fields.get('credential'),keys,{issuer:['https://accounts.google.com','accounts.google.com'],audience:client,
-        algorithms:['RS256'],requiredClaims:['iat','exp','sub','nonce'],maxTokenAge:'10m'});
-      if(p.nonce!==sign('nonce',id)||typeof p.sub!=='string'||!p.sub||p.aud!==client||(p.azp&&p.azp!==client)||
-        p.email_verified!==true||!invited.has(p.email?.toLowerCase())||p.hd!=='nekochat.xyz')return fail();
-      const name='id-'+sign('name',p.sub).slice(0,26),ticket=uid(),home=uid(),script=uid();
-      // Only claims from the verified ID token above, for display in Studio settings.
-      const profile={provider:'google',email:p.email,name:typeof p.name==='string'?p.name:''};
-      handoffs.set(ticket,{name,key:sign('vault',p.sub),home,profile,until:Date.now()+120000});
-      const target='https://'+name+'.'+domain;
-      res.setHeader('Set-Cookie',[nonceCookie+'='+attr+'; Max-Age=0',returnCookie+'='+home+attr+'; Max-Age=28800']);
-      res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+target);
-      return send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio</title><body style="background:#090a0c;color:#eef1f4;display:grid;min-height:95vh;place-items:center;font:14px system-ui"><form method="post" action="'+target+'/auth/social/finish"><input type="hidden" name="ticket" value="'+ticket+'">작업 공간을 여는 중…<noscript><button>계속</button></noscript></form><script nonce="'+script+'">document.forms[0].submit()</script></body></html>');
+      if(route==='/auth/social/google/callback'){
+        const fields=await readForm(req);
+        if(site.secure){
+          const csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
+          if(!csrf||fields.get('g_csrf_token')!==csrf||!/^([a-f0-9]{64})$/.test(id))return fail();
+          const p=await verified(fields.get('credential'));
+          if(!p||p.nonce!==sign('nonce',id))return fail();
+          return open(res,send,google(p));
+        }
+        // Local http: the cross-site POST from Google carries no Lax cookies. Keep the verified token
+        // server-side for two minutes and bind it to this browser on a same-origin confirm POST.
+        const csrf=fields.get('g_csrf_token'),p=await verified(fields.get('credential'));
+        if(!csrf||!p)return fail();
+        const step=uid(),script=uid();
+        pending.set(step,{p,csrf,until:Date.now()+120000});
+        res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+origin);
+        return send(200,autoPost(origin+'/auth/social/google/confirm','step',step,'로그인 확인 중…')+'<script nonce="'+script+'">document.forms[0].submit()</script></body></html>');
+      }
+      if(route==='/auth/social/google/confirm'&&!site.secure){
+        if(req.headers.origin!==origin)return fail();
+        const step=(await readForm(req)).get('step'),entry=pending.get(step);
+        pending.delete(step);
+        const csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
+        if(!entry||!csrf||entry.csrf!==csrf||!/^([a-f0-9]{64})$/.test(id)||entry.p.nonce!==sign('nonce',id))return fail();
+        return open(res,send,google(entry.p));
+      }
+      return send(404);
     }catch{return fail()}
   }
   return {handle,allowed,forget:home=>homes.delete(home)};
 }
 
-function screen(client,nonce,origin,error,env){
+// Local only (see devLoginEnabled). Marked so nobody mistakes it for the production sign-in.
+const devButton='<form class="dev-login" method="post" action="/auth/dev/start"><button><span lang="ko">개발용 로그인</span><span lang="en">Dev sign-in</span></button><small><span lang="ko">로컬 전용 · 비밀번호 없이 dev-local 작업 공간을 엽니다</span><span lang="en">Local only · opens the dev-local workspace without a password</span></small></form>';
+const unconfigured='<div role="alert"><span lang="ko">이 로컬 서버에는 로그인이 설정되지 않았어요. web/.env.local 을 만들거나 NEKO_DEV_LOGIN=1 로 시작하세요.</span><span lang="en">Sign-in is not configured on this local server. Create web/.env.local or start with NEKO_DEV_LOGIN=1.</span></div>';
+function screen({client,nonce,origin,error,dev,env}){
   return `<!doctype html><html lang="ko" data-title-ko="Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지" data-title-en="Neko Studio · AI video editing studio with chat, cuts, captions and Shorts"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${homeHead(env)}<link rel="stylesheet" href="/site/studio.css"></head>
 <body class="login"><div id="field" aria-hidden="true"></div><header class="top"></header>
@@ -79,13 +136,14 @@ ${homeHead(env)}<link rel="stylesheet" href="/site/studio.css"></head>
 <h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
 <div lang="ko"><p class="tagline">한 장면에서 시작해, 한 편으로.</p><p class="sub">기획부터 컷 편집, 자막까지 AI와 함께 만드는 영상 스튜디오</p></div>
 <div lang="en"><p class="tagline">From one scene to a finished film.</p><p class="sub">Plan your story, cut footage and add captions with AI.</p></div>
-<section class="sign"><div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
-<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280"></div></section>
+<section class="sign">${client?`<div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
+<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280"></div>`:''}${dev?devButton:''}</section>
+${client||dev?'':unconfigured}
 ${error?'<div role="alert"><span lang="ko">로그인하지 못했어요. 초대받은 Google 계정으로 다시 시도해 주세요.</span><span lang="en">Sign-in failed. Try again with your invited Google account.</span></div>':''}
 <nav class="explore" lang="ko" aria-label="기능 둘러보기"><a href="/ai-video-editor">AI 영상 편집</a><a href="/shorts-editor">쇼츠·릴스 세로 편집</a><a href="/mcp-video-editing">MCP로 AI 에이전트와 편집</a></nav>
 <nav class="explore" lang="en" aria-label="Explore features"><a href="/en/ai-video-editor">AI video editor</a><a href="/en/shorts-editor">Shorts &amp; Reels editor</a><a href="/en/mcp-video-editing">Edit with AI agents over MCP</a></nav>
 <noscript>Google 로그인에는 JavaScript가 필요합니다. Enable JavaScript to sign in.</noscript></main>
 <footer><a href="/site/index.html"><span lang="ko">소개</span><span lang="en">About</span></a><a href="/site/privacy.html"><span lang="ko">개인정보처리방침</span><span lang="en">Privacy</span></a><a href="/site/terms.html"><span lang="ko">이용약관</span><span lang="en">Terms</span></a><a href="/site/data-deletion.html"><span lang="ko">데이터 삭제</span><span lang="en">Data deletion</span></a><a href="/site/contact.html"><span lang="ko">문의</span><span lang="en">Contact</span></a></footer>
-<script src="/site/site.js"></script><script src="/site/motion.js" defer></script><script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?'<script src="https://accounts.google.com/gsi/client" async defer></script>':''}
 </body></html>`;
 }

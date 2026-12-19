@@ -11,7 +11,7 @@ import {randomUUID} from 'node:crypto';
 it('separates accounts, provider settings, media, edits and project access via HTTP',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-'));
   const child=spawn(process.execPath,[fileURLToPath(new URL('./accounts.mjs',import.meta.url))],{
-    cwd,env:{NEKO_ACCOUNT_HOME:cwd,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',VIMAX_PYTHON_CMD:process.env.VIMAX_PYTHON_CMD||'python3',VIMAX_API_KEY:'not-for-accounts'},stdio:['ignore','pipe','inherit']});
+    cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_LOGIN_MODE:'password',PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',VIMAX_PYTHON_CMD:process.env.VIMAX_PYTHON_CMD||'python3',VIMAX_API_KEY:'not-for-accounts'},stdio:['ignore','pipe','inherit']});
   try{
     const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
     const call=(who,route,cookie='',method='GET',payload='',origin=who)=>new Promise((resolve,reject)=>{
@@ -118,7 +118,7 @@ it('keeps account MCP connections across logout and process restart until revoke
   // Restart on the same port: tokens are bound to the account's exact /mcp URL.
   const start=async(fixed='0')=>{
     const child=spawn(process.execPath,[fileURLToPath(new URL('./accounts.mjs',import.meta.url))],{
-      cwd,env:{NEKO_ACCOUNT_HOME:cwd,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:String(fixed)},stdio:['ignore','pipe','inherit']});
+      cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_LOGIN_MODE:'password',PATH:process.env.PATH,NEKO_ACCOUNT_PORT:String(fixed)},stdio:['ignore','pipe','inherit']});
     const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
     return {child,port};
   };
@@ -178,4 +178,60 @@ it('keeps account MCP connections across logout and process restart until revoke
     await stop(server.child);
     await rm(cwd,{recursive:true,force:true});
   }
+},30000);
+
+const accountsFile=fileURLToPath(new URL('./accounts.mjs',import.meta.url));
+it('local default is the Google landing on localhost, with the guarded dev sign-in',async()=>{
+  const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-google-'));
+  const loginFile=path.join(cwd,'login.env');
+  await writeFile(loginFile,'NEKO_GOOGLE_CLIENT_ID=test.apps.googleusercontent.com\nNEKO_LOGIN_EMAILS=user@nekochat.xyz\n',{mode:0o600});
+  const child=spawn(process.execPath,[accountsFile],{cwd,env:{NEKO_ACCOUNT_HOME:cwd,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',NEKO_LOGIN_FILE:loginFile,NEKO_DEV_LOGIN:'1'},stdio:['ignore','pipe','inherit']});
+  try{
+    const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
+    const root='localhost:'+port;
+    const call=(host,route,{method='GET',body='',cookie='',origin='http://'+root}={})=>new Promise((resolve,reject)=>{
+      const req=request({hostname:'127.0.0.1',port,method,path:route,headers:{host,cookie,origin,'content-type':'application/x-www-form-urlencoded'}},res=>{
+        let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,headers:res.headers}));
+      });req.on('error',reject);req.end(body);
+    });
+    // 127.0.0.1 is not the registered Google origin: send browsers to localhost.
+    expect((await call('127.0.0.1:'+port,'/?error=login')).headers.location).toBe('http://'+root+'/?error=login');
+    const page=await call(root,'/');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('<body class="login">');
+    expect(page.text).toContain('data-login_uri="http://'+root+'/auth/social/google/callback"');
+    expect(page.text).toContain('action="/auth/dev/start"');
+    expect(page.text).not.toMatch(/NEKO STUDIO|계정 이름|type="password"/);
+    expect(page.headers['set-cookie'][0]).toMatch(/^studio_nonce=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600$/);
+    expect(page.headers['content-security-policy']).toContain('frame-src https://accounts.google.com/gsi/');
+    expect((await call('alice.'+root,'/')).headers.location).toBe('http://'+root+'/');
+    expect((await call('alice.'+root,'/auth/create',{method:'POST',body:'password=x',origin:'http://alice.'+root})).status).toBe(404);
+    expect((await call(root,'/auth/dev/start',{method:'POST',origin:'http://evil.test'})).status).toBe(403);
+    const opened=await call(root,'/auth/dev/start',{method:'POST'});
+    const finish=new URL(opened.text.match(/action="([^"]+)"/)[1]);
+    expect(finish.host).toBe('dev-local.'+root);
+    const done=await call(finish.host,finish.pathname,{method:'POST',body:'ticket='+opened.text.match(/name="ticket" value="([^"]+)"/)[1]});
+    expect(done.status).toBe(303);
+    const session=done.headers['set-cookie'][0];
+    expect(session).toMatch(/^neko_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=28800$/);
+    const account=await call(finish.host,'/api/account',{cookie:session.split(';')[0]});
+    expect(JSON.parse(account.text)).toMatchObject({name:'dev-local',displayName:'Dev (local)'});
+  }finally{
+    if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
+    await rm(cwd,{recursive:true,force:true});
+  }
+},30000);
+
+it('refuses to start the dev sign-in with NEKO_DOMAIN or a non-loopback listener',async()=>{
+  const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-dev-'));
+  try{
+    for(const extra of [{NEKO_DOMAIN:'studio.example.test'},{NEKO_CONTAINER:'1'}]){
+      const child=spawn(process.execPath,[accountsFile],{cwd,env:{NEKO_ACCOUNT_HOME:cwd,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',NEKO_DEV_LOGIN:'1',...extra},stdio:['ignore','pipe','pipe']});
+      let err='',out='';child.stderr.on('data',c=>err+=c);child.stdout.on('data',c=>out+=c);
+      const [code]=await once(child,'exit');
+      expect(code).not.toBe(0);
+      expect(out).toBe('');
+      expect(err).toMatch(/NEKO_DEV_LOGIN/);
+    }
+  }finally{await rm(cwd,{recursive:true,force:true})}
 },30000);

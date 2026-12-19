@@ -1,5 +1,6 @@
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
-import {googleEntry} from './google-entry.mjs';
+import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
+import {loginSite,devLoginEnabled} from './login-site.mjs';
 import {socialLogin} from './social-login.mjs';
 import {landingFile,noindex,robotsTxt,sitemapXml} from './site-pages.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
@@ -26,7 +27,10 @@ if(domain && (domain.length>253 || !domain.includes('.') || !domain.split('.').e
 const scheme=domain?'https:':'http:';
 const cookieName=domain?'__Host-neko_session':'neko_session';
 const cookieAttrs='; Path=/; HttpOnly; SameSite=Lax'+(domain?'; Secure':'');
-const landing=()=>domain?'https://'+domain:'http://127.0.0.1:'+server.address().port;
+const landing=()=>domain?'https://'+domain:'http://localhost:'+server.address().port;
+const listenHost=process.env.NEKO_CONTAINER==='1'?'0.0.0.0':'127.0.0.1';
+// Local sign-in settings: NEKO_LOGIN_FILE, else web/.env.local when present (see web/.env.local.example).
+const localLoginFile=fileURLToPath(new URL('./.env.local',import.meta.url));
 const root=process.cwd();
 const serverFile=fileURLToPath(new URL('./server.mjs',import.meta.url));
 process.umask(0o077);
@@ -45,28 +49,32 @@ try{
   Object.assign(channelEnv,parseEnv(await readFile('channels.env','utf8')));
 }catch(e){if(e.code!=='ENOENT')throw e}
 const loginEnv={};
-if(domain && process.env.NEKO_LOGIN_FILE){
-  const file=process.env.NEKO_LOGIN_FILE;
+const loginFile=process.env.NEKO_LOGIN_FILE||(!domain&&await lstat(localLoginFile).then(()=>localLoginFile,()=>''));
+if(loginFile){
+  const file=loginFile;
   const info=await lstat(file);
   if(!info.isFile() || (info.mode & 0o077)!==0)throw Error('Login configuration must be private');
   Object.assign(loginEnv,parseEnv(await readFile(file,'utf8')));
 }
 const loginSettings={...loginEnv,...process.env};
-const googleOnly=domain&&loginSettings.NEKO_LOGIN_MODE==='google';
-const google=googleOnly?googleEntry(domain,loginSettings):null;
-const social=googleOnly?null:socialLogin(domain,loginSettings);
+const loginMode=loginSettings.NEKO_LOGIN_MODE||'';
+// Local default is the production Google landing; the legacy name/password page needs NEKO_LOGIN_MODE=password.
+if(!domain&&!['','google','password'].includes(loginMode))throw Error('NEKO_LOGIN_MODE must be google or password');
+const localGoogle=!domain&&loginMode!=='password';
+const devLogin=devLoginEnabled({domain,env:loginSettings,listenHost});
+let google=domain&&loginMode==='google'?googleEntry(domain,loginSettings):null;
+const social=google?null:socialLogin(domain,loginSettings);
 const channelSettings={...channelEnv,...process.env,NEKO_ACCOUNT_HOME:process.cwd()};
 const publishingGateway=channelGateway({env:channelSettings,quota:persistentQuota(channelSettings)});
 await directory('.vimax');await directory(base);
 // Account-level MCP connections survive browser logouts and restarts until revoked.
 // Signs dynamically registered OAuth client IDs. Private, created once, kept across restarts.
-async function clientKey(){
-  const file='.vimax/mcp-client.key';
+async function clientKey(file='.vimax/mcp-client.key'){
   await writeFile(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e});
   const info=await lstat(file);
   if(!info.isFile()||(info.mode&0o077)!==0)throw Error('mcp-client.key must be a private regular file');
   const key=Buffer.from((await readFile(file,'utf8')).trim(),'hex');
-  if(key.length!==32)throw Error('Invalid mcp-client.key');
+  if(key.length!==32)throw Error('Invalid '+file);
   return key;
 }
 const mcp=createStudioMcp({...accountPaths(base),secretKey:await clientKey()});
@@ -143,7 +151,7 @@ const server=createServer(async(req,res)=>{
     const host=req.headers.host, p=server.address().port;
     if(!host||!req.url.startsWith('/')||req.url.startsWith('//'))return send(400);
     if(req.method==='GET'&&req.url==='/healthz'&&host==='127.0.0.1:'+p)return send(200,'ok');
-    if(google&&host==='127.0.0.1:'+p&&req.method==='GET'&&req.url.startsWith('/internal/cert?')){
+    if(google&&domain&&host==='127.0.0.1:'+p&&req.method==='GET'&&req.url.startsWith('/internal/cert?')){
       const requested=new URL(req.url,'http://'+host).searchParams.get('domain');
       return send(google.allowed(requested)?200:403);
     }
@@ -177,8 +185,12 @@ const server=createServer(async(req,res)=>{
     if(url.pathname.startsWith('/api/publishing/')&&url.pathname.endsWith('/callback')){
       await publishingGateway.handle(req,res,url);return;
     }
-    if(google&&((host===domain&&url.pathname==='/')||url.pathname.startsWith('/auth/social/'))){
+    // Google only allows the registered origin (http://localhost:<port>); cookies are per host.
+    if(google&&!domain&&host==='127.0.0.1:'+p&&req.method==='GET'&&url.pathname==='/')return redirect(landing()+'/'+url.search);
+    if(google&&((rootHost&&url.pathname==='/')||url.pathname.startsWith('/auth/social/')||(rootHost&&url.pathname.startsWith('/auth/dev/')))){
       return await google.handle({req,res,url,send,redirect,login:async(name,key,homePointer,profile)=>{
+        // Never open a password account through the credential-free dev sign-in.
+        if(profile?.provider==='dev'&&(name!==DEV_ACCOUNT||await lstat(path.join(base,name,'identity.json')).then(()=>true,()=>false)))throw Error('dev account');
         const home=await workspace(name),token=random();
         sessions.set(token,{name,home,key,homePointer,profile:displayProfile(profile),live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
         res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
@@ -274,7 +286,13 @@ const server=createServer(async(req,res)=>{
     req.pipe(upstream);
   }catch{if(!res.headersSent)send(500);else res.destroy()}
 });
-server.listen(port,process.env.NEKO_CONTAINER==='1'?'0.0.0.0':'127.0.0.1',()=>console.log('Studio accounts: http://127.0.0.1:'+server.address().port));
+await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,listenHost,resolve)});
+if(localGoogle){
+  // Without NEKO_LOGIN_MASTER, a private per-vault key keeps local account names and vault keys stable.
+  const master=loginSettings.NEKO_LOGIN_MASTER||(await clientKey('.vimax/login-master.key')).toString('hex');
+  google=googleEntry(loginSite({port:server.address().port}),{...loginSettings,NEKO_LOGIN_MASTER:master},undefined,{dev:devLogin});
+}
+console.log('Studio accounts: http://127.0.0.1:'+server.address().port);
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
   for(const {child} of workers.values())child.kill();
   mcp.close();
