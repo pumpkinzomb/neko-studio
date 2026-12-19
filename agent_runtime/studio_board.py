@@ -175,13 +175,15 @@ def _remove_owned(board: Path, rel: str) -> None:
 
 
 @contextmanager
-def _locked(workspace: Path):
+def _locked(workspace: Path, shared: bool = False):
+    """Builds hold the lock exclusively; status reads share it. Readers may run in
+    another process (the account MCP server), so this is a file lock."""
     vimax = workspace / ".vimax"
     if fcntl is None or _kind(vimax) != "dir":
         yield
         return
     with open(vimax / "studio-board.lock", "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        fcntl.flock(handle, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
         try:
             yield
         finally:
@@ -436,6 +438,11 @@ def _result(state: str, plan: dict, changed: int) -> dict:
 
 
 def status(workspace: Path, session_id) -> dict:
+    with _locked(workspace, shared=True):
+        return _status(workspace, session_id)
+
+
+def _status(workspace: Path, session_id) -> dict:
     paths = _locate(workspace, session_id)
     production = _load_production(paths["production"])
     plan = _plan(production)

@@ -1,6 +1,6 @@
 // Drives the real server entry (source and installed layouts) with a production
 // built by the browser's own code. Offline: no provider, no generation.
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync} from 'node:fs';
 import {cp, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
@@ -12,6 +12,10 @@ import {checkProduction, sameProduction} from './production-projects.mjs';
 import {checkProductionAnswer, replaceShot, sampleAnswer, sampleRequest} from './src/production.ts';
 
 const source = path.dirname(fileURLToPath(import.meta.url));
+// The project Python, resolved like server.mjs does in a checkout: VIMAX_PYTHON_CMD, else the repo .venv
+// (`uv sync --frozen`, as in the Dockerfile and CI). A bare system python3 lacks the board's packages.
+const repoVenv = path.resolve(source, '../.venv/bin/python3');
+const python = process.env.VIMAX_PYTHON_CMD || (existsSync(repoVenv) ? repoVenv : 'python3');
 const cleanup = [];
 afterEach(async () => { while (cleanup.length) await cleanup.pop()(); });
 
@@ -48,7 +52,7 @@ async function start({root, client}, layout) {
     env: {...process.env, VIMAX_WORKSPACE_ROOT: root, VIMAX_WEB_PORT: '0', VIMAX_WEB_HOST: '127.0.0.1',
       VIMAX_AGENT_COMMAND: process.execPath, VIMAX_AGENT_ARGS: '',
       VIMAX_AGENT_ENTRY: layout === 'installed' ? path.resolve(source, '../main_agent.py') : path.join(source, 'test/controlled-agent.mjs'),
-      PYTHONPATH: '', VIMAX_PYTHON_CMD: process.env.VIMAX_PYTHON_CMD || 'python3'},
+      PYTHONPATH: '', VIMAX_PYTHON_CMD: python},
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const stop = async () => {
@@ -149,9 +153,13 @@ it('accepts exactly the browser production shape', () => {
   expect(sameProduction(production, production)).toBe(true);
 });
 
-// Needs the Python board module (agent_runtime/studio_board.py); offline, no provider.
+// Needs the Python board module (agent_runtime/studio_board.py) and the project runtime it imports
+// (pydantic, langchain_core, OpenCV); offline, no provider. CI provisions it and must not skip.
 const boardModule = path.resolve(source, '../agent_runtime/studio_board.py');
-it.runIf(existsSync(boardModule)).each(['source', 'installed'])('builds the offline ViMax storyboard of a saved production (%s)', async (layout) => {
+const boardRuntime = existsSync(boardModule) && spawnSync(python, ['-c', 'import agents.camera_image_generator, interfaces, pipelines.script2video_pipeline'],
+  {cwd: path.resolve(source, '..'), stdio: 'ignore', timeout: 60_000}).status === 0;
+if (!boardRuntime && process.env.CI) throw Error('CI must provide the project Python runtime (uv sync --frozen) for the storyboard tests');
+it.runIf(boardRuntime).each(['source', 'installed'])('builds the offline ViMax storyboard of a saved production (%s)', async (layout) => {
   const project = await workspace(layout);
   const api = await start(project, layout);
   const production = sample();

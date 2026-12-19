@@ -54,13 +54,21 @@ jobs:
           NEKO_DOMAIN=studio.example.test NEKO_MEDIA_ORIGIN=https://media.example.test STUDIO_VOLUME=neko-test STUDIO_DB_VOLUME=neko-test-db STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml config --quiet
           NEKO_DOMAIN=studio.example.test NEKO_MEDIA_ORIGIN=https://media.example.test STUDIO_VOLUME=neko-test STUDIO_DB_VOLUME=neko-test-db STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml -f ops/compose.login.yaml config --quiet
           python3 -m unittest discover -s tests -p test_release_ops.py
+      - name: Project Python runtime (same lockfile and uv as the Dockerfile)
+        run: |
+          # The storyboard tests import OpenCV, which needs the same system libraries the image installs.
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgl1 libglib2.0-0
+          pipx install uv==0.9.18
+          UV_PYTHON_DOWNLOADS=never ~/.local/bin/uv sync --frozen --no-dev --no-install-project --python python3.12
+          .venv/bin/python -c "import cv2; from agent_runtime import studio_board; import agents.camera_image_generator"
+          .venv/bin/python -m unittest tests/test_studio_board.py
       - working-directory: web
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs
+          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs media-origin.test.mjs
       - name: Neko Studio MCP bridge
         working-directory: integrations/neko-studio-mcp-bridge
         env:

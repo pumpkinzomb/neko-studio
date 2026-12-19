@@ -227,6 +227,23 @@ class StudioBoardTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.split(), ["missing", "[]"])
 
+    @unittest.skipIf(sys.platform == "win32", "file locks are POSIX-only here")
+    def test_status_waits_for_a_build_in_another_process(self):
+        # The account MCP server reads status while the project worker may be building.
+        import fcntl
+        import time
+        lock = open(self.workspace / ".vimax" / "studio-board.lock", "a+", encoding="utf-8")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code = ("from pathlib import Path; from agent_runtime.studio_board import status; "
+                f"print(status(Path('.').resolve(), {self.session!r})['state'])")
+        reader = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, cwd=self.workspace,
+                                  env={**os.environ, "PYTHONPATH": str(REPO)})
+        time.sleep(1.0)
+        self.assertIsNone(reader.poll(), "status must wait while a build holds the lock")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+        self.assertEqual(reader.communicate(timeout=60)[0].split(), ["missing"])
+
 
 if __name__ == "__main__":
     unittest.main()
