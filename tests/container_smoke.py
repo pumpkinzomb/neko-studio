@@ -59,6 +59,9 @@ def start(home, domain=''):
                NEKO_MEDIA_PORT='0' if local else '4175')
     if domain:
         env['NEKO_MEDIA_ORIGIN'] = 'https://media.' + domain
+    else:
+        # The smoke signs up through the local password form; the local default is now the Google landing.
+        env['NEKO_LOGIN_MODE'] = 'password'
     app = subprocess.Popen(['node', 'web/accounts.mjs'],env=env,stdout=subprocess.PIPE,text=True)
     port=int(app.stdout.readline().strip().split(':')[-1])
     host=domain or f'localhost:{port}'
