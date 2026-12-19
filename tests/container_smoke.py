@@ -126,7 +126,7 @@ def run(home, mode):
         snapshot = api('studio-edits?session='+project)
         assert snapshot['revision']==1 and snapshot['data']['fields']['captions']=='복원 확인'
         assert set(api('publishing/status')['channels'])=={'youtube','tiktok','instagram'}
-        video = http(clip,cookie=cookie)[0]
+        video = http(clip,cookie=cookie,expected=(200,302))[0]
         if mode=='first':
             digest = hashlib.sha256(video).digest()
             streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams',
