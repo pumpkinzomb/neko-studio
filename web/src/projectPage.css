@@ -1,0 +1,57 @@
+/* Project page: one card, typography and button style for every block (Storyboard, Edit, Advanced).
+   Mirrors the Storyboard card (.board-flow in styles.css). */
+.studio-card,.project-plan .edit-monitor{border:1px solid var(--line);border-radius:12px;background:var(--surface-soft);padding:10px 12px;font-size:13px;color:var(--ink)}
+.studio-card-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;min-width:0}
+.studio-card-icon{display:grid;flex:none;place-items:center;width:30px;height:30px;border-radius:9px;color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.studio-card-copy{display:flex;flex:1 1 220px;flex-direction:column;gap:1px;min-width:0}
+.studio-card-copy strong{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;margin:0}
+.studio-card-copy>span{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.studio-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+.studio-card-note{flex-basis:100%;margin:0;color:var(--muted);font-size:11.5px}
+.studio-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;border:1px solid var(--line-strong);color:var(--muted);font-size:10.5px;font-weight:600}
+.studio-status{color:var(--blue);font-size:12px}
+:is(.project-plan,.studio-card) :is(.studio-btn,.studio-select),.project-plan .edit-monitor :is(.studio-btn,.studio-select){display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:5px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;text-decoration:none;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);cursor:pointer}
+.project-plan :is(.studio-btn,.studio-select):hover:not(:disabled):not([aria-disabled]){border-color:var(--muted)}
+.project-plan :is(.studio-btn,.studio-select):disabled,.project-plan .studio-btn[aria-disabled]{opacity:.55;cursor:default}
+.project-plan .studio-select{padding-right:6px}
+
+/* Collapsed "Advanced" card at the bottom of the page. */
+.studio-advanced>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
+.studio-advanced>summary::-webkit-details-marker{display:none}
+.studio-advanced .studio-chevron{margin-left:auto;color:var(--muted);transition:transform .15s}
+.studio-advanced[open] .studio-chevron{transform:rotate(180deg)}
+.studio-advanced[open]>summary{padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+.studio-advanced .studio-card-icon{color:var(--muted)}
+
+/* Edit card: review / editor views and its sub-panels (Music direction, Check cut). */
+.project-plan .edit-monitor .edit-head{gap:8px 10px}
+.project-plan .edit-monitor .edit-head strong{margin-right:0}
+.edit-views{display:inline-grid;grid-auto-flow:column;gap:2px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.project-plan .edit-monitor .edit-views button{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 11px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:12px;font-weight:600}
+.project-plan .edit-monitor .edit-views button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0 / 14%)}
+.project-plan .edit-monitor .edit-views button:not([aria-selected=true]):hover{color:var(--ink)}
+.studio-sub{margin:12px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.studio-sub-head{display:flex;flex-direction:column;gap:1px;min-width:0}
+.studio-sub-head strong{font-size:13px;font-weight:650}
+.studio-sub-head>span{color:var(--muted);font-size:12px;font-weight:400}
+details.studio-sub>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;cursor:pointer}
+details.studio-sub>summary::-webkit-details-marker{display:none}
+details.studio-sub>summary::after{content:'';flex:none;width:7px;height:7px;margin-right:4px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg) translateY(-2px);transition:transform .15s}
+details.studio-sub[open]>summary::after{transform:rotate(225deg) translateY(-2px)}
+details.studio-sub[open]>summary{margin-bottom:8px}
+.project-plan .music-desk.studio-sub{margin:12px 0 0;border-top:1px solid var(--line)}
+.project-plan .edit-monitor :is(.studio-sub,.edit-screen) button:not(.studio-btn):not(.cut-clip):not([role=tab]):not(.edit-list button){min-height:28px;padding:4px 9px;font-size:12px;font-weight:600;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
+.project-plan .edit-monitor :is(.studio-sub,.edit-screen) button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--canvas)}
+.project-plan .edit-monitor .studio-sub label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink)}
+.project-plan .edit-monitor input[type=checkbox]{accent-color:var(--ink);width:14px;height:14px}
+.project-plan .edit-monitor input[type=range]{accent-color:var(--ink)}
+.project-plan .edit-output-review .edit-head{margin-top:8px}
+.project-plan .edit-monitor a:not(.studio-btn){color:var(--blue)}
+.project-plan .edit-monitor [role=status]:not(.studio-status){color:var(--muted)}
+/* "Current plan" list next to the review player: one row per shot. */
+.project-plan .edit-list>strong{font-size:12px;font-weight:650;color:var(--muted)}
+.project-plan .edit-list p{margin:0;color:var(--muted);font-size:12px}
+.project-plan .edit-monitor .edit-list button{flex:none;display:block;padding:9px 10px;font-size:12.5px;font-weight:400;line-height:1.45;text-align:left;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink)}
+.project-plan .edit-monitor .edit-list button b{font-weight:650}
+.project-plan .edit-monitor .edit-list button:disabled{opacity:.7;cursor:default}
+.project-plan .edit-monitor .edit-list button[aria-current=step]{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--surface))}

@@ -1,8 +1,9 @@
 import {EditBackup} from './EditBackup';
 import {EditMonitor,type RenderStage} from './EditMonitor';
+import './projectPage.css';
 import type {Artifact} from './types';
 import {useMemo} from 'react';
-import {ChevronDown, RotateCcw} from 'lucide-react';
+import {ChevronDown, RotateCcw, SlidersHorizontal} from 'lucide-react';
 import {ProductionStages} from './ProductionPanel';
 import {useI18n} from './LocaleContext';
 import {StoryboardControl, type BoardTab} from './StoryboardControl';
@@ -56,12 +57,11 @@ export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRe
         </button>
         <h1 id="project-plan-title" title={title}>{title}</h1>
       </header>
-      {production&&state.sessionId&&<EditBackup key={state.sessionId+productionIdentity(production)} session={state.sessionId} work={productionIdentity(production)}/>}
       {production && (
         <StoryboardControl key={state.sessionId} sessionId={state.sessionId} production={production}
           onOpen={onOpenBoard} onBuilt={onBoardBuilt} />
       )}
-      {production&&<EditMonitor key={state.sessionId} projectId={state.sessionId} files={files} production={production} stage={stage} refresh={refresh}/>}
+      {production&&<EditMonitor key={state.sessionId} projectId={state.sessionId} title={title} files={files} production={production} stage={stage} refresh={refresh}/>}
       {state.status === 'error' && (
         <div className="inline-error project-plan-error" role="alert">
           <span>{t('projectPlan.loadFailed', {reason: state.error ?? ''})}</span>
@@ -71,6 +71,17 @@ export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRe
       {production && (
         <ProductionStages key={productionIdentity(production)} projectId={state.sessionId} production={production}
           parkedShotIds={parkedShotIds} onEditShot={onEditShot} />
+      )}
+      {/* Advanced and backup tools stay collapsed at the bottom of the page. */}
+      {production && state.sessionId && (
+        <details className="studio-card studio-advanced">
+          <summary>
+            <span className="studio-card-icon" aria-hidden="true"><SlidersHorizontal size={16} /></span>
+            <span className="studio-card-copy"><strong>{t('projectPlan.advanced')}</strong><span>{t('projectPlan.advancedHint')}</span></span>
+            <ChevronDown className="studio-chevron" size={16} aria-hidden="true" />
+          </summary>
+          <EditBackup key={state.sessionId + productionIdentity(production)} session={state.sessionId} work={productionIdentity(production)} />
+        </details>
       )}
     </section>
   );

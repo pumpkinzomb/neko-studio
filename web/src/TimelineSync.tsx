@@ -3,7 +3,7 @@ import {canPull} from './timelinePull';
 import type {Draft} from './manualModel';
 import {checkTimeline} from '../timeline.mjs';
 
-export function TimelineSync({id,ko,draft,restore,active}:{active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean}){
+export function TimelineSync({id,ko,draft,restore,active,saveRequest=0,onState}:{active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
  const [rev,setRev]=useState<number>();
  const [busy,setBusy]=useState(false),[msg,note]=useState('');
  const [conflict,block]=useState(false);
@@ -76,10 +76,48 @@ export function TimelineSync({id,ko,draft,restore,active}:{active:boolean;id:str
    note(save?(live.current===draft?t('저장됨','Saved'):t('이후 변경은 미저장','More edits pending')):t('불러옴','Loaded'));
   }catch{note(t('동기화 실패 · 브라우저 초안 유지','Sync failed · browser draft retained'))}finally{setBusy(false)}
  }
- return <details className="bin-group"><summary>{t('타임라인 동기화','Timeline sync')} {rev!==undefined?'v'+rev:''} {conflict&&t('· 새 버전','· Updated')}</summary>
-  <small>{t('컷·자막·레이어·파일 식별자와 이름만 저장합니다. 원본은 제외됩니다.','Save edits, file names and IDs, not media.')}</small>
-  <button type="button" disabled={busy||rev===undefined||conflict} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>
-  <button type="button" disabled={busy||(!rev&&!conflict)} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>
-  <small role="status">{conflict?t('다른 버전이 있어요. 덮어쓰지 않았습니다.','Version changed. Not overwritten.'):msg}</small>
- </details>;
+ // The editor can ask for the same "Save to server" once (e.g. after seeding from a cut). Waits until the revision is known.
+ const asked=useRef(saveRequest);
+ useEffect(()=>{
+  if(saveRequest===asked.current||rev===undefined||busy||conflict)return;
+  asked.current=saveRequest;void sync(true);
+ },[saveRequest,rev,busy,conflict]);
+ // Presentation only: a compact status for the editor's top bar. Conflict and "load latest" appear only when needed.
+ const raw=JSON.stringify(draft);
+ let normal=raw;
+ try{normal=JSON.stringify(checkTimeline(draft))}catch{/* invalid drafts are refused on save */}
+ const dirty=baseline.current?raw!==baseline.current&&normal!==baseline.current:draft.clips.length>0||!!draft.heading;
+ const state=rev===undefined?'connecting':conflict?'conflict':busy?'busy':dirty?'local':'synced';
+ const label={connecting:t('연결 중 · 브라우저에 저장됨','Connecting · saved in browser'),conflict:t('서버에 새 버전이 있어요','Newer version on server'),
+   busy:t('동기화 중…','Syncing…'),local:t('이 브라우저에 저장됨','Saved in this browser'),synced:t('저장됨 · 서버 동기화','Saved · synced')}[state];
+ const [open,setOpen]=useState(false);
+ const box=useRef<HTMLDivElement>(null);
+ const report=useRef(onState);report.current=onState;
+ // Tells the editor whether the server already has a timeline (rev>0) so it can hide first-run actions.
+ useEffect(()=>{report.current?.(rev===undefined?'connecting':conflict?'conflict':rev>0?'server':'empty')},[rev,conflict]);
+ useEffect(()=>{
+  if(!open)return;
+  const close=(e:Event)=>{if(!box.current?.contains(e.target as Node))setOpen(false)};
+  const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)};
+  document.addEventListener('pointerdown',close);document.addEventListener('keydown',esc);
+  return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',esc)};
+ },[open]);
+ return <div className="nle-sync" data-state={state} ref={box}>
+  <button type="button" className="nle-sync-status" aria-expanded={open} onClick={()=>setOpen(v=>!v)}
+    title={t('편집은 이 브라우저에 바로 저장돼요. 서버에 저장하면 다른 기기와 AI PD가 같은 편집을 봐요.','Edits save in this browser right away. Save to server so other devices and the AI PD see them.')}>
+   <i aria-hidden="true"/>{label}
+  </button>
+  {state==='local'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>}
+  {state==='conflict'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>}
+  {open&&<div className="nle-sync-pop">
+   <strong>{t('타임라인 동기화','Timeline sync')}{rev?' · v'+rev:''}</strong>
+   <small>{t('컷·자막·레이어·파일 식별자와 이름만 저장합니다. 원본은 제외됩니다.','Save edits, file names and IDs, not media.')}</small>
+   {conflict&&<small role="alert">{t('다른 버전이 있어요. 덮어쓰지 않았습니다.','Version changed. Not overwritten.')}</small>}
+   <div>
+    <button type="button" disabled={busy||rev===undefined||conflict} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>
+    <button type="button" disabled={busy||(!rev&&!conflict)} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>
+   </div>
+  </div>}
+  <small className="nle-sync-note" role="status">{conflict?'':msg}</small>
+ </div>;
 }

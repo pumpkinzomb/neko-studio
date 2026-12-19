@@ -1,4 +1,5 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from 'react';
+import {createPortal} from 'react-dom';
 import {ChevronsUpDown, LogOut, Settings} from 'lucide-react';
 import {AccountEntry} from './AccountEntry';
 import {useI18n} from './LocaleContext';
@@ -60,27 +61,72 @@ export function AccountSettings() {
   </section>;
 }
 
-/** Account chip at the bottom of the sidebar: identity, then Settings and Sign out. */
+/** Where the account popover opens: beside the sidebar, bottom-aligned with the chip, or above the chip when there is no room. */
+export function accountMenuPlacement(chip: {left: number; top: number; bottom: number}, sidebarRight: number, viewport: {width: number; height: number}, menuWidth = 240) {
+  const gap = 8;
+  const beside = sidebarRight + gap;
+  if (beside + menuWidth <= viewport.width - gap) return {left: beside, bottom: Math.max(gap, viewport.height - chip.bottom)};
+  return {left: Math.max(gap, Math.min(chip.left, viewport.width - menuWidth - gap)), bottom: Math.max(gap, viewport.height - chip.top + 6)};
+}
+
+/** Account chip at the bottom of the sidebar. The menu is a popover with the identity, Settings and Sign out. */
 export function SidebarAccount({onSettings}: {onSettings: () => void}) {
   const {t} = useI18n();
   const account = useAccount(true);
   const labels = accountLabels(account, t);
   const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<{left: number; bottom: number}>();
   const root = useRef<HTMLDivElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const button = chip.current;
+      if (!button) return;
+      const sidebar = button.closest('.sidebar')?.getBoundingClientRect() ?? button.getBoundingClientRect();
+      setPlace(accountMenuPlacement(button.getBoundingClientRect(), sidebar.right, {width: window.innerWidth, height: window.innerHeight}));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
-    const close = (event: Event) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    menu.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
+    const close = (event: Event) => {
+      const target = event.target as Node;
+      if (!root.current?.contains(target) && !menu.current?.contains(target)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      chip.current?.focus();
+    };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', escape); };
   }, [open]);
+  function arrows(event: ReactKeyboardEvent) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? []);
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    event.preventDefault();
+    items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+  }
+  const name = [labels.primary, labels.secondary].filter(Boolean).join(' · ');
   return <div className="primary-nav sidebar-account" ref={root}>
-    {open && <div className="sidebar-account-menu" role="menu">
-      <button type="button" role="menuitem" onClick={() => { setOpen(false); onSettings(); }}><Settings size={16}/><span>{t('nav.settings')}</span></button>
-      <form method="post" action="/auth/logout"><button type="submit" role="menuitem"><LogOut size={16}/><span>{t('account.signOut')}</span></button></form>
-    </div>}
-    <button type="button" className={open ? 'is-active' : ''} aria-haspopup="menu" aria-expanded={open} aria-label={t('account.menu')} onClick={() => setOpen(v => !v)}>
+    {open && createPortal(<div className="sidebar-account-menu" role="menu" ref={menu} aria-label={t('account.menu')} onKeyDown={arrows}
+      style={place ? {left: place.left, bottom: place.bottom} : {visibility: 'hidden'}}>
+      <div className="sidebar-account-who">
+        <span className="account-avatar" aria-hidden="true">{labels.initial}</span>
+        <span className="account-names"><strong>{labels.primary}</strong>{labels.secondary && <small>{labels.secondary}</small>}</span>
+      </div>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); onSettings(); }}><Settings size={16} aria-hidden="true"/><span>{t('nav.settings')}</span></button>
+      <form method="post" action="/auth/logout"><button type="submit" role="menuitem"><LogOut size={16} aria-hidden="true"/><span>{t('account.signOut')}</span></button></form>
+    </div>, document.body)}
+    <button ref={chip} type="button" className={open ? 'is-active' : ''} aria-haspopup="menu" aria-expanded={open} aria-label={t('account.menu') + (name ? ' · ' + name : '')}
+      title={name || undefined} onClick={() => setOpen(v => !v)}>
       <span className="account-avatar" aria-hidden="true">{labels.initial}</span>
       <span className="account-names"><strong>{labels.primary}</strong>{labels.secondary && <small>{labels.secondary}</small>}</span>
       <ChevronsUpDown size={14} aria-hidden="true"/>

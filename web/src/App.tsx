@@ -50,7 +50,7 @@ import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
 import {NekoMark, Wordmark} from './Brand';
 import {GeneralSettings} from './GeneralSettings';
 import {McpSettings} from './McpSettings';
-import {PdChatComposer, PdChatStream, usePdChat} from './PdChat';
+import {PdChatComposer, PdChatContext, PdChatStream, usePdChat} from './PdChat';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
@@ -461,6 +461,7 @@ export default function App() {
   }, [plan, plannerOpen]);
 
   return (
+    <PdChatContext.Provider value={accountChat ? pd : null}>
     <div className={railExpanded?"app-shell rail-expanded":"app-shell"}>
       <Sidebar
         open={sidebarOpen}
@@ -729,6 +730,7 @@ export default function App() {
         onConfirm={() => void newProject()}
       />
     </div>
+    </PdChatContext.Provider>
   );
 }
 
@@ -753,7 +755,7 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
       <ResizablePanel side="navigation" className={`sidebar ${open ? 'is-open' : 'is-collapsed'} ${mobileOpen ? 'is-mobile-open' : ''}`}>
         <div className="sidebar-brand">
           <span className="brand-lockup"><NekoMark size={22} className="brand-mark" /><Wordmark /></span>
-          <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label={t('nav.collapse')}>
+          <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label={t('nav.toggle')} title={t('nav.toggle')}>
             <PanelLeftClose size={17} /><PanelLeftOpen className="rail-open" size={17}/>
           </button>
           <button className="icon-button mobile-only" onClick={onMobileClose} aria-label={t('nav.close')}><X size={18} /></button>

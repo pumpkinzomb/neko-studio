@@ -9,6 +9,7 @@ import {DEFAULT_SAFE_PREFS} from './safeArea/safeModel';
 import {ExportReview} from './ExportReview';
 import {initPreviewVolume} from './previewVolume';
 import {useRef,useState,useEffect} from 'react';
+import {Download,Eye,Film,Maximize2,RefreshCw,Scissors} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {shotTimeline,type Production} from './production';
 import type {Artifact} from './types';
@@ -20,7 +21,7 @@ export function stageText(stage:RenderStage,ko:boolean){
     stage.phase==='error'?(ko?'렌더링 실패':'Render failed'):(ko?'소스 확인 중':'Checking sources');
   return (stage.preview?(ko?'미리보기 · ':'Preview · '):'')+label;
 }
-export function EditMonitor({projectId,files,production,stage,refresh}:{projectId:string;files:Artifact[];production:Production;stage?:RenderStage;refresh:()=>void}){
+export function EditMonitor({projectId,title,files,production,stage,refresh}:{projectId:string;title?:string;files:Artifact[];production:Production;stage?:RenderStage;refresh:()=>void}){
   const ko=useI18n().locale==='ko';
   const [prefs,setPrefs]=useState(DEFAULT_SAFE_PREFS);
   const cuts=files.filter(f=>f.kind==='video'&&/^exports\/cut-[\w-]+\.mp4$/.test(f.path)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
@@ -78,17 +79,25 @@ export function EditMonitor({projectId,files,production,stage,refresh}:{projectI
     edit(!editing);
   }
   return <section className="edit-monitor" data-editing={editing}>
-    <div className="edit-head"><strong>{ko?'편집 결과':'Edit review'}</strong>
-      <button type="button" className="edit-switch" aria-pressed={editing} onClick={toggle}>{editing?(ko?'수정 마치기':'Done editing'):(ko?'수정':'Edit')}</button>
-      {stage&&<span role="status">{stageText(stage,ko)}</span>}
-      {clip&&!editing&&<select aria-label={ko?'편집 버전':'Cut version'} value={picked===clip.path?picked:''} onChange={e=>setPicked(e.target.value)}>
-        <option value="">{ko?'최신':'Latest'} · {cuts[0].name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+cuts.length}</option>
-        {cuts.slice(1).map((c,i)=><option key={c.path} value={c.path}>{c.name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+(cuts.length-i-1)} · {new Date(c.updatedAt).toLocaleDateString()}</option>)}
-      </select>}
-      <button type="button" onClick={refresh}>{ko?'새로고침':'Refresh'}</button>
-      {clip&&!editing&&<a download={clip.name} href={clip.url}>{ko?'MP4 저장':'Download MP4'}</a>}
+    <div className="edit-head studio-card-row">
+      <span className="studio-card-icon" aria-hidden="true"><Film size={16}/></span>
+      <div className="studio-card-copy"><strong>{ko?'편집':'Edit'}</strong>
+        <span>{ko?'검토 화면에서 내보낸 컷을 기획 샷과 맞춰 보고, 편집 화면에서 타임라인을 직접 고쳐요.':'Review the exported cut against the planned shots, then change the timeline in the editor.'}</span></div>
+      <div className="edit-views" role="tablist" aria-label={ko?'편집 화면 선택':'Edit view'}>
+        <button type="button" role="tab" aria-selected={!editing} onClick={()=>{if(editing)toggle()}}><Eye size={14} aria-hidden="true"/>{ko?'검토 화면':'Review'}</button>
+        <button type="button" role="tab" className="edit-switch" aria-selected={editing} onClick={()=>{if(!editing)toggle()}}><Scissors size={14} aria-hidden="true"/>{ko?'편집 화면':'Editor'}<Maximize2 size={12} aria-hidden="true"/></button>
+      </div>
+      <div className="studio-card-actions">
+        {stage&&<span role="status" className="studio-status">{stageText(stage,ko)}</span>}
+        {clip&&!editing&&<select className="studio-select" aria-label={ko?'편집 버전':'Cut version'} value={picked===clip.path?picked:''} onChange={e=>setPicked(e.target.value)}>
+          <option value="">{ko?'최신':'Latest'} · {cuts[0].name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+cuts.length}</option>
+          {cuts.slice(1).map((c,i)=><option key={c.path} value={c.path}>{c.name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+(cuts.length-i-1)} · {new Date(c.updatedAt).toLocaleDateString()}</option>)}
+        </select>}
+        <button type="button" className="studio-btn" onClick={refresh}><RefreshCw size={13} aria-hidden="true"/>{ko?'새로고침':'Refresh'}</button>
+        {clip&&!editing&&<a className="studio-btn" download={clip.name} href={clip.url}><Download size={13} aria-hidden="true"/>{ko?'MP4 저장':'Download MP4'}</a>}
+      </div>
     </div>
-    {visited&&<div hidden={!editing}><ManualEditor key={projectId} id={projectId} files={files} refresh={refresh} active={editing} startAt={startAt.current} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
+    {visited&&<div hidden={!editing}><ManualEditor key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
     {clip&&<div className="edit-screen">
       <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onLoadedMetadata={e=>setPlay({url:clip.url,at:0,length:e.currentTarget.duration})}
@@ -112,6 +121,6 @@ export function EditMonitor({projectId,files,production,stage,refresh}:{projectI
       selectedShotId={same?rows.find(r=>play.at>=r.start&&play.at<r.end)?.shot.id:selected}
       onSelectShot={shot=>selectShot(shot)} />}
     {clip&&<MusicDesk key={projectId+clip.url} id={projectId} video={ref} url={clip.url} at={play.url===clip.url?play.at:0} duration={play.url===clip.url?play.length:0} ko={ko}/>}
-    {clip&&<div className="edit-output-review"><ExportReview key={projectId+clip.url} session={projectId} name={clip.path.split('/').pop()!} prefs={prefs} portrait={!!ref.current&&ref.current.videoHeight>ref.current.videoWidth} seek={t=>{if(ref.current){ref.current.pause();ref.current.currentTime=t}}}/></div>}
+    {clip&&<div className="edit-output-review studio-sub"><div className="studio-sub-head"><strong>{ko?'컷 검수':'Check cut'}</strong><span>{ko?'내보낸 MP4에서 배너·얼굴·글자 가림 위험을 이 기기에서 찾아요.':'Finds banners and covered faces or text in the exported MP4, on this device.'}</span></div><ExportReview key={projectId+clip.url} session={projectId} name={clip.path.split('/').pop()!} prefs={prefs} portrait={!!ref.current&&ref.current.videoHeight>ref.current.videoWidth} seek={t=>{if(ref.current){ref.current.pause();ref.current.currentTime=t}}}/></div>}
   </section>;
 }

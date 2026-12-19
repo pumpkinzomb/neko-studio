@@ -18,10 +18,9 @@ import {place} from './laneEdit';
 import {independent,trackView,applyTrackView,timelineLength} from './independentTracks';
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
-import {ExportSettings,useOutput} from './ExportSettings';
-import {PcRenderStatus,createError,useRenderJobs} from './PcRender';
+import {useOutput} from './ExportSettings';
+import {createError,useRenderJobs} from './PcRender';
 import {renderLookProblem} from '../render-look.mjs';
-import {exportChoice} from './renderDevice';
 import {tracks,activeItems,lockedChange,isSound} from './tracks';
 import {InsertControls,InsertPreview} from './VideoInserts';
 import {visibleInserts,sliceInserts} from './videoLayers';
@@ -30,8 +29,19 @@ import {Layers,TrackStack} from './TrackStack';
 import {Join,publish} from './LiveCut';
 import {arrangement} from './manualModel';
 import type {Transition} from './cut/cutModel';
-import {useEffect,useRef,useState} from 'react';
-import {Film,Plus,Scissors,Play,Pause,SkipBack,SkipForward,ArrowLeft,ArrowRight,Trash2} from 'lucide-react';
+import {useContext,useEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
+import {createPortal} from 'react-dom';
+import {PdChatComposer,PdChatContext,PdChatStream} from './PdChat';
+import {ExportDialog} from './ExportDialog';
+import {DropZone,EditorMedia,droppedFiles} from './EditorMedia';
+import {exportDestinations,fitSizes,readSizes,viewLabel,type Destination,type PanelSizes} from './editorLayout';
+import {Download,MessageSquare,PanelLeft,PanelRight,Sparkles,X} from 'lucide-react';
+import './editor.css';
+import {planCutSeed,seedFromExport,seedFromShots} from './cutSeed';
+import {cutShots} from './cut/cutModel';
+import type {Production} from './production';
+import {checkTimeline} from '../timeline.mjs';
+import {Scissors,Play,Pause,SkipBack,SkipForward,ArrowLeft,ArrowRight,Trash2} from 'lucide-react';
 import {getArtifacts,uploadWorkspaceFile} from './api';
 import type {Artifact} from './types';
 import {useI18n} from './LocaleContext';
@@ -44,8 +54,8 @@ import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
 import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
 import './manual.css';
 
-export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
- id:string;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;
+export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,onPosition}:{
+ id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;
  onPosition:(position:{at:number;total:number})=>void;
 }){
  const effects=useEffects();
@@ -117,7 +127,6 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  const [playAll,run]=useState(false);
  const clips=draft.clips,c=clips[index],safe=view==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(view);
  const assets=media.filter(f=>/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path));
- const generated=(f:Artifact)=>/^uploads\/neko-(magi|seedance)-/.test(f.path)||f.path.startsWith('production/');
  const outputs=media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
  const rows=tracks(draft);
  const current=assets.find(f=>f.path===c?.path);
@@ -331,7 +340,6 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  // Render on my PC: the account server queues the job, the user's render PC renders it (web/render-jobs.mjs).
  const pc=useRenderJobs(id,active&&ready);
  const onLocalhost=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
- const choice=exportChoice(pc.state,linked.length>0,onLocalhost);
  async function renderOnPc(){review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
  try{
    status(t('PC 작업 등록 중','Queuing for your PC'));
@@ -393,56 +401,128 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  const headline=closing?draft.endingTitle:draft.heading;
  const headStyle=story?{...(comic?comicTitle:storyTitle),...draft.headingStyle}:draft.headingStyle;
  const cue=story&&rawCue?storyCue(rawCue,!!comic):rawCue;
- return <section ref={editor} className="manual" onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}>
- <nav>{['media','monitor','clip'].map((x,i)=><button key={x} aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
- <fieldset disabled={!ready||!!progress} data-pane={tab}>
- <aside className="m-bin"><strong>{t('프로젝트 미디어','Media bin')}</strong>
- <label className="m-add">＋ {t('내 기기에서 연결','Link local files')}<input type="file" hidden multiple accept="video/*,image/*,audio/*" onChange={e=>{const list=Array.from(e.target.files||[]);e.target.value='';if(list.length)void linkLocal(list)}}/></label>
- <small>{t('업로드 없이 편집 · 다시 열면 같은 파일을 선택하세요.','No upload. Reselect the same files when reopening.')}</small>
- {linked.length>0&&<small>{pc.state.supported?t('내 PC에서 출력하면 렌더 PC가 연결한 폴더에서 같은 파일을 찾아요. 원본은 업로드되지 않습니다.','Render on my PC finds the same files in the render PC\'s linked folders. No media upload.'):t('Mac 개인용 · 첫 출력 시 파일 창에서 원본을 모두 다시 선택하세요. 원본은 업로드되지 않습니다.','Personal Mac: reselect all originals on first render. No media upload.')}</small>}
- {missingLocal.length>0&&<small role="alert">{t('다시 연결할 파일','Relink files')} · {missingLocal.length} {clips.filter(x=>missingLocal.includes(x.path)).map(x=>x.name).join(', ')}</small>}
- <TimelineSync key={id} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{change(independent(next),Math.max(0,next.clips.findIndex(x=>x.id===c?.id)));return localStorage.getItem(key)===JSON.stringify(independent(next))}}/>
- <label className="m-add">↑ {t('서버에 업로드','Upload to server')}<input type="file" hidden multiple accept="video/*,image/*,audio/*" onChange={async e=>{const fs=Array.from(e.target.files||[]);e.target.value='';status('Import');try{for(const f of fs)await uploadWorkspaceFile(id,f)}catch(x){fail(String(x))}finally{status('');refresh();getArtifacts(id).then(a=>pool(a.artifacts)).catch(e=>fail(String(e)))}}}/></label>
- {[
-   {title:t('원본 영상','Sources'),items:assets.filter(f=>f.kind==='video'&&!generated(f))},
-   {title:t('이미지','Images'),items:assets.filter(f=>f.kind==='image')},
-   {title:t('음악 · 음성','Audio'),items:assets.filter(f=>isSound(f.path))},
-   {title:t('AI 생성','AI generated'),items:assets.filter(generated)}
- ].map(group=><details key={group.title} className="bin-group" open={group.items.length>0}>
-   <summary>{group.title} · {group.items.length}</summary>
-    {group.items.map(f=>{
-   const selected=binSelection?.project===id&&binSelection.path===f.path;
-   const append=t('원본 추가 · 이미지는 5초','Append full source · images 5s')+': '+f.name;
-   return <div className="m-source" key={f.path}>
-     <button type="button" draggable aria-pressed={selected} title={f.path}
-       onDragStart={e=>e.dataTransfer.setData('media',f.path)}
-       onClick={()=>selectSource(selected?undefined:{project:id,path:f.path})}>
-       {f.kind==='image'?<img src={f.url} alt="" draggable={false}/>:<Film size={19}/>}<span>{f.path.startsWith('local/')?t('기기 · ','Local · '):''}{f.name}</span>
-     </button>
-     {!isSound(f.path)&&<button type="button" className="m-append" aria-label={append} title={append}
-       onClick={()=>add(f)}><Plus size={16}/></button>}
-   </div>;
- })}
- </details>)}
- <details className="bin-group"><summary>{t('사용한 구간','Used ranges')} · {clips.length}</summary>
- {clips.map((clip,i)=>{
-   const file=assets.find(f=>f.path===clip.path);
-   return <button type="button" key={clip.id} draggable className="bin-range" onDragStart={e=>{e.dataTransfer.setData('scene',String(i))}} onClick={()=>jump(starts[i])} title={clip.path}>
-    {file?.previewUrl?<img src={file.previewUrl} alt=""/>:<Film size={14}/>}
-    <span>{i+1}. {clip.name}<small>{clock(clip.startMs)} · {clip.durationMs/1000}s</small></span>
-   </button>
- })}
- </details>
- <details className="bin-group"><summary>{t('출력물','Exports')} · {outputs.length}</summary>
- {outputs.map(f=><details key={f.path}><summary title={f.name}>{f.name}</summary>
-   <video preload="none" controls playsInline onLoadStart={initPreviewVolume} src={f.url}/>
-   <a download href={f.url}>{t('다운로드','Download')}</a>
- </details>)}
- </details>
- <small>{t('파일 클릭은 원본 선택만 해요. ＋로 원본을 끝에 추가하거나 원하는 트랙에 끌어 놓으세요.','Click to select a source. Use + to append the full source, or drag onto a track.')}</small></aside>
- <div className="m-monitor" ref={monitor}><div className="stage-platform"><select value={view} onChange={e=>{const mode=e.target.value as Target;show(mode);check([mode]);guideOn(mode!=='none');try{localStorage.setItem(key+'.template',mode)}catch{}}}>{Object.entries(platforms).map(([p,n])=><option key={p} value={p}>{p==='none'?t('없음 · 원본 비율','None · Original'):n}</option>)}</select>
- <button type="button" aria-pressed={snapGrid} aria-label={t('화면 스냅','Canvas snap')} title={t('화면 스냅 · Option/Alt로 임시 해제','Canvas snap · hold Option/Alt to bypass')} onClick={()=>{gridOn(!snapGrid);try{localStorage.setItem('neko.stage.snap',snapGrid?'off':'on')}catch{}}}><Magnet size={14}/></button>
- {view!=='none'&&<button aria-pressed={guide} title={t('플랫폼 UI 예상 위치 · 출력 제외','Approximate platform UI · not exported')} onClick={()=>guideOn(!guide)}><GuideIcon size={13}/>{t('가이드','Guide')}</button>}</div>
+ // ——— Full-screen editor presentation (layout, panels, export dialog). Data paths are the ones above. ———
+ const pdChat=useContext(PdChatContext);
+ const chat=pdChat&&pdChat.projectId===id?pdChat:null;
+ const [aiOpen,setAiOpen]=useState(false);
+ const [seed,setSeed]=useState<{text:string;n:number}>();
+ const [exportOpen,setExportOpen]=useState(false);
+ const [focus,setFocus]=useState<'project'|'clip'>('project');
+ const [clipTab,setClipTab]=useState<ClipTab>('basic');
+ const lastClip=useRef<string|undefined|null>(null);
+ useEffect(()=>{
+   if(!ready)return;
+   const clipId=c?.id;
+   if(!clipId)setFocus('project');
+   else if(lastClip.current!==null&&clipId!==lastClip.current)setFocus('clip');
+   lastClip.current=clipId;
+ },[ready,c?.id]);
+ const layoutKey='neko.editor.layout.v1';
+ const [wanted,setWanted]=useState(()=>{try{return readSizes(localStorage.getItem(layoutKey))}catch{return {}}});
+ const [panels,setPanels]=useState<{media?:boolean;inspector?:boolean}>(()=>{try{return JSON.parse(localStorage.getItem(layoutKey+'.hidden')??'{}')??{}}catch{return {}}});
+ const [viewport,setViewport]=useState({width:window.innerWidth,height:window.innerHeight});
+ useEffect(()=>{const r=()=>setViewport({width:window.innerWidth,height:window.innerHeight});window.addEventListener('resize',r);return()=>window.removeEventListener('resize',r)},[]);
+ const sizes=fitSizes(wanted,viewport,{top:52,ai:aiOpen?380:0});
+ function resize(k:keyof PanelSizes,v:number){setWanted(w=>{const n={...w,[k]:Math.round(v)};try{localStorage.setItem(layoutKey,JSON.stringify(n))}catch{}return n})}
+ function togglePanel(k:'media'|'inspector'){setPanels(p=>{const n={...p,[k]:!p[k]};try{localStorage.setItem(layoutKey+'.hidden',JSON.stringify(n))}catch{}return n})}
+ useEffect(()=>{
+   if(!active)return;
+   document.documentElement.classList.add('nle-open');
+   return()=>document.documentElement.classList.remove('nle-open');
+ },[active]);
+ const destinations=exportDestinations({render:pc.state,linkedLocal:linked.length>0,onLocalhost,missingLocal:missingLocal.length,clips:clips.length,serverClips:SERVER_CLIPS});
+ const [pickedDestination,pickDestination]=useState<Destination|null>(null);
+ const destination=pickedDestination&&destinations.options.some(o=>o.id===pickedDestination&&o.available)?pickedDestination:destinations.recommended;
+ // Start editing from the reviewed cut: one clip per shot video, or the latest export split at the shot boundaries.
+ const seedPlan=useMemo(()=>production?planCutSeed(cutShots(production).map(s=>({id:s.id,name:s.sceneTitle+' #'+(s.shotIndex+1),durationMs:s.durationMs,boardDir:s.boardDir})),media):null,[production,media.map(f=>f.path+f.updatedAt).join('|')]);
+ const [saveRequest,requestSave]=useState(0);
+ const [serverTimeline,setServerTimeline]=useState('connecting');
+ async function seedFromCut(){
+   if(!seedPlan||serverTimeline!=='empty'||!ready||progress||clips.length||reading.current)return;
+   reading.current=true;fail('');status(t('이 컷에서 편집을 준비하는 중','Preparing the edit from this cut'));
+   let next:Draft|undefined;
+   try{
+     if(seedPlan.kind==='shots'){
+       const lengths:Record<string,number>={};
+       for(const shot of seedPlan.shots){const f=media.find(x=>x.path===shot.path);if(f)lengths[shot.path]=await sourceLength(f).catch(()=>0)}
+       next=seedFromShots(seedPlan.shots,lengths);
+     }else{
+       // Timelines may reference uploads/, not exports/: copy the export once through the normal upload route.
+       const ms=await sourceLength(seedPlan.source);
+       const blob=await fetch(seedPlan.source.url).then(r=>{if(!r.ok)throw Error(String(r.status));return r.blob()});
+       const {file}=await uploadWorkspaceFile(id,new File([blob],seedPlan.source.name,{type:blob.type||'video/mp4'}));
+       const {artifacts}=await getArtifacts(id);
+       if(mounted.current)pool(artifacts);
+       next=seedFromExport(file.path,ms,seedPlan.shots);
+     }
+     checkTimeline(next);
+   }catch{next=undefined;fail(t('컷을 불러오지 못했어요. 미디어를 직접 가져와 시작하세요.','Could not load the cut. Import media to start instead.'))}
+   finally{reading.current=false;status('')}
+   if(!next||!mounted.current||liveDraft.current.clips.length)return;
+   if(change(independent(next),0)){jump(0,false,next.clips,timelineLength(next));refresh();requestSave(n=>n+1)}
+ }
+ function startExport(){if(destination==='pc'||destination==='pc-queue')void renderOnPc();else void render()}
+ function chooseView(mode:Target){show(mode);check([mode]);guideOn(mode!=='none');try{localStorage.setItem(key+'.template',mode)}catch{}}
+ async function uploadFiles(fs:File[]){status(t('서버에 업로드 중','Uploading to server'));try{for(const f of fs)await uploadWorkspaceFile(id,f)}catch(x){fail(String(x))}finally{status('');refresh();getArtifacts(id).then(a=>pool(a.artifacts)).catch(e=>fail(String(e)))}}
+ function discuss(){
+   if(!c)return;
+   run(false);
+   const text='['+(index+1)+' · '+c.name+' · '+clock(before+time)+'] '+(cue?.text||'');
+   if(chat){setAiOpen(true);setSeed(s=>({text,n:(s?.n??0)+1}));return}
+   window.dispatchEvent(new CustomEvent('neko-scene-message',{detail:{id,text}}));
+   onClose?.();
+ }
+ const viewSelect=<select value={view} onChange={e=>chooseView(e.target.value as Target)}>{(Object.keys(platforms) as Target[]).map(p=><option key={p} value={p}>{viewLabel(p,ko)}</option>)}</select>;
+ const clipTabs:[ClipTab,string][]=[['basic',t('기본','Basic')],['look',t('보기','Look')],['audio',t('오디오','Audio')],['captions',t('자막','Captions')],['overlays',t('레이어','Layers')]];
+ const showClip=focus==='clip'&&!!c;
+ const style={'--nle-media':sizes.media+'px','--nle-inspector':sizes.inspector+'px','--nle-timeline':sizes.timeline+'px'} as CSSProperties;
+ return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}
+  onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}
+  onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
+  onDrop={e=>{const list=droppedFiles(e.dataTransfer.files);if(list.length){e.preventDefault();if(!progress)void linkLocal(list)}}}>
+ <header className="nle-top">
+  <button type="button" className="nle-back" onClick={()=>{pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
+  <div className="nle-title"><strong title={title}>{title||t('영상 편집','Video editor')}</strong>
+   <TimelineSync key={id} saveRequest={saveRequest} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{change(independent(next),Math.max(0,next.clips.findIndex(x=>x.id===c?.id)));return localStorage.getItem(key)===JSON.stringify(independent(next))}}/>
+  </div>
+  <div className="nle-top-tools">
+   {(['undo','redo'] as const).map(direction=>{
+     const undo=direction==='undo',label=undo?t('실행 취소','Undo'):t('다시 실행','Redo');
+     return <button key={direction} type="button" className="nle-icon" aria-label={label} title={label+(undo?' (⌘/Ctrl Z)':' (⌘/Ctrl Shift Z)')}
+       disabled={!!progress||!(undo?history.canUndo():history.canRedo())} onClick={()=>restoreEdit(direction)}>
+       {undo?<Undo2 size={16}/>:<Redo2 size={16}/>}
+     </button>;
+   })}
+   <span className="nle-sep" aria-hidden="true"/>
+   <button type="button" className="nle-icon nle-desktop" aria-pressed={!panels.media} aria-label={t('미디어 패널','Media panel')} title={t('미디어 패널 보이기/숨기기','Show or hide the media panel')} onClick={()=>togglePanel('media')}><PanelLeft size={16}/></button>
+   <button type="button" className="nle-icon nle-desktop" aria-pressed={!panels.inspector} aria-label={t('속성 패널','Inspector panel')} title={t('속성 패널 보이기/숨기기','Show or hide the inspector')} onClick={()=>togglePanel('inspector')}><PanelRight size={16}/></button>
+   <ShortcutHelp ko={ko} open={help} setOpen={setHelp} actions={helpActions}/>
+   <button type="button" className="nle-ai-toggle" aria-pressed={aiOpen} onClick={()=>setAiOpen(v=>!v)} title={t('AI PD 편집 제안과 대화','AI PD edit proposals and chat')}><Sparkles size={15}/><span>AI PD</span></button>
+   <button type="button" className="nle-primary" disabled={!clips.length} title={clips.length?undefined:t('타임라인에 클립을 놓으면 내보낼 수 있어요','Add a clip to the timeline to export')} onClick={()=>{pauseStage();setExportOpen(true)}}><Download size={15}/><span>{t('내보내기','Export')}</span></button>
+  </div>
+ </header>
+ <nav className="nle-tabs" aria-label={t('편집 화면','Editor panes')}>{(['media','monitor','clip'] as const).map((x,i)=><button key={x} type="button" aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
+ <fieldset className="nle-body" disabled={!ready||!!progress} data-pane={tab}>
+ <EditorMedia t={t} project={id} assets={assets} selected={binSelection} select={selectSource} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
+   missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
+ <Splitter axis="x" value={sizes.media} set={v=>resize('media',v)} label={t('미디어 패널 너비','Media panel width')} className="nle-split-media"/>
+ <div className="nle-player">
+ <div className="nle-player-bar">
+  <label className="nle-view"><span>{t('화면 비율','View')}</span>{viewSelect}</label>
+  <button type="button" aria-pressed={snapGrid} title={t('화면 스냅 · Option/Alt로 임시 해제','Canvas snap · hold Option/Alt to bypass')} onClick={()=>{gridOn(!snapGrid);try{localStorage.setItem('neko.stage.snap',snapGrid?'off':'on')}catch{}}}><Magnet size={14}/>{t('스냅','Snap')}</button>
+  {view!=='none'&&<button type="button" aria-pressed={guide} title={t('플랫폼 UI 예상 위치 · 출력 제외','Approximate platform UI · not exported')} onClick={()=>guideOn(!guide)}><GuideIcon size={13}/>{t('가이드','Guide')}</button>}
+ </div>
+ <div className="m-monitor" ref={monitor}>
+ {!clips.length?<div className="nle-start">
+  {seedPlan&&serverTimeline==='empty'&&<div className="nle-seed">
+   <b>{t('이 컷에서 편집 시작','Start editing from this cut')}</b>
+   <small>{seedPlan.kind==='shots'?t('검토 화면의 샷 '+seedPlan.shots.length+'개를 각자의 샷 영상으로 타임라인에 놓아요.','Places the '+seedPlan.shots.length+' reviewed shots on the timeline from their shot videos.')
+     :t('마지막 내보낸 컷('+seedPlan.source.name+')을 샷 '+seedPlan.shots.length+'개 경계에서 나눠 타임라인에 놓아요. 컷 파일은 편집용으로 서버 업로드 폴더에 한 번 복사돼요.','Splits the latest export ('+seedPlan.source.name+') at the '+seedPlan.shots.length+' shot boundaries. The cut is copied once to the server uploads folder for editing.')}</small>
+   <button type="button" className="nle-primary" disabled={!ready||!!progress} onClick={()=>void seedFromCut()}>{t('이 컷에서 편집 시작','Start editing from this cut')}</button>
+   <small>{t('실행 취소할 수 있고, 서버 타임라인에 새 버전으로 저장돼요.','You can undo it. It is saved as a new server timeline version.')}</small>
+  </div>}
+  <DropZone t={t} compact={!!seedPlan&&serverTimeline==='empty'} onFiles={f=>void linkLocal(f)}>{assets.length>0&&<em>{t('또는 왼쪽 미디어를 아래 타임라인으로 끌어 놓으세요','Or drag media from the left onto the timeline below')}</em>}</DropZone>
+ </div>:
  <div className={comic?"m-frame story-frame comic-frame":story?"m-frame story-frame":"m-frame"} style={{height:'calc(var(--frame-width,180px) / '+aspect+')',aspectRatio:String(aspect)}}>
  <GridSnap enabled={snapGrid}>
  {headline&&<StageItem key={closing?"ending":"opening"} typography={headStyle} label={t('제목','Title')} limit={70} pause={pauseStage} point={draft.headingPoint??(story?{x:.5,y:comic?.143:.162}:undefined)}
@@ -450,7 +530,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} playsInline onLoadStart={initPreviewVolume} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small>{t('미디어에서 씬 추가','Add media')}</small>}
+ {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} playsInline onLoadStart={initPreviewVolume} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small className="nle-missing">{t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
@@ -468,82 +548,145 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  {story&&!tail&&c?.credit&&<div className="story-credit">{c.credit}</div>}
  </GridSnap>
  {!!draft.fadeOutMs&&<div className="m-fade" aria-hidden style={{opacity:fadeCover(draft,absolute,total)}}/>}
- {guide&&view!=='none'&&<PlatformGuide platform={view} ko={ko}/>}</div>
+ {guide&&view!=='none'&&<PlatformGuide platform={view} ko={ko}/>}</div>}
  </div>
- <aside className="m-inspect">
- {view!=='none'&&<div className="type-panel">
-  <label>{t('화면 스타일','Layout')}<select value={draft.storyLayout??''} onChange={e=>change({...draft,storyLayout:(e.target.value||undefined) as Draft['storyLayout']})}>
-   <option value="">{t('기본','Default')}</option><option value="mint">{t('서사형 · 민트와 명조','Story · Mint & serif')}</option><option value="comic">{t('예능형 · 대사와 반응','Variety · Dialogue & reactions')}</option>
-  </select></label>
-  {comic&&rawCue&&<>
-   <label>{t('현재 대사 연출','Current line')}<select disabled={rawCue.styleLocked} value={rawCue.comicRole??rawCue.direction?.look??'dialogue'} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,comicRole:e.target.value as 'dialogue'|'emphasis'|'aside'}:q)})}>
-    <option value="dialogue">{t('대사 · 검정 상자','Dialogue · black box')}</option><option value="emphasis">{t('한방 · 빨강','Punchline · red')}</option><option value="aside">{t('여운 · 흰 명조','Afterthought · white serif')}</option>
-   </select></label>
-   <label>{t('짧은 반응 · 화면 왼쪽 위','Reaction · top left')}<input maxLength={18} value={rawCue.reaction??''} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,reaction:e.target.value}:q)})}/></label>
-  </>}
-  {story&&<>
-   <small>{t('정사각형으로 채워요. 영상을 끌어 구도를 맞추고 가이드에서 자막 가림을 확인하세요.','Square crop. Drag to reframe and check captions with Guide.')}</small>
-   <label>{t('엔딩 제목 · 마지막 4초 이내','Closing title · last 4s or less')}<textarea rows={2} maxLength={70} value={draft.endingTitle??''} onChange={e=>change({...draft,endingTitle:e.target.value.split('\n').slice(0,2).join('\n')})}/></label>
-   {c&&<label>{t('이 장면의 출처','Scene credit')}<input maxLength={52} value={c.credit??''} onChange={e=>update({credit:e.target.value})}/></label>}
-  </>}
- </div>}
- <EditPD projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
- energy={path=>energyByUrl.current[assets.find(f=>f.path===path)?.url??'']?.energy} draft={draft} target={view} ko={ko} apply={next=>{if(!change(next,0))return false;jump(0,false,next.clips,timelineLength(next));return true}}/>
- {checks.map(line=><small key={line} role="status">{line}</small>)}
- <label>{t('상단 제목 · 두 줄','Title · 2 lines')}<RangeInput limit={70} label={t('제목','Title')} value={draft.heading} style={draft.headingStyle} put={(heading,headingStyle)=>change(applyTimeline(draft,{type:'title',text:heading,style:headingStyle}))}/></label>
- <TypePanel ko={ko} value={draft.headingStyle} put={headingStyle=>change({...draft,headingStyle})}
- size={draft.headingPoint?.size??draft.headingStyle?.size??70} resize={size=>change({...draft,headingStyle:{...draft.headingStyle,size},headingPoint:draft.headingPoint?{...draft.headingPoint,size}:undefined})}/>
- {c&&<><label>{t('씬 이름','Scene')}<input value={c.name} onChange={e=>update({name:e.target.value})}/></label>
- <div>{(['startMs','durationMs'] as const).map(k=><label key={k}>{k==='startMs'?t('시작 초','In (s)'):t('길이 초','Length (s)')}<input type="number" min={k==='startMs'?0:.1} step=".1" value={c[k]/1000} onChange={e=>update({[k]:Math.round(+e.target.value*1000),...(k==='durationMs'?{inserts:sliceInserts(c.inserts,0,Math.round(+e.target.value*1000)),cues:c.cues.filter(q=>q.startMs<Math.round(+e.target.value*1000)).map(q=>({...q,endMs:Math.min(q.endMs,Math.round(+e.target.value*1000))}))}:{})})}/></label>)}</div>
- <label><input type="checkbox" checked={c.fit} onChange={()=>update({fit:!c.fit,pan:undefined})}/>{t('원본 비율 유지','Fit full image')}</label>
- {current?.kind==='video'&&<label>{t('속도 · 음정 유지','Speed · preserve pitch')}
- <select disabled={!!progress} value={c.rate??1} onChange={e=>{
-   try{pauseStage();timelineCommit(applyTimeline(draft,{type:'speed',clipId:c.id,rate:+e.target.value}),before)}
-   catch{fail(t('클립 길이와 연결된 레이어를 확인하세요.','Check clip length and linked layers.'))}
- }}>{[...new Set([.25,.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
- {!c.fit&&<input aria-label="Focus X" type="range" min={0} max={1} step=".01" value={c.focusX} onChange={e=>change(applyTimeline(draft,{type:'focus',clipId:c.id,x:+e.target.value}))}/>}
- <div className="m-look">
-  <label title={c.fit?t('원본 비율 유지 중에는 확대하지 않아요.','Zoom applies when the image fills the frame.'):undefined}>{t('확대','Zoom')} · {(c.zoom??1).toFixed(2)}×
-   <input type="range" disabled={c.fit} min={1} max={MAX_ZOOM} step=".005" value={c.zoom??1} onChange={e=>edit({type:'zoom',clipId:c.id,zoom:+e.target.value})}/></label>
-  <label>{t('색감','Grade')}<select value={c.grade??''} onChange={e=>edit({type:'grade',clipId:c.id,grade:(e.target.value||null) as Grade|null})}>
-   {[undefined,...GRADES].map(g=><option key={g??''} value={g??''}>{gradeName(g,ko)}</option>)}</select></label>
-  {current?.kind==='video'&&<>
-   <label className="m-check"><input type="checkbox" checked={!!c.muted} onChange={e=>edit({type:'audio',clipId:c.id,muted:e.target.checked})}/>{t('클립 소리 끄기','Mute clip audio')}</label>
-   <label>{t('클립 볼륨','Clip volume')} · {c.gain??100}%<input type="range" disabled={c.muted} min={0} max={MAX_GAIN} step={5} value={c.gain??100} onChange={e=>edit({type:'audio',clipId:c.id,gain:+e.target.value})}/></label>
-  </>}
-  <label>{t('끝 페이드 · 초','End fade (s)')}<input type="number" min={0} max={MAX_FADE_MS/1000} step=".05" value={(draft.fadeOutMs??0)/1000} onChange={e=>{const ms=Math.round(+e.target.value*1000);edit({type:'fade',ms:ms<100?0:Math.min(ms,MAX_FADE_MS),audio:draft.fadeOutAudio})}}/></label>
-  {!!draft.fadeOutMs&&<label className="m-check"><input type="checkbox" checked={!!draft.fadeOutAudio} onChange={e=>edit({type:'fade',ms:draft.fadeOutMs??0,audio:e.target.checked})}/>{t('소리도 함께','Fade audio too')}</label>}
- </div>
- <Join clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
- <InsertControls effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={rows} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/>
- <Layers effects={effects} {...{c,update,time,ko,assets}}/></>}
- </aside></fieldset>
  {c&&<div className="m-transport">
- <button aria-label={t('이전 씬','Previous scene')} onClick={()=>jump(starts[Math.max(0,index-1)])}><SkipBack size={15}/></button>
- <button className="m-play" aria-label={playAll?t('일시정지','Pause'):t('재생','Play')} disabled={!current} onClick={()=>{if(!playAll&&absolute>=total-10)jump(0,true);else run(!playAll)}}>{playAll?<Pause size={16}/>:<Play size={16}/>}</button>
- <button aria-label={t('다음 씬','Next scene')} disabled={index===clips.length-1} onClick={()=>jump(starts[index+1])}><SkipForward size={15}/></button>
+ <button type="button" aria-label={t('이전 클립','Previous clip')} title={t('이전 클립','Previous clip')} onClick={()=>jump(starts[Math.max(0,index-1)])}><SkipBack size={15}/></button>
+ <button type="button" className="m-play" aria-label={playAll?t('일시정지','Pause'):t('재생','Play')} title={(playAll?t('일시정지','Pause'):t('재생','Play'))+' (Space)'} disabled={!current} onClick={()=>{if(!playAll&&absolute>=total-10)jump(0,true);else run(!playAll)}}>{playAll?<Pause size={16}/>:<Play size={16}/>}</button>
+ <button type="button" aria-label={t('다음 클립','Next clip')} title={t('다음 클립','Next clip')} disabled={index===clips.length-1} onClick={()=>jump(starts[index+1])}><SkipForward size={15}/></button>
  <input aria-label={t('전체 재생 위치','Timeline position')} type="range" min={0} max={total} value={Math.min(total,before+time)} onChange={e=>jump(+e.target.value)}/>
  <span>{clock(before+time)} / {clock(total)}</span>
  {shuttle.speed!==0&&<output className="m-shuttle">{shuttle.speed<0?'◀◀ ':'▶▶ '}{Math.abs(shuttle.speed)}×</output>}
- <ShortcutHelp ko={ko} open={help} setOpen={setHelp} actions={helpActions}/>
  <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}
- <div className="m-track"  onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(progress||e.target instanceof Element&&e.target.closest('.mx-lanes')&&!e.target.closest('.main-lane'))return;const a=assets.find(f=>f.path===e.dataTransfer.getData('media'));if(a)add(a)}}>
- <div>{c&&<button type="button" onClick={()=>{run(false);window.dispatchEvent(new CustomEvent('neko-scene-message',{detail:{id,text:'['+(index+1)+' · '+c.name+' · '+clock(before+time)+'] '+(cue?.text||'')}}))}}>{t('이 씬으로 대화','Discuss scene')}</button>}<b>{t('씬','Scenes')} · {clips.length} / {(total/1000).toFixed(1)}s</b>
- {(['undo','redo'] as const).map(direction=>{
-   const undo=direction==='undo',label=undo?t('실행 취소','Undo'):t('다시 실행','Redo');
-   return <button key={direction} type="button" aria-label={label} title={label+(undo?' (⌘/Ctrl Z)':' (⌘/Ctrl Shift Z)')}
-     disabled={!!progress||!(undo?history.canUndo():history.canRedo())} onClick={()=>restoreEdit(direction)}>
-     {undo?<Undo2 size={16}/>:<Redo2 size={16}/>}
-   </button>;
- })}
- {c&&!progress&&<><button aria-label="Earlier"  onClick={()=>move(index,index-1)}><ArrowLeft size={15}/></button><button disabled={!canSplitAt(draft,index,time)} title={t('분할 (S · ⌘/Ctrl B)','Split (S · ⌘/Ctrl B)')} onClick={()=>{const next=splitAtPlayhead(draft,index,time);if(next)change(next,index+1)}}><Scissors size={15}/>{t('분할','Split')}</button><button aria-label="Later" onClick={()=>move(index,index+1)}><ArrowRight size={15}/></button><button aria-label="Remove scene" onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={15}/></button></>}</div>
- {clips.length>0&&active&&<TrackStack energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>}</div>
- {proof&&active&&<div className="mx-proof"><video key={proof} controls playsInline crossOrigin={proofCors} src={proof} onLoadStart={initPreviewVolume} onError={proofError}/><button onClick={()=>proofUrl('')}>×</button></div>}
- <ExportSettings output={output} onChange={v=>{configure(v);proofUrl('');link([])}} ko={ko} portrait busy={!!progress}/>
- <footer>{linked.length>0&&<button type="button" disabled={!!progress||!c||!!missingLocal.length} title={t('현재 화면 비율 · 로컬 엔진에서 실행','Current layout · run in the local engine')} onClick={exportRecipe}>{t('로컬 렌더 지시서 저장','Save local render recipe')}</button>}<button disabled={!!progress||!c||!!missingLocal.length} onClick={()=>render(true)}>{t('전환·효과 미리보기','Preview mix')}</button>{(Object.keys(platforms) as Target[]).filter(p=>view==='none'?p==='none':p!=='none').map(p=><label key={p}><input type="checkbox" disabled={!!progress} checked={targets.includes(p)} onChange={()=>check(targets.includes(p)?targets.filter(x=>x!==p):[...targets,p])}/>{p==='none'?t('원본 비율','Original'):platforms[p]}</label>)}
- {pc.state.supported&&<button type="button" className={choice==='pc'?undefined:'m-secondary'} disabled={!targets.length||!clips.length||!!progress} title={t('계정 서버가 작업을 보내고 내 PC가 출력해요','The server sends the job and your PC renders it')} onClick={()=>void renderOnPc()}>{t('내 PC에서 출력','Render on my PC')}</button>}
- <button className={choice==='pc'?'m-secondary':undefined} disabled={!targets.length||!clips.length||!!progress||!!missingLocal.length} onClick={()=>render()}>{progress||(linked.length?t('로컬 출력','Render locally'):t('선택 출력','Export selected'))}</button>
- {links.map(x=><a key={x.label} download={id+'-'+x.label+'.mp4'} href={x.url}>↓ {x.label}</a>)}
- <PcRenderStatus pc={pc} t={t} clips={clips} ko={ko} play={playPc}/>
- {err&&<small role="alert">{err}</small>}</footer></section>
+ </div>
+ <Splitter axis="x" invert value={sizes.inspector} set={v=>resize('inspector',v)} label={t('속성 패널 너비','Inspector width')} className="nle-split-inspector"/>
+ <aside className="m-inspect nle-inspector" aria-label={t('속성','Inspector')}>
+ <div className="nle-seg" role="tablist" aria-label={t('속성 대상','Inspector target')}>
+  <button type="button" role="tab" aria-selected={!showClip} onClick={()=>setFocus('project')}>{t('프로젝트','Project')}</button>
+  <button type="button" role="tab" aria-selected={showClip} disabled={!c} onClick={()=>setFocus('clip')} title={c?undefined:t('타임라인에서 클립을 고르세요','Select a clip on the timeline')}>{c?t('클립 ','Clip ')+(index+1):t('클립','Clip')}</button>
+ </div>
+ {!showClip?<>
+  {!clips.length&&<ol className="nle-steps">
+   <li><b>{t('미디어 가져오기','Import media')}</b><small>{t('왼쪽에 파일을 끌어 놓거나 가져오기를 누르세요.','Drop files on the left or press Import.')}</small></li>
+   <li><b>{t('타임라인에 놓기','Place on the timeline')}</b><small>{t('＋, 더블클릭 또는 끌어 놓기로 추가해요.','Add with +, double-click or drag.')}</small></li>
+   <li><b>{t('다듬고 내보내기','Refine and export')}</b><small>{t('클립을 고르면 이곳에서 자르기·보기·오디오·자막을 바꿔요.','Select a clip to change trim, look, audio and captions here.')}</small></li>
+  </ol>}
+  <section className="nle-group"><h4>{t('화면','Canvas')}</h4>
+   <label>{t('화면 비율','View')}{viewSelect}</label>
+   {view!=='none'&&<label>{t('화면 스타일','Layout')}<select value={draft.storyLayout??''} onChange={e=>change({...draft,storyLayout:(e.target.value||undefined) as Draft['storyLayout']})}>
+    <option value="">{t('기본','Default')}</option><option value="mint">{t('서사형 · 민트와 명조','Story · Mint & serif')}</option><option value="comic">{t('예능형 · 대사와 반응','Variety · Dialogue & reactions')}</option>
+   </select></label>}
+   {story&&<>
+    <small>{t('정사각형으로 채워요. 영상을 끌어 구도를 맞추고 가이드에서 자막 가림을 확인하세요.','Square crop. Drag to reframe and check captions with Guide.')}</small>
+    <label>{t('엔딩 제목 · 마지막 4초 이내','Closing title · last 4s or less')}<textarea rows={2} maxLength={70} value={draft.endingTitle??''} onChange={e=>change({...draft,endingTitle:e.target.value.split('\n').slice(0,2).join('\n')})}/></label>
+   </>}
+  </section>
+  <section className="nle-group"><h4>{t('상단 제목','Title')}</h4>
+   <label>{t('최대 두 줄','Up to 2 lines')}<RangeInput limit={70} label={t('제목','Title')} value={draft.heading} style={draft.headingStyle} put={(heading,headingStyle)=>change(applyTimeline(draft,{type:'title',text:heading,style:headingStyle}))}/></label>
+   <TypePanel ko={ko} value={draft.headingStyle} put={headingStyle=>change({...draft,headingStyle})}
+   size={draft.headingPoint?.size??draft.headingStyle?.size??70} resize={size=>change({...draft,headingStyle:{...draft.headingStyle,size},headingPoint:draft.headingPoint?{...draft.headingPoint,size}:undefined})}/>
+  </section>
+  {clips.length>0&&<section className="nle-group m-look"><h4>{t('마무리','Ending')}</h4>
+   <label>{t('끝 페이드 · 초','End fade (s)')}<input type="number" min={0} max={MAX_FADE_MS/1000} step=".05" value={(draft.fadeOutMs??0)/1000} onChange={e=>{const ms=Math.round(+e.target.value*1000);edit({type:'fade',ms:ms<100?0:Math.min(ms,MAX_FADE_MS),audio:draft.fadeOutAudio})}}/></label>
+   {!!draft.fadeOutMs&&<label className="m-check"><input type="checkbox" checked={!!draft.fadeOutAudio} onChange={e=>edit({type:'fade',ms:draft.fadeOutMs??0,audio:e.target.checked})}/>{t('소리도 함께','Fade audio too')}</label>}
+  </section>}
+ </>:c&&<>
+  <div className="nle-clip-head"><b title={c.name}>{c.name}</b><small>{(c.durationMs/1000).toFixed(1)}s{current?.kind?' · '+({video:t('영상','Video'),image:t('사진','Photo'),audio:t('오디오','Audio'),document:''})[current.kind]:''}</small></div>
+  <div className="nle-clip-tabs" role="tablist" aria-label={t('클립 속성','Clip properties')}>{clipTabs.map(([k,label])=><button key={k} type="button" role="tab" aria-selected={clipTab===k} onClick={()=>setClipTab(k)}>{label}</button>)}</div>
+  {clipTab==='basic'&&<section className="nle-group">
+   <label>{t('클립 이름','Clip name')}<input value={c.name} onChange={e=>update({name:e.target.value})}/></label>
+   <div className="nle-pair">{(['startMs','durationMs'] as const).map(k=><label key={k}>{k==='startMs'?t('원본 시작 · 초','Source in (s)'):t('길이 · 초','Length (s)')}<input type="number" min={k==='startMs'?0:.1} step=".1" value={c[k]/1000} onChange={e=>update({[k]:Math.round(+e.target.value*1000),...(k==='durationMs'?{inserts:sliceInserts(c.inserts,0,Math.round(+e.target.value*1000)),cues:c.cues.filter(q=>q.startMs<Math.round(+e.target.value*1000)).map(q=>({...q,endMs:Math.min(q.endMs,Math.round(+e.target.value*1000))}))}:{})})}/></label>)}</div>
+   {current?.kind==='video'&&<label>{t('속도 · 음정 유지','Speed · preserve pitch')}
+   <select disabled={!!progress} value={c.rate??1} onChange={e=>{
+     try{pauseStage();timelineCommit(applyTimeline(draft,{type:'speed',clipId:c.id,rate:+e.target.value}),before)}
+     catch{fail(t('클립 길이와 연결된 레이어를 확인하세요.','Check clip length and linked layers.'))}
+   }}>{[...new Set([.25,.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
+   <Join clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
+   {story&&<label>{t('이 장면의 출처','Scene credit')}<input maxLength={52} value={c.credit??''} onChange={e=>update({credit:e.target.value})}/></label>}
+   <small className="nle-hint">{t('플레이헤드에서 I/O로 자르고 S로 나눠요.','Trim with I/O and split with S at the playhead.')}</small>
+  </section>}
+  {clipTab==='look'&&<section className="nle-group m-look">
+   <label className="m-check"><input type="checkbox" checked={c.fit} onChange={()=>update({fit:!c.fit,pan:undefined})}/>{t('원본 비율 유지 (여백 표시)','Fit the whole picture')}</label>
+   <label title={c.fit?t('원본 비율 유지 중에는 확대하지 않아요.','Zoom applies when the image fills the frame.'):undefined}>{t('확대','Zoom')} · {(c.zoom??1).toFixed(2)}×
+    <input type="range" disabled={c.fit} min={1} max={MAX_ZOOM} step=".005" value={c.zoom??1} onChange={e=>edit({type:'zoom',clipId:c.id,zoom:+e.target.value})}/></label>
+   {!c.fit&&<label>{t('가로 위치','Horizontal position')}<input aria-label="Focus X" type="range" min={0} max={1} step=".01" value={c.focusX} onChange={e=>change(applyTimeline(draft,{type:'focus',clipId:c.id,x:+e.target.value}))}/></label>}
+   <label>{t('색감','Grade')}<select value={c.grade??''} onChange={e=>edit({type:'grade',clipId:c.id,grade:(e.target.value||null) as Grade|null})}>
+    {[undefined,...GRADES].map(g=><option key={g??''} value={g??''}>{gradeName(g,ko)}</option>)}</select></label>
+   <small className="nle-hint">{t('화면에서 영상을 끌면 구도(팬)를 맞출 수 있어요.','Drag the picture in the player to pan.')}</small>
+  </section>}
+  {clipTab==='audio'&&<section className="nle-group m-look">
+   {current?.kind==='video'?<>
+    <label className="m-check"><input type="checkbox" checked={!!c.muted} onChange={e=>edit({type:'audio',clipId:c.id,muted:e.target.checked})}/>{t('클립 소리 끄기','Mute clip audio')}</label>
+    <label>{t('클립 볼륨','Clip volume')} · {c.gain??100}%<input type="range" disabled={c.muted} min={0} max={MAX_GAIN} step={5} value={c.gain??100} onChange={e=>edit({type:'audio',clipId:c.id,gain:+e.target.value})}/></label>
+   </>:<small>{t('사진 클립에는 소리가 없어요. 음악은 미디어에서 타임라인의 오디오 트랙으로 끌어 놓으세요.','Photo clips have no sound. Drag music from Media onto an audio track.')}</small>}
+  </section>}
+  {clipTab==='captions'&&<>
+   {comic&&rawCue&&<section className="nle-group">
+    <label>{t('현재 대사 연출','Current line')}<select disabled={rawCue.styleLocked} value={rawCue.comicRole??rawCue.direction?.look??'dialogue'} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,comicRole:e.target.value as 'dialogue'|'emphasis'|'aside'}:q)})}>
+     <option value="dialogue">{t('대사 · 검정 상자','Dialogue · black box')}</option><option value="emphasis">{t('한방 · 빨강','Punchline · red')}</option><option value="aside">{t('여운 · 흰 명조','Afterthought · white serif')}</option>
+    </select></label>
+    <label>{t('짧은 반응 · 화면 왼쪽 위','Reaction · top left')}<input maxLength={18} value={rawCue.reaction??''} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,reaction:e.target.value}:q)})}/></label>
+   </section>}
+   <Layers effects={effects} {...{c,update,time,ko,assets}}/>
+  </>}
+  {clipTab==='overlays'&&<InsertControls effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={rows} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/>}
+ </>}
+ </aside></fieldset>
+ <Splitter axis="y" invert value={sizes.timeline} set={v=>resize('timeline',v)} label={t('타임라인 높이','Timeline height')} className="nle-split-timeline"/>
+ <div className="m-track nle-timeline" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(progress||e.target instanceof Element&&e.target.closest('.mx-lanes')&&!e.target.closest('.main-lane'))return;const a=assets.find(f=>f.path===e.dataTransfer.getData('media'));if(a)add(a)}}>
+ <div className="nle-tl-bar">
+  {c&&!progress&&<>
+   <button type="button" disabled={!canSplitAt(draft,index,time)} title={t('분할 (S · ⌘/Ctrl B)','Split (S · ⌘/Ctrl B)')} onClick={()=>{const next=splitAtPlayhead(draft,index,time);if(next)change(next,index+1)}}><Scissors size={14}/>{t('분할','Split')}</button>
+   <button type="button" aria-label={t('앞으로 이동','Move earlier')} title={t('앞으로 이동','Move earlier')} onClick={()=>move(index,index-1)}><ArrowLeft size={14}/></button>
+   <button type="button" aria-label={t('뒤로 이동','Move later')} title={t('뒤로 이동','Move later')} onClick={()=>move(index,index+1)}><ArrowRight size={14}/></button>
+   <button type="button" aria-label={t('클립 삭제','Delete clip')} title={t('클립 삭제 (Delete)','Delete clip (Delete)')} onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={14}/></button>
+  </>}
+  <b>{t('클립','Clips')} {clips.length} · {(total/1000).toFixed(1)}s</b>
+  {c&&<button type="button" className="nle-discuss" onClick={discuss} title={t('지금 장면을 AI PD 대화에 붙여요','Quote this scene in the AI PD chat')}><MessageSquare size={14}/><span>{t('이 장면으로 대화','Discuss scene')}</span></button>}
+ </div>
+ {clips.length>0&&active?<TrackStack energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>:
+ <section className="nle-tl-empty" aria-label={t('빈 타임라인','Empty timeline')}>
+  <div className="nle-tl-lane"><span>{t('영상','Video')}</span><i>{t('미디어를 여기로 끌어 놓으면 편집이 시작돼요','Drag media here to start editing')}</i></div>
+  <div className="nle-tl-lane"><span>{t('자막','Captions')}</span><i/></div>
+  <div className="nle-tl-lane"><span>{t('오디오','Audio')}</span><i/></div>
+ </section>}
+ </div>
+ {aiOpen&&<aside className="nle-ai" aria-label="AI PD">
+  <div className="nle-panel-head"><strong><Sparkles size={15}/> AI PD</strong><button type="button" className="nle-icon" aria-label={t('AI PD 닫기','Close AI PD')} onClick={()=>setAiOpen(false)}><X size={16}/></button></div>
+  <div className="nle-ai-scroll">
+   <EditPD projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
+   energy={path=>energyByUrl.current[assets.find(f=>f.path===path)?.url??'']?.energy} draft={draft} target={view} ko={ko} apply={next=>{if(!change(next,0))return false;jump(0,false,next.clips,timelineLength(next));return true}}/>
+   {chat?<div className="message-stream nle-chat"><PdChatStream chat={chat}/></div>:
+    <small className="nle-hint">{t('대화는 프로젝트 화면 아래 입력창에서 이어가요. “이 장면으로 대화”를 누르면 장면 정보가 입력창에 붙어요.','Chat continues in the project page composer. “Discuss scene” quotes the scene there.')}</small>}
+  </div>
+  {chat&&<div className="nle-chat-composer"><PdChatComposer chat={chat} seed={seed}/></div>}
+ </aside>}
+ {(err||progress)&&!exportOpen&&<div className="nle-toast" role={err?'alert':'status'}>{err||progress}{err&&<button type="button" className="nle-icon" aria-label={t('닫기','Dismiss')} onClick={()=>fail('')}><X size={14}/></button>}</div>}
+ <ExportDialog open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
+  output={output} configure={v=>{configure(v);proofUrl('');link([])}} portrait={view!=='none'||(ratio>0&&ratio<1)}
+  options={destinations.options} destination={destination} choose={pickDestination} device={pc.state.devices.find(d=>d.online)?.name} serverClips={SERVER_CLIPS}
+  busy={progress} canExport={!!c&&clips.length>0} start={startExport} preview={()=>void render(true)} canPreview={!!c&&!missingLocal.length&&destinations.options.some(o=>(o.id==='local'||o.id==='server')&&o.available)}
+  recipe={linked.length>0&&!missingLocal.length?exportRecipe:undefined}
+  links={links} checks={checks} outputs={outputs} id={id} pc={pc} clips={clips} play={playPc}
+  proof={proof} proofCors={proofCors} proofError={proofError} closeProof={()=>proofUrl('')} err={err}/>
+ </section>,document.body);
+}
+
+type ClipTab='basic'|'look'|'audio'|'captions'|'overlays';
+/** Drag or arrow-key handle between editor panels. Keys stay here so the timeline does not step. */
+function Splitter({axis,value,set,label,invert,className}:{axis:'x'|'y';value:number;set:(v:number)=>void;label:string;invert?:boolean;className?:string}){
+ const start=useRef<{p:number;v:number}|null>(null);
+ const at=(e:{clientX:number;clientY:number})=>axis==='x'?e.clientX:e.clientY;
+ return <div role="separator" tabIndex={0} aria-orientation={axis==='x'?'vertical':'horizontal'} aria-label={label} aria-valuenow={value}
+  className={'nle-split is-'+axis+(className?' '+className:'')}
+  onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);start.current={p:at(e),v:value}}}
+  onPointerMove={e=>{const s=start.current;if(!s)return;const d=at(e)-s.p;set(s.v+(invert?-d:d))}}
+  onPointerUp={()=>{start.current=null}} onPointerCancel={()=>{start.current=null}}
+  onKeyDown={e=>{
+    const step=e.shiftKey?64:16;
+    const more=axis==='x'?e.key==='ArrowRight':e.key==='ArrowDown',less=axis==='x'?e.key==='ArrowLeft':e.key==='ArrowUp';
+    if(!more&&!less)return;
+    e.preventDefault();e.stopPropagation();
+    set(value+((more!==!!invert)?step:-step));
+  }}/>;
 }

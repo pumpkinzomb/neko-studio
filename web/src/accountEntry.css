@@ -26,5 +26,12 @@
 /* Not the blue first-item color of the main nav, in either theme. */
 .sidebar .sidebar-account button:first-child,html[data-theme] .sidebar .sidebar-account button:first-child{color:var(--ink)}
 .sidebar-account>button>svg:last-child{flex:none;color:var(--muted)}
-.sidebar-account-menu{position:absolute;right:10px;bottom:calc(100% - 4px);left:10px;display:grid;gap:2px;padding:4px;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 12px 30px rgb(0 0 0 / 14%)}
+/* The account menu is a popover beside the sidebar (fixed, portaled to body; placement in AccountSettings.tsx). */
+.sidebar-account-menu{position:fixed;z-index:1200;display:grid;gap:2px;min-width:220px;max-width:min(300px,calc(100vw - 16px));padding:6px;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 16px 40px rgb(0 0 0 / 18%),0 2px 6px rgb(0 0 0 / 8%)}
 .sidebar-account-menu form{margin:0}
+.sidebar-account-who{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 8px 10px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.sidebar-account-who .account-avatar{width:32px;height:32px;font-size:13px}
+.sidebar-account-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 10px;color:var(--ink);font:inherit;font-size:13px;text-align:left;background:transparent;border:0;border-radius:7px;cursor:pointer}
+.sidebar-account-menu button svg{flex:none;color:var(--muted)}
+.sidebar-account-menu button:is(:hover,:focus-visible){background:var(--sidebar);outline:none}
+.sidebar-account-menu button:focus-visible{box-shadow:inset 0 0 0 2px var(--line-strong)}

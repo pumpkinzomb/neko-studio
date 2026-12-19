@@ -16,7 +16,10 @@
 @media(min-width:761px){
 .app-shell:not(.rail-expanded):has(.edit-monitor[data-editing=true]) .sidebar.is-open{
  width:52px;flex:0 0 52px;transition:none;
- & :is(.brand-lockup,.session-section,.primary-nav span,.panel-grip,.sidebar-collapse svg:first-child){display:none}
+ & :is(.brand-lockup,.session-section,.primary-nav span:not(.account-avatar),.panel-grip,.sidebar-collapse svg:first-child,.sidebar-account>button>svg:last-child){display:none}
+ & .sidebar-account{padding:8px 0;display:flex;justify-content:center}
+ & .sidebar-account>button{min-height:40px;border-color:transparent;background:transparent}
+ & .sidebar-account>button:is(:hover,.is-active){background:var(--surface)}
  & .rail-open{display:block}
  & :is(.sidebar-brand,.primary-nav){align-items:center;justify-content:center;padding-inline:0;width:100%;gap:4px}
  & :is(.sidebar-collapse,.primary-nav button){display:grid;place-items:center;justify-content:center;width:40px;height:40px;margin:0;padding:0;gap:0;flex:0 0 40px}

@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {createContext, useEffect, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, X} from 'lucide-react';
@@ -69,6 +69,8 @@ export function usePdChat(projectId: string) {
     hasConversation: messages.length > 0 || !!pendingText};
 }
 export type PdChat = ReturnType<typeof usePdChat>;
+/** The project's AI PD chat (account mode), so the full-screen editor can show it in its side panel. */
+export const PdChatContext = createContext<PdChat | null>(null);
 
 /** Messages in the conversation area, with the same rows as the local chat. */
 export function PdChatStream({chat}: {chat: PdChat}) {
@@ -102,12 +104,14 @@ export function PdChatStream({chat}: {chat: PdChat}) {
 }
 
 /** The standard composer, sending to the AI PD. */
-export function PdChatComposer({chat}: {chat: PdChat}) {
+export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string; n: number}}) {
   const {t} = useI18n();
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const knowledge = useProjectKnowledge(chat.projectId);
   useEffect(() => { setDraft(''); }, [chat.projectId]);
+  // A scene reference from the editor ("Discuss scene") is appended to the draft.
+  useEffect(() => { if (seed?.text) { setDraft(d => d + (d ? '\n' : '') + seed.text + ' '); input.current?.focus({preventScroll: true}); } }, [seed?.n]);
   async function submit() {
     const text = draft.trim();
     if (!text || chat.busy) return;

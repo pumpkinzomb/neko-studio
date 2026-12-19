@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {accountLabels} from './AccountSettings';
+import {accountLabels, accountMenuPlacement} from './AccountSettings';
 
 const t = (key: string) => key;
 
@@ -10,5 +10,18 @@ describe('accountLabels', () => {
     expect(accountLabels({name: 'id-abc', provider: 'google', email: 'a@nekochat.xyz'}, t as never))
       .toMatchObject({primary: 'a@nekochat.xyz', secondary: 'account.google'});
     expect(accountLabels({name: 'alice', provider: 'password'}, t as never)).toMatchObject({primary: '@alice', secondary: 'account.password'});
+  });
+});
+
+describe('accountMenuPlacement', () => {
+  const chip = {left: 10, top: 840, bottom: 888};
+  it('opens beside the rail, bottom-aligned with the chip', () => {
+    expect(accountMenuPlacement(chip, 52, {width: 1440, height: 900})).toEqual({left: 60, bottom: 12});
+  });
+  it('opens beside the expanded sidebar too', () => {
+    expect(accountMenuPlacement(chip, 288, {width: 1440, height: 900})).toEqual({left: 296, bottom: 12});
+  });
+  it('opens above the chip inside the drawer when there is no room beside it', () => {
+    expect(accountMenuPlacement({left: 10, top: 780, bottom: 830}, 360, {width: 390, height: 844})).toEqual({left: 10, bottom: 70});
   });
 });

@@ -97,11 +97,11 @@ export function MusicDesk({video,url,id,ko,at,duration}:Props){
  const warning=checkCues(cues)
  const length=duration||original?.duration||map?.duration||1,span=length/zoom,from=Math.max(0,Math.min(length-span,Math.floor(at/(span*.75))*(span*.75)-span*.1))
  const pick=map&&near(map,at-offset),peak=map?.hits.filter(h=>Math.abs(h.time-guide)<=2&&h.power>=.12).sort((a,b)=>b.power-a.power).slice(0,5).sort((a,b)=>a.time-b.time)
- return <details className="music-desk" onToggle={e=>{if(!e.currentTarget.open)setAudition(false)}}>
-  <summary>{t('음악 연출','Music direction')} · {t('강세와 장면 맞추기','Match accents to scenes')}</summary>
+ return <details className="music-desk studio-sub" onToggle={e=>{if(!e.currentTarget.open)setAudition(false)}}>
+  <summary><span className="studio-sub-head"><strong>{t('음악 연출','Music direction')}</strong><span>{t('음악 강세와 장면 전환을 맞춰요','Match music accents to scene changes')}</span></span></summary>
   <p>{t('편집본의 소리를 분석하거나 내 음악을 불러오세요. 원본은 바뀌지 않습니다.','Analyze this cut or load music locally. The original stays unchanged.')}</p>
   <div><button disabled={busy} onClick={()=>read()}>{t('편집본 분석','Analyze cut')}</button>
-  <label>{t('배경음악 선택','Choose music')} <input type="file" accept="audio/*" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void read(f);e.target.value=''}}/></label>
+  <label className="studio-btn studio-file" aria-disabled={busy||undefined}>{t('배경음악 선택','Choose music')}<input type="file" hidden accept="audio/*" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void read(f);e.target.value=''}}/></label>
   {busy&&<span role="status">{t('분석 중…','Analyzing…')}</span>}</div>
   {error&&<p role="alert">{error}</p>}
   {map&&<>

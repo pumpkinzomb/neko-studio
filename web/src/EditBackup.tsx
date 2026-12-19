@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {ArchiveRestore} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {captionStorageKey} from './captions/captionModel';
 import {lookKey} from './captions/CaptionLooks';
@@ -40,11 +41,18 @@ export function EditBackup({session,work}:{session:string;work:string}){
     const before=read();
     try{write(saved.data.fields);location.reload()}catch{setMsg(ko?'복원 실패':'Restore failed');write(before)}
   }
-  return <details><summary>{ko?'편집 설정 백업 · 서버 저장':'Edit backup · Server'} {saved?.revision?'v'+saved.revision:''}</summary>
-    <div className="edit-head">
-      <small>{ko?'자막·전환·소스 연결·음악·안전영역 설정만 저장합니다. 영상 파일 제외.':'Captions, cuts, source links, music and layout only. No media files.'}</small>
-      <button disabled={busy} type="button" onClick={()=>void sync(!!saved)}>{saved?(ko?'새 버전 저장':'Save version'):(ko?'다시 확인':'Refresh')}</button>
-      <button disabled={busy||!saved?.revision||saved.data.work!==work} type="button" onClick={restore}>{ko?'최신 저장본 복원':'Restore latest'}</button>
-      <span role="status">{msg}</span>
-    </div></details>
+  const stale=!!saved?.revision&&saved.data.work!==work;
+  return <div className="studio-card-row edit-backup">
+    <span className="studio-card-icon" aria-hidden="true"><ArchiveRestore size={16}/></span>
+    <div className="studio-card-copy">
+      <strong>{ko?'편집 설정 백업':'Edit settings backup'}{saved?.revision?<span className="studio-badge">v{saved.revision}</span>:null}</strong>
+      <span>{ko?'자막·전환·소스 연결·음악·안전영역 설정만 서버에 저장해요. 영상 파일은 포함하지 않아요.':'Saves captions, transitions, source links, music and safe-area settings to the server. No media files.'}</span>
+      {stale&&<span>{ko?'다른 기획 버전의 백업이라 복원할 수 없어요.':'This backup belongs to another plan version and cannot be restored.'}</span>}
+    </div>
+    <div className="studio-card-actions">
+      <button className="studio-btn" disabled={busy} type="button" onClick={()=>void sync(!!saved)}>{saved?(ko?'새 버전 저장':'Save version'):(ko?'다시 확인':'Refresh')}</button>
+      <button className="studio-btn" disabled={busy||!saved?.revision||saved.data.work!==work} type="button" onClick={restore}>{ko?'최신 저장본 복원':'Restore latest'}</button>
+    </div>
+    {msg&&<p className="studio-card-note" role="status">{msg}</p>}
+  </div>;
 }
