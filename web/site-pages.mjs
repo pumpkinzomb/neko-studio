@@ -40,8 +40,11 @@ export function noindex(rootHost,url){
 export function robotsTxt(rootHost){
   // Per-account hosts (id-*.studio…) also send X-Robots-Tag: noindex on every response.
   if(!rootHost)return 'User-agent: *\nDisallow: /\n';
-  return ['User-agent: *','Allow: /','Disallow: /api/','Disallow: /auth/','Disallow: /oauth/','Disallow: /mcp','Disallow: /internal/',
-    'Disallow: /.well-known/','','Sitemap: '+SITE_ORIGIN+'/sitemap.xml',''].join('\n');
+  // Every Disallow ends in '/' or '$' so it never prefix-matches a page slug: a bare 'Disallow: /mcp' also blocked
+  // /mcp-video-editing. Crawlers without '$' support read '/mcp$' literally (matches nothing); the explicit Allow
+  // keeps the landing open for them while '/mcp/' still covers subpaths. site-pages.test.mjs checks every sitemap URL.
+  return ['User-agent: *','Allow: /','Allow: /mcp-video-editing','Disallow: /api/','Disallow: /auth/','Disallow: /oauth/',
+    'Disallow: /mcp$','Disallow: /mcp/','Disallow: /internal/','Disallow: /.well-known/','','Sitemap: '+SITE_ORIGIN+'/sitemap.xml',''].join('\n');
 }
 
 export function sitemapXml(){
