@@ -54,7 +54,9 @@ export function createMediaSigner({key, origin, ttlMs = MEDIA_TTL_MS, now = Date
 export async function serveMedia(req, res, url, {signer, workHome, appOrigin}) {
   const headers = {'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "sandbox; default-src 'none'", 'Cross-Origin-Resource-Policy': 'cross-origin',
-    'Access-Control-Allow-Origin': appOrigin, Vary: 'Origin'};
+    'Access-Control-Allow-Origin': appOrigin, Vary: 'Origin',
+    // Media elements and canvas capture use crossOrigin="anonymous"; simple Range GETs need no preflight.
+    'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length'};
   const fail = (status) => { res.writeHead(status, {...headers, 'Cache-Control': 'no-store'}); res.end(); };
   if (req.method === 'OPTIONS') { res.writeHead(204, {...headers, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'Range, Accept', 'Access-Control-Max-Age': '600'}); return res.end(); }
   if (req.method !== 'GET' && req.method !== 'HEAD') return fail(405);

@@ -263,7 +263,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
               <span className="publish-file-name">{file ? `${file.name} · ${formatBytes(file.size)}` : t('file.none')}</span>
             </div>
             {previewUrl && file && (
-              <video ref={player} onLoadStart={initPreviewVolume} className="publish-preview" src={previewUrl} controls playsInline preload="metadata" aria-label={t('file.preview', {name: file.name})} />
+              <video ref={player} crossOrigin="anonymous" onLoadStart={initPreviewVolume} className="publish-preview" src={previewUrl} controls playsInline preload="metadata" aria-label={t('file.preview', {name: file.name})} />
             )}
             {problem && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />
               {t(`file.${problem}` as PublishKey, {limit: formatBytes(channelStatus?.maxBytes ?? 0)})}</p>}

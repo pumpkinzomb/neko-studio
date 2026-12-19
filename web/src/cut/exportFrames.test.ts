@@ -9,14 +9,15 @@ import {afterEach,vi} from 'vitest';
 import {decodeExport} from './exportFrames';
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()});
 function fixture(){
-  const video={videoWidth:1280,videoHeight:720,duration:200,currentTime:0,
+  const order:string[]=[];
+  const video={crossOrigin:null as string|null,set src(value:string){order.push('src:'+value+':'+video.crossOrigin)},videoWidth:1280,videoHeight:720,duration:200,currentTime:0,
     onloadedmetadata:()=>{},onseeked:()=>{},onerror:()=>{},removeAttribute:vi.fn(),load:vi.fn()};
   const canvas={getContext:()=>({drawImage:vi.fn()}),toDataURL:()=>String(video.currentTime)};
   vi.stubGlobal('document',{createElement:(tag:string)=>tag==='video'?video:canvas});
   const publish=vi.fn();
   const cancel=decodeExport('/a.mp4',Array.from({length:8},(_,i)=>1+i*20),publish);
   video.onloadedmetadata();
-  return {video,publish,cancel};
+  return {video,publish,cancel,order};
 }
 it('shows each frame before all eight seeks finish and releases the decoder',()=>{
   const {video,publish}=fixture();
@@ -40,4 +41,9 @@ it('ignores late events when switching projects',()=>{
   const late=video.onseeked;
   cancel();late();
   expect(publish).not.toHaveBeenCalled();
+});
+it('requests CORS before the media-origin src so the canvas stays readable',()=>{
+  const {video,order}=fixture();
+  expect(video.crossOrigin).toBe('anonymous');
+  expect(order).toEqual(['src:/a.mp4:anonymous']);
 });

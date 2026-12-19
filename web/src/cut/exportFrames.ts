@@ -39,6 +39,9 @@ export function decodeExport(url:string,times:number[],publish:(images:string[],
     timer=setTimeout(fail,30000);
   }
   if(!ctx||!times.length){fail();return release}
+  // Media is served from the separate media origin (CORS). Without this, set before src,
+  // drawing the frame taints the canvas and toDataURL throws a SecurityError.
+  video.crossOrigin='anonymous';
   video.muted=true;video.playsInline=true;video.preload='metadata';
   video.onerror=fail;
   video.onloadedmetadata=()=>{

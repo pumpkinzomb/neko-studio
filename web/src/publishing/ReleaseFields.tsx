@@ -51,6 +51,7 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
  function capture(){
   const video=player.current;
   if(!video||video.readyState<2)return fail(t('영상을 먼저 재생하고 멈춰 주세요.','Play and pause the video first.'));
+  // The player element carries crossOrigin="anonymous" (PublishPanel) so a media-origin source keeps this canvas readable.
   const c=document.createElement('canvas');c.width=1280;c.height=720;
   const ctx=c.getContext('2d');if(!ctx)return;
   const scale=Math.max(1280/video.videoWidth,720/video.videoHeight);
@@ -62,7 +63,9 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
    ctx.font='bold 71px system-ui';ctx.shadowColor='black';ctx.shadowBlur=12;
    ctx.fillText(headline.trim(),640,635,1160);
   }
-  const bytes=Uint8Array.from(atob(c.toDataURL('image/jpeg',.91).split(',')[1]),x=>x.charCodeAt(0));
+  let data;
+  try{data=c.toDataURL('image/jpeg',.91)}catch{return fail(t('이 영상에서는 썸네일을 캡처할 수 없어요.','Cannot capture a thumbnail from this video.'))}
+  const bytes=Uint8Array.from(atob(data.split(',')[1]),x=>x.charCodeAt(0));
   change({...release,cover:new File([bytes],'thumbnail.jpg',{type:'image/jpeg'})});fail('');
  }
  return <fieldset className="release-fields" disabled={disabled}>

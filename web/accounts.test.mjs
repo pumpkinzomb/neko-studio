@@ -108,7 +108,12 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect(got.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");
     expect(got.headers.get('access-control-allow-origin')).toBe(origin);
     expect(got.headers.get('set-cookie')).toBeNull();
-    expect((await fetch(mediaUrl,{headers:{range:'bytes=5-'}})).status).toBe(206);
+    // Ranged reads from a crossOrigin="anonymous" <video> (canvas thumbnails) stay CORS-readable.
+    const ranged=await fetch(mediaUrl,{headers:{range:'bytes=5-',origin}});
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(ranged.headers.get('access-control-expose-headers')).toBe('Content-Range, Accept-Ranges, Content-Length');
+    expect(ranged.headers.get('content-range')).toBe('bytes 5-5/6');
     const forged=new URL(mediaUrl);forged.pathname='/media/bobby';
     expect((await fetch(forged)).status).toBe(403);
     const tampered=new URL(mediaUrl);tampered.searchParams.set('path','uploads/other.txt');
