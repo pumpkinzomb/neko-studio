@@ -3,6 +3,7 @@ import {Zoom,useZoom} from '../TimelineZoom';
 import {useEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {ShortcutHelp} from '../ShortcutHelp';
 import {boundaryMs, stepMs, zoomStep, type ActionType} from '../timelineKeys';
+import {useExportFps} from './exportFps';
 import {usePlayheadScrub, useShuttle, useTimeAnnouncer, useTimelineKeys} from '../usePlayheadScrub';
 import {ArrowRight, Clapperboard, Film, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
 import {CutOutput} from '../CutOutput';
@@ -66,10 +67,12 @@ function tickLabel(ms: number, step: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export default function CutTimeline({exportUrl,at=0,seek,video,fps=30,sources,production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
+export default function CutTimeline({exportUrl,at=0,seek,video,fps:fpsOverride,sources,production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
   exportUrl?:string;at?:number;seek?:(ms:number)=>void;
   /** The review player, when its export matches this cut: Space and J/K/L drive it. */
-  video?:RefObject<HTMLVideoElement>;fps?:number;
+  video?:RefObject<HTMLVideoElement>;
+  /** Overrides the export's detected frame rate (see exportFps.ts). */
+  fps?:number;
   sources?:Map<string,{file?:Artifact;clip:import('../manualModel').Clip}>;
   production: Production; projectId: string; files: Artifact[];
   /** shotMediaIndex(files), keyed by shot directory. */
@@ -82,6 +85,8 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps=30,sources,pr
   onEditShot?: (shotId: string) => void;
 }) {
   const {locale} = useI18n();
+  const detected = useExportFps({video, exportUrl, files, projectId});
+  const fps = fpsOverride ?? detected.fps;
   const text = locale === 'ko' ? TEXT.ko : TEXT.en;
   const shots = useMemo(() => cutShots(production), [production]);
   const storageKey = cutStorageKey(projectId, cutProductionId(production));
@@ -237,6 +242,7 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps=30,sources,pr
         {seek&&<span className="tl-grip" role="slider" tabIndex={0} data-snapped={!!scrub?.snapped}
           aria-label={locale === 'ko' ? '재생 위치' : 'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(layout.totalMs)}
           aria-valuenow={Math.round(shown)} aria-valuetext={formatCutTime(shown)}
+          title={(locale === 'ko' ? '재생 위치 · ' : 'Playhead · ') + fps + ' fps'} data-fps={fps} data-fps-source={detected.source}
           style={{left: Math.min(trackWidth - 2, x(shown)) + 1}} {...scrubbers}/>}
         <div className={'cut-ruler' + (seek ? ' tl-touch' : '')} aria-hidden="true" {...scrubbers}>
           {ruler.ticks.map((ms) => <span key={ms} style={{left: x(ms)}}>{tickLabel(ms, ruler.step)}</span>)}
