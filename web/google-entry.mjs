@@ -1,5 +1,6 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {createRemoteJWKSet,jwtVerify} from 'jose';
+import {homeHead} from './site-pages.mjs';
 
 const uid=()=>randomBytes(32).toString('hex');
 const attr='; Path=/; Secure; HttpOnly; SameSite=Lax';
@@ -36,7 +37,7 @@ export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://
       const id=uid(),nonce=sign('nonce',id);
       res.setHeader('Set-Cookie',nonceCookie+'='+id+'; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=600');
       res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; font-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
-      return send(200,screen(client,nonce,origin,url.searchParams.has('error')));
+      return send(200,screen(client,nonce,origin,url.searchParams.has('error'),env));
     }
     if(req.method!=='POST')return send(404);
     if(route==='/auth/social/finish'&&hostname!==domain){
@@ -70,9 +71,9 @@ export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://
   return {handle,allowed,forget:home=>homes.delete(home)};
 }
 
-function screen(client,nonce,origin,error){
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Neko Studio · 로그인</title><link rel="stylesheet" href="/site/studio.css"></head>
+function screen(client,nonce,origin,error,env){
+  return `<!doctype html><html lang="ko" data-title-ko="Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지" data-title-en="Neko Studio · AI video editing studio with chat, cuts, captions and Shorts"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${homeHead(env)}<link rel="stylesheet" href="/site/studio.css"></head>
 <body class="login"><div id="field" aria-hidden="true"></div><header class="top"></header>
 <main><span aria-hidden="true" class="mark"></span>
 <h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
@@ -81,8 +82,10 @@ function screen(client,nonce,origin,error){
 <section class="sign"><div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
 <div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280"></div></section>
 ${error?'<div role="alert"><span lang="ko">로그인하지 못했어요. 초대받은 Google 계정으로 다시 시도해 주세요.</span><span lang="en">Sign-in failed. Try again with your invited Google account.</span></div>':''}
+<nav class="explore" lang="ko" aria-label="기능 둘러보기"><a href="/ai-video-editor">AI 영상 편집</a><a href="/shorts-editor">쇼츠·릴스 세로 편집</a><a href="/mcp-video-editing">MCP로 AI 에이전트와 편집</a></nav>
+<nav class="explore" lang="en" aria-label="Explore features"><a href="/en/ai-video-editor">AI video editor</a><a href="/en/shorts-editor">Shorts &amp; Reels editor</a><a href="/en/mcp-video-editing">Edit with AI agents over MCP</a></nav>
 <noscript>Google 로그인에는 JavaScript가 필요합니다. Enable JavaScript to sign in.</noscript></main>
-<footer data-links></footer>
+<footer><a href="/site/index.html"><span lang="ko">소개</span><span lang="en">About</span></a><a href="/site/privacy.html"><span lang="ko">개인정보처리방침</span><span lang="en">Privacy</span></a><a href="/site/terms.html"><span lang="ko">이용약관</span><span lang="en">Terms</span></a><a href="/site/data-deletion.html"><span lang="ko">데이터 삭제</span><span lang="en">Data deletion</span></a><a href="/site/contact.html"><span lang="ko">문의</span><span lang="en">Contact</span></a></footer>
 <script src="/site/site.js"></script><script src="/site/motion.js" defer></script><script src="https://accounts.google.com/gsi/client" async defer></script>
 </body></html>`;
 }

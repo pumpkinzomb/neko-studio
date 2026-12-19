@@ -18,7 +18,7 @@ it('separates accounts, provider settings, media, edits and project access via H
       const host=who+'.localhost:'+port;
       const req=request({hostname:'127.0.0.1',port,method,path:route,headers:{host,cookie,origin:'http://'+origin+'.localhost:'+port,
         'content-type':route.startsWith('/auth/')?'application/x-www-form-urlencoded':'application/json'}},res=>{
-        let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,cookie:res.headers['set-cookie']?.[0].split(';')[0],json:()=>JSON.parse(text)}));
+        let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,robots:res.headers['x-robots-tag'],cookie:res.headers['set-cookie']?.[0].split(';')[0],json:()=>JSON.parse(text)}));
       });req.on('error',reject);req.end(typeof payload==='string'?payload:JSON.stringify(payload));
     });
     expect((await call('127.0.0.1','/healthz')).status).toBe(403);
@@ -27,6 +27,19 @@ it('separates accounts, provider settings, media, edits and project access via H
       const res=await fetch('http://127.0.0.1:'+port+'/?name=alice'+(signup?'&signup=1':''),{redirect:'manual'});
       expect(res.headers.get('location')).toBe('http://alice.localhost:'+port+'/'+(signup?'?signup=1':''));
     }
+    // Search engines: only the root host is indexable; account hosts are disallowed and send noindex.
+    const root='http://127.0.0.1:'+port;
+    const robots=await fetch(root+'/robots.txt');
+    expect(await robots.text()).toContain('Sitemap: https://studio.nekochat.xyz/sitemap.xml');
+    expect(robots.headers.get('x-robots-tag')).toBe(null);
+    expect(await (await fetch(root+'/sitemap.xml')).text()).toContain('<loc>https://studio.nekochat.xyz/shorts-editor</loc>');
+    const landing=await fetch(root+'/en/shorts-editor');
+    expect(landing.status).toBe(200);
+    expect(landing.headers.get('x-robots-tag')).toBe(null);
+    expect(await landing.text()).toContain('<link rel="canonical" href="https://studio.nekochat.xyz/en/shorts-editor">');
+    expect((await fetch(root+'/?error=login')).headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect((await call('alice','/robots.txt')).text).toBe('User-agent: *\nDisallow: /\n');
+    for(const route of ['/','/site/privacy.html','/shorts-editor','/mcp'])expect((await call('alice',route)).robots).toBe('noindex, nofollow');
     for(const slug of ['index','privacy','terms','data-deletion','contact']){
       const page=await call('alice','/site/'+slug+'.html');
       expect(page.status).toBe(200);

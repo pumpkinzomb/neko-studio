@@ -73,6 +73,9 @@ ops/**
 
 !web/public/site/
 !web/public/site/*.html
+!web/public/site/en/
+!web/public/site/en/*.html
+!web/public/site/og.png
 
 !web/public/site/*.woff2
 !web/public/site/*.css

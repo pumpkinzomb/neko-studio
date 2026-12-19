@@ -1,6 +1,7 @@
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry} from './google-entry.mjs';
 import {socialLogin} from './social-login.mjs';
+import {landingFile,noindex,robotsTxt,sitemapXml} from './site-pages.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
 import {parseEnv} from 'node:util';
@@ -149,7 +150,18 @@ const server=createServer(async(req,res)=>{
     if(domain&&host!==domain&&!host.endsWith('.'+domain))return send(403);
     const url=new URL(req.url,scheme+'//'+host);
     if(url.host!==host)return send(403);
-    const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain'};
+    const rootHost=domain?host===domain:(host==='127.0.0.1:'+p||host==='localhost:'+p);
+    // Per-account hosts, sign-in flows, APIs and MCP never belong in search results.
+    if(noindex(rootHost,url))res.setHeader('X-Robots-Tag','noindex, nofollow');
+    const sitePage=file=>readFile(new URL('./public/site/'+file,import.meta.url),'utf8');
+    const publicText=(type,body,code=200)=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-cache'});res.end(body)};
+    if(req.method==='GET'||req.method==='HEAD'){
+      if(url.pathname==='/robots.txt')return publicText('text/plain;charset=utf-8',robotsTxt(rootHost));
+      if(rootHost&&url.pathname==='/sitemap.xml')return publicText('application/xml;charset=utf-8',sitemapXml());
+      const landingName=rootHost&&landingFile(url.pathname);
+      if(landingName)return publicText('text/html;charset=utf-8',await sitePage(landingName));
+    }
+    const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain','favicon.svg':'image/svg+xml','og.png':'image/png'};
     const siteName=url.pathname.slice(6);
     if(req.method==='GET' && url.pathname.startsWith('/site/') && Object.hasOwn(siteTypes,siteName)){
       const file=siteName==='motion.js'?'dist':'public';
@@ -184,7 +196,7 @@ const server=createServer(async(req,res)=>{
     const name=host.split('.')[0];
     if(domain?host===domain:(host==='127.0.0.1:'+p||host==='localhost:'+p)){
       if(req.method==='GET'&&url.pathname==='/healthz')return send(200,'ok');
-      if(google)return send(404);
+      if(google)return send(404,await sitePage('404.html'));
       const account=url.searchParams.get('name')||'';
       return valid.test(account)?redirect(scheme+'//'+account+'.'+(domain||'localhost:'+p)+(!domain&&url.searchParams.get('signup')==='1'?'/?signup=1':'/')):send(200,page());
     }

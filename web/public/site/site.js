@@ -4,15 +4,14 @@
   const write=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
   const localeKey='neko-studio-locale',themeKey='vimax-web-theme';
   const pref=read(localeKey),tone=read(themeKey);
+  // Single-language pages (with a hreflang twin) keep their server-rendered language; the picker opens the twin.
+  const fixed=root.hasAttribute('data-lang-fixed');
   const locale=['ko','en'].includes(pref)?pref:(/^ko(?:-|$)/i.test(navigator.language)?'ko':'en');
-  root.lang=locale;
+  if(!fixed)root.lang=locale;
   root.dataset.theme=['dark','light'].includes(tone)?tone:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
-  const labels={ko:['소개','개인정보처리방침','이용약관','데이터 삭제','문의'],en:['About','Privacy','Terms','Data deletion','Contact']};
-  const pages=['index','privacy','terms','data-deletion','contact'];
   const svg=(content,cls='',n=17)=>'<svg aria-hidden="true" class="'+cls+'" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+content+'</svg>';
   function ready(){
     const doc=document.body.classList.contains('docs');
-    const page=pages.indexOf(location.pathname.split('/').pop().split('.')[0]);
     const top=document.querySelector('.top');
     const world=svg('<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>');
     const down=svg('<path d="m6 9 6 6 6-6"/>','',13);
@@ -26,10 +25,11 @@
       select.setAttribute('aria-label',ko?'언어':'Language');
       theme.title=ko?(dark?'라이트 모드로 전환':'다크 모드로 전환'):(dark?'Switch to light mode':'Switch to dark mode');
       theme.setAttribute('aria-label',theme.title);
-      document.title='Neko Studio · '+(doc?labels[root.lang][page]:(ko?'로그인':'Sign in'));
-      const nav=document.querySelector('[data-links]');
-      nav.setAttribute('aria-label',ko?'서비스 안내':'Studio information');
-      nav.innerHTML=pages.map((slug,i)=>'<a href="/site/'+slug+'.html"'+(i===page?' aria-current="page"':'')+'>'+labels[root.lang][i]+'</a>').join('');
+      // Titles and links are server-rendered for crawlers; bilingual pages carry both titles.
+      const title=root.getAttribute('data-title-'+root.lang);
+      if(title)document.title=title;
+      const nav=document.querySelector('nav[data-links]');
+      if(nav&&!fixed)nav.setAttribute('aria-label',ko?'서비스 안내':'Studio information');
       const home=top.querySelector('.home');
       if(home)home.title=ko?'메인으로 돌아가기':'Back to Studio';
     }
@@ -45,8 +45,13 @@
     }
     theme.onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';write(themeKey,root.dataset.theme);update();renderGoogle()};
     select.onchange=()=>{
+      write(localeKey,select.value);
+      if(fixed){
+        const twin=document.querySelector('link[rel=alternate][hreflang="'+select.value+'"]');
+        if(twin&&select.value!==root.lang)location.href=new URL(twin.href).pathname;
+        return;
+      }
       root.lang=select.value;
-      write(localeKey,root.lang);
       update();
       renderGoogle();
     };

@@ -16,11 +16,18 @@
 studio.nekochat.xyz {
     import studio_headers
     @base path / /healthz /site/* /auth/social/google/callback /api/publishing/youtube/callback
+    # Public SEO pages; keep in sync with web/site-pages.mjs.
+    @seo path /robots.txt /sitemap.xml /ai-video-editor /shorts-editor /mcp-video-editing /en/ai-video-editor /en/shorts-editor /en/mcp-video-editing
     handle @base {
         reverse_proxy 127.0.0.1:4174
     }
+    handle @seo {
+        reverse_proxy 127.0.0.1:4174
+    }
+    # Unknown paths get Studio's noindex 404 page without reaching any other app route.
     handle {
-        respond 404
+        rewrite * /404
+        reverse_proxy 127.0.0.1:4174
     }
 }
 https:// {

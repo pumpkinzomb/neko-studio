@@ -16,6 +16,9 @@ async function attempt(extra={},bad=false){
     send:(status,html)=>({headers,status,html}),redirect:location=>({headers,location}),login:(...a)=>{session=a}});
  }
  const page=await call('/');
+ expect(page.html).toContain('<link rel="canonical" href="https://studio.nekochat.xyz/">');
+ expect(page.html).toContain('<script type="application/ld+json">');
+ expect(page.html).toContain('href="/mcp-video-editing"');
  expect(page.html).not.toMatch(/password|Apple로|appleid.apple.com|게스트|type="text"/);
  const nonce=page.html.match(/data-nonce="([^"]+)"/)[1];
  const credential=await new SignJWT({iss:'https://accounts.google.com',sub:'one',email:'user@nekochat.xyz',email_verified:true,hd:'nekochat.xyz',aud:client,nonce,...extra})
