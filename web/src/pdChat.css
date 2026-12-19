@@ -31,3 +31,12 @@
 .mcp-issued label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
 .mcp-issued code,.mcp-issued pre{font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:0;overflow-x:auto;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}
 .mcp-issued button{justify-self:start;display:inline-flex;align-items:center;gap:6px}
+.mcp-url{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft)}
+.mcp-url small{color:var(--muted)}
+.mcp-url code{font-size:12px;overflow-wrap:anywhere;user-select:all}
+.mcp-actions.start{justify-content:flex-start}
+.mcp-actions button,.mcp-list button,.mcp-devices-head button{display:inline-flex;align-items:center;gap:6px}
+.mcp-devices-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mcp-type{margin-left:8px;font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line-strong);border-radius:999px;padding:1px 7px}
+.mcp-list li.is-revoked,.mcp-list li.is-expired{opacity:.6}
+.mcp-link{justify-self:start;border:0;background:none;color:var(--blue);font:inherit;font-size:12px;cursor:pointer;padding:0}

@@ -1,4 +1,4 @@
-import {createStudioMcp,accountPaths} from './studio-mcp.mjs';
+import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry} from './google-entry.mjs';
 import {socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
@@ -58,7 +58,17 @@ const channelSettings={...channelEnv,...process.env,NEKO_ACCOUNT_HOME:process.cw
 const publishingGateway=channelGateway({env:channelSettings,quota:persistentQuota(channelSettings)});
 await directory('.vimax');await directory(base);
 // Account-level MCP connections survive browser logouts and restarts until revoked.
-const mcp=createStudioMcp(accountPaths(base));
+// Signs dynamically registered OAuth client IDs. Private, created once, kept across restarts.
+async function clientKey(){
+  const file='.vimax/mcp-client.key';
+  await writeFile(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e});
+  const info=await lstat(file);
+  if(!info.isFile()||(info.mode&0o077)!==0)throw Error('mcp-client.key must be a private regular file');
+  const key=Buffer.from((await readFile(file,'utf8')).trim(),'hex');
+  if(key.length!==32)throw Error('Invalid mcp-client.key');
+  return key;
+}
+const mcp=createStudioMcp({...accountPaths(base),secretKey:await clientKey()});
 function page(name='',note='',signup=false){
   const create=signup&&!domain;
   const mode=create?'회원가입':'로그인';
@@ -172,12 +182,16 @@ const server=createServer(async(req,res)=>{
       return valid.test(account)?redirect(scheme+'//'+account+'.'+(domain||'localhost:'+p)+(!domain&&url.searchParams.get('signup')==='1'?'/?signup=1':'/')):send(200,page());
     }
     if(!valid.test(name)||host!==name+'.'+(domain||'localhost:'+p)||url.host!==host)return send(403);
-    // Bearer-token only; checked before cookies so a session can never authorize MCP.
-    if(url.pathname==='/mcp')return await mcp.handle(req,res,url,name);
+    // MCP, OAuth metadata, token, revoke and registration: never cookie-authenticated, checked before sessions.
+    if(isPublicMcpPath(url.pathname))return await mcp.handlePublic(req,res,url,name);
     if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==url.origin)return send(403);
     const id=req.headers.cookie?.match(new RegExp('(?:^|; *)'+cookieName+'=([0-9a-f]{64})(?:;|$)'))?.[1];
     const session=sessions.get(id);
     const auth=session?.name===name;
+    // Consent needs the signed-in session (and its CSRF token); signed-out visitors get a sign-in prompt.
+    if(url.pathname==='/oauth/authorize'){
+      return await mcp.authorize(req,res,url,name,auth?session:null);
+    }
     if(req.method==='POST'&&url.pathname==='/auth/logout'){
       if(auth)expire(id);
       res.setHeader('Set-Cookie',cookieName+'=; Max-Age=0'+cookieAttrs);

@@ -4,8 +4,7 @@ import {once} from 'node:events';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {DatabaseSync} from 'node:sqlite';
-import {createConnectionStore, hashToken} from './mcp-connections.mjs';
+import {randomBytes} from 'node:crypto';
 import {createConversationStore} from './conversation-store.mjs';
 import {createEditStore} from './edit-store.mjs';
 import {createProjectTools} from './project-tools.mjs';
@@ -34,47 +33,6 @@ export async function fakeAccount(projects = ['p1', 'p2']) {
   db.close();
   return {base, work, accountDir: path.join(base, 'alice')};
 }
-
-describe('connection store', () => {
-  it('stores only a token hash, persists across reopen, and refuses revoked tokens', async () => {
-    const {accountDir} = await fakeAccount();
-    let t = 1000;
-    const first = createConnectionStore(accountDir, {now: () => t});
-    const {connection, token} = first.issue({name: 'Claude Desktop', scopes: ['read', 'edit'], projects: null});
-    expect(token).toMatch(/^nks_[a-f0-9]{64}$/);
-    expect(connection).toMatchObject({name: 'Claude Desktop', scopes: ['read', 'edit'], projects: null, createdAt: 1000, lastUsedAt: null});
-    first.close();
-    const raw = new DatabaseSync(path.join(accountDir, 'mcp.sqlite3'), {readOnly: true});
-    const rows = raw.prepare('SELECT * FROM connections').all();
-    raw.close();
-    expect(JSON.stringify(rows)).not.toContain(token.slice(4));
-    expect(rows[0].token_hash).toBe(hashToken(token));
-    expect(((await import('node:fs')).statSync(path.join(accountDir, 'mcp.sqlite3')).mode & 0o077)).toBe(0);
-
-    t = 5000;
-    const second = createConnectionStore(accountDir, {now: () => t});
-    cleanup.push(() => second.close());
-    expect(second.verify(token)).toMatchObject({id: connection.id, lastUsedAt: 5000});
-    expect(second.verify(token.slice(0, -1) + (token.endsWith('0') ? '1' : '0'))).toBeNull();
-    expect(second.verify('Bearer ' + token)).toBeNull();
-    expect(second.revoke(connection.id)).toBe(true);
-    expect(second.revoke(connection.id)).toBe(false);
-    expect(second.verify(token)).toBeNull();
-    expect(second.list()[0].revokedAt).toBe(5000);
-  });
-
-  it('validates names, scopes and project lists, and does not create files for unknown accounts', async () => {
-    const {base, accountDir} = await fakeAccount();
-    const store = createConnectionStore(accountDir);
-    cleanup.push(() => store.close());
-    for (const bad of [{name: '', scopes: ['read']}, {name: 'x', scopes: ['edit']}, {name: 'x', scopes: ['admin']},
-      {name: 'x', scopes: ['read'], projects: ['../etc']}, {name: 'x', scopes: ['read'], projects: []}, {name: 'x', scopes: ['read'], extra: 1}])
-      expect(() => store.issue(bad)).toThrow();
-    expect(store.issue({name: 'Codex', scopes: ['read', 'render'], projects: ['p1', 'p1']}).connection)
-      .toMatchObject({scopes: ['read', 'render'], projects: ['p1']});
-    expect(createConnectionStore(path.join(base, 'nobody'), {create: false})).toBeNull();
-  });
-});
 
 describe('project tools', () => {
   it('enforces scope and project allowlist, checks revisions and restores as a new save', async () => {
@@ -118,10 +76,10 @@ describe('project tools', () => {
 
 describe('MCP endpoint', () => {
   async function serve(base) {
-    const mcp = createStudioMcp({accountDir: (n) => path.join(base, n), workHome: (n) => path.join(base, n, 'work')});
+    const mcp = createStudioMcp({accountDir: (n) => path.join(base, n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32)});
     const server = createServer((req, res) => {
       const url = new URL(req.url, 'http://alice.localhost');
-      const route = url.pathname === '/mcp' ? mcp.handle : mcp.manage;
+      const route = url.pathname === '/mcp' ? mcp.handlePublic : mcp.manage;
       route(req, res, url, req.headers['x-account'] || 'alice').catch(() => { res.statusCode = 500; res.end(); });
     });
     server.listen(0, '127.0.0.1');
@@ -144,11 +102,15 @@ describe('MCP endpoint', () => {
     const call = await serve(base);
     const origin = {origin: 'http://alice.localhost'};
     expect((await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://evil.localhost'}})).status).toBe(403);
-    const reader = (await call('/api/mcp-connections', {body: {name: 'Neko Agent', scopes: ['read']}, headers: origin})).json;
-    const editor = (await call('/api/mcp-connections', {body: {name: 'Codex', scopes: ['read', 'edit'], projects: ['p1']}, headers: origin})).json;
+    const issue = async (body) => {
+      const made = (await call('/api/mcp-connections', {body, headers: origin})).json;
+      return {...made, token: made.access_token};
+    };
+    const reader = await issue({name: 'Neko Agent', scopes: ['read']});
+    const editor = await issue({name: 'Codex', scopes: ['read', 'edit'], projects: ['p1']});
     expect(reader.endpoint).toBe('http://alice.localhost/mcp');
-    const listed = (await call('/api/mcp-connections', {method: 'GET'})).json.connections;
-    expect(listed.map((c) => c.name).sort()).toEqual(['Codex', 'Neko Agent']);
+    const listed = (await call('/api/mcp-connections', {method: 'GET'})).json.devices;
+    expect(listed.map((c) => c.clientName).sort()).toEqual(['Codex', 'Neko Agent']);
     expect(JSON.stringify(listed)).not.toContain(reader.token);
 
     expect((await call('/mcp', {body: rpc(1, 'initialize')})).status).toBe(401);
@@ -167,7 +129,8 @@ describe('MCP endpoint', () => {
     expect(editTools).toContain('conversation_append');
 
     const denied = await call('/mcp', {body: rpc(3, 'tools/call', {name: 'timeline_edit', arguments: {}}), token: reader.token});
-    expect(denied.json.error.code).toBe(-32602);
+    expect(denied.status).toBe(403);
+    expect((await call('/mcp', {body: rpc(3, 'tools/call', {name: 'shell', arguments: {}}), token: reader.token})).json.error.code).toBe(-32602);
     const list = await call('/mcp', {body: rpc(4, 'tools/call', {name: 'projects_list', arguments: {}}), token: editor.token});
     expect(JSON.parse(list.json.result.content[0].text).projects.map((p) => p.id)).toEqual(['p1']);
     const hidden = await call('/mcp', {body: rpc(5, 'tools/call', {name: 'timeline_read', arguments: {project_id: 'p2'}}), token: editor.token});
@@ -178,18 +141,18 @@ describe('MCP endpoint', () => {
     expect(stale.json.result.structuredContent).toEqual({status: 'conflict', revision: 2});
     expect((await call('/mcp', {body: rpc(8, 'nope'), token: reader.token})).json.error.code).toBe(-32601);
 
-    expect((await call('/api/mcp-connections?id=' + editor.connection.id, {method: 'DELETE', headers: origin})).json).toEqual({revoked: true});
+    expect((await call('/api/mcp-connections?id=' + editor.device.id, {method: 'DELETE', headers: origin})).json).toEqual({revoked: 1});
     expect((await call('/mcp', {body: rpc(9, 'tools/list'), token: editor.token})).status).toBe(401);
     expect((await call('/mcp', {body: rpc(9, 'tools/list'), token: reader.token})).status).toBe(200);
-    const after = (await call('/api/mcp-connections', {method: 'GET'})).json.connections;
-    expect(after.find((c) => c.name === 'Neko Agent').lastUsedAt).toEqual(expect.any(Number));
-    expect(after.find((c) => c.name === 'Codex').revokedAt).toEqual(expect.any(Number));
+    const after = (await call('/api/mcp-connections', {method: 'GET'})).json.devices;
+    expect(after.find((c) => c.clientName === 'Neko Agent').lastUsedAt).toEqual(expect.any(Number));
+    expect(after.find((c) => c.clientName === 'Codex').revokedAt).toEqual(expect.any(Number));
   });
 
   it('refuses oversized and non-JSON bodies', async () => {
     const {base} = await fakeAccount();
     const call = await serve(base);
-    const {token} = (await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://alice.localhost'}})).json;
+    const {access_token: token} = (await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://alice.localhost'}})).json;
     expect((await call('/mcp', {body: {jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(70000)}, token})).status).toBe(413);
     expect((await call('/mcp', {body: rpc(1, 'ping'), token, headers: {'content-type': 'text/plain'}})).status).toBe(415);
   });

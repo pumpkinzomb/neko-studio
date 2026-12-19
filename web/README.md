@@ -117,14 +117,27 @@ an explicit BYOK header per message. It keeps a per-project log and rolling summ
 the current timeline. Each edit is a new timeline revision; "이전 버전 복원" saves the older
 revision again rather than rewriting history.
 
-Settings → "MCP 연결" issues long-lived, revocable tokens per client for
-`https://<account>.<domain>/mcp` (stateless Streamable HTTP, JSON responses). Only SHA-256
-hashes are stored, in `accounts/<name>/mcp.sqlite3`, outside the worker's home. Scopes are
-read and edit, with an optional project allowlist; `render` is reserved and exposes no tools.
+`https://<account>.<domain>/mcp` (stateless Streamable HTTP, JSON responses) is protected by
+the account host's own OAuth 2.1 server (`oauth.mjs`), following the MCP authorization spec
+2025-11-25: protected resource metadata at `/.well-known/oauth-protected-resource[/mcp]`,
+server metadata at `/.well-known/oauth-authorization-server`, authorization code with PKCE
+S256 only, `resource` bound to the account's `/mcp` URL, dynamic client registration for
+public clients (https or loopback redirect URIs, exact match), and `/oauth/revoke`. Clients
+connect by URL; the signed-in Studio session sees a consent page (scopes, project allowlist).
+DCR client IDs are signed, not stored (`.vimax/mcp-client.key`), so registration never writes
+to disk. Client ID metadata documents are not supported yet.
+
+Each approval or manual token in Settings → "MCP 연결" is one device (grant) in
+`accounts/<name>/mcp-auth.sqlite3`, outside the worker's home, storing only SHA-256 hashes.
+TTLs are per grant type (`TOKEN_TTL_MS` in `mcp-auth-store.mjs`): OAuth access 1 hour, manual
+access 7 days, refresh 30 days for both. Refresh rotates both tokens; reusing a rotated refresh
+token revokes the device. There is no absolute lifetime cap. Every `/mcp` request re-reads the
+grant, so "연결 해제" takes effect on the next call. Scopes are read and edit; `render` is
+reserved and exposes no tools.
 MCP and the chat call the same tool layer (`project-tools.mjs`), so they share revision checks
 and data limits. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
 media, shell, generation or publishing routes. The stores sit behind small repository
-objects (`*-store.mjs`, `mcp-connections.mjs`) for the planned PostgreSQL move.
+objects (`conversation-store.mjs`, `mcp-auth-store.mjs`) for the planned PostgreSQL move.
 
 Before enabling Studio-funded jobs, add a separate explicit payment source per job,
 server-owned provider credentials, a versioned estimate, idempotent credit reservation,
