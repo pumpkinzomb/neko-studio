@@ -145,6 +145,29 @@ it('dev sign-in: only on the local landing, loopback peer and same-origin form',
  expect(prod.headers['Set-Cookie']).toMatch(/^__Host-studio_nonce=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=None; Max-Age=600$/);
  expect((await harness(googleEntry(domain,cfg,keys.publicKey),origin)('/auth/dev/start',{body:''})).status).toBe(404);
 });
+it('serves the home in Korean at / and in English at /en/, each with hreflang and the matching Google button locale',async()=>{
+ const call=harness(googleEntry(domain,cfg,keys.publicKey),origin);
+ const ko=await call('/'),en=await call('/en/');
+ for(const [page,lang,path] of [[ko,'ko','/'],[en,'en','/en/']]){
+  expect(page.status).toBe(200);
+  expect(page.html).toContain('<html lang="'+lang+'" data-lang-fixed>');
+  expect(page.html).toContain('data-locale="'+lang+'"');
+  expect(page.html).toContain('<link rel="canonical" href="https://nekostudio.app'+path+'">');
+  expect(page.html).toContain('<link rel="alternate" hreflang="ko" href="https://nekostudio.app/"><link rel="alternate" hreflang="en" href="https://nekostudio.app/en/"><link rel="alternate" hreflang="x-default" href="https://nekostudio.app/">');
+  expect(page.html).toContain('data-login_uri="'+origin+'/auth/social/google/callback"');
+  expect(page.html).toContain('href="/site/contact.html#invite"');
+  expect(page.html).not.toContain('<span lang=');
+ }
+ // One language per URL: crawlers see only that language.
+ expect(ko.html).toContain('한 장면에서 시작해, 한 편으로.');
+ expect(ko.html).not.toContain('From one scene to a finished film.');
+ expect(en.html).toContain('From one scene to a finished film.');
+ expect(en.html).toContain('<title>Neko Studio · AI Video Editing Studio');
+ // Only the company's Korean alternate name in the Organization data stays Korean.
+ expect(en.html.replace('"alternateName":"네코챗"','')).not.toMatch(/[가-힣]/);
+ expect(en.html).toContain('href="/en/guides"');
+ expect((await call('/en/?error=login')).html).toContain('Sign-in failed.');
+});
 it('devLoginEnabled refuses public domains and non-loopback listeners',()=>{
  expect(devLoginEnabled({env:{},listenHost:'127.0.0.1'})).toBe(false);
  expect(devLoginEnabled({env:{NEKO_DEV_LOGIN:'1'},listenHost:'127.0.0.1'})).toBe(true);

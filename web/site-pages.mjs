@@ -17,18 +17,25 @@ const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cur
   .map(slug=>pair('/guides/'+slug,'/en/guides/'+slug))];
 
 // file: path under public/site. Bump lastmod when a page's visible content changes.
+// The home pair has no file: google-entry.mjs renders it per request (sign-in nonce), with homeHead().
+const home=pair('/','/en/');
 export const sitePages=[
-  {path:'/',lastmod:'2026-12-19'},
+  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-19'})),
   ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-19'}))),
   ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-19'})),
 ];
 
 const byPath=new Map(sitePages.map(page=>[page.path,page]));
 
-/** File under public/site for a clean landing URL, or null. Legal pages keep their existing /site/ route. */
+/** File under public/site for a clean landing URL, or null. Legal pages keep their existing /site/ route; the home has no file. */
 export function landingFile(pathname){
   const page=byPath.get(pathname);
-  return page?.alternates?page.file:null;
+  return page?.alternates&&page.file?page.file:null;
+}
+
+/** Hreflang <link> tags for a page with alternates; x-default is the Korean page. */
+export function alternateLinks(alternates){
+  return [...Object.entries(alternates),['x-default',alternates.ko]].map(([lang,path])=>`<link rel="alternate" hreflang="${lang}" href="${SITE_ORIGIN}${path}">`).join('');
 }
 
 /** Indexable only on the root host, at a listed URL, without query parameters (e.g. /?error=login). */
@@ -85,7 +92,7 @@ Facts for accurate answers:
 
 /** /llms.txt (llmstxt.org): product facts and links to every public page, titles and summaries read from the pages themselves. */
 export async function llmsTxt(){
-  const pages=await Promise.all(sitePages.filter(page=>page.alternates).map(async page=>({...page,...pageMeta(await readPage(page.file))})));
+  const pages=await Promise.all(sitePages.filter(page=>page.alternates&&page.file).map(async page=>({...page,...pageMeta(await readPage(page.file))})));
   const sections=llmsGroups.map(([name,test])=>`## ${name}\n\n`+pages.filter(page=>test(page.path)).map(page=>`- [${page.title}](${SITE_ORIGIN}${page.path}): ${page.description}`).join('\n'));
   return LLMS_INTRO+'\n'+sections.join('\n\n')+`\n\n## Optional\n\n- [Full text of all guides and product pages](${SITE_ORIGIN}/llms-full.txt)\n- [About](${SITE_ORIGIN}/site/index.html)\n- [Privacy](${SITE_ORIGIN}/site/privacy.html)\n- [Terms](${SITE_ORIGIN}/site/terms.html)\n- [Contact and invite requests](${SITE_ORIGIN}/site/contact.html)\n`;
 }
@@ -104,7 +111,7 @@ function articleText(html){
 
 /** /llms-full.txt: the same facts plus the visible text of every guide and product page. */
 export async function llmsFullTxt(){
-  const pages=await Promise.all(sitePages.filter(page=>page.alternates).map(async page=>{
+  const pages=await Promise.all(sitePages.filter(page=>page.alternates&&page.file).map(async page=>{
     const html=await readPage(page.file);
     return `---\nURL: ${SITE_ORIGIN}${page.path}\n\n${articleText(html)}`;
   }));
@@ -127,7 +134,15 @@ export async function crawlerFile(pathname,env=process.env){
   return null;
 }
 
-const graph={
+const APP_TEXT={
+  ko:{description:'AI PD 채팅으로 기획과 수정을 돕고, 컷 타임라인·자막·9:16 세로 출력·MCP 연결을 제공하는 웹 영상 편집 스튜디오.',
+    featureList:['AI PD 채팅과 AI 감독의 씬·샷 기획','컷 타임라인 편집(자르기, 트림, 전환, 레이어)','SRT·VTT 자막 가져오기와 내보내기, 자막을 입힌 출력',
+      '9:16 세로 쇼츠·릴스 출력','본인 API 키(BYOK) 모델 연결','원격 MCP 연결(OAuth)','YouTube·TikTok·Instagram 게시 전 확인']},
+  en:{description:'A web video editing studio with an AI PD chat for planning and revisions, a cut timeline, captions, 9:16 vertical output and MCP connections.',
+    featureList:['AI PD chat and AI director scene and shot planning','Cut timeline editing (cut, trim, transitions, layers)','SRT and VTT caption import and export, captions burned into exports',
+      '9:16 vertical Shorts and Reels output','Bring-your-own-key (BYOK) model connections','Remote MCP connection (OAuth)','Review before publishing to YouTube, TikTok and Instagram']},
+};
+const graphFor=lang=>({
   '@context':'https://schema.org',
   '@graph':[
     {'@type':'Organization','@id':SITE_ORIGIN+'/#org',name:'NekoChat Co., Ltd.',alternateName:'네코챗',url:'https://nekochat.xyz',
@@ -135,11 +150,9 @@ const graph={
     {'@type':'WebSite','@id':SITE_ORIGIN+'/#website',name:'Neko Studio',url:SITE_ORIGIN+'/',inLanguage:['ko','en'],publisher:{'@id':SITE_ORIGIN+'/#org'}},
     {'@type':'SoftwareApplication','@id':SITE_ORIGIN+'/#app',name:'Neko Studio',url:SITE_ORIGIN+'/',applicationCategory:'MultimediaApplication',
       operatingSystem:'Web',inLanguage:['ko','en'],image:SITE_ORIGIN+'/site/og.png',publisher:{'@id':SITE_ORIGIN+'/#org'},
-      description:'AI PD 채팅으로 기획과 수정을 돕고, 컷 타임라인·자막·9:16 세로 출력·MCP 연결을 제공하는 웹 영상 편집 스튜디오.',
-      featureList:['AI PD 채팅과 AI 감독의 씬·샷 기획','컷 타임라인 편집(자르기, 트림, 전환, 레이어)','SRT·VTT 자막 가져오기와 내보내기, 자막을 입힌 출력',
-        '9:16 세로 쇼츠·릴스 출력','본인 API 키(BYOK) 모델 연결','원격 MCP 연결(OAuth)','YouTube·TikTok·Instagram 게시 전 확인']},
+      ...APP_TEXT[lang]},
   ],
-};
+});
 
 const verificationToken=/^[A-Za-z0-9_-]{10,100}$/;
 /** Search console ownership tags from NEKO_GOOGLE_SITE_VERIFICATION / NEKO_NAVER_SITE_VERIFICATION. Malformed values are ignored. */
@@ -148,19 +161,32 @@ function verificationTags(env){
     .filter(([,token])=>verificationToken.test(token||'')).map(([name,token])=>`<meta name="${name}" content="${token}">\n`).join('');
 }
 
-/** <head> metadata for the root landing (sign-in) page. Escaped for embedding in HTML. */
-export function homeHead(env={}){
-  const title='Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지';
-  const description='AI PD와 대화하며 영상을 기획하고, 타임라인에서 컷 편집과 자막을 다듬어 9:16 쇼츠까지 출력하는 웹 영상 스튜디오. 본인 API 키로 AI를 연결하고 MCP로 AI 에이전트와 함께 편집하세요.';
-  const json=JSON.stringify(graph).replace(/</g,'\\u003c');
-  return `${verificationTags(env)}<title>${title}</title>
-<meta name="description" content="${description}">
-<link rel="canonical" href="${SITE_ORIGIN}/">
-<meta property="og:type" content="website"><meta property="og:site_name" content="Neko Studio"><meta property="og:locale" content="ko_KR"><meta property="og:locale:alternate" content="en_US">
-<meta property="og:url" content="${SITE_ORIGIN}/"><meta property="og:title" content="Neko Studio · 대화로 기획하고 타임라인으로 완성하는 AI 영상 스튜디오">
-<meta property="og:description" content="${description}">
-<meta property="og:image" content="${SITE_ORIGIN}/site/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Neko Studio — 대화로 기획하고, 타임라인으로 완성하는 AI 영상 스튜디오">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Neko Studio · AI 영상 편집 스튜디오"><meta name="twitter:description" content="${description}"><meta name="twitter:image" content="${SITE_ORIGIN}/site/og.png">
+const HOME_HEAD={
+  ko:{path:'/',locale:'ko_KR',altLocale:'en_US',
+    title:'Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지',
+    description:'AI PD와 대화하며 영상을 기획하고, 타임라인에서 컷 편집과 자막을 다듬어 9:16 쇼츠까지 출력하는 웹 영상 스튜디오. 본인 API 키로 AI를 연결하고 MCP로 AI 에이전트와 함께 편집하세요.',
+    ogTitle:'Neko Studio · 대화로 기획하고 타임라인으로 완성하는 AI 영상 스튜디오',twitterTitle:'Neko Studio · AI 영상 편집 스튜디오',
+    imageAlt:'Neko Studio — 대화로 기획하고, 타임라인으로 완성하는 AI 영상 스튜디오'},
+  en:{path:'/en/',locale:'en_US',altLocale:'ko_KR',
+    title:'Neko Studio · AI Video Editing Studio with Chat, Cuts, Captions and Shorts',
+    description:'A web video studio: plan with the AI PD by chat, cut on a timeline, polish captions and export 9:16 Shorts. Connect AI with your own API key and edit alongside AI agents over MCP.',
+    ogTitle:'Neko Studio · Plan by chat, finish on the timeline',twitterTitle:'Neko Studio · AI video editing studio',
+    imageAlt:'Neko Studio — plan by chat, finish on the timeline'},
+};
+
+/** <head> metadata for the root landing (sign-in) page, / or /en/. Escaped for embedding in HTML. */
+export function homeHead(env={},lang='ko'){
+  const h=HOME_HEAD[lang],url=SITE_ORIGIN+h.path;
+  const json=JSON.stringify(graphFor(lang)).replace(/</g,'\\u003c');
+  return `${verificationTags(env)}<title>${h.title}</title>
+<meta name="description" content="${h.description}">
+<link rel="canonical" href="${url}">
+${alternateLinks(home)}
+<meta property="og:type" content="website"><meta property="og:site_name" content="Neko Studio"><meta property="og:locale" content="${h.locale}"><meta property="og:locale:alternate" content="${h.altLocale}">
+<meta property="og:url" content="${url}"><meta property="og:title" content="${h.ogTitle}">
+<meta property="og:description" content="${h.description}">
+<meta property="og:image" content="${SITE_ORIGIN}/site/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${h.imageAlt}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${h.twitterTitle}"><meta name="twitter:description" content="${h.description}"><meta name="twitter:image" content="${SITE_ORIGIN}/site/og.png">
 <link rel="icon" href="/site/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/site/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <script type="application/ld+json">${json}</script>`;

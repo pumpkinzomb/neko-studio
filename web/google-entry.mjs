@@ -82,7 +82,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
   const google=p=>({name:'id-'+sign('name',p.sub).slice(0,26),key:sign('vault',p.sub),
     // Only claims from the verified ID token above, for display in Studio settings.
     profile:{provider:'google',email:p.email,name:typeof p.name==='string'?p.name:''}});
-  /** Signed-out landing (GET /), Google callback/confirm and the local dev sign-in. */
+  /** Signed-out landing (GET / and /en/), Google callback/confirm and the local dev sign-in. */
   async function handle({req,res,url,redirect,send,login}){
     const {host,pathname:route}=url;
     const now=Date.now();
@@ -91,7 +91,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
     const fail=()=>{const back=readReturn(req);return redirect(origin+'/?error=login'+(back?'&return_to='+encodeURIComponent(back):''))};
     res.setHeader('Referrer-Policy','strict-origin');
     if(host!==site.root)return send(404);
-    if(route==='/'&&req.method==='GET'){
+    if((route==='/'||route==='/en/')&&req.method==='GET'){
       let nonce='';
       if(configured){
         const id=uid();nonce=sign('nonce',id);
@@ -103,7 +103,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
       if(back)addCookie(res,returnCookie+'='+Buffer.from(back).toString('base64url')+site.attrs+'; SameSite=Lax; Max-Age=600');
       else if(cookie(req,returnCookie))addCookie(res,clearReturn);
       res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; font-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
-      return send(200,screen({client:configured?client:'',nonce,origin,error:url.searchParams.has('error'),dev,env}));
+      return send(200,screen({client:configured?client:'',nonce,origin,error:url.searchParams.has('error'),dev,env,lang:route==='/en/'?'en':'ko'}));
     }
     if(route==='/auth/social/return'&&req.method==='GET'){
       const back=readReturn(req);
@@ -150,26 +150,43 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
   return {handle};
 }
 
-// Local only (see devLoginEnabled). Marked so nobody mistakes it for the production sign-in.
-const devButton='<form class="dev-login" method="post" action="/auth/dev/start"><button><span lang="ko">개발용 로그인</span><span lang="en">Dev sign-in</span></button><small><span lang="ko">로컬 전용 · 비밀번호 없이 dev-local 작업 공간을 엽니다</span><span lang="en">Local only · opens the dev-local workspace without a password</span></small></form>';
-const unconfigured='<div role="alert"><span lang="ko">이 로컬 서버에는 로그인이 설정되지 않았어요. web/.env.local 을 만들거나 NEKO_DEV_LOGIN=1 로 시작하세요.</span><span lang="en">Sign-in is not configured on this local server. Create web/.env.local or start with NEKO_DEV_LOGIN=1.</span></div>';
-function screen({client,nonce,origin,error,dev,env}){
-  return `<!doctype html><html lang="ko" data-title-ko="Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지" data-title-en="Neko Studio · AI video editing studio with chat, cuts, captions and Shorts"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${homeHead(env)}<link rel="stylesheet" href="/site/studio.css"></head>
+// The signed-out home in one language per URL: / (Korean) and /en/ (English), each with its hreflang twin.
+const HOME_TEXT={
+  ko:{tagline:'한 장면에서 시작해, 한 편으로.',sub:'기획부터 컷 편집, 자막까지 AI와 함께 만드는 영상 스튜디오',
+    invite:'아직 초대받지 않았나요? <a href="/site/contact.html#invite">초대 신청</a>',
+    error:'로그인하지 못했어요. 초대받은 Google 계정으로 다시 시도해 주세요.',
+    // Local only (see devLoginEnabled). Marked so nobody mistakes it for the production sign-in.
+    dev:['개발용 로그인','로컬 전용 · 비밀번호 없이 dev-local 작업 공간을 엽니다'],
+    unconfigured:'이 로컬 서버에는 로그인이 설정되지 않았어요. web/.env.local 을 만들거나 NEKO_DEV_LOGIN=1 로 시작하세요.',
+    explore:['기능 둘러보기',[['/ai-video-editor','AI 영상 편집'],['/shorts-editor','쇼츠·릴스 세로 편집'],['/mcp-video-editing','MCP로 AI 에이전트와 편집'],['/guides','가이드']]],
+    noscript:'Google 로그인에는 JavaScript가 필요합니다.',
+    footer:[['/site/index.html','소개'],['/site/privacy.html','개인정보처리방침'],['/site/terms.html','이용약관'],['/site/data-deletion.html','데이터 삭제'],['/site/contact.html','문의']]},
+  en:{tagline:'From one scene to a finished film.',sub:'Plan your story, cut footage and add captions with AI.',
+    invite:'Not invited yet? <a href="/site/contact.html#invite">Request an invite</a>',
+    error:'Sign-in failed. Try again with your invited Google account.',
+    dev:['Dev sign-in','Local only · opens the dev-local workspace without a password'],
+    unconfigured:'Sign-in is not configured on this local server. Create web/.env.local or start with NEKO_DEV_LOGIN=1.',
+    explore:['Explore features',[['/en/ai-video-editor','AI video editor'],['/en/shorts-editor','Shorts &amp; Reels editor'],['/en/mcp-video-editing','Edit with AI agents over MCP'],['/en/guides','Guides']]],
+    noscript:'Enable JavaScript to sign in with Google.',
+    footer:[['/site/index.html','About'],['/site/privacy.html','Privacy'],['/site/terms.html','Terms'],['/site/data-deletion.html','Data deletion'],['/site/contact.html','Contact']]},
+};
+const links=list=>list.map(([href,label])=>`<a href="${href}">${label}</a>`).join('');
+function screen({client,nonce,origin,error,dev,env,lang='ko'}){
+  const t=HOME_TEXT[lang];
+  return `<!doctype html><html lang="${lang}" data-lang-fixed><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${homeHead(env,lang)}<link rel="stylesheet" href="/site/studio.css"></head>
 <body class="login"><div id="field" aria-hidden="true"></div><header class="top"></header>
 <main><span aria-hidden="true" class="mark"></span>
 <h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
-<div lang="ko"><p class="tagline">한 장면에서 시작해, 한 편으로.</p><p class="sub">기획부터 컷 편집, 자막까지 AI와 함께 만드는 영상 스튜디오</p></div>
-<div lang="en"><p class="tagline">From one scene to a finished film.</p><p class="sub">Plan your story, cut footage and add captions with AI.</p></div>
+<div><p class="tagline">${t.tagline}</p><p class="sub">${t.sub}</p></div>
 <section class="sign">${client?`<div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
-<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280"></div>`:''}${dev?devButton:''}</section>
-<p class="invite-link"><span lang="ko">아직 초대받지 않았나요? <a href="/site/contact.html#invite">초대 신청</a></span><span lang="en">Not invited yet? <a href="/site/contact.html#invite">Request an invite</a></span></p>
-${client||dev?'':unconfigured}
-${error?'<div role="alert"><span lang="ko">로그인하지 못했어요. 초대받은 Google 계정으로 다시 시도해 주세요.</span><span lang="en">Sign-in failed. Try again with your invited Google account.</span></div>':''}
-<nav class="explore" lang="ko" aria-label="기능 둘러보기"><a href="/ai-video-editor">AI 영상 편집</a><a href="/shorts-editor">쇼츠·릴스 세로 편집</a><a href="/mcp-video-editing">MCP로 AI 에이전트와 편집</a><a href="/guides">가이드</a></nav>
-<nav class="explore" lang="en" aria-label="Explore features"><a href="/en/ai-video-editor">AI video editor</a><a href="/en/shorts-editor">Shorts &amp; Reels editor</a><a href="/en/mcp-video-editing">Edit with AI agents over MCP</a><a href="/en/guides">Guides</a></nav>
-<noscript>Google 로그인에는 JavaScript가 필요합니다. Enable JavaScript to sign in.</noscript></main>
-<footer><a href="/site/index.html"><span lang="ko">소개</span><span lang="en">About</span></a><a href="/site/privacy.html"><span lang="ko">개인정보처리방침</span><span lang="en">Privacy</span></a><a href="/site/terms.html"><span lang="ko">이용약관</span><span lang="en">Terms</span></a><a href="/site/data-deletion.html"><span lang="ko">데이터 삭제</span><span lang="en">Data deletion</span></a><a href="/site/contact.html"><span lang="ko">문의</span><span lang="en">Contact</span></a></footer>
+<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280" data-locale="${lang}"></div>`:''}${dev?`<form class="dev-login" method="post" action="/auth/dev/start"><button>${t.dev[0]}</button><small>${t.dev[1]}</small></form>`:''}</section>
+<p class="invite-link">${t.invite}</p>
+${client||dev?'':`<div role="alert">${t.unconfigured}</div>`}
+${error?`<div role="alert">${t.error}</div>`:''}
+<nav class="explore" aria-label="${t.explore[0]}">${links(t.explore[1])}</nav>
+<noscript>${t.noscript}</noscript></main>
+<footer>${links(t.footer)}</footer>
 <script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?'<script src="https://accounts.google.com/gsi/client" async defer></script>':''}
 </body></html>`;
 }

@@ -245,6 +245,8 @@ async function handle(req,res){
     if(req.method==='GET'||req.method==='HEAD'){
       const crawler=await crawlerFile(url.pathname);
       if(crawler)return publicText(crawler.type,crawler.body);
+      // The English home's canonical URL is /en/.
+      if(url.pathname==='/en')return redirect('/en/'+url.search,301);
       const landingName=landingFile(url.pathname);
       if(landingName)return publicText('text/html;charset=utf-8',withSiteOrigin(await sitePage(landingName)));
     }
@@ -293,10 +295,13 @@ async function handle(req,res){
       res.setHeader('Set-Cookie',cookieName+'=; Max-Age=0'+cookieAttrs);
       return redirect(appOrigin()+'/');
     }
-    if(!session&&req.method==='GET'&&url.pathname==='/'){
+    if(!session&&req.method==='GET'&&(url.pathname==='/'||url.pathname==='/en/')){
       if(google)return await google.handle({req,res,url,send,redirect,login});
+      if(url.pathname==='/en/')return redirect('/',302);
       return send(200,page('',url.searchParams.get('signup')==='1'));
     }
+    // Signed in, the English home opens the app like /.
+    if(session&&req.method==='GET'&&url.pathname==='/en/')return redirect('/',302);
     if((domain||google)&&['/auth/create','/auth/login'].includes(url.pathname))return send(404);
     if(req.method==='POST'&&['/auth/login','/auth/create'].includes(url.pathname)){
       if(!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded'))return send(415);

@@ -274,6 +274,17 @@ it('local default is the Google landing on localhost, with the guarded dev sign-
     expect(page.headers['set-cookie'][0]).toMatch(/^studio_nonce=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600$/);
     expect(page.headers['content-security-policy']).toContain('frame-src https://accounts.google.com/gsi/');
     expect((await call('alice.'+root,'/')).headers.location).toBe('http://'+root+'/');
+    // Every sitemap URL answers 200 with its own canonical; /en redirects to the English home.
+    const {sitePages}=await import('./site-pages.mjs');
+    for(const {path:route} of sitePages){
+      const res=await call(root,route);
+      expect(res.status,route).toBe(200);
+      expect(res.text,route).toContain('<link rel="canonical" href="https://nekostudio.app'+route+'">');
+      expect(res.headers['x-robots-tag'],route).toBe(undefined);
+    }
+    expect((await call(root,'/en/')).text).toContain('<html lang="en" data-lang-fixed>');
+    const bare=await call(root,'/en');
+    expect([bare.status,bare.headers.location]).toEqual([301,'/en/']);
     expect((await call(root,'/auth/create',{method:'POST',body:'password=x'})).status).toBe(404);
     expect((await call(root,'/auth/dev/start',{method:'POST',origin:'http://evil.test'})).status).toBe(403);
     // Same origin: the dev sign-in starts the session right away.
@@ -283,6 +294,9 @@ it('local default is the Google landing on localhost, with the guarded dev sign-
     expect(session).toMatch(/^neko_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=2592000$/);
     expect(done.headers['set-cookie'][1]).toMatch(/^studio_nonce=; .*Max-Age=0$/);
     const account=await call(root,'/api/account',{cookie:session.split(';')[0]});
+    // Signed in, the English home opens the app at /.
+    const enSigned=await call(root,'/en/',{cookie:session.split(';')[0]});
+    expect([enSigned.status,enSigned.headers.location]).toEqual([302,'/']);
     expect(JSON.parse(account.text)).toMatchObject({name:'dev-local',displayName:'Dev (local)'});
   }finally{
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}

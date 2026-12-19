@@ -2,6 +2,11 @@ import {it,expect} from 'vitest';
 import {readFile} from 'node:fs/promises';
 import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
 
+// The home pages have no file; google-entry.mjs renders them around homeHead() (its own test covers the body).
+const homeLang=path=>({'/':'ko','/en/':'en'})[path];
+const pageHtml=async page=>page.file?read(page.file):homeHead({},homeLang(page.path));
+const hreflangs=html=>Object.fromEntries([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map(m=>[m[1],m[2]]));
+
 // As served: pages carry the configured canonical origin.
 const read=async file=>withSiteOrigin(await readFile(new URL('./public/site/'+file,import.meta.url),'utf8'));
 const meta=(html,attr,name)=>html.match(new RegExp('<meta '+attr+'="'+name+'" content="([^"]*)"'))?.[1];
@@ -89,7 +94,7 @@ it('sitemap lists every page with reciprocal hreflang links',()=>{
 it('every public page has unique metadata, a matching canonical and valid JSON-LD',async()=>{
   const titles=new Set(),descriptions=new Set();
   for(const page of sitePages){
-    const html=page.file?await read(page.file):homeHead();
+    const html=await pageHtml(page);
     const title=html.match(/<title>([^<]+)<\/title>/)[1],description=meta(html,'name','description');
     expect(html).not.toMatch(/name="robots" content="noindex"/);
     expect(html).toContain('<link rel="canonical" href="'+SITE_ORIGIN+page.path+'">');
@@ -99,10 +104,12 @@ it('every public page has unique metadata, a matching canonical and valid JSON-L
     expect(titles.has(title)||descriptions.has(description)).toBe(false);
     titles.add(title);descriptions.add(description);
     if(page.alternates){
-      expect(html).toMatch(/<html lang="(ko|en)" data-lang-fixed>/);
       for(const [lang,path] of Object.entries(page.alternates))
         expect(html).toContain('<link rel="alternate" hreflang="'+lang+'" href="'+SITE_ORIGIN+path+'">');
       expect(html).toContain('<link rel="alternate" hreflang="x-default" href="'+SITE_ORIGIN+page.alternates.ko+'">');
+    }
+    if(page.alternates&&page.file){
+      expect(html).toMatch(/<html lang="(ko|en)" data-lang-fixed>/);
       expect(html.match(/<h1>/g).length).toBe(1);
       expect(html).toContain('<a class="cta" href="/site/contact.html#invite">');
       const [data]=jsonLd(html);
@@ -122,6 +129,8 @@ it('every public page has unique metadata, a matching canonical and valid JSON-L
     }
   }
   const [home]=jsonLd(homeHead());
+  expect(homeHead({},'en')).toContain('<link rel="canonical" href="'+SITE_ORIGIN+'/en/">');
+  expect(homeHead({},'en')).toContain('<meta property="og:locale" content="en_US">');
   expect(home['@graph'].map(node=>node['@type'])).toEqual(['Organization','WebSite','SoftwareApplication']);
 });
 
@@ -142,6 +151,47 @@ it('canonical URLs follow NEKO_DOMAIN; local runs keep the production origin',as
   const html=withSiteOrigin(await readFile(new URL('./public/site/shorts-editor.html',import.meta.url),'utf8'),'https://studio.example.test');
   expect(html).toContain('<link rel="canonical" href="https://studio.example.test/shorts-editor">');
   expect(html).not.toContain('studio.nekochat.xyz');
+});
+
+it('every hreflang pair is reciprocal and points at indexable pages with their own canonical',async()=>{
+  const byUrl=new Map(sitePages.map(page=>[SITE_ORIGIN+page.path,page]));
+  const sets=new Map();
+  for(const page of sitePages)sets.set(page.path,hreflangs(await pageHtml(page)));
+  for(const page of sitePages){
+    const set=sets.get(page.path);
+    if(!page.alternates){expect(set,page.path).toEqual({});continue}
+    // Self-referencing, and the x-default is the Korean page.
+    expect(Object.values(set),page.path).toContain(SITE_ORIGIN+page.path);
+    expect(set['x-default']).toBe(set.ko);
+    for(const [lang,href] of Object.entries(set)){
+      const target=byUrl.get(href);
+      expect(target,page.path+' → '+href).toBeTruthy();
+      // The target lists exactly the same set, so every pair is confirmed from both sides.
+      expect(sets.get(target.path),page.path+' ⇄ '+href).toEqual(set);
+      if(lang!=='x-default'){
+        const html=await pageHtml(target);
+        expect(html).toContain('<link rel="canonical" href="'+href+'">');
+        if(target.file)expect(html).toContain('<html lang="'+lang+'"');
+      }
+    }
+  }
+  expect(sitemapXml()).toContain('<loc>'+SITE_ORIGIN+'/en/</loc>');
+  expect(sitemapXml()).toContain('<xhtml:link rel="alternate" hreflang="en" href="'+SITE_ORIGIN+'/en/"/>');
+  expect(landingFile('/')).toBe(null);
+  expect(landingFile('/en/')).toBe(null);
+  expect(landingFile('/en')).toBe(null);
+});
+
+it('bilingual /site/ pages keep one Korean-primary URL with both languages tagged and no hreflang',async()=>{
+  // Both language versions already ship in one HTML file; separate EN URLs would duplicate the legal text.
+  for(const page of sitePages.filter(p=>p.path.startsWith('/site/'))){
+    const html=await read(page.file);
+    expect(html,page.path).toMatch(/^<!doctype html>\n<html lang="ko" /);
+    expect(html).not.toContain('data-lang-fixed');
+    expect(html).not.toContain('hreflang');
+    expect(html).toContain('<article lang="ko">');
+    expect(html).toContain('<article lang="en">');
+  }
 });
 
 it('every internal link on the public pages points at a page or asset that exists',async()=>{
@@ -185,7 +235,7 @@ it('serves llms.txt and llms-full.txt as plain text with every public page and t
   const llms=await crawlerFile('/llms.txt',{});
   expect(llms.type).toBe('text/plain;charset=utf-8');
   expect(llms.body.startsWith('# Neko Studio\n\n> ')).toBe(true);
-  for(const page of sitePages.filter(p=>p.alternates))expect(llms.body).toContain('('+SITE_ORIGIN+page.path+'):');
+  for(const page of sitePages.filter(p=>p.alternates&&p.file))expect(llms.body).toContain('('+SITE_ORIGIN+page.path+'):');
   expect(llms.body).toContain('There is no speech-to-text captioning.');
   expect(llms.body).toContain('Sign-in is invite-only.');
   expect(llms.body).toContain('['+'클로드로 영상 편집하기 - MCP 연결 가이드 · Neko Studio]');
