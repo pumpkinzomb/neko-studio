@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {readFile} from 'node:fs/promises';
-import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,robotsTxt,sitemapXml,homeHead} from './site-pages.mjs';
+import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
 
 // As served: pages carry the configured canonical origin.
 const read=async file=>withSiteOrigin(await readFile(new URL('./public/site/'+file,import.meta.url),'utf8'));
@@ -179,6 +179,41 @@ it('guide copy stays inside the product facts',async()=>{
     // No pricing, no face tracking or blur fill claims, no official-partner claims (see docs/seo/RESEARCH.ko.md).
     expect(text,page.path).not.toMatch(/무료|free trial|공식 지원|officially supported|자동으로 따라갑니다|tracks faces automatically/i);
   }
+});
+
+it('serves llms.txt and llms-full.txt as plain text with every public page and the product limits',async()=>{
+  const llms=await crawlerFile('/llms.txt',{});
+  expect(llms.type).toBe('text/plain;charset=utf-8');
+  expect(llms.body.startsWith('# Neko Studio\n\n> ')).toBe(true);
+  for(const page of sitePages.filter(p=>p.alternates))expect(llms.body).toContain('('+SITE_ORIGIN+page.path+'):');
+  expect(llms.body).toContain('There is no speech-to-text captioning.');
+  expect(llms.body).toContain('Sign-in is invite-only.');
+  expect(llms.body).toContain('['+'클로드로 영상 편집하기 - MCP 연결 가이드 · Neko Studio]');
+  expect(llms.body).not.toContain('studio.nekochat.xyz');
+  expect(llms.body).not.toMatch(/&amp;|&#x27;/);
+  const full=await crawlerFile('/llms-full.txt',{});
+  expect(full.type).toBe('text/plain;charset=utf-8');
+  expect(full.body).toContain('URL: '+SITE_ORIGIN+'/guides/claude-video-editing');
+  expect(full.body).toContain('# 클로드로 영상 편집하기: MCP 연결 가이드');
+  expect(full.body).toContain('claude mcp add --transport http neko-studio '+SITE_ORIGIN+'/mcp');
+  expect(full.body).not.toMatch(/<(p|li|h2|a) /);
+  const url=path=>new URL(path,SITE_ORIGIN);
+  for(const path of ['/llms.txt','/llms-full.txt','/robots.txt','/sitemap.xml'])expect(noindex(true,url(path)),path).toBe(false);
+  expect(robotsTxt(true)).not.toMatch(/Disallow: \/llms/);
+});
+
+it('serves the IndexNow key file only when NEKO_INDEXNOW_KEY is set and well formed',async()=>{
+  const env={NEKO_INDEXNOW_KEY:'3f9a6c2e8b7d4e1fa0c5'};
+  expect(await crawlerFile('/3f9a6c2e8b7d4e1fa0c5.txt',env)).toEqual({type:'text/plain;charset=utf-8',body:'3f9a6c2e8b7d4e1fa0c5'});
+  expect(await crawlerFile('/3f9a6c2e8b7d4e1fa0c5.txt',{})).toBe(null);
+  expect(await crawlerFile('/other1234.txt',env)).toBe(null);
+  expect(await crawlerFile('/.txt',{NEKO_INDEXNOW_KEY:''})).toBe(null);
+  for(const bad of ['short','has space key','../../etc/passwd','x'.repeat(129)]){
+    expect(indexNowKey({NEKO_INDEXNOW_KEY:bad}),bad).toBe(null);
+    expect(await crawlerFile('/'+bad+'.txt',{NEKO_INDEXNOW_KEY:bad})).toBe(null);
+  }
+  expect((await crawlerFile('/robots.txt',env)).body).toBe(robotsTxt(true));
+  expect((await crawlerFile('/sitemap.xml',env)).type).toBe('application/xml;charset=utf-8');
 });
 
 it('every page directory is shipped in the container image',async()=>{

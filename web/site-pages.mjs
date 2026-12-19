@@ -1,4 +1,5 @@
-// Public marketing pages on the root domain: routing, robots.txt and sitemap.xml share this list.
+// Public marketing pages on the root domain: routing, robots.txt, sitemap.xml and llms.txt share this list.
+import {readFile} from 'node:fs/promises';
 
 /** Canonical origin: the configured NEKO_DOMAIN; local runs (no domain) keep the production one. */
 export function siteOrigin(env=process.env){
@@ -35,9 +36,9 @@ export function isIndexable(rootHost,url){
   return rootHost&&!url.search&&byPath.has(url.pathname);
 }
 
-/** Whether a response needs X-Robots-Tag: noindex. Account hosts always; on the root host, everything but pages, site assets, robots and sitemap. */
+/** Whether a response needs X-Robots-Tag: noindex. Account hosts always; on the root host, everything but pages, site assets and the crawler text files. */
 export function noindex(rootHost,url){
-  return !rootHost||!(isIndexable(rootHost,url)||url.pathname.startsWith('/site/')||['/robots.txt','/sitemap.xml'].includes(url.pathname));
+  return !rootHost||!(isIndexable(rootHost,url)||url.pathname.startsWith('/site/')||['/robots.txt','/sitemap.xml','/llms.txt','/llms-full.txt'].includes(url.pathname));
 }
 
 export function robotsTxt(rootHost){
@@ -57,6 +58,73 @@ export function sitemapXml(){
     return `  <url>\n    <loc>${SITE_ORIGIN}${page.path}</loc>\n    <lastmod>${page.lastmod}</lastmod>${links}\n  </url>`;
   });
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'+urls.join('\n')+'\n</urlset>\n';
+}
+
+const readPage=async file=>withSiteOrigin(await readFile(new URL('./public/site/'+file,import.meta.url),'utf8'));
+const decode=text=>text.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&');
+const pageMeta=html=>({title:decode(html.match(/<title>([^<]+)<\/title>/)[1]),description:decode(html.match(/<meta name="description" content="([^"]*)">/)[1])});
+const isGuide=path=>/^(\/en)?\/guides(\/|$)/.test(path);
+const llmsGroups=[
+  ['Guides (Korean)',path=>isGuide(path)&&!path.startsWith('/en/')],['Guides (English)',path=>isGuide(path)&&path.startsWith('/en/')],
+  ['Product pages (Korean)',path=>!isGuide(path)&&!path.startsWith('/en/')],['Product pages (English)',path=>!isGuide(path)&&path.startsWith('/en/')],
+];
+// What the product does and does not do. Keep in line with the facts table in docs/seo/RESEARCH.ko.md.
+const LLMS_INTRO=`# Neko Studio
+
+> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit titles, caption text and framing. Sign-in is invite-only.
+
+Facts for accurate answers:
+
+- AI PD chat: edits the video title, caption text and horizontal crop focus by conversation, saving each change as a new timeline revision. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
+- Captions: typed by hand or imported from SRT/VTT, exported as SRT/WebVTT, four styles, burned into the MP4. There is no speech-to-text captioning.
+- Vertical 9:16: per-shot fill crop around a horizontal focus the user sets, or fit with solid bars. No automatic face tracking or blurred background fill.
+- MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines, conversations and uploaded reference files, edit title, caption text and focus, and append conversation notes. No rendering, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
+- Export: FFmpeg MP4 from 720p to 2160p (default 1080p). Publishing sends YouTube uploads as private, TikTok as inbox drafts and Instagram Reels after review.
+- Access: invite-only beta. Request an invite at ${SITE_ORIGIN}/site/contact.html#invite. No public pricing.
+`;
+
+/** /llms.txt (llmstxt.org): product facts and links to every public page, titles and summaries read from the pages themselves. */
+export async function llmsTxt(){
+  const pages=await Promise.all(sitePages.filter(page=>page.alternates).map(async page=>({...page,...pageMeta(await readPage(page.file))})));
+  const sections=llmsGroups.map(([name,test])=>`## ${name}\n\n`+pages.filter(page=>test(page.path)).map(page=>`- [${page.title}](${SITE_ORIGIN}${page.path}): ${page.description}`).join('\n'));
+  return LLMS_INTRO+'\n'+sections.join('\n\n')+`\n\n## Optional\n\n- [Full text of all guides and product pages](${SITE_ORIGIN}/llms-full.txt)\n- [About](${SITE_ORIGIN}/site/index.html)\n- [Privacy](${SITE_ORIGIN}/site/privacy.html)\n- [Terms](${SITE_ORIGIN}/site/terms.html)\n- [Contact and invite requests](${SITE_ORIGIN}/site/contact.html)\n`;
+}
+
+/** Article HTML as plain Markdown-ish text for /llms-full.txt. Covers the small tag set the site pages use. */
+function articleText(html){
+  const article=html.match(/<article>([\s\S]*?)<\/article>/)[1];
+  return decode(article
+    .replace(/<pre><code>([\s\S]*?)<\/code><\/pre>/g,(_,code)=>'\n```\n'+code+'\n```\n')
+    .replace(/<h([1-3])[^>]*>/g,(_,n)=>'\n'+'#'.repeat(Number(n))+' ').replace(/<\/h[1-3]>/g,'\n')
+    .replace(/<li[^>]*>/g,'\n- ').replace(/<tr>/g,'\n|').replace(/<\/t[dh]>/g,' |')
+    .replace(/<a href="(\/[^"]*)">([^<]*)<\/a>/g,(_,href,text)=>`[${text}](${SITE_ORIGIN}${href})`)
+    .replace(/<\/p>|<\/ul>|<\/ol>|<\/table>/g,'\n').replace(/<[^>]+>/g,''))
+    .replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+
+/** /llms-full.txt: the same facts plus the visible text of every guide and product page. */
+export async function llmsFullTxt(){
+  const pages=await Promise.all(sitePages.filter(page=>page.alternates).map(async page=>{
+    const html=await readPage(page.file);
+    return `---\nURL: ${SITE_ORIGIN}${page.path}\n\n${articleText(html)}`;
+  }));
+  return LLMS_INTRO+'\n'+pages.join('\n\n')+'\n';
+}
+
+// IndexNow key: 8-128 letters, digits or dashes (indexnow.org). Served at /<key>.txt only when NEKO_INDEXNOW_KEY is set.
+const indexNowPattern=/^[A-Za-z0-9-]{8,128}$/;
+export const indexNowKey=(env=process.env)=>indexNowPattern.test(env.NEKO_INDEXNOW_KEY||'')?env.NEKO_INDEXNOW_KEY:null;
+
+const TEXT='text/plain;charset=utf-8';
+/** Root-host crawler files: robots.txt, sitemap.xml, llms.txt, llms-full.txt and the IndexNow key. {type, body} or null. */
+export async function crawlerFile(pathname,env=process.env){
+  if(pathname==='/robots.txt')return {type:TEXT,body:robotsTxt(true)};
+  if(pathname==='/sitemap.xml')return {type:'application/xml;charset=utf-8',body:sitemapXml()};
+  if(pathname==='/llms.txt')return {type:TEXT,body:await llmsTxt()};
+  if(pathname==='/llms-full.txt')return {type:TEXT,body:await llmsFullTxt()};
+  const key=indexNowKey(env);
+  if(key&&pathname==='/'+key+'.txt')return {type:TEXT,body:key};
+  return null;
 }
 
 const graph={

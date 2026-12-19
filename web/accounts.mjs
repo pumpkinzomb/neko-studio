@@ -1,7 +1,7 @@
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
 import {loginSite,devLoginEnabled} from './login-site.mjs';
-import {landingFile,noindex,robotsTxt,sitemapXml,withSiteOrigin} from './site-pages.mjs';
+import {crawlerFile,landingFile,noindex,withSiteOrigin} from './site-pages.mjs';
 import {socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
@@ -240,8 +240,8 @@ async function handle(req,res){
     const sitePage=file=>readFile(new URL('./public/site/'+file,import.meta.url),'utf8');
     const publicText=(type,body,code=200)=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-cache'});res.end(body)};
     if(req.method==='GET'||req.method==='HEAD'){
-      if(url.pathname==='/robots.txt')return publicText('text/plain;charset=utf-8',robotsTxt(true));
-      if(url.pathname==='/sitemap.xml')return publicText('application/xml;charset=utf-8',sitemapXml());
+      const crawler=await crawlerFile(url.pathname);
+      if(crawler)return publicText(crawler.type,crawler.body);
       const landingName=landingFile(url.pathname);
       if(landingName)return publicText('text/html;charset=utf-8',withSiteOrigin(await sitePage(landingName)));
     }

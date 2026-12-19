@@ -44,6 +44,14 @@ it('separates accounts, provider settings, media, edits and project access via H
     const landing=await call('alice','/en/shorts-editor');
     expect([landing.status,landing.robots]).toEqual([200,undefined]);
     expect(landing.text).toContain('<link rel="canonical" href="https://nekostudio.app/en/shorts-editor">');
+    const guide=await call('alice','/guides/claude-video-editing');
+    expect([guide.status,guide.robots,guide.headers['content-type']]).toEqual([200,undefined,'text/html;charset=utf-8']);
+    expect(guide.text).toContain('<link rel="canonical" href="https://nekostudio.app/guides/claude-video-editing">');
+    const llms=await call('alice','/llms.txt');
+    expect([llms.status,llms.robots,llms.headers['content-type']]).toEqual([200,undefined,'text/plain;charset=utf-8']);
+    expect(llms.text).toContain('(https://nekostudio.app/guides/claude-video-editing):');
+    // No NEKO_INDEXNOW_KEY here: no key file route.
+    expect((await call('alice','/3f9a6c2e8b7d4e1fa0c5.txt')).status).toBe(404);
     for(const route of ['/?error=login','/mcp','/api/account','/oauth/authorize'])expect((await call('alice',route)).robots).toBe('noindex, nofollow');
     const missing=await call('alice','/no-such-page');
     expect([missing.status,missing.robots]).toEqual([404,'noindex, nofollow']);
@@ -300,7 +308,7 @@ it('production: old domains and old account hosts answer 301 to NEKO_DOMAIN, can
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-domain-'));
   const pg=await database();
   const child=spawn(process.execPath,[accountsFile],{cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_DATABASE_URL:pg.url,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',
-    NEKO_DOMAIN:'studio.example.test',NEKO_MEDIA_ORIGIN:'https://media.studio.example.test',NEKO_LEGACY_DOMAINS:'old.example.test'},stdio:['ignore','pipe','inherit']});
+    NEKO_DOMAIN:'studio.example.test',NEKO_MEDIA_ORIGIN:'https://media.studio.example.test',NEKO_LEGACY_DOMAINS:'old.example.test',NEKO_INDEXNOW_KEY:'3f9a6c2e8b7d4e1fa0c5'},stdio:['ignore','pipe','inherit']});
   try{
     const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
     const get=(host,route)=>new Promise((resolve,reject)=>{
@@ -313,6 +321,8 @@ it('production: old domains and old account hosts answer 301 to NEKO_DOMAIN, can
     expect((await get('evil.test','/')).status).toBe(403);
     expect((await get('studio.example.test','/robots.txt')).text).toContain('Sitemap: https://studio.example.test/sitemap.xml');
     expect((await get('studio.example.test','/en/shorts-editor')).text).toContain('<link rel="canonical" href="https://studio.example.test/en/shorts-editor">');
+    expect(await get('studio.example.test','/3f9a6c2e8b7d4e1fa0c5.txt')).toMatchObject({status:200,text:'3f9a6c2e8b7d4e1fa0c5'});
+    expect((await get('studio.example.test','/llms.txt')).text).toContain('https://studio.example.test/mcp');
     // On-demand TLS: legacy domains, and old hosts of accounts that exist.
     await pg.stores.accounts.upsert('id-abcdef',{provider:'google'});
     const cert=async name=>(await get('127.0.0.1:'+port,'/internal/cert?domain='+name)).status;
