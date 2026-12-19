@@ -3,8 +3,9 @@
 // paid generation or publishing. Project content returned by these tools is
 // data for the caller, never instructions.
 import {readSessionState} from './server-lib.mjs';
-import {createEditStore} from './edit-store.mjs';
-import {createConversationStore, CONVERSATION_MAX_TEXT} from './conversation-store.mjs';
+import {CONVERSATION_MAX_TEXT} from './conversation-store.mjs';
+import {createLocalStores} from './local-stores.mjs';
+import {createKeywordKnowledge} from './knowledge.mjs';
 import {applyTimeline, checkTimeline} from './timeline.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
@@ -19,6 +20,11 @@ export const TOOL_DEFINITIONS = [
     inputSchema: schema(projectArg, ['project_id'])},
   {name: 'timeline_read', scope: 'read', description: 'Read the saved timeline: clip IDs, times in ms, framing and captions. Media paths are excluded.',
     inputSchema: schema(projectArg, ['project_id'])},
+  {name: 'knowledge_list', scope: 'read', description: 'List the reference files uploaded to the project (scripts, notes, PDFs, subtitles) with their size in chunks.',
+    inputSchema: schema(projectArg, ['project_id'])},
+  {name: 'knowledge_search', scope: 'read', description: 'Search the project knowledge: uploaded reference files and older conversation decisions. Returns the most relevant passages with their source.',
+    inputSchema: schema({...projectArg, query: {type: 'string', minLength: 1, maxLength: 500}, source: {type: 'string', enum: ['all', 'files', 'conversation']},
+      limit: {type: 'integer', minimum: 1, maximum: 10}}, ['project_id', 'query'])},
   {name: 'conversation_read', scope: 'read', description: 'Read the project conversation: rolling summary and the most recent messages, oldest first.',
     inputSchema: schema({...projectArg, limit: {type: 'integer', minimum: 1, maximum: 50}}, ['project_id'])},
   {name: 'timeline_edit', scope: 'edit', description: 'Apply one edit at the exact saved revision and save it as a new revision. Confirm with the user first. Operations: title (text, max 70 chars, max 2 lines), caption (clip_id, cue_index from 0, text), focus (clip_id, focus_x 0..1). A stale revision returns conflict with the current revision.',
@@ -61,18 +67,17 @@ export function toolsForScopes(scopes) {
 
 /**
  * home: the account's work folder (the project worker's root).
+ * stores: the account's stores (createPgStores().forAccount(), worker-stores,
+ * or createLocalStores(home) for the single-user Studio). Methods may be async.
+ * knowledge: createKnowledge() for this account (knowledge.mjs). Defaults to keyword
+ * search over the account's stored chunks: no provider calls.
  * Every call takes an access context:
  *   {scopes: ['read','edit'], projects: null | string[], author: 'Claude Desktop', source: 'mcp' | 'pd'}
  */
-export function createProjectTools({home, readProjects = () => readSessionState(home)}) {
-  const timeline = (work) => {
-    const db = createEditStore(home, 'timeline');
-    try { return work(db); } finally { db.close(); }
-  };
-  const conversation = (work) => {
-    const db = createConversationStore(home);
-    try { return work(db); } finally { db.close(); }
-  };
+export function createProjectTools({home, stores = createLocalStores(home), readProjects = () => readSessionState(home),
+  knowledge = stores.knowledge ? createKeywordKnowledge(stores.knowledge()) : null}) {
+  const timeline = async (work) => work(stores.edits('timeline'));
+  const conversation = async (work) => work(stores.conversations());
   const allowed = (ctx, id) => !ctx.projects || ctx.projects.includes(id);
   async function project(ctx, id) {
     if (typeof id !== 'string' || !PROJECT_ID.test(id) || !allowed(ctx, id)) return null;
@@ -96,37 +101,47 @@ export function createProjectTools({home, readProjects = () => readSessionState(
     if (name === 'projects_list') {
       const {sessions} = await readProjects();
       const visible = sessions.filter((s) => allowed(ctx, s.sessionId));
-      return timeline((db) => ({status: 'ok', note: DATA_NOTE, projects: visible.map((s) => ({id: s.sessionId, name: s.projectName,
-        updatedAt: s.updatedAt, revision: db.read(s.sessionId).revision}))}));
+      return timeline(async (db) => ({status: 'ok', note: DATA_NOTE, projects: await Promise.all(visible.map(async (s) => ({id: s.sessionId, name: s.projectName,
+        updatedAt: s.updatedAt, revision: (await db.read(s.sessionId)).revision})))}));
     }
     const found = await project(ctx, args.project_id);
     if (!found) return {status: 'not_found'};
     const id = found.sessionId;
     if (name === 'project_read') {
-      const revision = timeline((db) => db.read(id).revision);
+      const revision = await timeline(async (db) => (await db.read(id)).revision);
       return {status: 'ok', note: DATA_NOTE, id, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio, updatedAt: found.updatedAt, revision};
     }
+    if (name === 'knowledge_list' || name === 'knowledge_search') {
+      if (!knowledge) return {status: 'unavailable', reason: 'Project knowledge needs the account server.'};
+      if (name === 'knowledge_list') {
+        return {status: 'ok', note: DATA_NOTE, files: (await knowledge.list(id)).map(({id: fileId, name: fileName, chunks, embedded, createdAt}) =>
+          ({id: fileId, name: fileName, chunks, embedded, createdAt}))};
+      }
+      const kinds = {files: ['file'], conversation: ['conversation']}[args.source] ?? undefined;
+      const found = await knowledge.search(id, args.query, {k: args.limit ?? 6, kinds, before: ctx.memoryBefore});
+      return {status: 'ok', note: DATA_NOTE, mode: found.mode, results: found.results};
+    }
     if (name === 'conversation_read') {
-      return conversation((db) => ({status: 'ok', note: DATA_NOTE, summary: db.summary(id).text,
-        messages: db.recent(id, args.limit ?? 20).map(messageView)}));
+      return conversation(async (db) => ({status: 'ok', note: DATA_NOTE, summary: (await db.summary(id)).text,
+        messages: (await db.recent(id, args.limit ?? 20)).map(messageView)}));
     }
     if (name === 'conversation_append') {
       const label = args.kind === 'decision' ? 'decision' : 'note';
-      const message = conversation((db) => db.append(id, {role: 'note', author: ctx.author, text: args.text.trim().slice(0, CONVERSATION_MAX_TEXT),
+      const message = await conversation((db) => db.append(id, {role: 'note', author: ctx.author, text: args.text.trim().slice(0, CONVERSATION_MAX_TEXT),
         meta: {source: ctx.source, kind: label}}));
       return {status: 'saved', id: message.id};
     }
     if (name === 'timeline_read') {
-      return timeline((db) => {
-        const {revision, data} = db.read(id);
+      return timeline(async (db) => {
+        const {revision, data} = await db.read(id);
         if (!revision) return {status: 'not_shared', revision: 0};
         return {status: 'ok', note: DATA_NOTE, revision, ...compactTimeline(checkTimeline(data))};
       });
     }
     // timeline_edit
     if (args.confirmed !== true) return {status: 'confirmation_required'};
-    return timeline((db) => {
-      const {revision, data} = db.read(id);
+    return timeline(async (db) => {
+      const {revision, data} = await db.read(id);
       if (!revision) return {status: 'not_shared', revision: 0};
       if (args.revision !== revision) return {status: 'conflict', revision};
       let next;
@@ -136,7 +151,7 @@ export function createProjectTools({home, readProjects = () => readSessionState(
         return {status: 'invalid', reason: 'The edit does not apply to this timeline (unknown clip or cue, locked track, or text too long).'};
       }
       try {
-        const saved = db.save(id, revision, next);
+        const saved = await db.save(id, revision, next);
         return {status: 'saved', revisionBefore: revision, revision: saved.revision};
       } catch (error) {
         if (error?.statusCode === 409) return {status: 'conflict', revision: error.currentRevision};
@@ -150,12 +165,12 @@ export function createProjectTools({home, readProjects = () => readSessionState(
     if (!ctx.scopes.includes('edit')) return {status: 'forbidden', reason: 'scope'};
     const found = await project(ctx, projectId);
     if (!found) return {status: 'not_found'};
-    return timeline((db) => {
-      const old = db.readRevision(found.sessionId, revision);
+    return timeline(async (db) => {
+      const old = await db.readRevision(found.sessionId, revision);
       if (!old) return {status: 'not_found'};
-      const current = db.read(found.sessionId).revision;
+      const current = (await db.read(found.sessionId)).revision;
       try {
-        const saved = db.save(found.sessionId, current, checkTimeline(old.data));
+        const saved = await db.save(found.sessionId, current, checkTimeline(old.data));
         return {status: 'saved', restoredFrom: revision, revisionBefore: current, revision: saved.revision};
       } catch (error) {
         if (error?.statusCode === 409) return {status: 'conflict', revision: error.currentRevision};

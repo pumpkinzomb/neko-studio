@@ -1,5 +1,6 @@
 import {productionFromServer, type Production} from './production';
 import {checkBoardState, type BoardState} from './studioBoard';
+import {checkSession} from './session';
 import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, WorkspaceUpload} from './types';
 
 export async function getSessions() {
@@ -81,7 +82,7 @@ export async function stopAgent(sessionId: string, turnId?: string) {
 export function subscribeToEvents(sessionId: string, onEvent: (event: AgentEvent) => void, onConnection: (connected: boolean) => void) {
   const source = new EventSource(`/api/events?session=${encodeURIComponent(sessionId)}`);
   source.onopen = () => onConnection(true);
-  source.onerror = () => onConnection(false);
+  source.onerror = () => { onConnection(false); void checkSession(); };
   source.onmessage = (message) => {
     try {
       onEvent(JSON.parse(message.data) as AgentEvent);

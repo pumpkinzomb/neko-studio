@@ -1,3 +1,5 @@
+// First: account mode must patch fetch and storage before any other module runs.
+import './accountBoot';
 import {createRoot} from 'react-dom/client';
 import App from './App';
 import './styles.css';

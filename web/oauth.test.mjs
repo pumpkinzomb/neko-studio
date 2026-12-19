@@ -5,13 +5,13 @@ import {randomBytes} from 'node:crypto';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {DatabaseSync} from 'node:sqlite';
-import {createEditStore} from './edit-store.mjs';
+import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
+import {createPgAuthStore} from './db/stores.mjs';
 import {CODE_TTL_MS, TOKEN_TTL_MS} from './mcp-auth-store.mjs';
 import {checkRedirectUri, pkceChallenge} from './oauth.mjs';
 import {createStudioMcp, isPublicMcpPath} from './studio-mcp.mjs';
 
-const ORIGIN = 'http://alice.localhost';
+const ORIGIN = 'http://localhost:4174';
 const REDIRECT = 'http://127.0.0.1:33418/callback';
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const cleanup = [];
@@ -25,19 +25,21 @@ async function setup() {
   await mkdir(path.join(work, '.vimax'), {recursive: true});
   await writeFile(path.join(work, '.vimax', 'sessions.json'), JSON.stringify({sessions: {
     p1: {session_id: 'p1', project_name: 'One'}, p2: {session_id: 'p2', project_name: '<b>Two</b>'}}}));
-  const db = createEditStore(work, 'timeline');
-  db.save('p1', 0, {version: 1, heading: 'Cut', clips: [{id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 1000, cues: []}]});
-  db.close();
+  const pg = await freshDatabase();
+  cleanup.push(() => pg.drop());
+  for (const id of ['alice', 'bobby']) await pg.stores.accounts.ensure(id);
+  await pg.stores.forAccount('alice').edits('timeline').save('p1', 0, {version: 1, heading: 'Cut', clips: [{id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 1000, cues: []}]});
   const clock = {t: Date.parse('2026-12-19T00:00:00Z')};
-  const mcp = createStudioMcp({accountDir: (n) => path.join(base, n), workHome: (n) => path.join(base, n, 'work'),
+  const mcp = createStudioMcp({auth: createPgAuthStore(pg.db, {now: () => clock.t}), storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'),
     secretKey: randomBytes(32), now: () => clock.t});
-  const session = {name: 'alice'};
+  const sessions = {alice: {accountId: 'alice', label: 'alice@example.test'}, bobby: {accountId: 'bobby', label: 'bobby@example.test'}};
   const server = createServer((req, res) => {
     const url = new URL(req.url, ORIGIN);
+    // x-account: which signed-in browser makes the request (consent and Settings only).
     const account = req.headers['x-account'] || 'alice';
-    const signedIn = req.headers['x-session'] === '1' ? session : null;
-    const run = isPublicMcpPath(url.pathname) ? mcp.handlePublic(req, res, url, account)
-      : url.pathname === '/oauth/authorize' ? mcp.authorize(req, res, url, account, signedIn)
+    const signedIn = req.headers['x-session'] === '1' ? sessions[account] : null;
+    const run = isPublicMcpPath(url.pathname) ? mcp.handlePublic(req, res, url)
+      : url.pathname === '/oauth/authorize' ? mcp.authorize(req, res, url, signedIn)
         : mcp.manage(req, res, url, account);
     run.catch(() => { res.statusCode = 500; res.end(); });
   });
@@ -57,7 +59,7 @@ async function setup() {
     try { json = JSON.parse(text); } catch { json = undefined; }
     return {status: res.status, text, json, headers: res.headers};
   }
-  return {call, clock, base};
+  return {call, clock, base, pg};
 }
 
 const verifierFor = () => randomBytes(48).toString('base64url');
@@ -109,7 +111,7 @@ const list = (call, token) => call('/mcp', {method: 'POST', token, body: rpc(1, 
 const devices = async (call) => (await call('/api/mcp-connections')).json.devices;
 const INVALID_TOKEN = `Bearer error="invalid_token", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`;
 
-describe('metadata documents', () => {
+describe.skipIf(!testDatabaseUrl)('metadata documents', () => {
   it('publishes RFC 9728 and RFC 8414 metadata for the account host', async () => {
     const {call} = await setup();
     for (const route of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
@@ -127,7 +129,7 @@ describe('metadata documents', () => {
   });
 });
 
-describe('dynamic client registration', () => {
+describe.skipIf(!testDatabaseUrl)('dynamic client registration', () => {
   it('accepts https and loopback redirect URIs only', async () => {
     const {call} = await setup();
     for (const ok of ['https://claude.ai/api/mcp/auth_callback', 'http://localhost:1234/cb', 'http://127.0.0.1/cb', 'http://[::1]:5/cb']) expect(checkRedirectUri(ok), ok).toBe(true);
@@ -152,7 +154,7 @@ describe('dynamic client registration', () => {
   });
 });
 
-describe('authorization code flow', () => {
+describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
   it('runs authorize + PKCE + token exchange end to end and connects to /mcp', async () => {
     const {call} = await setup();
     const clientId = await register(call);
@@ -211,7 +213,11 @@ describe('authorization code flow', () => {
     expect(foreign.status).toBe(400);
     expect(foreign.headers.get('location')).toBeNull();
     expect((await call(authorizeQuery(clientId.slice(0, -2) + 'xx', challenge), {headers: signedIn})).status).toBe(400);
-    expect((await call(authorizeQuery(clientId, challenge), {headers: {...signedIn, 'x-account': 'bobby'}})).status).toBe(400);
+    // One issuer: the same registered client can ask any signed-in account, which sees its own label.
+    const other = await call(authorizeQuery(clientId, challenge), {headers: {...signedIn, 'x-account': 'bobby'}});
+    expect(other.status).toBe(200);
+    expect(other.text).toContain('bobby@example.test');
+    expect(other.text).not.toContain('alice');
     for (const [extra, error] of [[{code_challenge_method: 'plain'}, 'invalid_request'], [{code_challenge: ''}, 'invalid_request'],
       [{response_type: 'token'}, 'unsupported_response_type'], [{resource: 'https://other.example/mcp'}, 'invalid_target']]) {
       const res = await call(authorizeQuery(clientId, challenge, extra), {headers: signedIn});
@@ -250,7 +256,7 @@ describe('authorization code flow', () => {
   });
 });
 
-describe('refresh tokens', () => {
+describe.skipIf(!testDatabaseUrl)('refresh tokens', () => {
   it('expires OAuth access after 1 hour with invalid_token, then refreshes with rotation', async () => {
     const {call, clock} = await setup();
     const first = await connect(call);
@@ -296,7 +302,7 @@ describe('refresh tokens', () => {
   });
 });
 
-describe('revocation', () => {
+describe.skipIf(!testDatabaseUrl)('revocation', () => {
   it('disconnecting a device in settings kills access and refresh on the next request', async () => {
     const {call, clock} = await setup();
     const a = await connect(call);
@@ -325,9 +331,9 @@ describe('revocation', () => {
   });
 });
 
-describe('manual connections and storage', () => {
+describe.skipIf(!testDatabaseUrl)('manual connections and storage', () => {
   it('issues a 7-day access + 30-day refresh pair once, refreshable at the token endpoint, storing only hashes', async () => {
-    const {call, base, clock} = await setup();
+    const {call, pg, clock} = await setup();
     expect(TOKEN_TTL_MS.manual).toEqual({access: 7 * DAY, refresh: 30 * DAY});
     expect((await call('/api/mcp-connections', {method: 'POST', body: {name: 'x', scopes: ['read']}})).status).toBe(403);
     const made = await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: {name: 'Neko Agent', scopes: ['read', 'edit']}});
@@ -347,9 +353,7 @@ describe('manual connections and storage', () => {
     expect(next.json.expires_in).toBe(7 * 86400);
     expect((await list(call, next.json.access_token)).status).toBe(200);
     expect((await call('/api/mcp-connections')).text).not.toContain(made.json.access_token);
-    const raw = new DatabaseSync(path.join(base, 'alice', 'mcp-auth.sqlite3'), {readOnly: true});
-    const dump = JSON.stringify(raw.prepare('SELECT * FROM tokens').all()) + JSON.stringify(raw.prepare('SELECT * FROM codes').all());
-    raw.close();
+    const dump = JSON.stringify((await pg.db.query('SELECT * FROM mcp_tokens')).rows) + JSON.stringify((await pg.db.query('SELECT * FROM mcp_codes')).rows);
     for (const t of [made.json.refresh_token, next.json.access_token, next.json.refresh_token]) expect(dump).not.toContain(t.slice(4));
     for (const bad of [{name: '', scopes: ['read']}, {name: 'x', scopes: ['edit']}, {name: 'x', scopes: ['read'], projects: ['../x']}, {name: 'x', scopes: ['read'], extra: 1}])
       expect((await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: bad})).status).toBe(400);
@@ -360,7 +364,9 @@ describe('manual connections and storage', () => {
     const a = await connect(call);
     expect((await call('/mcp', {method: 'POST', body: rpc(1, 'ping'), headers: {cookie: 'neko_session=' + 'a'.repeat(64)}})).status).toBe(401);
     expect((await call('/mcp', {method: 'POST', token: a.access_token, body: rpc(1, 'ping'), headers: {origin: 'https://evil.example'}})).status).toBe(403);
-    expect((await call('/mcp', {method: 'POST', token: a.access_token, body: rpc(1, 'ping'), headers: {'x-account': 'bobby'}})).status).toBe(401);
+    // The token decides the account, whoever's browser context the request claims.
+    const listed = await call('/mcp', {method: 'POST', token: a.access_token, body: rpc(2, 'tools/call', {name: 'projects_list', arguments: {}}), headers: {'x-account': 'bobby'}});
+    expect(listed.json.result.structuredContent.projects.map((p) => p.id)).toEqual(['p1', 'p2']);
     expect((await call('/mcp', {method: 'POST', token: a.access_token, body: {...rpc(1, 'ping'), pad: 'x'.repeat(70_000)}})).status).toBe(413);
     expect((await call('/oauth/token', {method: 'POST', body: {grant_type: 'refresh_token'}})).status).toBe(400);
     expect((await call('/oauth/token', {method: 'POST', form: {grant_type: 'password'}})).json.error).toBe('unsupported_grant_type');

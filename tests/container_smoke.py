@@ -7,7 +7,6 @@ import os
 import secrets
 import sys
 import tempfile
-import sqlite3
 import subprocess
 from ops.archive import pack, unpack
 import time
@@ -27,13 +26,13 @@ else:
     assert not list(Path('web').rglob('.env*'))
 assert not list(root.iterdir()), 'Use only a fresh, empty, temporary data volume'
 passphrase = secrets.token_hex(24)
-password = urlencode({'password': passphrase, 'confirm': passphrase, 'agree': 'yes'}).encode()
-host = 'alice.localhost:4174'
+password = urlencode({'name': 'alice', 'password': passphrase, 'confirm': passphrase, 'agree': 'yes'}).encode()
+host = 'localhost:4174'
 
 
-def http(route, method='GET', data=None, cookie='', site=None, expected=(200,), mime='application/json'):
+def http(route, method='GET', data=None, cookie='', site=None, expected=(200,), mime='application/json', to=None):
     site=site or host
-    conn = HTTPConnection('127.0.0.1', port, timeout=60)
+    conn = HTTPConnection('127.0.0.1', to or port, timeout=60)
     try:
         if isinstance(data, dict):
             data = json.dumps(data).encode()
@@ -42,21 +41,49 @@ def http(route, method='GET', data=None, cookie='', site=None, expected=(200,), 
         res = conn.getresponse()
         payload = res.read()
         assert res.status in expected, (route, res.status, payload[:110])
+        if res.status == 302 and res.getheader('Location','').startswith('http://127.0.0.1:'):
+            # Media lives on its own origin (a second loopback port here).
+            target = res.getheader('Location')
+            media_port = int(target.split('/')[2].split(':')[1])
+            return http('/' + target.split('/', 3)[3], site=f'127.0.0.1:{media_port}', to=media_port)
         return payload, (res.getheader('Set-Cookie') or '').split(';')[0]
     finally:
         conn.close()
 
 
-def run(home, mode):
-    global clip, project, digest, scheme, host, port
-    domain = 'studio.example.test' if mode == 'restore' else ''
+def start(home, domain=''):
+    global scheme, host, port
     scheme = 'https://' if domain else 'http://'
-    env = {k:os.environ[k] for k in ['HOME','PATH','VIMAX_PYTHON_CMD','LANG','NEKO_CONTAINER'] if k in os.environ}
-    env.update(NEKO_ACCOUNT_HOME=str(home), NEKO_DOMAIN=domain, NEKO_ACCOUNT_PORT='0' if local else '4174')
+    env = {k:os.environ[k] for k in ['HOME','PATH','VIMAX_PYTHON_CMD','LANG','NEKO_CONTAINER','NEKO_DATABASE_URL'] if k in os.environ}
+    env.update(NEKO_ACCOUNT_HOME=str(home), NEKO_DOMAIN=domain, NEKO_ACCOUNT_PORT='0' if local else '4174',
+               NEKO_MEDIA_PORT='0' if local else '4175')
+    if domain:
+        env['NEKO_MEDIA_ORIGIN'] = 'https://media.' + domain
     app = subprocess.Popen(['node', 'web/accounts.mjs'],env=env,stdout=subprocess.PIPE,text=True)
+    port=int(app.stdout.readline().strip().split(':')[-1])
+    host=domain or f'localhost:{port}'
+    return app
+
+
+def domain_checks(home):
+    # Production mode: one origin, Google landing only, old hosts redirect. No sign-in here.
+    domain = 'studio.example.test'
+    app = start(home, domain)
     try:
-        port=int(app.stdout.readline().strip().split(':')[-1])
-        host='alice.'+(domain or f'localhost:{port}')
+        http('/auth/create','POST',password,expected=(404,),mime='application/x-www-form-urlencoded')
+        http('/',site='unrelated.example.test',expected=(403,))
+        http('/x',site='id-0123456789abcdefghijklmnop.'+domain,expected=(301,))
+        http('/api/sessions',expected=(401,))
+        print('domain mode: single origin, no password sign-in, old hosts redirect OK',flush=True)
+    finally:
+        app.terminate()
+        app.wait(timeout=10)
+
+
+def run(home, mode):
+    global clip, project, digest
+    app = start(home)
+    try:
         for _ in range(100):
             assert app.poll() is None, 'Gateway exited'
             try:
@@ -66,18 +93,12 @@ def run(home, mode):
                 time.sleep(.1)
         else:
             raise RuntimeError('Gateway startup timeout')
-        if domain:
-            http('/auth/create','POST',password,expected=(403,),mime='application/x-www-form-urlencoded')
-            http('/',site='unrelated.example.test',expected=(403,))
-            http('/?name=alice',site=domain,expected=(303,))
         action = 'create' if mode == 'first' else 'login'
         cookie = http('/auth/' + action, 'POST', password, expected=(303,),
                       mime='application/x-www-form-urlencoded')[1]
         assert cookie
-        if domain:
-            assert cookie.startswith('__Host-')
-            http('/api/config','PUT',{'sections':{}},cookie)
-        http('/api/config', site='bob.'+(domain or f'localhost:{port}'), cookie=cookie, expected=(401,))
+        http('/api/config', cookie='neko_session='+'0'*64, expected=(401,))
+        http('/api/config', site=f'alice.localhost:{port}', cookie=cookie, expected=(301,))
         html=http('/',cookie=cookie)[0]
         assert b'/assets/' in html and b'neko-account' in html
         def api(route, method='GET', data=None):
@@ -116,7 +137,7 @@ def run(home, mode):
             assert len(frames)==36*area and max(frames[15*area:16*area])>200 and max(frames[-area:])<100
             print('H.264 540x960 / AAC / 36 frames / Korean subtitle visible then absent',flush=True)
         assert hashlib.sha256(video).digest()==digest
-        print(mode, 'login, isolation, vault, SQLite, project, MP4 checksum OK',flush=True)
+        print(mode, 'login, isolation, vault, PostgreSQL, project, media origin, MP4 checksum OK',flush=True)
     finally:
         app.terminate()
         app.wait(timeout=10)
@@ -137,9 +158,7 @@ except ValueError:
     pass
 else:
     raise AssertionError('Non-empty restore was not refused')
-db,=restored.rglob('studio.sqlite3')
-with sqlite3.connect(db) as conn:
-    assert conn.execute('PRAGMA integrity_check').fetchone()==('ok',)
 run(restored,'restore')
+domain_checks(restored)
 if local: temp.cleanup()
 print('PASS:', 'local' if local else 'container', 'cold backup and restore')

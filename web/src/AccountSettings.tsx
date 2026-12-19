@@ -5,7 +5,7 @@ import {useI18n} from './LocaleContext';
 import type {Translate} from './i18n';
 
 /** Display identity from /api/account. The provider fields come only from a verified ID token. */
-export type Account = {name: string; provider: 'password' | 'google' | 'apple' | 'social'; displayName?: string; email?: string};
+export type Account = {name: string; provider: 'password' | 'google' | 'apple' | 'social' | 'dev'; displayName?: string; email?: string};
 
 export const isAccountMode = () => location.hostname.endsWith('.localhost') || !!document.querySelector('meta[name=neko-account]');
 
@@ -29,7 +29,7 @@ export function useAccount(enabled: boolean) {
 export function accountLabels(account: Account | null | undefined, t: Translate) {
   if (!account) return {primary: '', secondary: '', initial: ''};
   if (account.provider === 'password') return {primary: '@' + account.name, secondary: t('account.password'), initial: account.name[0]?.toUpperCase() ?? ''};
-  const kind = t(account.provider === 'google' ? 'account.google' : account.provider === 'apple' ? 'account.apple' : 'account.social');
+  const kind = t(account.provider === 'google' ? 'account.google' : account.provider === 'apple' ? 'account.apple' : account.provider === 'dev' ? 'account.dev' : 'account.social');
   const primary = account.displayName || account.email || kind;
   const secondary = account.displayName ? account.email || kind : account.email ? kind : account.name;
   return {primary, secondary, initial: (account.displayName || account.email || kind)[0]?.toUpperCase() ?? ''};
@@ -50,7 +50,10 @@ export function AccountSettings() {
         <span className="account-avatar" aria-hidden="true">{labels.initial}</span>
         <span className="account-names"><strong>{labels.primary}</strong>{labels.secondary && <small>{labels.secondary}</small>}</span>
         {signedIn
-          ? <form method="post" action="/auth/logout"><button className="studio-secondary" type="submit">{t('account.signOut')}</button></form>
+          ? <div className="account-signout">
+              <form method="post" action="/auth/logout"><button className="studio-secondary" type="submit">{t('account.signOut')}</button></form>
+              <form method="post" action="/auth/logout?scope=all"><button className="studio-secondary" type="submit" title={t('account.signOutEverywhereHint')}>{t('account.signOutEverywhere')}</button></form>
+            </div>
           : <AccountEntry settings/>}
       </div>
     </div>

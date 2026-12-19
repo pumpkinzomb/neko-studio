@@ -1,6 +1,13 @@
 // Public marketing pages on the root domain: routing, robots.txt and sitemap.xml share this list.
-// Canonical URLs stay on studio.nekochat.xyz even when NEKO_DOMAIN differs (local runs, the planned single-domain move).
-export const SITE_ORIGIN='https://studio.nekochat.xyz';
+
+/** Canonical origin: the configured NEKO_DOMAIN; local runs (no domain) keep the production one. */
+export function siteOrigin(env=process.env){
+  return env.NEKO_DOMAIN?'https://'+env.NEKO_DOMAIN:'https://nekostudio.app';
+}
+export const SITE_ORIGIN=siteOrigin();
+// Pages under public/site are written with this origin and served with SITE_ORIGIN instead.
+const AUTHORED_ORIGIN='https://studio.nekochat.xyz';
+export const withSiteOrigin=(html,origin=SITE_ORIGIN)=>html.replaceAll(AUTHORED_ORIGIN,origin);
 
 const pair=(ko,en)=>({ko,en});
 const landing=[pair('/ai-video-editor','/en/ai-video-editor'),pair('/shorts-editor','/en/shorts-editor'),pair('/mcp-video-editing','/en/mcp-video-editing')];

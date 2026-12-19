@@ -43,7 +43,7 @@ const LLM_DEFAULTS = {model: 'gpt-5.5', base_url: 'https://yunwu.ai/v1'};
 // Resolve credentials only after validating the payer. No implicit switch of provider,
 // key role or funding source. Estimates are unknown, not zero, until a provider quotes.
 export function fundingPlan(role, source) {
-  if (!['llm','image','video'].includes(role)) throw new Error('Unknown model role');
+  if (!['llm','image','video','embedding','reranker'].includes(role)) throw new Error('Unknown model role');
   if (source !== 'byok') throw Object.assign(new Error('Studio credits are not enabled'), {statusCode:409});
   return {role, source, billedBy:'provider', studioCredits:0, estimatedProviderCost:null};
 }
@@ -65,6 +65,27 @@ export async function resolveModelCall(repoRoot, role, source, env=process.env) 
   };
   if (vaultKey && endpoint.apiKey && !/^https:\/\//i.test(endpoint.baseUrl)) throw new Error('Configure a secure provider endpoint');
   return {funding, endpoint};
+}
+
+/**
+ * Embedding and reranker endpoints for project knowledge, or null when not
+ * configured (no model or no key). Same sources as agent_runtime/config.py:
+ * VIMAX_EMBEDDING_* / VIMAX_RERANKER_* (single-user only) or the saved section.
+ */
+export async function readKnowledgeEndpoints(repoRoot, env=process.env) {
+  const {payload} = await loadConfig(repoRoot);
+  const variables = vaultKey ? {} : env;
+  const read = (role) => {
+    const section = payload[role] && typeof payload[role] === 'object' ? payload[role] : {};
+    const prefix = 'VIMAX_' + role.toUpperCase() + '_';
+    const pick = (name, field) => variables[prefix + name] || (typeof section[field] === 'string' ? section[field].trim() : '');
+    const endpoint = {baseUrl: pick('BASE_URL', 'base_url'), model: pick('MODEL', 'model'), apiKey: pick('API_KEY', 'api_key')};
+    if (!endpoint.baseUrl || !endpoint.model || !endpoint.apiKey) return null;
+    if (vaultKey && !/^https:\/\//i.test(endpoint.baseUrl)) return null;
+    if (role === 'embedding' && section.model_provider && String(section.model_provider).toLowerCase() !== 'openai') return null;
+    return endpoint;
+  };
+  return {embedding: read('embedding'), reranker: read('reranker')};
 }
 
 export async function readLlmEndpoint(repoRoot, env=process.env) {

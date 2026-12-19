@@ -1,13 +1,13 @@
 // Where the Google landing lives and how its cookies look.
-// Production: https://<domain> with <account>.<domain> hosts and __Host-/Secure cookies.
-// Local: http://localhost:<port> with <account>.localhost:<port> hosts. Browsers drop
+// Production: https://<domain> with __Host-/Secure cookies.
+// Local: http://localhost:<port>. Browsers drop
 // __Host- and Secure cookies on plain http in some engines, so local cookies are host-only Lax.
 export function loginSite({domain='',port}={}){
-  if(domain)return {secure:true,root:domain,origin:'https://'+domain,account:name=>name+'.'+domain,
+  if(domain)return {secure:true,root:domain,origin:'https://'+domain,
     cookie:name=>'__Host-'+name,attrs:'; Path=/; Secure; HttpOnly'};
   if(!Number.isInteger(port)||port<1||port>65535)throw Error('Local login needs the listening port');
   const root='localhost:'+port;
-  return {secure:false,root,origin:'http://'+root,account:name=>name+'.'+root,
+  return {secure:false,root,origin:'http://'+root,
     cookie:name=>name,attrs:'; Path=/; HttpOnly'};
 }
 

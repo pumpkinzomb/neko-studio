@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import type {MessageKey} from './i18n';
+import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
   meta?: {revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number}};
@@ -105,6 +106,7 @@ export function PdChatComposer({chat}: {chat: PdChat}) {
   const {t} = useI18n();
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
+  const knowledge = useProjectKnowledge(chat.projectId);
   useEffect(() => { setDraft(''); }, [chat.projectId]);
   async function submit() {
     const text = draft.trim();
@@ -116,6 +118,8 @@ export function PdChatComposer({chat}: {chat: PdChat}) {
   return <>
     {chat.error && <div className="inline-error" role="alert"><span>{chat.error}</span>
       <button type="button" onClick={chat.clearError} aria-label={t('error.dismiss')}><X size={15}/></button></div>}
+    {knowledge.error && <div className="inline-error" role="alert"><span>{t(knowledge.error)}</span>
+      <button type="button" onClick={knowledge.clearError} aria-label={t('error.dismiss')}><X size={15}/></button></div>}
     <div className={'composer' + (chat.busy ? ' is-busy' : '')}>
       <textarea ref={input} value={draft} rows={1} maxLength={2000} disabled={!chat.projectId}
         aria-label={t('pdChat.label')} placeholder={t('pdChat.placeholder')}
@@ -124,7 +128,9 @@ export function PdChatComposer({chat}: {chat: PdChat}) {
           if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
         }}/>
+      <KnowledgeFiles knowledge={knowledge}/>
       <div className="composer-controls">
+        <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
         <div className="composer-spacer"/>
         <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || !chat.projectId}
           aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>

@@ -1,8 +1,9 @@
 import {it,expect} from 'vitest';
 import {readFile} from 'node:fs/promises';
-import {SITE_ORIGIN,sitePages,landingFile,isIndexable,robotsTxt,sitemapXml,homeHead} from './site-pages.mjs';
+import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,robotsTxt,sitemapXml,homeHead} from './site-pages.mjs';
 
-const read=file=>readFile(new URL('./public/site/'+file,import.meta.url),'utf8');
+// As served: pages carry the configured canonical origin.
+const read=async file=>withSiteOrigin(await readFile(new URL('./public/site/'+file,import.meta.url),'utf8'));
 const meta=(html,attr,name)=>html.match(new RegExp('<meta '+attr+'="'+name+'" content="([^"]*)"'))?.[1];
 const jsonLd=html=>[...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m=>JSON.parse(m[1]));
 
@@ -71,4 +72,12 @@ it('adds search console verification tags only for well-formed tokens',()=>{
 
 it('the 404 page stays out of the index',async()=>{
   expect(await read('404.html')).toContain('<meta name="robots" content="noindex">');
+});
+
+it('canonical URLs follow NEKO_DOMAIN; local runs keep the production origin',async()=>{
+  expect(siteOrigin({NEKO_DOMAIN:'studio.example.test'})).toBe('https://studio.example.test');
+  expect(siteOrigin({})).toBe('https://nekostudio.app');
+  const html=withSiteOrigin(await readFile(new URL('./public/site/shorts-editor.html',import.meta.url),'utf8'),'https://studio.example.test');
+  expect(html).toContain('<link rel="canonical" href="https://studio.example.test/shorts-editor">');
+  expect(html).not.toContain('studio.nekochat.xyz');
 });

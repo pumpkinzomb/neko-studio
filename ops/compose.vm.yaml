@@ -1,12 +1,49 @@
 name: neko-studio-vm
+# PostgreSQL holds accounts, sessions, edit history, conversations, usage and MCP
+# grants. It has no published port and sits on an internal-only network.
+# Memory budget on a 4 GB VM: Postgres <= 768 MB, the rest for Studio and renders.
 services:
+  postgres:
+    image: ${STUDIO_POSTGRES_IMAGE:-pgvector/pgvector:0.8.1-pg17}
+    environment:
+      POSTGRES_USER: neko
+      POSTGRES_DB: neko_studio
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, shared_buffers=128MB, -c, effective_cache_size=384MB, -c, work_mem=4MB,
+      -c, maintenance_work_mem=64MB, -c, max_connections=30, -c, wal_buffers=4MB, -c, max_wal_size=512MB,
+      -c, password_encryption=scram-sha-256]
+    volumes:
+      - studio-db:/var/lib/postgresql/data
+      # Owned by the image's postgres user (UID 999), mode 0600. Same secret as /etc/neko/db-password.
+      - {type: bind, source: /etc/neko/db-password.postgres, target: /run/secrets/db-password, read_only: true, bind: {create_host_path: false}}
+    networks: [db]
+    mem_limit: 768m
+    shm_size: 128m
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","pg_isready","-U","neko","-d","neko_studio"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
   studio:
     image: ${STUDIO_IMAGE:?use a tested digest}
     init: true
     ports: ["127.0.0.1:4174:4174"]
     environment:
       NEKO_DOMAIN: ${NEKO_DOMAIN:?set a bare domain}
-    volumes: ["studio-data:/data"]
+      NEKO_MEDIA_ORIGIN: ${NEKO_MEDIA_ORIGIN:?set the media origin, e.g. https://media.example.com}
+      NEKO_LEGACY_DOMAINS: ${NEKO_LEGACY_DOMAINS:-}
+      NEKO_DATABASE_HOST: postgres
+      NEKO_DATABASE_PASSWORD_FILE: /run/secrets/db-password
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes:
+      - studio-data:/data
+      # Owned by UID 10001, mode 0600.
+      - {type: bind, source: /etc/neko/db-password, target: /run/secrets/db-password, read_only: true, bind: {create_host_path: false}}
+    networks: [default, db]
     read_only: true
     tmpfs: ["/tmp:size=512m,mode=1777"]
     cap_drop: [ALL]
@@ -17,7 +54,13 @@ services:
       interval: 5s
       timeout: 4s
       retries: 8
+networks:
+  db:
+    internal: true
 volumes:
   studio-data:
     external: true
     name: ${STUDIO_VOLUME:?choose an existing volume}
+  studio-db:
+    external: true
+    name: ${STUDIO_DB_VOLUME:?choose an existing database volume}

@@ -32,6 +32,17 @@ def compose():
     return COMPOSE
 
 
+def database_secrets(root=Path('/etc/neko')):
+    # Same password in two private files: one for Studio (UID 10001), one for the postgres image (UID 999).
+    for name,uid in (('db-password',10001),('db-password.postgres',999)):
+        file=root/name
+        if not file.is_file() or file.is_symlink():
+            raise ValueError('Missing private database password file '+str(file))
+        info=file.stat()
+        if info.st_uid!=uid or info.st_mode & 0o077 or not info.st_mode & 0o400:
+            raise ValueError('Expected '+str(file)+' private and readable by UID '+str(uid))
+
+
 def run(*args, **kwargs):
     return subprocess.run(args,check=True,**kwargs)
 
@@ -136,6 +147,25 @@ def codec(ref, volume, operation, stream):
         installed(ref),'/app/ops/archive.py',operation,**({'stdout':stream} if operation=='backup' else {'stdin':stream}))
 
 
+DB=['-U','neko','-d','neko_studio']
+
+
+def dump_database(ref, stream):
+    # Runs while the Studio writer is stopped, so files and rows match.
+    run(*compose(),'exec','-T','postgres','pg_dump',*DB,'--format=custom','--no-owner',
+        stdout=stream,env={**os.environ,'STUDIO_IMAGE':installed(ref)})
+
+
+def restore_database(ref, dump, name):
+    # Always a NEW database next to the live one; the live database is never touched.
+    if not re.fullmatch(r'neko_restore_[a-z0-9_]{3,50}',name):
+        raise ValueError('Use a separate neko_restore_* database')
+    env={**os.environ,'STUDIO_IMAGE':installed(ref)}
+    run(*compose(),'exec','-T','postgres','createdb','-U','neko',name,env=env)
+    with dump.open('rb') as stream:
+        run(*compose(),'exec','-T','postgres','pg_restore','-U','neko','-d',name,'--no-owner','--exit-on-error',stdin=stream,env=env)
+
+
 def checksum(file):
     with file.open('rb') as f:
         return hashlib.file_digest(f,'sha256').hexdigest()
@@ -145,6 +175,8 @@ def snapshot(ref, volume, folder):
     stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     archive = folder / (stamp+'.tar.gz')
     partial = folder / (stamp+'.partial')
+    dump = folder / (stamp+'.pgdump')
+    dump_partial = folder / (stamp+'.pgdump.partial')
     if shutil.disk_usage(folder).free < int(os.getenv('STUDIO_RESERVE_BYTES','0')):
         raise OSError('Insufficient backup space; service left running')
     run('docker','volume','inspect',volume,stdout=subprocess.DEVNULL)
@@ -154,25 +186,37 @@ def snapshot(ref, volume, folder):
             codec(ref,volume,'backup',output)
             output.flush()
             os.fsync(output.fileno())
+        with dump_partial.open('xb') as output:
+            dump_database(ref,output)
+            output.flush()
+            os.fsync(output.fileno())
     finally:
         activate(ref)
     digest=checksum(partial)
+    db_digest=checksum(dump_partial)
     partial.replace(archive)
-    archive.with_suffix('.sha256').write_text(digest+'\n'+ref+'\n')
+    dump_partial.replace(dump)
+    # Line 3: the PostgreSQL dump taken in the same stopped-writer window.
+    archive.with_suffix('.sha256').write_text(digest+'\n'+ref+'\n'+db_digest+'\n')
     print('Snapshot:',archive)
 
 
 def restore(archive,target,source):
     if target==source or not re.fullmatch(r'neko-restore-[a-z0-9-]{3,50}',target):
         raise ValueError('Use a separate empty neko-restore-* volume')
-    digest,ref=archive.with_suffix('.sha256').read_text().splitlines()
+    digest,ref,*rest=archive.with_suffix('.sha256').read_text().splitlines()
     if digest!=checksum(archive):
         raise ValueError('Snapshot checksum mismatch')
+    dump=archive.with_name(archive.name.removesuffix('.tar.gz')+'.pgdump')
+    if rest and rest[0]!=checksum(dump):
+        raise ValueError('Database dump checksum mismatch')
     installed(ref)
     run('docker','volume','inspect',target,stdout=subprocess.DEVNULL)
     with archive.open('rb') as stream:
         codec(ref,target,'restore',stream)
-    print('Restore verified; live volume unchanged.')
+    if rest:
+        restore_database(ref,dump,target.replace('-','_'))
+    print('Restore verified; live volume and database unchanged.')
 
 
 def main():
@@ -188,6 +232,9 @@ def main():
     volume=os.environ['STUDIO_VOLUME']
     if not os.environ.get('NEKO_DOMAIN') or not re.fullmatch('neko-[a-z0-9-]{3,64}',volume):
         raise ValueError('Set NEKO_DOMAIN and a neko-* volume')
+    if not re.fullmatch('neko-[a-z0-9-]{3,64}',os.environ.get('STUDIO_DB_VOLUME','')) or os.environ['STUDIO_DB_VOLUME']==volume:
+        raise ValueError('Set STUDIO_DB_VOLUME to a separate neko-* volume')
+    database_secrets()
     for folder in (state,backups):
         if not folder.is_absolute() or not folder.is_dir() or folder.is_symlink():
             raise ValueError('Provision absolute private storage directories')

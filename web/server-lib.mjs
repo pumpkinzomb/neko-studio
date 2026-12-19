@@ -1,3 +1,5 @@
+import {open as fsOpen} from 'node:fs/promises';
+import {pipeline as streamPipeline} from 'node:stream/promises';
 import {existsSync} from 'node:fs';
 import {lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -374,4 +376,44 @@ function sanitizeSession(record) {
     createdAt: String(record.created_at ?? ''),
     compactionTurns: Number(record.compacted_turns ?? 0),
   };
+}
+
+/**
+ * Streams one file with Range support. `headers` are added to every answer.
+ * SVG is sent as plain text: project SVGs are editable source, not trusted assets.
+ */
+export async function streamFile(request, response, filePath, headers = {}) {
+  const send = (status, extra = {}) => { response.writeHead(status, {...headers, 'Content-Type': 'application/json; charset=utf-8', ...extra}); response.end(JSON.stringify({error: 'Artifact not found'})); };
+  let handle;
+  try {
+    handle = await fsOpen(filePath, 'r');
+    const info = await handle.stat();
+    if (!info.isFile()) return send(404);
+    const contentType = /\.svg$/i.test(filePath) ? 'text/plain; charset=utf-8' : artifactContentType(filePath);
+    const out = {'Cache-Control': 'private, max-age=60', ...headers, 'Content-Type': contentType, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes'};
+    const range = request.headers.range;
+    let start = 0, end = info.size - 1;
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (match && (match[1] || match[2])) {
+        start = match[1] ? Number(match[1]) : Math.max(0, info.size - Number(match[2]));
+        if (match[1] && match[2]) end = Math.min(end, Number(match[2]));
+      } else start = info.size;
+      if (start > end) {
+        response.writeHead(416, {...out, 'Content-Range': `bytes */${info.size}`});
+        return response.end();
+      }
+      out['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
+    }
+    response.writeHead(range ? 206 : 200, {...out, 'Content-Length': end - start + 1});
+    if (!info.size || request.method === 'HEAD') return response.end();
+    await streamPipeline(handle.createReadStream({start, end}), response);
+  } catch (error) {
+    if (response.destroyed) return;
+    if (response.headersSent) return response.destroy();
+    if (error.code === 'ENOENT') return send(404);
+    throw error;
+  } finally {
+    await handle?.close();
+  }
 }

@@ -16,9 +16,19 @@ async function readForm(req){
   for await(const part of req){n+=part.length;if(n>16384)throw Error();chunks.push(Buffer.from(part))}
   return new URLSearchParams(Buffer.concat(chunks).toString());
 }
+/** Adds a cookie without dropping one the session login already set. */
+function addCookie(res,value){
+  const prev=res.getHeader?.('Set-Cookie');
+  res.setHeader('Set-Cookie',[...[prev].flat().filter(Boolean),value]);
+}
 const autoPost=(action,name,value,label)=>'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio</title><body style="background:#090a0c;color:#eef1f4;display:grid;min-height:95vh;place-items:center;font:14px system-ui"><form method="post" action="'+action+'"><input type="hidden" name="'+name+'" value="'+value+'">'+label+'<noscript><button>계속</button></noscript></form>';
-// `where` is a production domain string or a loginSite() descriptor (local http://localhost:<port>).
-// `dev` adds the local-only dev sign-in; accounts.mjs decides it through devLoginEnabled().
+/**
+ * Google sign-in for the one Studio origin. GET / (signed out) shows the landing page; Google
+ * posts the ID token to /auth/social/google/callback on the same origin and
+ * `login(name, vaultKey, profile)` starts the session there.
+ * `where` is the production domain or a loginSite() descriptor (local http://localhost:<port>).
+ * `dev` adds the local-only dev sign-in; accounts.mjs decides it through devLoginEnabled().
+ */
 export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs')),{dev=false}={}){
   const site=typeof where==='string'?loginSite({domain:where}):where;
   if(dev&&site.secure)throw Error('Dev sign-in is local only');
@@ -28,14 +38,11 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
   const hd=env.NEKO_GOOGLE_HD===undefined?'nekochat.xyz':env.NEKO_GOOGLE_HD.trim().toLowerCase();
   const configured=/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(client||'')&&invited.size>0;
   if(!/^[a-f0-9]{64}$/.test(master||'')||((site.secure||client||invited.size)&&!configured))throw Error('Incomplete Google login configuration');
-  const nonceCookie=site.cookie('studio_nonce'),returnCookie=site.cookie('studio_home');
-  const attr=site.attrs+'; SameSite=Lax';
-  const accountOrigin=name=>origin.slice(0,origin.indexOf('//')+2)+site.account(name);
-  const handoffs=new Map(),homes=new Map(),pending=new Map();
+  const nonceCookie=site.cookie('studio_nonce');
+  const clearNonce=nonceCookie+'='+site.attrs+'; SameSite=Lax; Max-Age=0';
+  const pending=new Map();
+  // Unchanged derivation: the same Google account keeps its account id and vault key.
   const sign=(purpose,value)=>createHmac('sha256',Buffer.from(master,'hex')).update(JSON.stringify([purpose,'https://accounts.google.com',value])).digest('hex');
-  function allowed(host){
-    return [...handoffs.values(),...homes.values()].some(x=>x.until>Date.now()&&host===site.account(x.name));
-  }
   // Everything except the browser binding (nonce cookie and g_csrf_token), which the caller checks.
   async function verified(credential){
     const {payload:p}=await jwtVerify(credential,keys,{issuer:['https://accounts.google.com','accounts.google.com'],audience:client,
@@ -44,26 +51,23 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
       p.email_verified!==true||!invited.has(p.email?.toLowerCase())||(hd&&p.hd!==hd))return null;
     return p;
   }
-  function open(res,send,{name,key,profile}){
-    const ticket=uid(),home=uid(),script=uid();
-    handoffs.set(ticket,{name,key,home,profile,until:Date.now()+120000});
-    const target=accountOrigin(name);
-    res.setHeader('Set-Cookie',[nonceCookie+'='+attr+'; Max-Age=0',returnCookie+'='+home+attr+'; Max-Age=28800']);
-    res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+target);
-    return send(200,autoPost(target+'/auth/social/finish','ticket',ticket,'작업 공간을 여는 중…')+'<script nonce="'+script+'">document.forms[0].submit()</script></body></html>');
+  async function open(res,redirect,login,{name,key,profile}){
+    await login(name,key,profile);
+    addCookie(res,clearNonce);
+    return redirect(origin+'/');
   }
   const google=p=>({name:'id-'+sign('name',p.sub).slice(0,26),key:sign('vault',p.sub),
     // Only claims from the verified ID token above, for display in Studio settings.
     profile:{provider:'google',email:p.email,name:typeof p.name==='string'?p.name:''}});
+  /** Signed-out landing (GET /), Google callback/confirm and the local dev sign-in. */
   async function handle({req,res,url,redirect,send,login}){
     const {host,pathname:route}=url;
     const now=Date.now();
-    for(const map of [handoffs,homes,pending])for(const [k,v] of map)if(v.until<=now)map.delete(k);
+    for(const [k,v] of pending)if(v.until<=now)pending.delete(k);
     const fail=()=>redirect(origin+'/?error=login');
     res.setHeader('Referrer-Policy','strict-origin');
-    if(host===site.root&&route==='/'&&req.method==='GET'){
-      const home=homes.get(cookie(req,returnCookie));
-      if(home&&!url.searchParams.has('error'))return redirect(accountOrigin(home.name)+'/');
+    if(host!==site.root)return send(404);
+    if(route==='/'&&req.method==='GET'){
       let nonce='';
       if(configured){
         const id=uid();nonce=sign('nonce',id);
@@ -75,21 +79,10 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
       return send(200,screen({client:configured?client:'',nonce,origin,error:url.searchParams.has('error'),dev,env}));
     }
     if(req.method!=='POST')return send(404);
-    if(route==='/auth/social/finish'&&host!==site.root){
-      if(req.headers.origin!==origin)return send(403);
-      const ticket=(await readForm(req)).get('ticket');
-      const entry=handoffs.get(ticket);
-      if(!entry||host!==site.account(entry.name))return send(403);
-      handoffs.delete(ticket);
-      await login(entry.name,entry.key,entry.home,entry.profile);
-      homes.set(entry.home,{name:entry.name,until:Date.now()+28800000});
-      return redirect('/');
-    }
-    if(host!==site.root)return send(404);
     if(route==='/auth/dev/start'&&dev){
       // Re-checked per request: loopback Host, loopback peer and same-origin form only.
       if(site.secure||!isLoopbackHost(host)||!isLoopbackAddress(req.socket?.remoteAddress)||req.headers.origin!==origin)return send(403);
-      return open(res,send,{name:DEV_ACCOUNT,key:sign('vault','dev:'+DEV_ACCOUNT),profile:{provider:'dev',email:'',name:'Dev (local)'}});
+      return open(res,redirect,login,{name:DEV_ACCOUNT,key:sign('vault','dev:'+DEV_ACCOUNT),profile:{provider:'dev',email:'',name:'Dev (local)'}});
     }
     if(!configured)return send(404);
     try{
@@ -100,7 +93,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
           if(!csrf||fields.get('g_csrf_token')!==csrf||!/^([a-f0-9]{64})$/.test(id))return fail();
           const p=await verified(fields.get('credential'));
           if(!p||p.nonce!==sign('nonce',id))return fail();
-          return open(res,send,google(p));
+          return await open(res,redirect,login,google(p));
         }
         // Local http: the cross-site POST from Google carries no Lax cookies. Keep the verified token
         // server-side for two minutes and bind it to this browser on a same-origin confirm POST.
@@ -117,12 +110,12 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
         pending.delete(step);
         const csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
         if(!entry||!csrf||entry.csrf!==csrf||!/^([a-f0-9]{64})$/.test(id)||entry.p.nonce!==sign('nonce',id))return fail();
-        return open(res,send,google(entry.p));
+        return await open(res,redirect,login,google(entry.p));
       }
       return send(404);
     }catch{return fail()}
   }
-  return {handle,allowed,forget:home=>homes.delete(home)};
+  return {handle};
 }
 
 // Local only (see devLoginEnabled). Marked so nobody mistakes it for the production sign-in.

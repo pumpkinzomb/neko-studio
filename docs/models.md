@@ -71,6 +71,6 @@ These variables apply to other OpenRouter video models too. Unset them when swit
 
 ## Novel2Video and direct pipelines
 
-Novel2Video also needs the `embedding` and `reranker` sections in the [template](../configs/agent.example.yaml). Use an OpenAI-compatible embedding endpoint (`embedding.model_provider: openai`) and a reranker whose base URL accepts `/rerank`. Provide their keys through `VIMAX_EMBEDDING_API_KEY` and `VIMAX_RERANKER_API_KEY` or the corresponding YAML fields.
+Novel2Video and the Studio project knowledge (reference files and conversation memory search) use the `embedding` and `reranker` sections in the [template](../configs/agent.example.yaml); without them Studio falls back to keyword search and only recent conversation turns. Use an OpenAI-compatible embedding endpoint (`embedding.model_provider: openai`) and a reranker whose base URL accepts `/rerank`. Provide their keys through `VIMAX_EMBEDDING_API_KEY` and `VIMAX_RERANKER_API_KEY` or the corresponding YAML fields.
 
 The standalone entry scripts use [idea2video.yaml](../configs/idea2video.yaml) and [script2video.yaml](../configs/script2video.yaml) instead of the agent file. Configure their `chat_model`, `image_generator`, and `video_generator` entries in those files.

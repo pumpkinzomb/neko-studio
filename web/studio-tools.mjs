@@ -2,7 +2,6 @@ import {checkTimeline} from './timeline.mjs';
 import {lstat,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
-import {createEditStore} from './edit-store.mjs';
 
 function run(command,args,options,input){
   return new Promise((resolve,reject)=>{
@@ -19,8 +18,8 @@ export function validSnapshot(data){
   if(Object.keys(data).some(k=>k!=='fields'&&k!=='work'))return false;
   return fields.every(k=>data.fields[k]===null||typeof data.fields[k]==='string')&&Object.keys(data.fields).length===fields.length;
 }
-export function createStudioTools({root,appRoot,python,env,readBody,send,exists}){
-  let db,timelineDb,scanning=false;
+export function createStudioTools({root,appRoot,python,env,readBody,send,exists,stores}){
+  let scanning=false;
   const cache=new Map();
   return async (req,res,url)=>{
     const timeline=url.pathname==='/api/studio-timeline';
@@ -37,13 +36,13 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists}
       try{
         if(timeline){
           if(!get){try{checkTimeline(body.data)}catch{return fail(400,'timeline')}}
-          timelineDb??=createEditStore(root,'timeline');
+          const timelineDb=stores.edits('timeline');
           res.setHeader?.('Cache-Control','no-store');
-          const entry=get?timelineDb.read(id):timelineDb.save(id,body.revision,body.data);
+          const entry=await (get?timelineDb.read(id):timelineDb.save(id,body.revision,body.data));
           return send(res,200,get&&url.searchParams.has('versionOnly')?{revision:entry.revision}:entry);
         }
-        db??=createEditStore(root);
-        const result=get?db.read(id):db.save(id,body.revision,body.data);
+        const db=stores.edits('snapshot');
+        const result=await (get?db.read(id):db.save(id,body.revision,body.data));
         return send(res,200,result);
       }catch(e){return e.statusCode===409?fail(409,'conflict'):fail(500,'storage')}
     }

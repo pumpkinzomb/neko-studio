@@ -105,11 +105,84 @@ password-free "개발용 로그인" button for the `dev-local` workspace; startu
 `NEKO_DOMAIN` or a non-loopback listener. Setup and Google Cloud origins:
 [local Google login](../docs/local-google-login.ko.md). The legacy name/password page
 (existing local password accounts) needs `NEKO_LOGIN_MODE=password`.
-Each account uses its own name.localhost origin, short-lived server session, child process,
-project files, and SQLite history under ~/.neko-studio/.vimax/accounts/<name>/work.
+All accounts share the one origin; each has its own session, child process and project files
+under ~/.neko-studio/.vimax/accounts/<name>/work.
 Browser-only preferences and unsaved drafts stay in that browser profile. Use separate
 OS/browser profiles on shared computers. No existing projects or keys are imported.
 Sign out in Settings. There is no password reset or vault recovery yet.
+
+#### One origin, separate media origin
+The app, sign-in, `/mcp`, `/oauth/*` and `/.well-known/*` share one origin: `https://<NEKO_DOMAIN>`
+in production, `http://localhost:4174` locally (`127.0.0.1:4174` page loads redirect there). The
+session decides the account; per-account worker processes stay. Old `id-*.<domain>` hosts, and
+every host under `NEKO_LEGACY_DOMAINS` (comma-separated earlier domains, e.g. `studio.nekochat.xyz`
+after the move to `nekostudio.app`), answer 301 to the same path on the single origin with
+`X-Robots-Tag: noindex`. Canonical URLs, the sitemap and structured data follow `NEKO_DOMAIN`
+(`site-pages.mjs`; local runs use `https://nekostudio.app`).
+
+Uploaded and generated media is never served from the app origin. `GET /api/artifact` answers 302
+to a signed URL on `NEKO_MEDIA_ORIGIN` (required in production, e.g.
+`https://media.nekostudio.app`; locally a second loopback port, `NEKO_MEDIA_PORT`, default
+4175). URLs expire after about ten minutes and are bound to account, project and path
+(`media-origin.mjs`, key in `.vimax/media.key`). Media responses carry `sandbox` CSP, no cookies,
+and CORS for the app origin only. Browser-local drafts and preferences are stored per account
+(`src/accountStorage.ts`) because every account now shares one `localStorage`.
+
+#### Sessions
+Sign-in creates a row in `sessions` (`session-store.mjs`). The cookie holds a random 256-bit
+value; the table keeps only its SHA-256 hash and the account vault key sealed with a key derived
+from that value, so a database dump alone cannot sign in or open provider settings. Sessions
+slide: idle expiry is 14 days from the last request, never past 30 days from sign-in. They survive
+restarts and deploys. Sign out ends the session on every server process; "Sign out everywhere"
+(Settings › Account) ends all of the account's sessions. MCP connections are separate and stay.
+State-changing requests must carry the app's own `Origin`; the cookie is `HttpOnly`,
+`SameSite=Lax` and `__Host-` prefixed in domain mode. Any 401 from `/api/` sends the app back to
+the sign-in page (`src/session.ts`). Project workers start on demand and stop after 30 quiet minutes.
+
+#### Local PostgreSQL
+The account server needs PostgreSQL 17 with pgvector. Accounts, edit history, conversations,
+usage and MCP grants live there; media and project files stay in the account folder.
+
+```bash
+docker run -d --name neko-studio-pg -e POSTGRES_USER=neko -e POSTGRES_PASSWORD=local-only \
+  -e POSTGRES_DB=neko_studio -p 127.0.0.1:55432:5432 -v neko-studio-pg:/var/lib/postgresql/data \
+  pgvector/pgvector:0.8.1-pg17
+export NEKO_DATABASE_URL=postgres://neko:local-only@127.0.0.1:55432/neko_studio
+```
+
+`compose.yaml` starts the same database next to the container preview. Migrations in
+`web/db/migrations/` run when the account server starts, under an advisory lock; run them by
+hand with `node web/db/database.mjs migrate` (or `status`). Migrations are forward-only, so keep
+each one backwards compatible with the release before it.
+
+Only the account server holds database credentials. Project workers reach their own account's
+rows over the fork IPC channel (`worker-stores.mjs`); the account server binds every call to the
+worker's account. The single-user Studio and the local timeline MCP keep their SQLite files
+(`edit-store.mjs`, `conversation-store.mjs`, `pd-usage.mjs`).
+
+Tests that need the database read `NEKO_TEST_DATABASE_URL` (a user that may create databases)
+and skip when it is unset; CI always sets it. Each test creates and drops its own database:
+
+```bash
+NEKO_TEST_DATABASE_URL=postgres://neko:local-only@127.0.0.1:55432/neko_studio \
+  ./node_modules/.bin/vitest run db/ accounts.test.mjs studio-mcp.test.mjs oauth.test.mjs
+```
+
+#### Importing the old SQLite files
+`web/db/migrate-legacy.mjs` copies every account's `studio.sqlite3`, `conversations.sqlite3`,
+`pd-usage.sqlite3` and `mcp-auth.sqlite3` into PostgreSQL. Stop Studio first. Sources are opened
+read-only. Each file imports in one transaction with a `legacy_imports` marker, so a re-run skips
+finished files and resumes after a failure. MCP devices are imported as revoked
+(`resource_moved`): their per-account resource URL no longer exists, so clients reconnect.
+
+```bash
+node web/db/migrate-legacy.mjs --home /data --dry-run   # counts only; no database needed
+node web/db/migrate-legacy.mjs --home /data             # import, then compare counts
+node web/db/migrate-legacy.mjs --home /data --verify    # compare counts only
+```
+
+To rehearse on a copy of the old layout: `node web/test/legacy-fixture.mjs /tmp/legacy` and point
+`--home` at `/tmp/legacy`.
 
 Password accounts use a password-derived AES-GCM vault, Google and dev accounts a key
 derived from NEKO_LOGIN_MASTER (locally `.vimax/login-master.key` when unset), not the personal YAML. The AI director
@@ -121,22 +194,25 @@ Local process separation is not a sandbox against an untrusted tenant or OS user
 ### AI PD chat and MCP connections (account mode)
 The project chat runs the server-side AI PD (`pd-chat.mjs`) with the account's LLM key and
 an explicit BYOK header per message. It keeps a per-project log and rolling summary in
-`work/.vimax/conversations.sqlite3`; the model gets only the summary, the last 12 turns and
+PostgreSQL; the model gets only the summary, the last 12 turns and
 the current timeline. Each edit is a new timeline revision; "이전 버전 복원" saves the older
 revision again rather than rewriting history.
 
-`https://<account>.<domain>/mcp` (stateless Streamable HTTP, JSON responses) is protected by
-the account host's own OAuth 2.1 server (`oauth.mjs`), following the MCP authorization spec
-2025-11-25: protected resource metadata at `/.well-known/oauth-protected-resource[/mcp]`,
-server metadata at `/.well-known/oauth-authorization-server`, authorization code with PKCE
-S256 only, `resource` bound to the account's `/mcp` URL, dynamic client registration for
+`https://<domain>/mcp` (stateless Streamable HTTP, JSON responses) is protected by Studio's
+OAuth 2.1 server (`oauth.mjs`), following the MCP authorization spec 2025-11-25: protected
+resource metadata at `/.well-known/oauth-protected-resource[/mcp]`, server metadata at
+`/.well-known/oauth-authorization-server`, one issuer (the Studio origin), authorization code
+with PKCE S256 only, `resource` bound to `https://<domain>/mcp`, dynamic client registration for
 public clients (https or loopback redirect URIs, exact match), and `/oauth/revoke`. Clients
 connect by URL; the signed-in Studio session sees a consent page (scopes, project allowlist).
+The account comes from the session at consent and from the code or token afterwards, never from
+the URL. At startup, live grants bound to any other resource URL (the old per-account hosts) are
+revoked with reason `resource_moved`; those devices reconnect.
 DCR client IDs are signed, not stored (`.vimax/mcp-client.key`), so registration never writes
-to disk. Client ID metadata documents are not supported yet.
+anything. Client ID metadata documents are not supported yet.
 
-Each approval or manual token in Settings → "MCP 연결" is one device (grant) in
-`accounts/<name>/mcp-auth.sqlite3`, outside the worker's home, storing only SHA-256 hashes.
+Each approval or manual token in Settings → "MCP 연결" is one device (grant) in PostgreSQL
+(`mcp_grants`, `mcp_tokens`, `mcp_codes`), storing only SHA-256 hashes.
 TTLs are per grant type (`TOKEN_TTL_MS` in `mcp-auth-store.mjs`): OAuth access 1 hour, manual
 access 7 days, refresh 30 days for both. Refresh rotates both tokens; reusing a rotated refresh
 token revokes the device. There is no absolute lifetime cap. Every `/mcp` request re-reads the
@@ -144,8 +220,26 @@ grant, so "연결 해제" takes effect on the next call. Scopes are read and edi
 reserved and exposes no tools.
 MCP and the chat call the same tool layer (`project-tools.mjs`), so they share revision checks
 and data limits. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
-media, shell, generation or publishing routes. The stores sit behind small repository
-objects (`conversation-store.mjs`, `mcp-auth-store.mjs`) for the planned PostgreSQL move.
+media, shell, generation or publishing routes. The PostgreSQL stores are in `db/stores.mjs`.
+
+### Project knowledge (account mode)
+Each project has a file shelf in the chat composer (`ProjectKnowledge.tsx`, `/api/knowledge`):
+PDF, text, Markdown, CSV, JSON and `.srt`/`.vtt` subtitles, up to 50 files and 2000 chunks per
+project. `knowledge.mjs` extracts text (pdf.js; scanned PDFs without a text layer give nothing),
+cuts ~1200-character chunks with 200 overlap, and stores them in `knowledge_chunks`
+(pgvector, `db/migrations/003_knowledge.sql`).
+
+- Embedding and reranker come from Settings (BYOK, OpenAI-compatible `/embeddings` and
+  `/rerank`). With an embedding model, uploads need the BYOK header and are embedded; chunks
+  stored under another model are re-embedded on the next search. Without one, search is
+  keyword-only (pg_trgm). Without a reranker, the vector top-k is used as is.
+- The AI PD and MCP share `knowledge_list` / `knowledge_search` in `project-tools.mjs`.
+  MCP search is keyword-only, so an MCP call never spends the account's provider credit.
+- The AI PD also indexes its own conversation in groups of turns. When a chat is longer than
+  the last 12 turns, the older part is searched for the current message and added as
+  retrieved context.
+- The novel-to-video pipeline does not read the knowledge base yet; the seam is noted in
+  `pipelines/novel2movie_pipeline.py`.
 
 Before enabling Studio-funded jobs, add a separate explicit payment source per job,
 server-owned provider credentials, a versioned estimate, idempotent credit reservation,

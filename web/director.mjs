@@ -278,7 +278,7 @@ export function createDirectorRoute({loadEndpoint, usageStore, fetchImpl = fetch
       } finally {
         if(trace.sent && usageStore){
           try{
-            usageStore.record(request.headers['x-neko-project'],body.kind??'shot',endpoint,trace.payload,result?'ok':'failed');
+            await usageStore.record(request.headers['x-neko-project'],body.kind??'shot',endpoint,trace.payload,result?'ok':'failed');
           }catch{
             // A storage failure must never cause another paid request.
             console.warn('PD usage recording failed');

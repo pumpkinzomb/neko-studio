@@ -8,11 +8,13 @@ import path from 'node:path';
 import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
+import {readAgentConfig, readKnowledgeEndpoints, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
+import {createEmbedder, createKnowledge, createReranker, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TYPES} from './knowledge.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {createPublishingRoute} from './publishing/index.mjs';
 import {createTrendSearch,createReleaseSearch} from './trends.mjs';
-import {usageStore} from './pd-usage.mjs';
+import {createLocalStores} from './local-stores.mjs';
+import {createWorkerStores} from './worker-stores.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {createPdChat} from './pd-chat.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
@@ -27,6 +29,7 @@ import {
   readSessionState,
   resolveArtifactPath,
   storeWorkspaceUpload,
+  streamFile,
 } from './server-lib.mjs';
 
 import {createMotion} from './motion.mjs';
@@ -69,10 +72,18 @@ let vite = null;
 const publishing = createPublishingRoute({quota:persistentQuota()});
 const searchTrends = createTrendSearch();
 const searchReleases = createReleaseSearch();
-const pdUsage=usageStore(repoRoot);
+// Account workers have no database access of their own: stores go over IPC to
+// the account server, bound to this worker's account. The single-user Studio
+// keeps local SQLite files in its workspace.
+const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot);
+const pdUsage=stores.usage();
+// Project knowledge (account mode): chunks in PostgreSQL via IPC; embedding and reranking with this account's own keys.
+const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
+  embedder: async () => createEmbedder((await readKnowledgeEndpoints(repoRoot)).embedding),
+  reranker: async () => createReranker((await readKnowledgeEndpoints(repoRoot)).reranker)}) : null;
 const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 // Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
-const pdChat = createPdChat({home:repoRoot,usageStore:pdUsage,loadEndpoint:()=>readLlmEndpoint(repoRoot),
+const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,loadEndpoint:()=>readLlmEndpoint(repoRoot),
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
 const productions = createProductionProjectsRoute({
   repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},
@@ -97,9 +108,10 @@ const server = createServer(async (request, response) => {
   try {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
+    if(url.pathname==='/api/knowledge')return await handleKnowledge(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
       response.setHeader('Cache-Control','no-store');
-      try{return sendJson(response,200,{rows:pdUsage.summary(request.headers['x-neko-project'])})}
+      try{return sendJson(response,200,{rows:await pdUsage.summary(request.headers['x-neko-project'])})}
       catch{return sendJson(response,503,{error:'Usage unavailable'})}
     }
     if(url.pathname==='/api/director' && request.method==='POST'){
@@ -109,7 +121,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits'||url.pathname === '/api/studio-timeline') {
       const {createStudioTools}=await import('./studio-tools.mjs');
-      studioTools??=createStudioTools({root:repoRoot,appRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
+      studioTools??=createStudioTools({root:repoRoot,appRoot,stores,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
         readBody:readBinaryBody,send:sendJson,exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)});
       return await studioTools(request,response,url);
     }
@@ -363,10 +375,13 @@ if (isDev) {
 
 if (process.env.NEKO_SOCKET && process.send) {
   process.once('disconnect', shutdown);
-  process.once('message',({vault})=>{
-    unlockAccount(vault);
+  const unlock=(msg)=>{
+    if(msg?.type!=='vault')return;
+    process.off('message',unlock);
+    unlockAccount(msg.vault);
     server.listen(process.env.NEKO_SOCKET,()=>process.send?.('ready'));
-  });
+  };
+  process.on('message',unlock);
 } else server.listen(port, host, () => {
   console.log(`Neko Studio: http://${host}:${server.address().port}`);
 });
@@ -657,40 +672,7 @@ function sendJson(response, status, payload) {
 }
 
 async function streamArtifact(request, response, sessionId, relativePath) {
-  const filePath = resolveArtifactPath(repoRoot, sessionId, relativePath);
-  let handle;
-  try {
-    handle = await open(filePath, 'r');
-    const info = await handle.stat();
-    if (!info.isFile()) return sendJson(response, 404, {error: 'Artifact not found'});
-    // Project SVGs are editable source, not trusted site assets.
-    const contentType = /\.svg$/i.test(filePath) ? 'text/plain; charset=utf-8' : artifactContentType(filePath);
-    const headers = {'Content-Type': contentType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=60', 'Accept-Ranges': 'bytes'};
-    const range = request.headers.range;
-    let start = 0, end = info.size - 1;
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (match && (match[1] || match[2])) {
-        start = match[1] ? Number(match[1]) : Math.max(0, info.size - Number(match[2]));
-        if (match[1] && match[2]) end = Math.min(end, Number(match[2]));
-      } else start = info.size;
-      if (start > end) {
-        response.writeHead(416, {...headers, 'Content-Range': `bytes */${info.size}`});
-        return response.end();
-      }
-      headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
-    }
-    response.writeHead(range ? 206 : 200, {...headers, 'Content-Length': end - start + 1});
-    if (!info.size) return response.end();
-    await pipeline(handle.createReadStream({start, end}), response);
-  } catch (error) {
-    if (response.destroyed) return;
-    if (response.headersSent) return response.destroy();
-    if (error.code === 'ENOENT') return sendJson(response, 404, {error: 'Artifact not found'});
-    throw error;
-  } finally {
-    await handle?.close();
-  }
+  return streamFile(request, response, resolveArtifactPath(repoRoot, sessionId, relativePath));
 }
 
 async function serveProductionApp(response, pathname) {
@@ -701,10 +683,45 @@ async function serveProductionApp(response, pathname) {
   const filePath = existsSync(safeCandidate) ? safeCandidate : path.join(distRoot, 'index.html');
   let body = await readFile(filePath);
   if(process.env.NEKO_SOCKET && filePath===path.join(distRoot,'index.html')){
-    body=Buffer.from(body.toString().replace('<head>','<head><meta name="neko-account" content="1">'));
+    // The account id keys this browser's local drafts (src/accountStorage.ts).
+    const account=/^[a-z][a-z0-9-]{2,29}$/.test(process.env.NEKO_ACCOUNT_ID||'')?process.env.NEKO_ACCOUNT_ID:'1';
+    body=Buffer.from(body.toString().replace('<head>','<head><meta name="neko-account" content="'+account+'">'));
   }
   response.writeHead(200, {'Content-Type': artifactContentType(filePath)});
   response.end(body);
+}
+
+/** GET list, POST upload (raw body, ?name=), DELETE ?id= — project reference files for the AI PD and MCP. */
+async function handleKnowledge(request, response, url) {
+  if (!knowledge) return sendJson(response, 404, {error: 'Project knowledge needs an account.'});
+  const sessionId = url.searchParams.get('session') || '';
+  if (request.method !== 'GET' && request.headers.origin !== url.origin) return sendJson(response, 403, {error: 'origin'});
+  if (!(await readSessionState(repoRoot)).sessions.some((s) => s.sessionId === sessionId)) return sendJson(response, 404, {error: 'Project not found'});
+  const failed = (error) => sendJson(response, error?.statusCode && error.statusCode < 500 ? error.statusCode : error?.statusCode === 502 ? 502 : 500,
+    {error: error?.statusCode ? error.message : 'Knowledge storage failed.', code: error?.code});
+  try {
+    if (request.method === 'GET') {
+      const endpoints = await readKnowledgeEndpoints(repoRoot);
+      return sendJson(response, 200, {files: await knowledge.list(sessionId), embedding: Boolean(endpoints.embedding), reranker: Boolean(endpoints.reranker)});
+    }
+    if (request.method === 'DELETE') {
+      const removed = await knowledge.remove(sessionId, Number(url.searchParams.get('id')));
+      return sendJson(response, removed ? 200 : 404, {removed: Boolean(removed)});
+    }
+    if (request.method !== 'POST') return sendJson(response, 405, {error: 'method'});
+    const name = url.searchParams.get('name') || '';
+    const extension = path.extname(name).toLowerCase();
+    if (!name || name.length > 200 || !Object.hasOwn(KNOWLEDGE_TYPES, extension)) return sendJson(response, 415, {error: 'Upload a PDF, text, Markdown or subtitle (SRT/VTT) file.', code: 'KNOWLEDGE_TYPE'});
+    // Embedding is billed by the account's provider: same explicit BYOK opt-in as the AI PD.
+    if ((await readKnowledgeEndpoints(repoRoot)).embedding) {
+      try { fundingPlan('embedding', request.headers['x-neko-billing']); }
+      catch { return sendJson(response, 409, {error: 'Explicit BYOK required; Studio credits are not enabled.', code: 'funding'}); }
+    }
+    if (Number(request.headers['content-length'] || 0) > KNOWLEDGE_MAX_BYTES) return sendJson(response, 413, {error: 'The file is larger than 20 MB.', code: 'KNOWLEDGE_TOO_LARGE'});
+    const buffer = await readBinaryBody(request, KNOWLEDGE_MAX_BYTES);
+    const file = await knowledge.ingest(sessionId, {name, buffer, mediaType: KNOWLEDGE_TYPES[extension]});
+    return sendJson(response, file.duplicate ? 200 : 201, {file});
+  } catch (error) { return failed(error); }
 }
 
 function shutdown() {

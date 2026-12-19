@@ -12,11 +12,11 @@ async function attempt(extra={},bad=false){
    const req=Readable.from([body||'']);
    req.method=body?'POST':'GET';req.headers={'content-type':'application/x-www-form-urlencoded',cookie,origin:from};
    const headers={};
-   return app.handle({req,res:{setHeader:(k,v)=>headers[k]=v},url:new URL(url,origin),
-    send:(status,html)=>({headers,status,html}),redirect:location=>({headers,location}),login:(...a)=>{session=a}});
+   return app.handle({req,res:{setHeader:(k,v)=>headers[k]=v,getHeader:k=>headers[k]},url:new URL(url,origin),
+    send:(status,html)=>({headers,status,html}),redirect:location=>({headers,location}),login:(...a)=>{session=a;headers['Set-Cookie']='__Host-neko_session=s'}});
  }
  const page=await call('/');
- expect(page.html).toContain('<link rel="canonical" href="https://studio.nekochat.xyz/">');
+ expect(page.html).toMatch(/<link rel="canonical" href="https:\/\/[a-z.]+\/">/);
  expect(page.html).toContain('<script type="application/ld+json">');
  expect(page.html).toContain('href="/mcp-video-editing"');
  expect(page.html).not.toMatch(/password|Apple로|appleid.apple.com|게스트|type="text"/);
@@ -25,28 +25,21 @@ async function attempt(extra={},bad=false){
     .setProtectedHeader({alg:'RS256'}).setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
  const result=await call('/auth/social/google/callback',new URLSearchParams({credential,g_csrf_token:'csrf'}).toString(),
    page.headers['Set-Cookie'].split(';')[0]+'; g_csrf_token='+(bad?'bad':'csrf'),'https://accounts.google.com');
- if(result.location)return result.location;
- const finish=result.html.match(/action="([^"]+)"/)[1],host=new URL(finish).hostname;
- const home=result.headers['Set-Cookie'][1].split(';')[0];
- const post='ticket='+result.html.match(/value="([^"]+)"/)[1];
- expect(app.allowed(host)).toBe(true);
- expect(app.allowed('other.'+domain)).toBe(false);
- expect((await call(finish,post,'','https://other.example.test')).status).toBe(403);
- expect((await call(finish,post)).location).toBe('/');
- expect((await call(finish,post)).status).toBe(403);
- expect((await call('/',null,home)).location).toBe('https://'+host+'/');
- expect(session[3]).toEqual({provider:'google',email:'user@nekochat.xyz',name:extra.name??''});
- app.forget(session[2]);
- expect((await call('/',null,home)).status).toBe(200);
- expect(app.allowed(host)).toBe(false);
+ if(!session)return result.location;
+ // Signed in on the same origin: the session cookie stays and the nonce cookie is cleared.
+ expect(result.location).toBe(origin+'/');
+ expect(result.headers['Set-Cookie'][0]).toBe('__Host-neko_session=s');
+ expect(result.headers['Set-Cookie'][1]).toMatch(/^__Host-studio_nonce=; .*Max-Age=0$/);
+ expect(session[2]).toEqual({provider:'google',email:'user@nekochat.xyz',name:extra.name??''});
+ expect(session[1]).toMatch(/^[a-f0-9]{64}$/);
  return session[0];
 }
-it('Google-only page, approved host, one-time handoff, return and logout',async()=>{
+it('Google-only page signs in on the same origin',async()=>{
  expect(await attempt()).toMatch(/^id-/);
  // Only verified ID-token claims reach the session, for display.
  expect(await attempt({name:'Neko User'})).toMatch(/^id-/);
 });
-it('rejects invalid identity and CSRF before issuing any workspace ticket',async()=>{
+it('rejects invalid identity and CSRF before starting any session',async()=>{
  for(const c of [{aud:'other'},{email_verified:false},{email:'other@nekochat.xyz'},{nonce:'bad'},{hd:'other.test'}])
    expect(await attempt(c)).toBe(origin+'/?error=login');
  expect(await attempt({},true)).toBe(origin+'/?error=login');
@@ -61,7 +54,7 @@ function harness(app,base){
    req.method=body!==undefined?'POST':'GET';req.headers={'content-type':'application/x-www-form-urlencoded',cookie,origin:from};req.socket={remoteAddress:peer};
    const headers={};
    let session;
-   const out=await app.handle({req,res:{setHeader:(k,v)=>headers[k]=v},url:new URL(url,base),
+   const out=await app.handle({req,res:{setHeader:(k,v)=>headers[k]=v,getHeader:k=>headers[k]},url:new URL(url,base),
     send:(status,html)=>({headers,status,html}),redirect:location=>({headers,location}),login:(...a)=>{session=a}});
    return {...out,session};
  };
@@ -85,7 +78,7 @@ async function localAttempt(extra={},{csrfAtConfirm='csrf',confirmFrom=localOrig
  const cookies=jar(page.headers['Set-Cookie'])+'; g_csrf_token='+csrfAtConfirm;
  const confirm=()=>call('/auth/social/google/confirm',{body:'step='+step,cookie:cookies,from:confirmFrom});
  const second=await confirm();
- if(second.location)return {location:second.location};
+ if(!second.session)return {location:second.location};
  expect((await confirm()).location).toBe(localOrigin+'/?error=login');
  return {app,call,second};
 }
@@ -102,21 +95,12 @@ it('local mode: same landing, http localhost URLs, host-only Lax cookies and CSP
  expect(page.headers['Content-Security-Policy']).toContain("script-src 'self' https://accounts.google.com/gsi/client");
  expect((await call('/auth/social/google/callback',{body:'',from:localOrigin})).location).toBe(localOrigin+'/?error=login');
 });
-it('local mode: verified ID token, same-origin confirm, then a one-time handoff to <account>.localhost',async()=>{
- const {app,call,second}=await localAttempt({name:'Local User'});
- expect(second.headers['Set-Cookie'][1]).toMatch(/^studio_home=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=28800$/);
- expect(second.headers['Set-Cookie'].join()).not.toMatch(/Secure|__Host-/);
- const finish=second.html.match(/action="([^"]+)"/)[1];
- expect(finish).toMatch(new RegExp('^http://id-[a-f0-9]{26}\\.localhost:'+port+'/auth/social/finish$'));
- const host=new URL(finish).host;
- expect(app.allowed(host)).toBe(true);
- const post='ticket='+second.html.match(/name="ticket" value="([^"]+)"/)[1];
- expect((await call(finish,{body:post,from:'http://evil.localhost:'+port})).status).toBe(403);
- const done=await call(finish,{body:post});
- expect(done.location).toBe('/');
- expect(done.session[3]).toEqual({provider:'google',email:'user@nekochat.xyz',name:'Local User'});
- expect((await call(finish,{body:post})).status).toBe(403);
- expect((await call('/',{cookie:second.headers['Set-Cookie'][1].split(';')[0]})).location).toBe('http://'+host+'/');
+it('local mode: verified ID token, same-origin confirm, then a session on localhost itself',async()=>{
+ const {second}=await localAttempt({name:'Local User'});
+ expect(second.location).toBe(localOrigin+'/');
+ expect(second.session[0]).toMatch(/^id-[a-f0-9]{26}$/);
+ expect(second.session[2]).toEqual({provider:'google',email:'user@nekochat.xyz',name:'Local User'});
+ expect([second.headers['Set-Cookie']].flat().join()).not.toMatch(/Secure|__Host-/);
 });
 it('local mode still enforces every ID token rule and the browser binding',async()=>{
  const fail={location:localOrigin+'/?error=login'};
@@ -130,7 +114,7 @@ it('local mode still enforces every ID token rule and the browser binding',async
  const nonce=(await call('/')).html.match(/data-nonce="([^"]+)"/)[1];
  expect((await call('/auth/social/google/callback',{body:new URLSearchParams({credential:await token(nonce),g_csrf_token:'csrf'}).toString()})).location).toEqual(fail.location);
  // Empty NEKO_GOOGLE_HD (personal Gmail testing) only drops the hd rule; the invite list still applies.
- expect((await localAttempt({hd:undefined,email:'friend@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).second.status).toBe(200);
+ expect((await localAttempt({hd:undefined,email:'friend@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).second.location).toBe(localOrigin+'/');
  expect(await localAttempt({hd:undefined,email:'stranger@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).toEqual(fail);
 });
 it('dev sign-in: only on the local landing, loopback peer and same-origin form',async()=>{
@@ -145,12 +129,10 @@ it('dev sign-in: only on the local landing, loopback peer and same-origin form',
  expect((await call('/auth/dev/start',{body:'',peer:'192.168.0.7'})).status).toBe(403);
  expect((await call('/auth/dev/start',{body:'',from:'http://evil.test'})).status).toBe(403);
  expect((await call('http://127.0.0.1:'+port+'/auth/dev/start',{body:''})).status).toBe(404);
- const opened=await call('/auth/dev/start',{body:''});
- const finish=opened.html.match(/action="([^"]+)"/)[1];
- expect(finish).toBe('http://dev-local.localhost:'+port+'/auth/social/finish');
- const done=await call(finish,{body:'ticket='+opened.html.match(/name="ticket" value="([^"]+)"/)[1]});
- expect(done.session.slice(0,1)).toEqual(['dev-local']);
- expect(done.session[3].provider).toBe('dev');
+ const done=await call('/auth/dev/start',{body:''});
+ expect(done.location).toBe(localOrigin+'/');
+ expect(done.session[0]).toBe('dev-local');
+ expect(done.session[2].provider).toBe('dev');
  // Without dev, the same route does nothing; with no Google config the page explains how to configure.
  const plain=harness(googleEntry(loginSite({port}),master,keys.publicKey),localOrigin);
  expect((await plain('/auth/dev/start',{body:''})).status).toBe(404);

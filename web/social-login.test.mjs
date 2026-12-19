@@ -45,13 +45,11 @@ async function run(provider,overrides={},badCookie=false){
   const response=await callback();
   expect((await callback()).status).toBe(403);
   expect(checked).toBe(!badCookie);
-  if(response.status!==200)return response.status;
-  const finish=response.html.match(/action="([^"]+)"/)[1];
-  const ticket='ticket='+response.html.match(/value="([a-f0-9]+)"/)[1];
-  const session=await call(finish,ticket);
-  expect((await call(finish,ticket)).status).toBe(403);
-  expect(session.key).toHaveLength(64);
-  return session;
+  if(response.status)return response.status;
+  // Single origin: the callback signs in directly, no cross-host ticket.
+  expect(response.key).toHaveLength(64);
+  expect((await call('/auth/social/finish','ticket=x')).status).toBe(403);
+  return response;
 }
 it('accepts signed Google and Apple responses, stable but distinct accounts',async()=>{
   const google=await run('google'), apple=await run('apple');

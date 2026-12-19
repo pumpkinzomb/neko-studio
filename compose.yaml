@@ -1,11 +1,38 @@
 name: neko-studio
+# Local container preview. PostgreSQL is reachable only from the studio service.
+# For running web/accounts.mjs directly on the host, see web/README.md
+# ("Local PostgreSQL") instead.
 services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_USER: neko
+      POSTGRES_DB: neko_studio
+      POSTGRES_PASSWORD: local-only-studio
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=30, -c, work_mem=4MB]
+    volumes:
+      - studio-db:/var/lib/postgresql/data
+    networks: [db]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "neko", "-d", "neko_studio"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
   studio:
     build: .
     image: neko-studio:local
     init: true
     ports:
       - "127.0.0.1:4174:4174"
+      # Media origin: a different port is a different origin.
+      - "127.0.0.1:4175:4175"
+    environment:
+      NEKO_MEDIA_PORT: "4175"
+      NEKO_DATABASE_URL: postgres://neko:local-only-studio@postgres:5432/neko_studio
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [default, db]
     volumes:
       - studio-data:/data
     read_only: true
@@ -20,5 +47,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+networks:
+  db:
+    internal: true
 volumes:
   studio-data:
+  studio-db:

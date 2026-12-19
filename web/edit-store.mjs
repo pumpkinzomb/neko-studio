@@ -1,4 +1,6 @@
 // Durable, append-only revision history for per-project edit metadata.
+// Local-only backend: the single-user Studio (no account server) and the
+// local timeline MCP (timeline-cli.mjs). Accounts use db/stores.mjs.
 // One SQLite file at <root>/.vimax/studio.sqlite3. Every save appends a new
 // revision; rows are never updated or deleted (enforced by triggers), so a
 // failed or rejected save leaves the previous history untouched.
@@ -50,7 +52,7 @@ export function createEditStore(root,scope='snapshot') {
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         throw invalid('The expected revision must be a non-negative integer.');
       }
-      const text = serialize(data);
+      const text = serializeEditData(data);
       db.exec('BEGIN IMMEDIATE');
       try {
         const row = latest.get(projectId);
@@ -146,11 +148,11 @@ function migrate(db) {
   }
 }
 
-function validateProjectId(projectId) {
+export function validateProjectId(projectId) {
   if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) throw invalid('Invalid project id.');
 }
 
-function serialize(data) {
+export function serializeEditData(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw invalid('Edit metadata must be a JSON object.');
   }

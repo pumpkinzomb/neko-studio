@@ -4,10 +4,12 @@
 //   authorization code + PKCE S256 only, RFC 8707 resource binding,
 //   RFC 7591 dynamic registration for public clients, RFC 7009 revocation,
 //   RFC 9207 `iss` in the authorization response.
-// Each account host (https://<account>.<domain>) is its own issuer.
+// One issuer for the whole Studio (https://<domain>). The account is never
+// taken from the URL: consent uses the signed-in session, and codes, access
+// and refresh tokens each carry the account they were issued for.
 //
 // Registration is stateless: a client_id is a signed copy of the registered
-// name and redirect URIs, so an anonymous /oauth/register never writes to disk.
+// name and redirect URIs, so an anonymous /oauth/register never writes anything.
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {GRANTABLE_SCOPES, checkAccess} from './mcp-auth-store.mjs';
 
@@ -80,18 +82,19 @@ export function authorizationServerMetadata(origin) {
 
 export function createClientIds(secretKey) {
   if (!Buffer.isBuffer(secretKey) || secretKey.length < 32) throw Error('A 32-byte client signing key is required.');
-  const sign = (account, payload) => b64(createHmac('sha256', secretKey).update(account + '.' + payload).digest());
+  // 'studio-v2': client IDs from the per-account hosts (v1) no longer verify.
+  const sign = (payload) => b64(createHmac('sha256', secretKey).update('studio-v2.' + payload).digest());
   return {
-    issue(account, {name, redirectUris, issuedAt}) {
+    issue({name, redirectUris, issuedAt}) {
       const payload = b64(JSON.stringify({n: name, r: redirectUris, t: issuedAt}));
-      return 'dcr.' + payload + '.' + sign(account, payload);
+      return 'dcr.' + payload + '.' + sign(payload);
     },
-    /** {name, redirectUris, issuedAt} for a valid client_id of this account, else null. */
-    verify(account, clientId) {
+    /** {name, redirectUris, issuedAt} for a valid client_id, else null. */
+    verify(clientId) {
       if (typeof clientId !== 'string' || clientId.length > 4096) return null;
       const [prefix, payload, mac, extra] = clientId.split('.');
       if (prefix !== 'dcr' || !payload || !mac || extra !== undefined) return null;
-      const expected = Buffer.from(sign(account, payload));
+      const expected = Buffer.from(sign(payload));
       const given = Buffer.from(mac);
       if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
       try {
@@ -128,6 +131,13 @@ async function readBody(req, limit = FORM_LIMIT) {
   }
   return Buffer.concat(chunks).toString('utf8');
 }
+/** Caller address for rate limits. Behind the local proxy, its X-Forwarded-For. */
+export function remoteAddress(req) {
+  const peer = req.socket?.remoteAddress ?? '';
+  const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const forwarded = loopback ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
+  return forwarded || peer || 'unknown';
+}
 const contentType = (req) => req.headers['content-type']?.split(';')[0].trim().toLowerCase();
 function json(res, status, value, headers = {}) {
   res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Pragma: 'no-cache', ...headers});
@@ -162,25 +172,24 @@ const notice = (res, status, title, lead) => page(res, status, {title, lead});
 const REFUSED = ['요청을 거부했어요', 'Request refused'];
 
 /**
- * store(account, create) -> createAuthStore for that account (or null when it has none).
+ * auth -> createPgAuthStore (db/stores.mjs): one store for every account.
  * listProjects(account) -> [{sessionId, projectName}].
+ * Consent takes the signed-in session: {accountId, label, oauthCsrf}.
  */
-export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
+export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
   const clients = createClientIds(secretKey);
   const registerLimit = limiter(10, 10 * 60_000, now);
   const registerGlobal = limiter(100, 10 * 60_000, now);
   const tokenLimit = limiter(60, 60_000, now);
   const revokeLimit = limiter(60, 60_000, now);
 
-  function client(account, clientId) {
-    return clients.verify(account, clientId);
-  }
+  const client = (clientId) => clients.verify(clientId);
 
   /** Validates an authorization request. {fail:'page'|'redirect', ...} or {ok:true, request}. */
-  function checkAuthorize(params, url, account) {
+  function checkAuthorize(params, url) {
     const get = (k) => params.get(k) ?? '';
     const clientId = get('client_id'), redirectUri = get('redirect_uri');
-    const registered = client(account, clientId);
+    const registered = client(clientId);
     if (!registered) return {fail: 'page', message: ['등록되지 않은 앱이에요. 앱에서 연결을 다시 시작해 주세요.', 'This app is not registered. Start the connection again from the app.']};
     if (!registered.redirectUris.includes(redirectUri)) return {fail: 'page', message: ['등록된 돌아갈 주소와 달라서 요청을 처리하지 않았어요.', 'The return address does not match the registered one, so the request was not processed.']};
     const state = get('state');
@@ -189,7 +198,7 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     if (get('response_type') !== 'code') return back('unsupported_response_type');
     if (get('code_challenge_method') !== 'S256' || !CHALLENGE.test(get('code_challenge'))) return back('invalid_request', 'PKCE with S256 is required');
     const resource = params.get('resource');
-    if (resource !== null && !matchesResource(resource, url.origin)) return back('invalid_target', 'resource must be this account\'s /mcp URL');
+    if (resource !== null && !matchesResource(resource, url.origin)) return back('invalid_target', 'resource must be this server\'s /mcp URL');
     const requested = get('scope').split(' ').filter(Boolean);
     return {ok: true, request: {clientId, clientName: clean(registered.name, 80) || 'MCP 앱', redirectUri, state,
       challenge: get('code_challenge'), resource: resourceUrl(url.origin), wantsEdit: requested.includes('edit') || !requested.length}};
@@ -204,7 +213,7 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     res.end();
   }
 
-  function consentPage(res, {request, account, projects, csrf, params}) {
+  function consentPage(res, {request, label, projects, csrf, params}) {
     const target = new URL(request.redirectUri);
     const loopback = LOOPBACK.includes(target.hostname);
     const hidden = ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']
@@ -215,8 +224,8 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     const app = `<b>${esc(request.clientName)}</b>`;
     page(res, 200, {formTarget: target.origin,
       title: ['앱 연결 승인', 'Approve app connection'],
-      lead: [`${app} 앱이 <b>@${esc(account)}</b> 계정의 Studio 프로젝트에 접근하려고 해요. 앱 이름은 앱이 직접 밝힌 것으로 확인되지 않았어요.`,
-        `${app} wants to access the Studio projects of <b>@${esc(account)}</b>. The name is provided by the app and not verified.`],
+      lead: [`${app} 앱이 <b>${esc(label)}</b> 계정의 Studio 프로젝트에 접근하려고 해요. 앱 이름은 앱이 직접 밝힌 것으로 확인되지 않았어요.`,
+        `${app} wants to access the Studio projects of <b>${esc(label)}</b>. The name is provided by the app and not verified.`],
       body: `<form class="consent-form" method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrf)}">
   <div class="target">${both('승인 후 돌아갈 주소', 'Returns to')}<b>${esc(target.host)}</b>
     ${loopback ? `<p class="note">${both('이 컴퓨터에서 실행 중인 앱으로 돌아갑니다. 직접 시작한 연결이 아니라면 거부하세요.', 'This returns to an app running on this computer. Deny if you did not start this connection.')}</p>` : ''}</div>
@@ -236,22 +245,23 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
 </form>`});
   }
 
-  /** GET/POST /oauth/authorize. `session` is the signed-in Studio session for this account, or null. */
-  async function authorize(req, res, url, account, session) {
+  /** GET/POST /oauth/authorize. `session` is the signed-in Studio session, or null. */
+  async function authorize(req, res, url, session) {
     if (req.method === 'GET') {
-      const checked = checkAuthorize(url.searchParams, url, account);
+      const checked = checkAuthorize(url.searchParams, url);
       if (checked.fail === 'page') return notice(res, 400, ['연결할 수 없어요', 'Cannot connect'], checked.message);
       if (checked.fail === 'redirect') return redirectTo(res, {redirectUri: checked.redirectUri, state: checked.state, error: checked.error, error_description: checked.description}, url.origin);
       if (!session) {
         const app = `<b>${esc(checked.request.clientName)}</b>`;
         return page(res, 200, {title: ['먼저 로그인하세요', 'Sign in first'],
-          lead: [`${app} 연결을 승인하려면 이 브라우저에서 <b>@${esc(account)}</b> 계정으로 Studio에 로그인해야 해요.`,
-            `To approve ${app}, sign in to Studio as <b>@${esc(account)}</b> in this browser.`],
+          lead: [`${app} 연결을 승인하려면 이 브라우저에서 Studio에 로그인해야 해요.`,
+            `To approve ${app}, sign in to Studio in this browser.`],
           body: `<div class="actions"><a class="button secondary" href="/" target="_blank" rel="noopener">${both('새 탭에서 로그인', 'Sign in in a new tab')}</a>` +
             `<a class="button primary" href="${esc(url.pathname + url.search)}">${both('로그인했어요 · 다시 시도', 'Signed in · try again')}</a></div>`});
       }
       session.oauthCsrf ??= randomBytes(32).toString('hex');
-      return consentPage(res, {request: checked.request, account, projects: await listProjects(account), csrf: session.oauthCsrf, params: url.searchParams});
+      return consentPage(res, {request: checked.request, label: session.label || session.accountId, projects: await listProjects(session.accountId),
+        csrf: session.oauthCsrf, params: url.searchParams});
     }
     if (req.method !== 'POST') { res.writeHead(405, {Allow: 'GET, POST'}); return res.end(); }
     if (!session) return notice(res, 401, ['로그인이 필요해요', 'Sign-in required'], ['Studio에 로그인한 뒤 앱에서 연결을 다시 시작해 주세요.', 'Sign in to Studio, then start the connection again from the app.']);
@@ -264,29 +274,29 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     if (!expected || csrf.length !== expected.length || !timingSafeEqual(Buffer.from(csrf), Buffer.from(expected))) {
       return notice(res, 403, ['요청을 확인할 수 없어요', 'Could not verify the request'], ['앱에서 연결을 다시 시작해 주세요.', 'Start the connection again from the app.']);
     }
-    const checked = checkAuthorize(form, url, account);
+    const checked = checkAuthorize(form, url);
     if (checked.fail === 'page') return notice(res, 400, ['연결할 수 없어요', 'Cannot connect'], checked.message);
     if (checked.fail === 'redirect') return redirectTo(res, {redirectUri: checked.redirectUri, state: checked.state, error: checked.error, error_description: checked.description}, url.origin);
     const {request} = checked;
     if (form.get('decision') !== 'allow') return redirectTo(res, {redirectUri: request.redirectUri, state: request.state, error: 'access_denied'}, url.origin);
     let projects = null;
     if (form.get('project_mode') === 'selected') {
-      const known = new Set((await listProjects(account)).map((p) => p.sessionId));
+      const known = new Set((await listProjects(session.accountId)).map((p) => p.sessionId));
       projects = form.getAll('project').filter((p) => known.has(p));
       if (!projects.length) return notice(res, 400, ['프로젝트를 하나 이상 고르세요', 'Choose at least one project'], ['뒤로 가서 다시 선택해 주세요.', 'Go back and choose again.']);
     }
     const access = checkAccess({scopes: form.get('grant_edit') === '1' ? ['read', 'edit'] : ['read'], projects});
-    const code = store(account, true).createCode({clientId: request.clientId, clientName: request.clientName, redirectUri: request.redirectUri,
+    const code = await auth.createCode(session.accountId, {clientId: request.clientId, clientName: request.clientName, redirectUri: request.redirectUri,
       challenge: request.challenge, resource: request.resource, ...access});
     return redirectTo(res, {redirectUri: request.redirectUri, state: request.state, code}, url.origin);
   }
 
-  /** POST /oauth/token */
-  async function token(req, res, url, account) {
+  /** POST /oauth/token. The code or refresh token decides the account. */
+  async function token(req, res, url) {
     if (req.method !== 'POST') return json(res, 405, undefined, {Allow: 'POST'});
     if (req.headers.origin !== undefined && req.headers.origin !== url.origin) return oauthError(res, 403, 'invalid_request', 'cross-origin request');
     if (contentType(req) !== 'application/x-www-form-urlencoded') return oauthError(res, 400, 'invalid_request', 'use application/x-www-form-urlencoded');
-    if (tokenLimit(account)) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '60'});
+    if (tokenLimit(remoteAddress(req))) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '60'});
     const raw = await readBody(req);
     if (raw === null) return oauthError(res, 413, 'invalid_request', 'body too large');
     const form = new URLSearchParams(raw);
@@ -294,23 +304,21 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     const clientId = form.get('client_id') ?? '';
     const resource = form.get('resource');
     if (resource !== null && !matchesResource(resource, url.origin)) return oauthError(res, 400, 'invalid_target');
-    const accounts = store(account, false);
     const grantType = form.get('grant_type');
     const reply = ({grant, tokens}) => json(res, 200, {...tokens, scope: grant.scopes.join(' ')});
     if (grantType === 'authorization_code') {
-      const registered = client(account, clientId);
+      const registered = client(clientId);
       if (!registered) return oauthError(res, 401, 'invalid_client');
-      if (!accounts) return oauthError(res, 400, 'invalid_grant');
       const verifier = form.get('code_verifier') ?? '';
-      const redeemed = accounts.redeemCode(form.get('code'));
+      const redeemed = await auth.redeemCode(form.get('code'));
       if (redeemed.status !== 'ok') return oauthError(res, 400, 'invalid_grant', 'code is invalid, expired or already used');
       const data = redeemed.data;
       if (data.clientId !== clientId || data.redirectUri !== form.get('redirect_uri')) return oauthError(res, 400, 'invalid_grant', 'client or redirect_uri mismatch');
       if (!VERIFIER.test(verifier) || pkceChallenge(verifier) !== data.challenge) return oauthError(res, 400, 'invalid_grant', 'PKCE verification failed');
       try {
-        const issued = accounts.createGrant({clientId, clientName: data.clientName, userAgent: req.headers['user-agent'],
+        const issued = await auth.createGrant({accountId: redeemed.accountId, clientId, clientName: data.clientName, userAgent: req.headers['user-agent'],
           scopes: data.scopes, projects: data.projects, resource: data.resource, source: 'oauth'});
-        redeemed.bind(issued.grant.id);
+        await redeemed.bind(issued.grant.id);
         return reply(issued);
       } catch (error) {
         if (error?.statusCode === 409) return oauthError(res, 400, 'invalid_grant', 'too many connected devices; disconnect one in Studio settings');
@@ -319,8 +327,7 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     }
     if (grantType === 'refresh_token') {
       if (!clientId) return oauthError(res, 400, 'invalid_request', 'client_id is required');
-      if (!accounts) return oauthError(res, 400, 'invalid_grant');
-      const result = accounts.refresh(form.get('refresh_token'), {clientId, userAgent: req.headers['user-agent']});
+      const result = await auth.refresh(form.get('refresh_token'), {clientId, userAgent: req.headers['user-agent']});
       if (result.status !== 'ok') return oauthError(res, 400, 'invalid_grant', {
         reused: 'refresh token reuse detected; the connection was revoked', expired: 'refresh token expired',
         revoked: 'the connection was revoked', client_mismatch: 'client mismatch'}[result.status] ?? 'invalid refresh token');
@@ -330,25 +337,25 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
   }
 
   /** POST /oauth/revoke (RFC 7009). Always 200 for well-formed requests. */
-  async function revoke(req, res, url, account) {
+  async function revoke(req, res, url) {
     if (req.method !== 'POST') return json(res, 405, undefined, {Allow: 'POST'});
     if (req.headers.origin !== undefined && req.headers.origin !== url.origin) return oauthError(res, 403, 'invalid_request');
     if (contentType(req) !== 'application/x-www-form-urlencoded') return oauthError(res, 400, 'invalid_request');
-    if (revokeLimit(account)) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '60'});
+    if (revokeLimit(remoteAddress(req))) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '60'});
     const raw = await readBody(req);
     if (raw === null) return oauthError(res, 413, 'invalid_request');
     const form = new URLSearchParams(raw);
     const clientId = form.get('client_id') ?? undefined;
-    store(account, false)?.revokeToken(form.get('token'), {clientId});
+    await auth.revokeToken(form.get('token'), {clientId});
     return json(res, 200, {});
   }
 
   /** POST /oauth/register (RFC 7591), public clients only. */
-  async function register(req, res, url, account) {
+  async function register(req, res, url) {
     if (req.method !== 'POST') return json(res, 405, undefined, {Allow: 'POST'});
     if (req.headers.origin !== undefined && req.headers.origin !== url.origin) return oauthError(res, 403, 'invalid_request');
     if (contentType(req) !== 'application/json') return oauthError(res, 400, 'invalid_client_metadata', 'use application/json');
-    if (registerLimit(account) || registerGlobal('*')) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '600'});
+    if (registerLimit(remoteAddress(req)) || registerGlobal('*')) return json(res, 429, {error: 'slow_down'}, {'Retry-After': '600'});
     const raw = await readBody(req);
     if (raw === null) return oauthError(res, 413, 'invalid_client_metadata', 'body too large');
     let meta;
@@ -365,7 +372,7 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     const name = clean(meta.client_name, 80) || 'MCP 앱';
     const issuedAt = Math.floor(now() / 1000);
     const redirectUris = [...new Set(uris)];
-    return json(res, 201, {client_id: clients.issue(account, {name, redirectUris, issuedAt}), client_id_issued_at: issuedAt,
+    return json(res, 201, {client_id: clients.issue({name, redirectUris, issuedAt}), client_id_issued_at: issuedAt,
       client_name: name, redirect_uris: redirectUris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
       // Public clients only: no secret is issued whatever was requested.
       token_endpoint_auth_method: 'none'});

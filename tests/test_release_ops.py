@@ -54,6 +54,40 @@ class ReleaseChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'checksum'):
                     release.restore(archive,'neko-restore-check','neko-data')
 
+    def test_database_dump_is_paired_and_restored_beside_live(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(release,'activate'),patch.object(release,'codec'):
+            folder=Path(tmp)
+            calls=[]
+            def docker(*args,**kwargs):
+                calls.append(args)
+                if 'pg_dump' in args: kwargs['stdout'].write(b'PGDMP fixture')
+                if 'pg_restore' in args: self.assertEqual(kwargs['stdin'].read(),b'PGDMP fixture')
+            with patch.object(release,'run',side_effect=docker):
+                release.snapshot(GOOD,'neko-data',folder)
+                archive,=folder.glob('*.tar.gz')
+                dump,=folder.glob('*.pgdump')
+                self.assertEqual(archive.with_suffix('.sha256').read_text().splitlines()[2],release.checksum(dump))
+                # The dump is taken while the writer is stopped, before restart.
+                names=[a[a.index('exec')+3] if 'exec' in a else a[-1] for a in calls if 'exec' in a or 'stop' in a]
+                self.assertEqual(names[:2],['studio','pg_dump'])
+                release.restore(archive,'neko-restore-check','neko-data')
+                self.assertIn('neko_restore_check',[a for c in calls if 'createdb' in c for a in c])
+                dump.write_bytes(b'damaged')
+                with self.assertRaisesRegex(ValueError,'dump checksum'):
+                    release.restore(archive,'neko-restore-check','neko-data')
+            with self.assertRaises(ValueError):
+                release.restore_database(GOOD,dump,'neko_studio')
+
+    def test_database_password_files_must_be_private_per_user(self):
+        from types import SimpleNamespace
+        owners={'db-password':10001,'db-password.postgres':999}
+        def stat(path):
+            return SimpleNamespace(st_uid=owners[path.name],st_mode=0o600)
+        with patch.object(Path,'is_file',return_value=True),patch.object(Path,'is_symlink',return_value=False),patch.object(Path,'stat',stat):
+            release.database_secrets(Path('/etc/neko'))
+            owners['db-password.postgres']=10001
+            with self.assertRaises(ValueError): release.database_secrets(Path('/etc/neko'))
+
     def test_login_overlay_for_stop_and_restart(self):
         from types import SimpleNamespace
         with patch.dict('os.environ',{'STUDIO_LOGIN':'yes'}), patch.object(release,'run') as docker:

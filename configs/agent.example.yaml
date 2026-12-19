@@ -23,14 +23,15 @@ video:
   base_url: https://openrouter.ai/api/v1
   api_key: ''
 
-# Optional. Fill these only when using novel2video planning.
+# Optional. Long documents, project files and conversation memory search
+# (and novel2video planning). Without them only recent context is remembered.
 embedding:
   model_provider: openai
   model: openai/text-embedding-3-small
   base_url: https://openrouter.ai/api/v1
   api_key: ''
 
-# Optional. Fill these only when using novel2video planning.
+# Optional. Ranks those search results; without it the embedding order is kept.
 reranker:
   model: cohere/rerank-v3.5
   base_url: https://openrouter.ai/api/v1

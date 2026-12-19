@@ -1,6 +1,6 @@
 # 로컬 Google 로그인
 
-로컬 계정 서버(`web/accounts.mjs`, `NEKO_DOMAIN` 없음)는 운영과 같은 Google 랜딩을 보여 줍니다. 루트는 `http://localhost:<포트>`, 계정 작업 공간은 `http://<계정>.localhost:<포트>`입니다. `http://127.0.0.1:<포트>/`로 열면 `localhost`로 돌려보냅니다. Google에는 `localhost`만 등록하기 때문입니다.
+로컬 계정 서버(`web/accounts.mjs`, `NEKO_DOMAIN` 없음)는 운영과 같은 Google 랜딩을 보여 줍니다. 앱·로그인·MCP 모두 `http://localhost:<포트>` 한 곳이고, 미디어만 `http://127.0.0.1:<포트+1>`에서 서명된 URL로 나갑니다. `http://127.0.0.1:<포트>/`로 열면 `localhost`로 돌려보냅니다. Google에는 `localhost`만 등록하기 때문입니다.
 
 검증 규칙은 운영과 같습니다. ID 토큰 서명·발급자·대상(client ID)·nonce, `email_verified`, 초대 목록, `hd`를 모두 확인합니다. 차이는 쿠키뿐입니다. http에서는 `__Host-`/`Secure` 쿠키를 쓸 수 없어서, Google이 보낸 토큰을 먼저 검증해 2분간 서버에 보관하고 같은 출처 확인 요청에서 nonce 쿠키와 `g_csrf_token`을 맞춰 봅니다.
 
@@ -17,7 +17,7 @@ Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → 운�
 
 - `http://localhost:4174/auth/social/google/callback`
 
-4174가 아닌 포트로 띄우면 그 포트로 원본과 리디렉션 URI를 한 쌍 더 추가합니다. `127.0.0.1`이나 `*.localhost`는 등록하지 않습니다. 버튼과 콜백은 루트 `localhost`에서만 동작합니다. 저장 후 반영까지 몇 분 걸릴 수 있습니다. 등록 전에는 버튼을 눌러도 Google이 `origin_mismatch` 또는 `redirect_uri_mismatch` 오류를 보여 줍니다.
+4174가 아닌 포트로 띄우면 그 포트로 원본과 리디렉션 URI를 한 쌍 더 추가합니다. `127.0.0.1`이나 `*.localhost`는 등록하지 않습니다. 버튼과 콜백은 `localhost`에서만 동작합니다. 저장 후 반영까지 몇 분 걸릴 수 있습니다. 등록 전에는 버튼을 눌러도 Google이 `origin_mismatch` 또는 `redirect_uri_mismatch` 오류를 보여 줍니다.
 
 ## 2. 환경 파일
 

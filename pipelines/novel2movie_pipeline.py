@@ -153,6 +153,12 @@ class Novel2MoviePipeline:
 
         _emit_text_plan_progress(progress, "retrieve_chunks", "Retrieving relevant chunks for events", {"event_count": len(extracted_events)})
         working_dir_knowledge_base = os.path.join(self.working_dir, "knowledge_base")
+        # Retrieval seam: the same flow (chunk -> embed -> top-k -> rerank, same
+        # /embeddings and /rerank contracts) is shared by the Studio AI PD and MCP in
+        # web/knowledge.mjs, backed by pgvector. This offline pipeline keeps its local
+        # FAISS index so it runs without the account server; to move it, replace the
+        # FAISS block below with a call that ingests `novel_text` as a project file and
+        # searches per event, keeping `rerank_model` as the reranker.
         working_dir_retrieve = os.path.join(self.working_dir, "relevant_chunks")
         os.makedirs(working_dir_knowledge_base, exist_ok=True)
         os.makedirs(working_dir_retrieve, exist_ok=True)

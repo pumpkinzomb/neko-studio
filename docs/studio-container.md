@@ -3,8 +3,8 @@
 Docker Compose runs the **account** gateway only, not the personal Studio on 4173.
 It publishes 127.0.0.1:4174. Keep that port free; the managed Mac account preview
 uses the same port. Never expose the preview, Docker socket or account data publicly.
-A remote VM needs a private connection preserving localhost:4174 and
-<account>.localhost:4174. This is not a public domain/TLS deployment.
+It also publishes 127.0.0.1:4175, the local media origin. A remote VM needs a private
+connection preserving localhost:4174 and 127.0.0.1:4175. This is not a public domain/TLS deployment.
 
 Validate with `docker compose config --quiet`. When explicitly ready to build,
 use `docker compose build studio`. Before rollout, smoke test login, two independent
@@ -13,15 +13,15 @@ The image uses Node 24, Python 3.12, the committed dependency locks, FFmpeg and 
 Apple Vision is unavailable on Linux. The health endpoint is a liveness check, not
 a provider or render probe.
 
-The named volume at /data holds encrypted provider settings, password verifiers,
-project files, SQLite and media. It is separate from the Mac account store and
+The named volume at /data holds encrypted provider settings, project files and media.
+PostgreSQL (accounts, sessions, edit history, conversations, usage, MCP grants) runs as the
+`postgres` service with its own volume and no published port; Studio reaches it on an
+internal-only Compose network. It is separate from the Mac account store and
 is not a backup. For a single VM use a persistent disk (GCE Persistent Disk or
 EC2 EBS) mounted at a dedicated path in place of the named volume, owned by
-UID/GID 10001. Back up the whole data tree consistently with writers stopped,
-test restores and retain the disk on VM removal. Do not mount object storage
-directly as SQLite. Do not run multiple replicas against this volume.
-Before scaling, move media to object storage, identity and billing to a transactional
-database, and renders to queued workers. Keep account-specific keys and signed
+UID/GID 10001. Back up the whole data tree and a `pg_dump` consistently with the writer stopped,
+test restores and retain both disks on VM removal. Do not run multiple replicas against this volume.
+Before scaling, move media to object storage and renders to queued workers. Keep account-specific keys and signed
 media access isolated. Public deployment and paid credits are not ready. OAuth setup: web/publishing/README.md.
 BYOK is the only enabled payment source; missing prices are unknown, never free.
 
@@ -58,12 +58,20 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   service. Domain mode uses secure host-only cookies and refuses public signup.
   No certificate, DNS zone or HTTPS listener is created by this template.
   Use the domain as the registered callback origin in domain mode.
+* Database: create a second dedicated volume (STUDIO_DB_VOLUME, neko-*, not the
+  data volume) and one random password in two private files with the same content:
+  /etc/neko/db-password (owner UID 10001, 0600) for Studio and
+  /etc/neko/db-password.postgres (owner UID 999, the image's postgres user, 0600).
+  release.py refuses to run without them. Postgres is capped at 768 MB
+  (shared_buffers 128 MB, 30 connections); the account server pools at most 6.
 * Stage the reviewed checkout in /opt/neko-studio and provision /etc/neko/vm.env
-  with NEKO_DOMAIN, STUDIO_VOLUME (neko-*), STUDIO_STATE, STUDIO_BACKUPS (existing
+  with NEKO_DOMAIN, STUDIO_VOLUME (neko-*), STUDIO_DB_VOLUME (neko-*), STUDIO_STATE, STUDIO_BACKUPS (existing
   private absolute directories), STUDIO_VM_ENABLED=yes. Only set STUDIO_AUTO_DEPLOY=yes
   after an initial reviewed deployment. Keep the backup directory on separate encrypted
   storage, with access restrictions, retention, monitoring and offsite copying.
-  The .tar.gz and its .sha256 metadata are a pair, not encryption or authentication.
+  Each snapshot is a .tar.gz of /data plus a .pgdump (pg_dump custom format) taken in
+  the same stopped-writer window; the .sha256 file lists both checksums.
+  These files are a set, not encryption or authentication.
   Protect the original volume and only restore trusted snapshots. Provider OAuth app
   configuration in channels.env and proxy certificates are separate operator secrets.
 * First release: ops/release.py deploy ghcr.io/pumpkinzomb/neko-studio@sha256:<digest>
@@ -83,7 +91,8 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   forward the exact /api/publishing/youtube/callback path to the gateway.
   Never install the YouTube app secret in GitHub Actions or a browser.
    A failing health check reactivates the previous image, not
-  an older database. Keep schema migrations backwards compatible. Before upgrades
+  an older database. Migrations (web/db/migrations) run at startup and are forward-only,
+  so keep each one backwards compatible with the previous release. Before upgrades
   and scheduled shutdowns drain all renders; this is a downtime-based preview.
 * The two optional systemd timers invoke neko-studio@.service: daily cold backup at
   04:00 UTC and optional polling every 15 minutes. No units are installed by the repo.
@@ -91,8 +100,10 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   in again. The tool does not automatically delete archives or prune images.
 * Recovery: provision a NEW empty neko-restore-* volume. Run
   `python3 ops/release.py restore <timestamp>.tar.gz neko-restore-check` with
-  the same environment and cached matching image. Verify the new volume in isolation
-  before explicitly choosing to switch; the active volume is never overwritten.
+  the same environment and cached matching image. It also restores the paired dump
+  into a NEW database (neko_restore_check) next to the live one. Verify both in
+  isolation before explicitly choosing to switch; the active volume and database
+  are never overwritten.
 * Local checks: `python3 -m unittest discover -s tests -p test_release_ops.py`
   and, with a built web/dist and the project Python environment,
   `.venv/bin/python -m tests.container_smoke --local` (or pipe the script to
@@ -110,11 +121,11 @@ outside Git and outside studio-data. Do not paste credentials into logs or chats
 - NEKO_LOGIN_EMAILS: comma-separated preapproved, provider-verified addresses.
   Apple Hide My Email requires inviting the relay address instead.
 - Google web client: NEKO_GOOGLE_CLIENT_ID and NEKO_GOOGLE_CLIENT_SECRET.
-  Register https://studio.nekochat.xyz/auth/social/google/callback.
+  Register https://nekostudio.app/auth/social/google/callback.
 - Apple dedicated Services ID: NEKO_APPLE_CLIENT_ID, NEKO_APPLE_TEAM_ID,
   NEKO_APPLE_KEY_ID and NEKO_APPLE_PRIVATE_KEY (quoted PKCS8 with escaped newlines).
-  Register studio.nekochat.xyz and https://studio.nekochat.xyz/auth/social/apple/callback.
-- Both require the base and wildcard DNS/TLS. Never log callback query strings or bodies.
+  Register nekostudio.app and https://nekostudio.app/auth/social/apple/callback.
+- Never log callback query strings or bodies.
   Configure only ready providers. Do not grant publishing scopes for login.
   Google, Apple and local logins intentionally open different workspaces, even for
   the same email. Removing an invitation blocks future login, not existing sessions.
@@ -129,7 +140,10 @@ with NEKO_GOOGLE_HD; leave it unset in production) and a verified invited addres
 The same landing runs locally on http://localhost:<port>; see
 [local Google login](local-google-login.ko.md). This mode does not use Google client secrets, passwords,
 guest sessions, Apple or channel permissions. The canonical HTTPS origin is
-https://studio.nekochat.xyz and GIS redirects to /auth/social/google/callback.
-The wildcard DNS record points to the VM. On-demand TLS checks the private
-loopback /internal/cert allowlist: only verified handoffs or active homes may
-request a workspace certificate. Never expose that endpoint or port 4174.
+https://nekostudio.app (NEKO_DOMAIN) and GIS redirects to /auth/social/google/callback.
+The app, /mcp, /oauth/* and /.well-known/* are all on that origin; media is on
+NEKO_MEDIA_ORIGIN (https://media.nekostudio.app). NEKO_LEGACY_DOMAINS=studio.nekochat.xyz
+makes the old domain and its id-* hosts answer 301 to the new origin; on-demand TLS
+for those old hosts checks the private loopback /internal/cert allowlist, which accepts
+only the legacy domain and hosts of existing accounts. Never expose that endpoint or
+port 4174. The owner steps for the move are in docs/single-domain-checklist.md.

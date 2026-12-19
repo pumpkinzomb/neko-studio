@@ -19,7 +19,8 @@
 .account-names strong{overflow:hidden;color:var(--ink);font-size:13px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
 .account-names small{overflow:hidden;color:var(--muted);font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .account-identity{display:flex;align-items:center;gap:10px;min-width:0}
-.account-identity form,.account-identity>button{margin-left:auto}
+.account-identity>form,.account-identity>button,.account-signout{margin-left:auto}
+.account-signout{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .sidebar-account{position:relative;margin-top:auto;padding:10px;border-top:1px solid var(--line)}
 .sidebar .sidebar-account>button{min-height:48px}
 /* Not the blue first-item color of the main nav, in either theme. */

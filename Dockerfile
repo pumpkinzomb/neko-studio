@@ -20,7 +20,7 @@ COPY --from=frontend /build/web/node_modules ./web/node_modules
 RUN groupadd -g 10001 studio && useradd -u 10001 -g studio -m studio && install -d -m 0700 -o studio -g studio /data
 USER 10001:10001
 RUN node --check web/accounts.mjs
-RUN cd web && node --input-type=module -e "import 'node:sqlite'; import 'yaml'"
+RUN cd web && node --input-type=module -e "import 'node:sqlite'; import 'yaml'; import 'pg'"
 RUN .venv/bin/python -c "import cv2; from agent_runtime.cut_render import _font; _font(32); from agent_runtime import studio_board, export_review" && ffmpeg -version >/dev/null
 EXPOSE 4174
 CMD ["node","web/accounts.mjs"]

@@ -1,5 +1,19 @@
-# Example: NEKO_DOMAIN=studio.example.com. Supply a certificate with both DNS names.
+# Example: NEKO_DOMAIN=studio.example.com, NEKO_MEDIA_HOST=media.studio.example.com.
+# The certificate must cover the domain and *.domain (old per-account hosts, which
+# the app answers with 301 + noindex); the media host needs its own certificate.
 {$NEKO_DOMAIN}, *.{$NEKO_DOMAIN} {
     tls /etc/neko/fullchain.pem /etc/neko/key.pem
+    @private path /internal/*
+    respond @private 404
     reverse_proxy 127.0.0.1:4174
+}
+{$NEKO_MEDIA_HOST} {
+    tls /etc/neko/media-fullchain.pem /etc/neko/media-key.pem
+    @media path /media/*
+    handle @media {
+        reverse_proxy 127.0.0.1:4174
+    }
+    handle {
+        respond 404
+    }
 }

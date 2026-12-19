@@ -1,7 +1,8 @@
 # Neko Studio MCP bridge
 
-Local stdio MCP server that forwards to your Neko Studio account MCP endpoint
-(`https://<account>.<domain>/mcp`). The bridge does the OAuth login, refreshes
+Local stdio MCP server that forwards to the Neko Studio MCP endpoint
+(`https://nekostudio.app/mcp`, or `http://localhost:4174/mcp` for a local account server; the
+account is the one you approve in the browser). The bridge does the OAuth login, refreshes
 the one-hour access token and stores the credentials, so clients that only run
 stdio servers (Neko Agent / Paseo `daemon.commonMcpServers`, Claude Code, Codex)
 can use Studio. Node 22 or newer, no dependencies, no build step.
@@ -11,7 +12,7 @@ can use Studio. Node 22 or newer, no dependencies, no build step.
 ### 연결
 
 ```bash
-node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://<계정>.<도메인>/mcp --open
+node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://nekostudio.app/mcp --open
 ```
 
 출력된 주소를 Studio에 로그인된 브라우저에서 열고 **승인**하면 끝나요. 브라우저가
@@ -35,7 +36,7 @@ node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https:/
 ### Connect
 
 ```bash
-node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://<account>.<domain>/mcp --open
+node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://nekostudio.app/mcp --open
 ```
 
 Open the printed URL in a browser signed in to Studio and approve. The browser

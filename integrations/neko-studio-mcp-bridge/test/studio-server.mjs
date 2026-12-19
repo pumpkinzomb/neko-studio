@@ -1,34 +1,38 @@
 // Test harness: a real Studio account server (web/accounts.mjs) in a temp
-// NEKO_ACCOUNT_HOME, a password account created through the local form, and
-// programmatic OAuth consent with that account's session cookie.
+// NEKO_ACCOUNT_HOME with its own PostgreSQL database (NEKO_TEST_DATABASE_URL, needs
+// web/node_modules), a password account created through the local form, and
+// programmatic OAuth consent with that account's session cookie. Every account
+// shares the one origin http://localhost:<port>.
 import {spawn} from 'node:child_process';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {http} from '../bridge.mjs';
+import {freshDatabase, testDatabaseUrl} from '../../../web/test/pg.mjs';
 
 const accountsFile = fileURLToPath(new URL('../../../web/accounts.mjs', import.meta.url));
 export const BRIDGE = fileURLToPath(new URL('../bridge.mjs', import.meta.url));
 
 export async function startStudio({account = 'alice', projects = [{id: 'demo-short', name: 'Demo short film'}]} = {}) {
+  if (!testDatabaseUrl) throw new Error('Set NEKO_TEST_DATABASE_URL (a PostgreSQL user that may create databases); see web/README.md.');
   const home = await mkdtemp(path.join(os.tmpdir(), 'neko-mcp-bridge-'));
+  const pg = await freshDatabase({migrated: false});
   const child = spawn(process.execPath, [accountsFile], {cwd: home, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {PATH: process.env.PATH, NEKO_ACCOUNT_HOME: home, NEKO_ACCOUNT_PORT: '0', VIMAX_PYTHON_CMD: 'python3',
-      // The tests sign in through the legacy password form; ignore any developer web/.env.local.
-      NEKO_LOGIN_MODE: 'password', NEKO_DEV_LOGIN: ''}});
+    env: {PATH: process.env.PATH, NEKO_ACCOUNT_HOME: home, NEKO_ACCOUNT_PORT: '0', NEKO_MEDIA_PORT: '0', NEKO_DATABASE_URL: pg.url,
+      NEKO_LOGIN_MODE: 'password', NEKO_DEV_LOGIN: '', VIMAX_PYTHON_CMD: 'python3'}});
   let stderr = '';
   child.stderr.on('data', (c) => { stderr += c; });
   const port = await new Promise((resolve, reject) => {
     let out = '';
     child.stdout.on('data', (c) => {
       out += c;
-      const m = /127\.0\.0\.1:(\d+)/.exec(out);
+      const m = /Studio accounts: http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
       if (m) resolve(Number(m[1]));
     });
     child.once('exit', (code) => reject(new Error(`accounts.mjs exited (${code}): ${stderr}`)));
   });
-  const origin = `http://${account}.localhost:${port}`;
+  const origin = `http://localhost:${port}`;
   const password = 'correct horse battery staple';
   const created = await http(origin + '/auth/create', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', Origin: origin},
     body: new URLSearchParams({name: account, password, confirm: password, agree: 'yes'}).toString()});
@@ -65,6 +69,7 @@ export async function startStudio({account = 'alice', projects = [{id: 'demo-sho
     child.kill('SIGTERM');
     await new Promise((r) => { if (child.exitCode !== null) r(); else child.once('exit', r); });
     await rm(home, {recursive: true, force: true});
+    await pg.drop();
   }
   return {home, port, origin, mcpUrl: origin + '/mcp', cookie, approve, devices, revokeDevice, stop};
 }

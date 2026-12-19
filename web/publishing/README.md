@@ -90,7 +90,7 @@ Use exact registered URIs. For TikTok and Meta the example host must be replaced
 a real HTTPS endpoint. Route ONLY the listed GET callback paths to the local account
 gateway with original Host and query intact; disable query logging. Do not expose
 the rest of the gateway. This preview redirects back to the initiating browser's
-account.localhost:4174 origin using a short-lived ticket (or the initiating HTTPS account subdomain when NEKO_DOMAIN is set). Use the same browser on
+Studio origin (http://localhost:4174, or https://NEKO_DOMAIN) using a short-lived ticket bound to the session. Use the same browser on
 the local machine, not a remote phone. State, channel, callback host, expiry and
 session must match. No public callback service is created by this repository.
 

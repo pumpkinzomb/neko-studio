@@ -47,7 +47,7 @@ export function credentialsPath(env = process.env) {
 
 /** Accepts an origin or the /mcp URL; returns the canonical <origin>/mcp. */
 export function normalizeMcpUrl(value) {
-  if (!value) throw new UsageError('No MCP URL. Pass --url <https://<account>.<domain>/mcp> or set NEKO_STUDIO_MCP_URL.');
+  if (!value) throw new UsageError('No MCP URL. Pass --url <https://nekostudio.app/mcp> or set NEKO_STUDIO_MCP_URL.');
   let url;
   try { url = new URL(value); } catch { throw new UsageError('Invalid MCP URL: ' + value); }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHost(url.hostname))) {
@@ -501,7 +501,7 @@ function parseArgs(argv) {
 }
 
 const USAGE = `Usage: bridge.mjs <command>
-  login [--url <https://<account>.<domain>/mcp>] [--open]   connect (DCR + PKCE, browser approval)
+  login [--url <https://nekostudio.app/mcp>]   [--open]   connect (DCR + PKCE, browser approval)
   serve                                                     stdio MCP server (for commonMcpServers)
   status [--offline]                                        show the connection and check it
   logout                                                    revoke and delete the credentials

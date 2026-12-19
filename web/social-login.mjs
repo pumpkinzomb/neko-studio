@@ -56,12 +56,6 @@ export function socialLogin(domain, env, {post=fetch, keys={}}={}) {
   async function handle({req,res,url,send,redirect,login}) {
     const fail=()=>send(403,'로그인을 완료하지 못했습니다. 초대된 이메일과 로그인 방식을 확인한 뒤 다시 시도하세요.');
     try {
-      if(url.pathname==='/auth/social/finish') {
-        if(req.method!=='POST'||req.headers.origin!==origin) return fail();
-        const {name,key,profile}=take((await form(req)).get('ticket'),'handoff');
-        if(url.hostname!==name+'.'+domain) return fail();
-        return await login(name,key,profile);
-      }
       const match=/^\/auth\/social\/(google|apple)\/(start|callback)$/.exec(url.pathname);
       if(!match || url.origin!==origin) return fail();
       const [,provider,step]=match, p=configured.get(provider);
@@ -98,10 +92,8 @@ export function socialLogin(domain, env, {post=fetch, keys={}}={}) {
       const name='id-'+digest('name').slice(0,26);
       // Only claims from the verified ID token above, for display in Studio settings.
       const profile={provider,email:payload.email,name:typeof payload.name==='string'?payload.name:''};
-      const ticket=save({kind:'handoff',name,key:digest('vault'),profile},30000);
-      const nonce=random(),target='https://'+name+'.'+domain;
-      res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-"+nonce+"'; form-action "+target);
-      return send(200,'<!doctype html><meta charset="utf-8"><form method="post" action="'+target+'/auth/social/finish"><input type="hidden" name="ticket" value="'+ticket+'"><button>작업 공간 열기</button></form><script nonce="'+nonce+'">document.forms[0].submit()</script>');
+      // Same origin: the session starts here, no cross-host handoff.
+      return await login(name,digest('vault'),profile);
     } catch { return fail(); }
   }
   return {buttons,handle};
