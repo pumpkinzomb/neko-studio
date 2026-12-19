@@ -33,7 +33,7 @@ async function workspace(layout) {
   if (layout === 'installed') {
     client = path.join(root, '.vimax/clients/test/web');
     await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'motion.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs','pd-usage.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs', 'cut-route.mjs', 'trends.mjs','studio-tools.mjs','timeline.mjs','edit-store.mjs']) {
+    for (const file of ['server.mjs', 'motion.mjs', 'server-lib.mjs', 'config-store.mjs', 'experimental.mjs', 'director.mjs','pd-usage.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs', 'cut-route.mjs', 'trends.mjs','studio-tools.mjs','timeline.mjs','edit-store.mjs','pd-chat.mjs','project-tools.mjs','conversation-store.mjs','sqlite-file.mjs']) {
       await copyFile(path.join(source, file), path.join(client, file));
     }
     await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});

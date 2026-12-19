@@ -2,7 +2,7 @@ import {it,expect} from 'vitest';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {request} from 'node:http';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -96,6 +96,56 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await call('alice','/api/director',fresh)).json().configured).toBe(false);
   }finally{
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
+    await rm(cwd,{recursive:true,force:true});
+  }
+},30000);
+
+it('keeps account MCP connections across logout and process restart until revoked',async()=>{
+  const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-mcp-'));
+  const start=async()=>{
+    const child=spawn(process.execPath,[fileURLToPath(new URL('./accounts.mjs',import.meta.url))],{
+      cwd,env:{NEKO_ACCOUNT_HOME:cwd,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0'},stdio:['ignore','pipe','inherit']});
+    const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
+    return {child,port};
+  };
+  const stop=async child=>{if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}};
+  let server=await start();
+  const call=(route,{cookie='',method='GET',body='',type='application/json',auth,origin=true}={})=>new Promise((resolve,reject)=>{
+    const host='alice.localhost:'+server.port;
+    const headers={host,cookie,'content-type':type,...(origin?{origin:'http://'+host}:{}),...(auth?{authorization:'Bearer '+auth}:{})};
+    const req=request({hostname:'127.0.0.1',port:server.port,method,path:route,headers},res=>{
+      let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,cookie:res.headers['set-cookie']?.[0].split(';')[0],json:()=>JSON.parse(text)}));
+    });req.on('error',reject);req.end(typeof body==='string'?body:JSON.stringify(body));
+  });
+  const rpc=(id,method,params)=>({jsonrpc:'2.0',id,method,...(params?{params}:{})});
+  try{
+    const value=randomUUID();
+    const cookie=(await call('/auth/create',{method:'POST',type:'application/x-www-form-urlencoded',body:new URLSearchParams({password:value,confirm:value,agree:'yes'}).toString()})).cookie;
+    expect(cookie).toBeTruthy();
+    const work=path.join(cwd,'.vimax/accounts/alice/work');
+    await writeFile(path.join(work,'.vimax/sessions.json'),JSON.stringify({sessions:{p1:{session_id:'p1',project_name:'One'}}}));
+    expect((await call('/api/mcp-connections')).status).toBe(401);
+    expect((await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'x',scopes:['read']},origin:false})).status).toBe(403);
+    const issued=await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'Claude Desktop',scopes:['read','edit']}});
+    expect(issued.status).toBe(201);
+    const {token,endpoint}=issued.json();
+    expect(endpoint).toBe('http://alice.localhost:'+server.port+'/mcp');
+    // A browser session is not an MCP credential.
+    expect((await call('/mcp',{cookie,method:'POST',body:rpc(1,'initialize')})).status).toBe(401);
+    expect((await call('/mcp',{method:'POST',auth:token,body:rpc(1,'initialize')})).json().result.serverInfo.name).toBe('neko-studio');
+    expect((await call('/auth/logout',{cookie,method:'POST'})).status).toBe(303);
+    await stop(server.child);
+    server=await start();
+    const listed=await call('/mcp',{method:'POST',auth:token,body:rpc(2,'tools/call',{name:'projects_list',arguments:{}}),origin:false});
+    expect(JSON.parse(listed.json().result.content[0].text).projects).toEqual([expect.objectContaining({id:'p1',name:'One',revision:0})]);
+    expect((await readFile(path.join(cwd,'.vimax/accounts/alice/mcp.sqlite3'))).includes(Buffer.from(token))).toBe(false);
+    const fresh=(await call('/auth/login',{method:'POST',type:'application/x-www-form-urlencoded',body:new URLSearchParams({password:value}).toString()})).cookie;
+    const [connection]=(await call('/api/mcp-connections',{cookie:fresh})).json().connections;
+    expect(connection).toMatchObject({name:'Claude Desktop',scopes:['read','edit'],revokedAt:null});
+    expect((await call('/api/mcp-connections?id='+connection.id,{cookie:fresh,method:'DELETE'})).status).toBe(200);
+    expect((await call('/mcp',{method:'POST',auth:token,body:rpc(3,'tools/list')})).status).toBe(401);
+  }finally{
+    await stop(server.child);
     await rm(cwd,{recursive:true,force:true});
   }
 },30000);

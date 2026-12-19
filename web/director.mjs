@@ -130,8 +130,19 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
   return {plan: answer.plan};
 }
 
+/**
+ * One chat completion over the configured endpoint for callers outside this
+ * route (the project AI PD chat). Same limits: no provider error bodies, size
+ * and time bounded, no redirects. `messages` is [{role, content}].
+ */
+export async function completeChat(endpoint, messages, {fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, signal, trace, maxTokens = DIRECTOR_MAX_TOKENS, maxBytes = DIRECTOR_RESPONSE_MAX_BYTES} = {}) {
+  const url = endpointUrl(endpoint?.baseUrl);
+  if (!url || !endpoint.apiKey || !endpoint.model) throw new DirectorError(409, 'notConfigured', 'No LLM is configured. Add one in Settings.');
+  return completeOnce(url, endpoint, {messages}, {fetchImpl, timeoutMs, signal, trace, maxTokens, maxBytes});
+}
+
 /** One plain chat completion. Resolves to the assistant text. */
-async function completeOnce(url, endpoint, {system, user}, {fetchImpl, timeoutMs, signal, trace, maxTokens, maxBytes}) {
+async function completeOnce(url, endpoint, {system, user, messages}, {fetchImpl, timeoutMs, signal, trace, maxTokens, maxBytes}) {
   const target = url.href.replace(/\/+$/, '') + '/chat/completions';
   const controller = new AbortController();
   let timedOut = false;
@@ -150,7 +161,7 @@ async function completeOnce(url, endpoint, {system, user}, {fetchImpl, timeoutMs
         headers: {'Content-Type': 'application/json', Authorization: `Bearer ${endpoint.apiKey}`},
         body: JSON.stringify({
           model: endpoint.model,
-          messages: [{role: 'system', content: system}, {role: 'user', content: user}],
+          messages: messages ?? [{role: 'system', content: system}, {role: 'user', content: user}],
           max_tokens: maxTokens,
           temperature: 0.7,
           stream: false,

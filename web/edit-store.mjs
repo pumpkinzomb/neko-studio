@@ -15,6 +15,7 @@ export function createEditStore(root,scope='snapshot') {
   if(!['timeline','snapshot'].includes(scope))throw Error('Unknown edit scope');
   const db = openDatabase(root);
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
+  const exact = db.prepare('SELECT revision, data, created_at FROM edit_revisions WHERE project_id = ? AND revision = ?');
   const insert = db.prepare('INSERT INTO edit_revisions (project_id, revision, data, created_at) VALUES (?, ?, ?, ?)');
   let closed = false;
 
@@ -30,6 +31,16 @@ export function createEditStore(root,scope='snapshot') {
       const row = latest.get(projectId);
       if (!row) return {revision: 0, data: {}};
       return {revision: Number(row.revision), data: JSON.parse(row.data)};
+    },
+
+    // One past revision, unchanged. Restoring saves it again as a new revision.
+    readRevision(projectId, revision) {
+      ensureOpen();
+      validateProjectId(projectId);
+      if(scope==='timeline')projectId='timeline:'+projectId;
+      if (!Number.isSafeInteger(revision) || revision < 1) return null;
+      const row = exact.get(projectId, revision);
+      return row ? {revision: Number(row.revision), data: JSON.parse(row.data), createdAt: row.created_at} : null;
     },
 
     save(projectId, expectedRevision, data) {

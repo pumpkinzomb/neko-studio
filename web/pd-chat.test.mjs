@@ -1,0 +1,125 @@
+import {afterEach, expect, it} from 'vitest';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {createEditStore} from './edit-store.mjs';
+import {createConversationStore} from './conversation-store.mjs';
+import {createPdChat, parsePdAnswer} from './pd-chat.mjs';
+
+const cleanup = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+const TIMELINE = {version: 1, heading: 'First cut', clips: [
+  {id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 4000, cues: [{text: 'hello', startMs: 0, endMs: 1000}]},
+]};
+const endpoint = {baseUrl: 'https://llm.example/v1', apiKey: 'sk-test', model: 'test-model'};
+
+async function project() {
+  const home = await mkdtemp(path.join(tmpdir(), 'pd-chat-'));
+  cleanup.push(() => rm(home, {recursive: true, force: true}));
+  await mkdir(path.join(home, '.vimax'));
+  await writeFile(path.join(home, '.vimax', 'sessions.json'), JSON.stringify({sessions: {p1: {session_id: 'p1', project_name: 'One'}}}));
+  const db = createEditStore(home, 'timeline');
+  db.save('p1', 0, TIMELINE);
+  db.close();
+  return home;
+}
+
+/** Fake OpenAI-compatible endpoint answering from a script. Records request bodies. */
+function scriptedModel(answers) {
+  const requests = [];
+  const fetchImpl = async (url, init) => {
+    requests.push({url, body: JSON.parse(init.body), auth: init.headers.Authorization});
+    const content = answers.shift();
+    return new Response(JSON.stringify({choices: [{message: {content: typeof content === 'string' ? content : JSON.stringify(content)}}],
+      usage: {prompt_tokens: 10, completion_tokens: 5}}), {status: 200});
+  };
+  return {fetchImpl, requests};
+}
+
+it('runs a chat turn that edits through the shared tools, bumps the revision, persists history and restores', async () => {
+  const home = await project();
+  const usage = [];
+  const model = scriptedModel([
+    {reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'caption', clip_id: 'c1', cue_index: 0, text: '안녕하세요'}},
+      {tool: 'projects_list', arguments: {}}], memory: ''},
+    {reply: '첫 자막을 바꿨어요.', actions: [], memory: '사용자는 한국어 자막을 선호'},
+  ]);
+  const chat = createPdChat({home, loadEndpoint: async () => endpoint, fetchImpl: model.fetchImpl, timeoutMs: 5000,
+    usageStore: {record: (...args) => usage.push(args)}});
+  const turn = await chat.runTurn('p1', '첫 자막을 한국어 인사로 바꿔줘');
+  expect(turn.revision).toBe(2);
+  expect(turn.messages[0]).toMatchObject({role: 'user', text: '첫 자막을 한국어 인사로 바꿔줘'});
+  expect(turn.messages[1]).toMatchObject({role: 'assistant', author: 'AI PD', text: '첫 자막을 바꿨어요.',
+    meta: {revisionBefore: 1, revisionAfter: 2, edits: [{operation: 'caption', revisionBefore: 1, revision: 2}]}});
+  expect(model.requests).toHaveLength(2);
+  expect(model.requests[0].auth).toBe('Bearer sk-test');
+  expect(model.requests[0].body.messages[1].content).toContain('<DATA current timeline>');
+  expect(model.requests[0].body.messages[1].content).not.toContain('uploads/');
+  // projects_list is MCP-only; the chat reports it as unknown instead of listing other projects.
+  expect(model.requests[1].body.messages.at(-1).content).toContain('unknown_tool');
+  expect(usage.map((u) => u[1])).toEqual(['chat', 'chat']);
+
+  const store = createEditStore(home, 'timeline');
+  expect(store.read('p1').data.clips[0].cues[0].text).toBe('안녕하세요');
+  store.close();
+  const log = createConversationStore(home);
+  expect(log.recent('p1').map((m) => m.role)).toEqual(['user', 'assistant']);
+  expect(log.summary('p1').text).toBe('사용자는 한국어 자막을 선호');
+  log.close();
+
+  // The next turn sends only the summary and recent turns, not a full replay.
+  const next = scriptedModel([{reply: '네', actions: []}]);
+  const chat2 = createPdChat({home, loadEndpoint: async () => endpoint, fetchImpl: next.fetchImpl, timeoutMs: 5000});
+  await chat2.runTurn('p1', '고마워');
+  const sent = next.requests[0].body.messages;
+  expect(sent[1].content).toContain('사용자는 한국어 자막을 선호');
+  expect(sent.slice(2).map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+
+  const restored = await chat2.restore('p1', turn.messages[1].id);
+  expect(restored).toMatchObject({status: 'saved', restoredFrom: 1, revisionBefore: 2, revision: 3,
+    message: {role: 'note', meta: {kind: 'restore', revisionAfter: 3}}});
+  const after = createEditStore(home, 'timeline');
+  expect(after.read('p1')).toMatchObject({revision: 3, data: {clips: [{cues: [{text: 'hello'}]}]}});
+  after.close();
+  expect(await chat2.restore('p1', turn.messages[0].id)).toEqual({status: 'not_found'});
+});
+
+it('serves the chat over HTTP with origin, funding and busy checks', async () => {
+  const home = await project();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const fetchImpl = async () => {
+    await gate;
+    return new Response(JSON.stringify({choices: [{message: {content: '{"reply":"ok","actions":[]}'}}]}));
+  };
+  const chat = createPdChat({home, loadEndpoint: async () => endpoint, fetchImpl, timeoutMs: 5000,
+    checkFunding: (req) => { if (req.headers['x-neko-billing'] !== 'byok') throw Error('funding'); }});
+  const server = createServer((req, res) => void chat.handle(req, res, new URL(req.url, 'http://alice.localhost')));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  cleanup.push(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = (route, body, headers = {}) => fetch(base + route, {method: 'POST', body: JSON.stringify(body),
+    headers: {'content-type': 'application/json', origin: 'http://alice.localhost', 'x-neko-billing': 'byok', ...headers}});
+
+  expect((await fetch(base + '/api/pd-chat?session=nope')).status).toBe(404);
+  expect(await (await fetch(base + '/api/pd-chat?session=p1')).json()).toEqual({messages: [], summary: '', revision: 1});
+  expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {origin: 'http://evil.localhost'})).status).toBe(403);
+  expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {'x-neko-billing': ''})).status).toBe(409);
+  expect((await post('/api/pd-chat', {session: 'p1', text: ''})).status).toBe(400);
+  const first = post('/api/pd-chat', {session: 'p1', text: 'hi'});
+  await new Promise((r) => setTimeout(r, 50));
+  expect((await post('/api/pd-chat', {session: 'p1', text: 'again'})).status).toBe(409);
+  release();
+  const done = await (await first).json();
+  expect(done.messages.map((m) => m.text)).toEqual(['hi', 'ok']);
+  expect((await (await fetch(base + '/api/pd-chat?session=p1')).json()).messages).toHaveLength(2);
+});
+
+it('parses model answers defensively', () => {
+  expect(parsePdAnswer('plain words')).toEqual({reply: 'plain words', actions: [], memory: undefined});
+  expect(parsePdAnswer('```json\n{"reply":"a","actions":[{"tool":"x","arguments":[]},{"tool":"y"}]}\n```').actions).toEqual([{tool: 'y'}]);
+});

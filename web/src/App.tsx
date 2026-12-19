@@ -49,6 +49,8 @@ import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} 
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
 import {NekoMark, Wordmark} from './Brand';
 import {GeneralSettings} from './GeneralSettings';
+import {McpSettings} from './McpSettings';
+import {PdChat} from './PdChat';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
@@ -58,7 +60,9 @@ const CONTEXT_TARGET = 160_000;
 type WorkspaceView = 'workspace' | 'settings';
 
 export default function App() {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
+  // Account mode: the project chat runs the server-side AI PD instead of the local shell agent.
+  const accountChat=location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [chat, setChat] = useState<ChatState>(() => createChatState());
@@ -584,8 +588,9 @@ export default function App() {
             setDraft(command);
             textareaRef.current?.focus();
           }} />}
+          {accountChat ? <PdChat key={selectedSessionId} projectId={selectedSessionId} ko={locale==='ko'}/> :
           <div className={`composer ${chat.busy ? 'is-busy' : ''}`}>
-            <textarea readOnly={(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))}
+            <textarea
               ref={textareaRef}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -601,7 +606,7 @@ export default function App() {
                   void submit();
                 }
               }}
-              placeholder={(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))?(document.documentElement.lang==='ko'?'계정 모드 · 샷 기획에서 AI 감독을 이용하세요.':'Account mode · Open Shot planner to use AI Director.'):t(chat.busy ? 'composer.placeholderBusy' : experimental ? 'composer.placeholderCode' : 'composer.placeholder')}
+              placeholder={t(chat.busy ? 'composer.placeholderBusy' : experimental ? 'composer.placeholderCode' : 'composer.placeholder')}
               aria-label={t('composer.label')}
               rows={1}
             />
@@ -658,7 +663,7 @@ export default function App() {
                 <button className="send-button" onClick={() => void submit()} disabled={!draft.trim() || uploadingFiles || (chat.busy && !chat.turnId)} aria-label={t(chat.busy ? 'composer.steer' : 'composer.send')} title={t(chat.busy ? 'composer.steer' : 'composer.send')}><ArrowUp size={19} /></button>
               )}
             </div>
-          </div>
+          </div>}
         </div>}
       </main>
 
@@ -961,6 +966,7 @@ function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;the
           </header>
           <PublishPanel title="" settings/>
         </section>
+        {signedIn&&<McpSettings ko={ko}/>}
       </div>
       <div className="settings-subheader">
         <h2>{t('settings.providers')}</h2>

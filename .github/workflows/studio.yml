@@ -47,7 +47,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs publishing/ cut-route.test.mjs
+          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs
   image:
     needs: test
     strategy:

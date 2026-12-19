@@ -110,6 +110,22 @@ is paid to the provider. Image/video credentials can be stored but are not wired
 generation here. Local shell agent and shot actions are disabled in this mode.
 Local process separation is not a sandbox against an untrusted tenant or OS user.
 
+### AI PD chat and MCP connections (account mode)
+The project chat runs the server-side AI PD (`pd-chat.mjs`) with the account's LLM key and
+an explicit BYOK header per message. It keeps a per-project log and rolling summary in
+`work/.vimax/conversations.sqlite3`; the model gets only the summary, the last 12 turns and
+the current timeline. Each edit is a new timeline revision; "이전 버전 복원" saves the older
+revision again rather than rewriting history.
+
+Settings → "MCP 연결" issues long-lived, revocable tokens per client for
+`https://<account>.<domain>/mcp` (stateless Streamable HTTP, JSON responses). Only SHA-256
+hashes are stored, in `accounts/<name>/mcp.sqlite3`, outside the worker's home. Scopes are
+read and edit, with an optional project allowlist; `render` is reserved and exposes no tools.
+MCP and the chat call the same tool layer (`project-tools.mjs`), so they share revision checks
+and data limits. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
+media, shell, generation or publishing routes. The stores sit behind small repository
+objects (`*-store.mjs`, `mcp-connections.mjs`) for the planned PostgreSQL move.
+
 Before enabling Studio-funded jobs, add a separate explicit payment source per job,
 server-owned provider credentials, a versioned estimate, idempotent credit reservation,
 settlement/release and audited purchase/refund records. Missing keys or provider failures

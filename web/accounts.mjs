@@ -1,3 +1,4 @@
+import {createStudioMcp,accountPaths} from './studio-mcp.mjs';
 import {googleEntry} from './google-entry.mjs';
 import {socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
@@ -56,6 +57,8 @@ const social=googleOnly?null:socialLogin(domain,loginSettings);
 const channelSettings={...channelEnv,...process.env,NEKO_ACCOUNT_HOME:process.cwd()};
 const publishingGateway=channelGateway({env:channelSettings,quota:persistentQuota(channelSettings)});
 await directory('.vimax');await directory(base);
+// Account-level MCP connections survive browser logouts and restarts until revoked.
+const mcp=createStudioMcp(accountPaths(base));
 function page(name='',note='',signup=false){
   const create=signup&&!domain;
   const mode=create?'회원가입':'로그인';
@@ -169,6 +172,8 @@ const server=createServer(async(req,res)=>{
       return valid.test(account)?redirect(scheme+'//'+account+'.'+(domain||'localhost:'+p)+(!domain&&url.searchParams.get('signup')==='1'?'/?signup=1':'/')):send(200,page());
     }
     if(!valid.test(name)||host!==name+'.'+(domain||'localhost:'+p)||url.host!==host)return send(403);
+    // Bearer-token only; checked before cookies so a session can never authorize MCP.
+    if(url.pathname==='/mcp')return await mcp.handle(req,res,url,name);
     if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==url.origin)return send(403);
     const id=req.headers.cookie?.match(new RegExp('(?:^|; *)'+cookieName+'=([0-9a-f]{64})(?:;|$)'))?.[1];
     const session=sessions.get(id);
@@ -214,6 +219,7 @@ const server=createServer(async(req,res)=>{
     if(url.pathname.startsWith('/api/publishing/')){
       await publishingGateway.handle(req,res,url,session,id);return;
     }
+    if(url.pathname==='/api/mcp-connections')return await mcp.manage(req,res,url,name);
     if((url.pathname.startsWith('/api/agent/')&&url.pathname!=='/api/agent/start')||url.pathname==='/api/messages'||url.pathname==='/api/shot-actions')return send(403);
     const socketPath=await backend(name,session.home,session.key);
     if(!sessions.has(id))return send(401);
@@ -234,5 +240,6 @@ const server=createServer(async(req,res)=>{
 server.listen(port,process.env.NEKO_CONTAINER==='1'?'0.0.0.0':'127.0.0.1',()=>console.log('Studio accounts: http://127.0.0.1:'+server.address().port));
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
   for(const {child} of workers.values())child.kill();
+  mcp.close();
   server.close();server.closeAllConnections();
 });

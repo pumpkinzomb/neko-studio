@@ -14,6 +14,7 @@ import {createPublishingRoute} from './publishing/index.mjs';
 import {createTrendSearch,createReleaseSearch} from './trends.mjs';
 import {usageStore} from './pd-usage.mjs';
 import {createDirectorRoute} from './director.mjs';
+import {createPdChat} from './pd-chat.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, storyboardEnv} from './production-storyboard.mjs';
 import {
@@ -70,6 +71,9 @@ const searchTrends = createTrendSearch();
 const searchReleases = createReleaseSearch();
 const pdUsage=usageStore(repoRoot);
 const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
+// Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
+const pdChat = createPdChat({home:repoRoot,usageStore:pdUsage,loadEndpoint:()=>readLlmEndpoint(repoRoot),
+  checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
 const productions = createProductionProjectsRoute({
   repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},
   sessionExists: async (id) => (await readSessionState(repoRoot)).sessions.some((s) => s.sessionId === id),
@@ -92,6 +96,7 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
   try {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
+    if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
       response.setHeader('Cache-Control','no-store');
       try{return sendJson(response,200,{rows:pdUsage.summary(request.headers['x-neko-project'])})}
