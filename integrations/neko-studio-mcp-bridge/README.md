@@ -1,0 +1,120 @@
+# Neko Studio MCP bridge
+
+Local stdio MCP server that forwards to your Neko Studio account MCP endpoint
+(`https://<account>.<domain>/mcp`). The bridge does the OAuth login, refreshes
+the one-hour access token and stores the credentials, so clients that only run
+stdio servers (Neko Agent / Paseo `daemon.commonMcpServers`, Claude Code, Codex)
+can use Studio. Node 22 or newer, no dependencies, no build step.
+
+## 한국어
+
+### 연결
+
+```bash
+node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://<계정>.<도메인>/mcp --open
+```
+
+출력된 주소를 Studio에 로그인된 브라우저에서 열고 **승인**하면 끝나요. 브라우저가
+이 컴퓨터의 `127.0.0.1` 임시 포트로 돌아오며, 자격 증명은
+`~/.config/neko-studio-mcp/credentials.json`(권한 0600, 폴더 0700)에 저장돼요.
+기기 이름은 Studio › 설정 › MCP 연결에 "Neko Agent (Paseo)"로 표시돼요.
+
+- `bridge.mjs status` — 연결 상태 확인(서버에 ping)
+- `bridge.mjs logout` — 서버에서 연결을 해제하고 파일 삭제
+- 연결이 해제되었거나 30일 동안 쓰지 않으면 도구 호출이 "login을 다시 실행하세요"
+  오류를 돌려줘요. 그때 `login`을 다시 실행하세요.
+
+### Neko Agent(Paseo) 설정
+
+`daemon.commonMcpServers`에 아래 항목을 넣으면 모든 에이전트(Claude, Codex)가
+같은 자격 증명을 함께 써요. 여러 에이전트가 동시에 갱신해도 파일 잠금으로 한 번만
+갱신하므로 연결이 끊기지 않아요.
+
+## English
+
+### Connect
+
+```bash
+node /path/to/integrations/neko-studio-mcp-bridge/bridge.mjs login --url https://<account>.<domain>/mcp --open
+```
+
+Open the printed URL in a browser signed in to Studio and approve. The browser
+returns to a temporary port on `127.0.0.1`; the credentials go to
+`~/.config/neko-studio-mcp/credentials.json` (mode 0600, directory 0700). The
+device shows as "Neko Agent (Paseo)" in Studio › Settings › MCP connections.
+Without `--open` the URL is only printed, so you can open it on any browser of
+this computer.
+
+- `bridge.mjs status` checks the connection (pings the server).
+- `bridge.mjs logout` revokes the connection and deletes the file.
+- When the connection is revoked or unused for 30 days, tool calls return a
+  JSON-RPC error (code `-32001`, `data.reauth: true`) telling you to run
+  `login` again.
+
+| Setting | Default |
+| --- | --- |
+| `NEKO_STUDIO_MCP_CREDENTIALS` | `~/.config/neko-studio-mcp/credentials.json` |
+| `NEKO_STUDIO_MCP_URL` | the URL stored at `login --url` |
+
+## `daemon.commonMcpServers`
+
+```json
+{
+  "daemon": {
+    "commonMcpServers": {
+      "neko-studio": {
+        "type": "stdio",
+        "command": "/opt/homebrew/bin/node",
+        "args": ["/absolute/path/to/integrations/neko-studio-mcp-bridge/bridge.mjs", "serve"],
+        "env": {}
+      }
+    }
+  }
+}
+```
+
+Log in once before agents start using it. `env` can set
+`NEKO_STUDIO_MCP_CREDENTIALS` to use a non-default credential file.
+
+Other clients:
+
+```bash
+claude mcp add --transport stdio neko-studio -- node /absolute/path/to/bridge.mjs serve
+codex mcp add neko-studio -- node /absolute/path/to/bridge.mjs serve
+```
+
+## How it works
+
+- `serve` reads newline-delimited JSON-RPC on stdin and POSTs each message to
+  `/mcp` with `Authorization: Bearer`, sending `MCP-Protocol-Version` after
+  `initialize`. Notifications (HTTP 202) write nothing. stdout carries JSON-RPC
+  only; logs go to stderr and never contain tokens. Batches are rejected.
+- The access token is refreshed when less than a minute is left, and on a
+  `401 invalid_token` the request is retried once after a refresh.
+- Studio rotates refresh tokens and revokes the whole device when an old one is
+  presented again. Every agent runs its own `serve` process on the same file, so
+  a refresh happens only while holding `credentials.json.lock` (created with
+  `O_EXCL`, broken after 45 s if its holder died). After taking the lock the
+  bridge re-reads the file; if another process already refreshed, it uses those
+  tokens. The file is written to a temp file and renamed.
+- A rejected refresh drops the tokens from the file and records why, so no
+  process presents the dead refresh token again.
+- If a process is killed after Studio rotated the token but before the new pair
+  was written, the device is lost and needs `login` again.
+
+## Domain change
+
+Credentials are bound to one MCP URL (the OAuth `resource`). When Studio moves
+from per-account hosts to a single domain, the old tokens stop working there:
+run `login --url <new URL>` again. The new login replaces the file and revokes
+the previous connection if the old host still answers; otherwise remove the old
+device in Studio settings. If
+`NEKO_STUDIO_MCP_URL` points to a URL other than the one in the credentials,
+tool calls return the login error instead of sending the token elsewhere.
+
+## Tests
+
+```bash
+cd web && npm ci --ignore-scripts   # the tests run a real web/accounts.mjs
+cd ../integrations/neko-studio-mcp-bridge && node --test test/bridge.test.mjs
+```

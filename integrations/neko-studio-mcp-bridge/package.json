@@ -1,0 +1,12 @@
+{
+  "name": "neko-studio-mcp-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local stdio MCP bridge to the Neko Studio account MCP endpoint, with its own OAuth login and refresh.",
+  "type": "module",
+  "bin": {"neko-studio-mcp-bridge": "./bridge.mjs"},
+  "engines": {"node": ">=22"},
+  "scripts": {
+    "test": "node --test test/bridge.test.mjs"
+  }
+}
