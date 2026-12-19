@@ -37,6 +37,10 @@ import {useI18n} from './LocaleContext';
 import {initPreviewVolume} from './previewVolume';
 import {safeInsets} from './safeArea/safeModel';
 import {splitClip,makeJob,platforms,type Clip,type Draft,type Target} from './manualModel';
+import {ShortcutHelp} from './ShortcutHelp';
+import {boundaryMs,stepMs,type ActionType} from './timelineKeys';
+import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
+import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
 import './manual.css';
 
 export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
@@ -257,6 +261,38 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
      video.current.currentTime=(c.startMs+offset*(c.rate??1))/1000;
    }
  },[c?.id,c?.startMs,c?.rate,current?.url]);
+ // NLE keys (timelineKeys.ts). Undo/redo stay with the history hotkey above; zoom lives in TrackStack.
+ const [shuttleRate,setShuttleRate]=useState(1);
+ useEffect(()=>{if(video.current)video.current.playbackRate=(c?.rate??1)*shuttleRate},[shuttleRate,c?.id,c?.rate,current?.url]);
+ const [help,setHelp]=useState(false);
+ const {message:spoken,announce}=useTimeAnnouncer(output.fps);
+ const go=(ms:number)=>{jump(ms);announce(Math.max(0,Math.min(ms,total)))};
+ const shuttle=useShuttle({getMs:()=>absolute,total,seek:ms=>jump(ms),playing:playAll,
+   play:()=>{if(current)run(true)},pause:pauseStage,setRate:setShuttleRate});
+ useTimelineKeys(()=>editor.current,active&&ready&&!progress&&clips.length>0,{
+   playPause:()=>{if(!current)return false;shuttle.stop();if(!playAll&&absolute>=total-10)jump(0,true);else run(!playAll)},
+   step:({unit,dir})=>go(stepMs(absolute,unit,dir,output.fps,total)),
+   boundary:({dir})=>go(boundaryMs(absolute,cutBoundaries(draft,total),dir,output.fps)),
+   start:()=>go(0),end:()=>go(total),
+   shuttle:({key})=>{if(!current)return false;shuttle.press(key)},
+   markIn:()=>markAt('in'),markOut:()=>markAt('out'),
+   split:()=>{
+     const next=c&&!tail?splitAtPlayhead(draft,index,time):undefined;
+     if(!next){fail(t('여기서는 분할할 수 없어요. 클립 끝과 전환에서 떨어진 곳을 고르세요.','Cannot split here. Move away from clip edges and transitions.'));return}
+     pauseStage();change(next,index+1);
+   },
+   delete:(_,e)=>{
+     if(!c||e.target instanceof Element&&e.target.closest('.insert-lane'))return false;
+     pauseStage();timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index);
+   },
+   help:()=>setHelp(v=>!v),
+ });
+ function markAt(edge:'in'|'out'){
+   const r=c?trimAtPlayhead(draft,index,edge,absolute,output.fps):undefined;
+   if(!r){fail(t('이 위치로는 자를 수 없어요. 원본 범위와 최소 길이를 확인하세요.','Cannot trim to this point. Check the source range and minimum length.'));return}
+   pauseStage();timelineCommit(r.draft,r.ms);
+ }
+ const helpActions:ActionType[]=['playPause','step','boundary','start','shuttle','markIn','split','delete','undo','zoom','help'];
  useEffect(()=>{
    const v=video.current;
    if(!active||!playAll||!c||!current){v?.pause();return}
@@ -468,7 +504,10 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  <button className="m-play" aria-label={playAll?t('일시정지','Pause'):t('재생','Play')} disabled={!current} onClick={()=>{if(!playAll&&absolute>=total-10)jump(0,true);else run(!playAll)}}>{playAll?<Pause size={16}/>:<Play size={16}/>}</button>
  <button aria-label={t('다음 씬','Next scene')} disabled={index===clips.length-1} onClick={()=>jump(starts[index+1])}><SkipForward size={15}/></button>
  <input aria-label={t('전체 재생 위치','Timeline position')} type="range" min={0} max={total} value={Math.min(total,before+time)} onChange={e=>jump(+e.target.value)}/>
- <span>{clock(before+time)} / {clock(total)}</span></div>}
+ <span>{clock(before+time)} / {clock(total)}</span>
+ {shuttle.speed!==0&&<output className="m-shuttle">{shuttle.speed<0?'◀◀ ':'▶▶ '}{Math.abs(shuttle.speed)}×</output>}
+ <ShortcutHelp ko={ko} open={help} setOpen={setHelp} actions={helpActions}/>
+ <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}
  <div className="m-track"  onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(progress||e.target instanceof Element&&e.target.closest('.mx-lanes')&&!e.target.closest('.main-lane'))return;const a=assets.find(f=>f.path===e.dataTransfer.getData('media'));if(a)add(a)}}>
  <div>{c&&<button type="button" onClick={()=>{run(false);window.dispatchEvent(new CustomEvent('neko-scene-message',{detail:{id,text:'['+(index+1)+' · '+c.name+' · '+clock(before+time)+'] '+(cue?.text||'')}}))}}>{t('이 씬으로 대화','Discuss scene')}</button>}<b>{t('씬','Scenes')} · {clips.length} / {(total/1000).toFixed(1)}s</b>
  {(['undo','redo'] as const).map(direction=>{
@@ -478,7 +517,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
      {undo?<Undo2 size={16}/>:<Redo2 size={16}/>}
    </button>;
  })}
- {c&&!progress&&<><button aria-label="Earlier"  onClick={()=>move(index,index-1)}><ArrowLeft size={15}/></button><button disabled={time<Math.max(100,2*(transitions[index-1]?.durationMs||0))||time>c.durationMs-Math.max(100,2*(transitions[index]?.durationMs||0))||clips.length>=40} onClick={()=>change({...draft,clips:clips.flatMap(x=>x===c?splitClip(c,Math.round(time)):x)},index+1)}><Scissors size={15}/>{t('분할','Split')}</button><button aria-label="Later" onClick={()=>move(index,index+1)}><ArrowRight size={15}/></button><button aria-label="Remove scene" onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={15}/></button></>}</div>
+ {c&&!progress&&<><button aria-label="Earlier"  onClick={()=>move(index,index-1)}><ArrowLeft size={15}/></button><button disabled={!canSplitAt(draft,index,time)} title={t('분할 (S · ⌘/Ctrl B)','Split (S · ⌘/Ctrl B)')} onClick={()=>{const next=splitAtPlayhead(draft,index,time);if(next)change(next,index+1)}}><Scissors size={15}/>{t('분할','Split')}</button><button aria-label="Later" onClick={()=>move(index,index+1)}><ArrowRight size={15}/></button><button aria-label="Remove scene" onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={15}/></button></>}</div>
  {clips.length>0&&active&&<TrackStack energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>}</div>
  {proof&&active&&<div className="mx-proof"><video key={proof} controls playsInline crossOrigin={proofCors} src={proof} onLoadStart={initPreviewVolume} onError={proofError}/><button onClick={()=>proofUrl('')}>×</button></div>}
  <ExportSettings output={output} onChange={v=>{configure(v);proofUrl('');link([])}} ko={ko} portrait busy={!!progress}/>

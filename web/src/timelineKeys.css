@@ -1,0 +1,29 @@
+/* Shortcut help popover and draggable playhead, shared by the cut timeline and
+   the manual editor. Colors come from the app theme variables only. */
+.tl-keys{position:relative;display:inline-flex}
+.tl-keys-button{display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:3px 7px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;font:inherit;font-size:12px}
+.tl-keys-button:hover,.tl-keys-button[aria-expanded=true]{border-color:var(--blue)}
+.tl-keys-button kbd{font:inherit;font-size:11px;color:var(--muted)}
+.tl-keys-pop{position:fixed;z-index:9999;display:grid;gap:8px;width:min(340px,92vw);max-height:70vh;overflow:auto;padding:12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 10px 36px #0004;font-size:12px;text-align:left}
+.tl-keys-pop strong{font-size:13px;font-weight:600}
+.tl-keys-pop dl{display:grid;gap:5px;margin:0}
+.tl-keys-pop dl>div{display:grid;grid-template-columns:minmax(96px,auto) 1fr;gap:10px;align-items:center}
+.tl-keys-pop dt{display:flex;flex-wrap:wrap;gap:3px}
+.tl-keys-pop dd{margin:0;color:var(--muted);line-height:1.35}
+.tl-keys-pop kbd{display:inline-block;min-width:18px;padding:1px 5px;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;background:var(--surface-soft);color:var(--ink);font:inherit;font-size:11px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
+.tl-keys-pop small{color:var(--muted);line-height:1.4}
+
+/* Playhead grip: a wide, touch-sized hit area on the ruler above the 2px line. */
+.tl-grip{position:absolute;top:0;z-index:1150;width:22px;height:18px;margin-left:-11px;cursor:ew-resize;touch-action:none;display:grid;justify-items:center}
+.tl-grip::before{content:'';width:10px;height:10px;margin-top:2px;background:#f47968;clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%)}
+.tl-grip:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:3px}
+.tl-scrubbing,.tl-scrubbing *{cursor:ew-resize !important;user-select:none}
+.tl-grip[data-snapped=true]::before{background:var(--blue)}
+.tl-touch{touch-action:none}
+/* The manual editor styles every span in .mx-lanes as a full-height block. */
+.mx-lanes>.tl-grip{top:0;height:22px;overflow:visible;z-index:6}
+.mx-lanes>.tl-grip::before{margin-top:4px}
+.m-transport .m-shuttle{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
+/* The transport bar styles every span as nowrap and every button as a 30px circle. */
+.tl-keys-pop{white-space:normal}
+.manual .m-transport .tl-keys-button{display:inline-flex;width:auto;height:30px;padding:0 9px;border-radius:15px}

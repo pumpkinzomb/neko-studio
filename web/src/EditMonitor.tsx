@@ -107,6 +107,7 @@ export function EditMonitor({projectId,files,production,stage,refresh}:{projectI
       media={shotMediaIndex(files)} nodeForShot={new Map(cutShots(production).map(s=>[s.id,s.boardDir]))}
       sources={new Map(bindings.map(c=>[c.id,{clip:c,file:files.find(f=>f.path===c.path)}]))}
       at={same?play.at*1000:0}
+      video={same?ref:undefined}
       seek={same?(ms)=>{if(ref.current){ref.current.pause();ref.current.currentTime=ms/1000}}:undefined}
       selectedShotId={same?rows.find(r=>play.at>=r.start&&play.at<r.end)?.shot.id:selected}
       onSelectShot={shot=>selectShot(shot)} />}

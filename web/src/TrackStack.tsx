@@ -11,6 +11,9 @@ import {SubtitleImport} from './SubtitleImport';
 import {useTrim} from './TrimHandles';
 import {useLaneMenu,type LaneProps} from './LaneMenu';
 import {useZoom,Zoom,frameStep} from './TimelineZoom';
+import {zoomStep} from './timelineKeys';
+import {usePlayheadScrub,useTimelineKeys} from './usePlayheadScrub';
+import {cutBoundaries} from './playheadEdit';
 import {rulerTicks} from './cut/cutModel';
 import {direct,defaultDirection,type Direction} from './captionDirection';
 import {useEffect,useMemo,useState,useRef} from 'react';
@@ -58,6 +61,13 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  const {gridTemplateRows,handles}=useTrackSize(project,lane.list,ko,fxRows);
  const marks=useMarkers({draft,at,total,ko,commit,jump,pause,busy,fps});
  const ticks=rulerTicks(total,Math.max(1,width)*zoom/Math.max(1,total),58);
+ // Shared playhead scrub (snaps to cuts and markers; Alt bypasses) and +/- zoom keys.
+ const lanesRef=useRef<HTMLDivElement>(null);
+ const scrubPoints=useMemo(()=>[...cutBoundaries(draft,total),...(draft.markers??[]).map(m=>m.at)],[draft,total]);
+ const {scrub,bind}=usePlayheadScrub({total,fps,points:scrubPoints,seek:ms=>jump(ms),onStart:pause});
+ const scrubbers=bind(()=>lanesRef.current?.getBoundingClientRect());
+ const playhead=scrub?.ms??at;
+ useTimelineKeys(()=>scroll.current?.closest('.manual'),true,{zoom:({dir})=>scaleZoom(zoomStep(zoom,dir))});
  function locate(el:HTMLElement,x:number){
    const r=el.getBoundingClientRect();
    jump(frameStep((x-r.left)*total/r.width,0,total,fps))
@@ -72,8 +82,7 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  return <section className="mx" onContextMenu={e=>lane.show(e)} tabIndex={0} aria-label={ko?'타임라인':'Timeline'} onKeyDown={e=>{
    if(e.defaultPrevented||e.nativeEvent.isComposing||(e.target as Element).closest('input,textarea,select,[contenteditable=true],dialog'))return;
    if(e.code==='KeyM'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){e.preventDefault();marks.add();return}
-   if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
-   e.preventDefault();jump(frameStep(at,(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?10:1),total,fps));
+   // Arrows, Space, J/K/L and the rest come from the editor-wide keys in ManualEditor (timelineKeys.ts).
  }}>
  <div className="mx-tools"><Zoom zoom={zoom} set={scaleZoom} ko={ko}/>
  <SubtitleImport {...{ko,draft,commit,busy,selected,pause}}/>
@@ -89,9 +98,8 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  <div className="mx-label" style={{gridTemplateRows}}><span>{ko?'시간':'Time'}</span>
  {lane.labels}
  <span>{ko?'메인 영상':'Main video'}</span>{fxRows.map(r=><span key={r}>{r==='text'?(ko?'대사':'Captions'):r==='image'?(ko?'그래픽':'Graphics'):(ko?'효과음':'SFX')}</span>)}<span>{ko?'원본 음성':'Source audio'}</span></div>
- <div className="mx-scroll" ref={scroll}><div className="mx-lanes" style={{width:zoom*100+'%',gridTemplateRows}} onContextMenu={e=>lane.show(e,undefined,undefined,lane.msAt(e.currentTarget,e.clientX))} onClick={e=>locate(e.currentTarget,e.clientX)}>
- <div className="mx-ruler" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);locate(e.currentTarget,e.clientX)}}
- onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))locate(e.currentTarget,e.clientX)}}>
+ <div className="mx-scroll" ref={scroll}><div ref={lanesRef} className={'mx-lanes'+(scrub?' tl-scrubbing':'')} style={{width:zoom*100+'%',gridTemplateRows}} onContextMenu={e=>lane.show(e,undefined,undefined,lane.msAt(e.currentTarget,e.clientX))} onClick={e=>locate(e.currentTarget,e.clientX)}>
+ <div className="mx-ruler tl-touch" {...scrubbers}>
  {ticks.ticks.map(ms=><small key={ms} style={{left:pct(ms)}}>{ms/1000}s</small>)}{marks.pins}</div>
  {lane.rows}
  <div className="main-lane">{clips.map((c,i)=><button key={c.id} draggable aria-pressed={selected===i} onDragStart={e=>e.dataTransfer.setData('scene',String(i))} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{if(!e.detail){e.stopPropagation();jump(starts[i])}}} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0))}}>{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),false,c.rate)}</button>)}{trim.handles(1)}</div>
@@ -99,7 +107,9 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  const blocks=row==='text'?c.cues.map(q=>({start:q.startMs,end:q.endMs,label:q.text})):(c.fx||[]).filter(f=>(f.kind==='image'||f.kind==='badge')===(row==='image')).map(f=>({start:f.at,end:f.at+f.duration,label:f.label|| (f.kind==='image'?f.path?.split('/').pop():f.kind)}));
  return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start)}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}
  <div title={ko?'원본 파형 · 금색은 강세 추정':'Source waveform · gold = estimated accents'}>{clips.map((c,i)=><span key={c.id} style={{left:pct(starts[i]),width:pct(c.durationMs)}}>{waves[i]}</span>)}</div>
- <i style={{left:pct(at)}}/>{trim.guide}</div></div>{handles}</section>
+ <i style={{left:pct(playhead)}}/><span className="tl-grip" role="slider" tabIndex={0} data-snapped={!!scrub?.snapped} style={{left:pct(playhead)}}
+   aria-label={ko?'재생 위치':'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(playhead)}
+   aria-valuetext={Math.round(playhead*fps/1000)+'f'} {...scrubbers}/>{trim.guide}</div></div>{handles}</section>
 }
 export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;update:(x:Partial<Clip>)=>void;time:number;ko:boolean;assets:Artifact[]}){
  const t=(a:string,b:string)=>ko?a:b;

@@ -1,6 +1,9 @@
 import {previewTimes,useExportFrames} from './exportFrames';
 import {Zoom,useZoom} from '../TimelineZoom';
-import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type RefObject} from 'react';
+import {ShortcutHelp} from '../ShortcutHelp';
+import {boundaryMs, stepMs, zoomStep, type ActionType} from '../timelineKeys';
+import {usePlayheadScrub, useShuttle, useTimeAnnouncer, useTimelineKeys} from '../usePlayheadScrub';
 import {ArrowRight, Clapperboard, Film, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
 import {CutOutput} from '../CutOutput';
 import {useI18n} from '../LocaleContext';
@@ -63,8 +66,10 @@ function tickLabel(ms: number, step: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export default function CutTimeline({exportUrl,at=0,seek,sources,production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
+export default function CutTimeline({exportUrl,at=0,seek,video,fps=30,sources,production, projectId, files, media, nodeForShot, selectedShotId, onSelectShot, onEditShot}: {
   exportUrl?:string;at?:number;seek?:(ms:number)=>void;
+  /** The review player, when its export matches this cut: Space and J/K/L drive it. */
+  video?:RefObject<HTMLVideoElement>;fps?:number;
   sources?:Map<string,{file?:Artifact;clip:import('../manualModel').Clip}>;
   production: Production; projectId: string; files: Artifact[];
   /** shotMediaIndex(files), keyed by shot directory. */
@@ -140,15 +145,67 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
     clipRefs.current.get(shot.id)?.focus({preventScroll: true});
   }
 
-  function onStripKey(event: KeyboardEvent) {
-    if ((event.target as HTMLElement).getAttribute('role') !== 'option') return;
-    const from = selectedIndex < 0 ? 0 : selectedIndex;
-    const to = event.key === 'ArrowRight' ? from + (selectedIndex < 0 ? 0 : 1) : event.key === 'ArrowLeft' ? from - 1
-      : event.key === 'Home' ? 0 : event.key === 'End' ? shots.length - 1 : null;
-    if (to === null) return;
-    event.preventDefault();
-    selectAt(to);
-  }
+  // Keyboard and scrubbing (shared with the manual editor, see timelineKeys.ts).
+  const section = useRef<HTMLElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [help, setHelp] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const boundaries = useMemo(() => [...new Set([0, layout.totalMs, ...layout.clips.flatMap((c) => [c.startMs, c.endMs])])], [layout]);
+  const player = () => (seek ? video?.current ?? undefined : undefined);
+  // currentTime is updated synchronously on seek, so held keys never read a stale `at`.
+  const now = () => { const v = player(); return v ? v.currentTime * 1000 : at; };
+  const {message, announce} = useTimeAnnouncer(fps);
+  function go(ms: number) { if (!seek) return; seek(ms); announce(ms); }
+  useEffect(() => {
+    const v = player();
+    setPlaying(!!v && !v.paused);
+    if (!v) return;
+    const sync = () => setPlaying(!v.paused);
+    v.addEventListener('play', sync); v.addEventListener('pause', sync); v.addEventListener('ended', sync);
+    return () => { v.removeEventListener('play', sync); v.removeEventListener('pause', sync); v.removeEventListener('ended', sync); };
+  }, [video, exportUrl, !seek]);
+  const shuttle = useShuttle({
+    getMs: now, total: layout.totalMs, playing, seek: (ms) => seek?.(ms),
+    play: () => { player()?.play().catch(() => {}); }, pause: () => player()?.pause(),
+    setRate: (rate) => { const v = player(); if (v) v.playbackRate = rate; },
+  });
+  const {scrub, bind} = usePlayheadScrub({total: layout.totalMs, fps, points: boundaries, seek: (ms) => seek?.(ms), disabled: !seek, onStart: shuttle.stop});
+  const box = () => track.current?.getBoundingClientRect();
+  const scrubbers = seek ? bind(box) : undefined;
+  const shown = scrub?.ms ?? at;
+  const onOption = () => document.activeElement?.getAttribute('role') === 'option' && !!strip.current?.contains(document.activeElement);
+  useTimelineKeys(() => section.current, shots.length > 0, {
+    playPause: () => {
+      const v = player(); if (!v) return false;
+      shuttle.stop(); v.playbackRate = 1;
+      if (v.paused) { if (v.ended) v.currentTime = 0; v.play().catch(() => {}); } else v.pause();
+    },
+    step: ({unit, dir}) => {
+      if (seek) return go(stepMs(now(), unit, dir, fps, layout.totalMs));
+      if (!onOption()) return false; // Without a matching export, arrows keep moving the listbox selection.
+      const from = selectedIndex < 0 ? 0 : selectedIndex;
+      selectAt(dir > 0 ? from + (selectedIndex < 0 ? 0 : 1) : from - 1);
+    },
+    boundary: ({dir}) => {
+      if (seek) return go(boundaryMs(now(), boundaries, dir, fps));
+      selectAt((selectedIndex < 0 ? 0 : selectedIndex) + dir);
+    },
+    start: () => { if (seek) go(0); else selectAt(0); },
+    end: () => { if (seek) go(layout.totalMs); else selectAt(shots.length - 1); },
+    shuttle: ({key}) => { if (!player()) return false; shuttle.press(key); },
+    zoom: ({dir}) => set(zoomStep(zoom, dir)),
+    help: () => setHelp(!help),
+  });
+  // Keep keyboard focus on the shot under the playhead when it moves by key.
+  useEffect(() => {
+    if (!onOption() || selectedIndex < 0) return;
+    const shot = shots[selectedIndex];
+    if (shot && document.activeElement !== clipRefs.current.get(shot.id)) clipRefs.current.get(shot.id)?.focus({preventScroll: true});
+  }, [selectedIndex]);
+  const helpActions: ActionType[] = seek
+    ? [...(video ? ['playPause', 'shuttle'] as const : []), 'step', 'boundary', 'start', 'zoom', 'help']
+    : ['boundary', 'start', 'zoom', 'help'];
 
   const savedMs = layout.rawMs - layout.totalMs;
   const selectedShot = shots[selectedIndex];
@@ -156,7 +213,7 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
   const active = editing !== null ? transitions[editing] : undefined;
   const activeCap = editing !== null && shots[editing + 1] ? transitionCap(shots[editing].durationMs, shots[editing + 1].durationMs) : 0;
 
-  return <section className="cut-timeline" aria-label={text.strip}>
+  return <section ref={section} className="cut-timeline" aria-label={text.strip}>
     <header className="cut-head">
       <div className="cut-title">
         <Clapperboard size={15} aria-hidden="true"/>
@@ -168,23 +225,28 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
       </div>
       <div className="cut-actions">
         <Zoom ko={locale==="ko"} zoom={zoom} set={set}/>
+        <ShortcutHelp ko={locale === 'ko'} open={help} setOpen={setHelp} actions={helpActions}/>
         {editShot && <button type="button" className="cut-edit" onClick={() => onEditShot?.(editShot.id)}><Pencil size={13} aria-hidden="true"/>{text.edit}</button>}
         <CutOutput sources={sources} production={production} projectId={projectId} files={files} transitions={transitions} selectedIndex={Math.max(0, selectedIndex)}/>
       </div>
     </header>
 
     <div className="cut-scroll" ref={scroller}>
-      <div className="cut-track" style={{width: trackWidth}}>
-        {seek&&<i className="cut-playhead" style={{left:Math.min(trackWidth-2,x(at))}}/>}
-        <div className="cut-ruler" aria-hidden="true" onClick={e=>seek?.((e.clientX-e.currentTarget.getBoundingClientRect().left)/pxPerMs)}>
+      <div className={'cut-track' + (scrub ? ' tl-scrubbing' : '')} ref={track} style={{width: trackWidth}}>
+        {seek&&<i className="cut-playhead" style={{left:Math.min(trackWidth-2,x(shown))}}/>}
+        {seek&&<span className="tl-grip" role="slider" tabIndex={0} data-snapped={!!scrub?.snapped}
+          aria-label={locale === 'ko' ? '재생 위치' : 'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(layout.totalMs)}
+          aria-valuenow={Math.round(shown)} aria-valuetext={formatCutTime(shown)}
+          style={{left: Math.min(trackWidth - 2, x(shown)) + 1}} {...scrubbers}/>}
+        <div className={'cut-ruler' + (seek ? ' tl-touch' : '')} aria-hidden="true" {...scrubbers}>
           {ruler.ticks.map((ms) => <span key={ms} style={{left: x(ms)}}>{tickLabel(ms, ruler.step)}</span>)}
         </div>
-        <div className="cut-scenes" aria-hidden="true">
+        <div className={'cut-scenes' + (seek ? ' tl-touch' : '')} aria-hidden="true" {...scrubbers}>
           {scenes.map((band) => <span key={band.id + band.start} className={band.index % 2 ? 'is-alt' : ''}
             style={{left: x(band.start), width: Math.max(0, (band.end - band.start) * pxPerMs)}} title={band.title}>
             <b>{band.index + 1}</b>{band.title}</span>)}
         </div>
-        <div className="cut-clips" role="listbox" aria-label={text.strip} aria-orientation="horizontal" onKeyDown={onStripKey}>
+        <div className="cut-clips" ref={strip} data-timeline-surface role="listbox" aria-label={text.strip} aria-orientation="horizontal">
           {layout.clips.map(({shot, startMs, endMs}, i) => {
             const m = media.get(nodeForShot.get(shot.id) ?? shot.boardDir) ?? media.get(shot.boardDir);
             const thumb = shotThumbnail(m);
@@ -197,7 +259,12 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
               ref={(el) => { if (el) clipRefs.current.set(shot.id, el); else clipRefs.current.delete(shot.id); }}
               className={'cut-clip' + (selected ? ' is-selected' : '') + (shot.sceneIndex % 2 ? ' is-alt' : '')}
               style={{left: x(startMs), width: Math.max(2, (endMs - startMs) * pxPerMs), zIndex: i + 1}}
-              onClick={() => onSelectShot(shot.id)}>
+              onClick={(e) => {
+                onSelectShot(shot.id);
+                // A pointer click also moves the playhead to the clicked point, like an NLE.
+                const r = track.current?.getBoundingClientRect();
+                if (seek && e.detail && r) go(Math.max(0, Math.min(layout.totalMs, (e.clientX - r.left) / pxPerMs)));
+              }}>
               {thumb ? <img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async" draggable={false}/>
                 : source?.file ? source.file.kind==='video'?<video muted playsInline preload="metadata" src={source.file.url+'#t='+(source.clip.startMs+40)/1000}/>:<img alt="" src={source.file.url}/>
                 : m?.clip ? <video muted playsInline preload="metadata" src={m.clip.url+'#t=0.04'}/>
@@ -232,6 +299,7 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
       ? <TransitionEditor key={editing} text={text} from={shots[editing].number} to={shots[editing + 1].number}
         value={active} cap={activeCap} onChange={(value) => update(editing, value)} onClose={() => setEditing(null)}/>
       : shots.length > 1 && <p className="cut-hint">{text.hint}</p>}
+    <span className="visually-hidden" aria-live="polite">{message}</span>
   </section>;
 }
 
