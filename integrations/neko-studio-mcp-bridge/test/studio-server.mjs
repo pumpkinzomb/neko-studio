@@ -14,7 +14,9 @@ export const BRIDGE = fileURLToPath(new URL('../bridge.mjs', import.meta.url));
 export async function startStudio({account = 'alice', projects = [{id: 'demo-short', name: 'Demo short film'}]} = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'neko-mcp-bridge-'));
   const child = spawn(process.execPath, [accountsFile], {cwd: home, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {PATH: process.env.PATH, NEKO_ACCOUNT_HOME: home, NEKO_ACCOUNT_PORT: '0', VIMAX_PYTHON_CMD: 'python3'}});
+    env: {PATH: process.env.PATH, NEKO_ACCOUNT_HOME: home, NEKO_ACCOUNT_PORT: '0', VIMAX_PYTHON_CMD: 'python3',
+      // The tests sign in through the legacy password form; ignore any developer web/.env.local.
+      NEKO_LOGIN_MODE: 'password', NEKO_DEV_LOGIN: ''}});
   let stderr = '';
   child.stderr.on('data', (c) => { stderr += c; });
   const port = await new Promise((resolve, reject) => {
