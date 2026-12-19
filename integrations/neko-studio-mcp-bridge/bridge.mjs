@@ -312,7 +312,13 @@ function callbackServer(state, issuer, issRequired) {
   return {server, result};
 }
 
-export async function login({url, open: openBrowser = false, file = credentialsPath(), timeoutMs = LOGIN_TIMEOUT_MS, print = (line) => process.stdout.write(line + '\n')} = {}) {
+/**
+ * scope/clientName/software*: the render device (integrations/neko-studio-renderer) reuses this
+ * login with scope `render`; userAgent, when given, is sent on registration and token calls.
+ */
+export async function login({url, open: openBrowser = false, file = credentialsPath(), timeoutMs = LOGIN_TIMEOUT_MS, print = (line) => process.stdout.write(line + '\n'),
+  scope = SCOPE, clientName = CLIENT_NAME, softwareId = 'neko-studio-mcp-bridge', softwareVersion = BRIDGE_VERSION, userAgent} = {}) {
+  const agent = userAgent ? {'User-Agent': userAgent} : {};
   const mcpUrl = normalizeMcpUrl(url);
   const meta = await discover(mcpUrl);
   const state = b64url(randomBytes(24));
@@ -322,14 +328,14 @@ export async function login({url, open: openBrowser = false, file = credentialsP
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const redirectUri = `http://127.0.0.1:${server.address().port}/callback`;
   try {
-    const reg = await http(meta.registrationEndpoint, {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({client_name: CLIENT_NAME, redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'], token_endpoint_auth_method: 'none', software_id: 'neko-studio-mcp-bridge', software_version: BRIDGE_VERSION})});
+    const reg = await http(meta.registrationEndpoint, {method: 'POST', headers: {'Content-Type': 'application/json', ...agent},
+      body: JSON.stringify({client_name: clientName, redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'], token_endpoint_auth_method: 'none', software_id: softwareId, software_version: softwareVersion})});
     const client = parseJson(reg.text);
     if (reg.status !== 201 && reg.status !== 200) throw new Error(`Client registration failed (HTTP ${reg.status}${client?.error_description ? ': ' + client.error_description : ''}).`);
     if (typeof client?.client_id !== 'string') throw new Error('Client registration returned no client_id.');
     const authUrl = new URL(meta.authorizationEndpoint);
-    for (const [k, v] of Object.entries({response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri, scope: SCOPE,
+    for (const [k, v] of Object.entries({response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri, scope,
       state, code_challenge: challenge, code_challenge_method: 'S256', resource: meta.resource})) authUrl.searchParams.set(k, v);
     print('Open this URL in a browser signed in to Neko Studio and approve the connection:');
     print('Neko Studio에 로그인된 브라우저에서 아래 주소를 열고 연결을 승인하세요:');
@@ -341,14 +347,14 @@ export async function login({url, open: openBrowser = false, file = credentialsP
     const code = await Promise.race([result, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('Timed out waiting for approval.')), timeoutMs);
     })]).finally(() => clearTimeout(timer));
-    const res = await http(meta.tokenEndpoint, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    const res = await http(meta.tokenEndpoint, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', ...agent},
       body: form({grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: client.client_id, code_verifier: verifier, resource: meta.resource})});
     const tokens = parseJson(res.text);
     if (res.status !== 200) throw new Error(`Token exchange failed (HTTP ${res.status}${tokens?.error_description ? ': ' + tokens.error_description : ''}).`);
     // Replace an older connection: revoke it so it does not linger as a device.
     const previous = await readCredentials(file).catch(() => null);
     const creds = tokenRecord({version: 1, url: mcpUrl, resource: meta.resource, issuer: meta.issuer, tokenEndpoint: meta.tokenEndpoint,
-      revocationEndpoint: meta.revocationEndpoint, clientId: client.client_id, clientName: CLIENT_NAME, redirectUri, connectedAt: Date.now()}, tokens);
+      revocationEndpoint: meta.revocationEndpoint, clientId: client.client_id, clientName, redirectUri, connectedAt: Date.now()}, tokens);
     await withLock(file, () => writeCredentials(file, creds));
     if (previous?.refreshToken && previous.revocationEndpoint) await revokeQuietly(previous);
     print(`Connected to ${mcpUrl} (scope: ${creds.scope}). Credentials: ${file}`);

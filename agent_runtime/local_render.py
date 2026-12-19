@@ -23,7 +23,7 @@ def run(recipe: Path, files: list[Path], output: Path, preview=False):
     return run_payload(payload, files, output, preview)
 
 
-def run_payload(payload, files, output, preview=False):
+def run_payload(payload, files, output, preview=False, progress=None):
     if payload.get('version') != 1:
         raise ValueError('Unknown recipe version')
     job = payload['job']
@@ -50,15 +50,18 @@ def run_payload(payload, files, output, preview=False):
             raise ValueError('Select all matching layer files')
     settings = look['output']
     return render_cut(shots, job['transitions'], output.resolve(), portrait=job['portrait'],
-                      look=look, local_media=media, preview=preview, normalize=False,
+                      look=look, local_media=media, preview=preview, normalize=False, progress=progress,
                       resolution=settings['resolution'], fps=settings['fps'], quality=settings['quality'])
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--stdio']:
+        # stdout: one JSON object per line, {"progress": shot} (0 = final encode) then {"result": {...}}.
         request = json.load(sys.stdin)
-        run_payload(request['recipe'], [Path(f) for f in request['files']],
-                    Path(request['output']), request['preview'])
+        result = run_payload(request['recipe'], [Path(f) for f in request['files']],
+                             Path(request['output']), request['preview'],
+                             progress=lambda index: print(json.dumps({'progress': index}), flush=True))
+        print(json.dumps({'result': {k: result[k] for k in ('width', 'height', 'fps', 'durationMs')}}), flush=True)
         sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recipe', type=Path)

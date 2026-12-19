@@ -66,6 +66,12 @@ jobs:
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
         run: node --test test/bridge.test.mjs
+      - name: Neko Studio renderer
+        working-directory: integrations/neko-studio-renderer
+        env:
+          NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
+        # The end-to-end render skips (with the reason) when FFmpeg or a Python with Pillow is missing.
+        run: node --test test/renderer.test.mjs test/e2e.test.mjs
   image:
     needs: test
     strategy:

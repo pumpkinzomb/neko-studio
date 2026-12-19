@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import {createHash, randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {after, before, describe, it} from 'node:test';
+import {fetchToCache, findInFolders, mediaId, MediaError} from '../media.mjs';
+import {checkRecipe, publishUnique, runJob, safeName} from '../run.mjs';
+import {folders, paths, serve} from '../renderer.mjs';
+
+let dir;
+before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), 'neko-renderer-')); });
+after(async () => { await rm(dir, {recursive: true, force: true}); });
+const sub = async (name) => { const d = path.join(dir, name); await mkdir(d, {recursive: true}); return d; };
+
+/** Same algorithm, written independently: SHA-256 over the SHA-256 of each 4 MiB block. */
+function expectedId(bytes, ext) {
+  const outer = createHash('sha256');
+  for (let i = 0; i < Math.max(1, Math.ceil(bytes.length / (4 << 20))); i++) outer.update(createHash('sha256').update(bytes.subarray(i * (4 << 20), (i + 1) * (4 << 20))).digest());
+  return 'local/' + outer.digest('hex') + ext;
+}
+
+describe('media ids and folders', () => {
+  it('hashes 4 MiB blocks and lowercases the extension', async () => {
+    const d = await sub('ids');
+    const bytes = randomBytes(9 * 1024 * 1024 + 5);
+    await writeFile(path.join(d, 'Big.MOV'), bytes);
+    assert.equal(await mediaId(path.join(d, 'Big.MOV')), expectedId(bytes, '.mov'));
+    const exact = randomBytes(4 * 1024 * 1024);
+    await writeFile(path.join(d, 'exact.png'), exact);
+    assert.equal(await mediaId(path.join(d, 'exact.png')), expectedId(exact, '.png'));
+  });
+
+  it('finds wanted ids in folders, skips links and hidden folders, and caches by path+size+mtime', async () => {
+    const root = await sub('folders');
+    const inside = path.join(root, 'shoot', 'day1');
+    await mkdir(inside, {recursive: true});
+    await mkdir(path.join(root, '.hidden'));
+    const a = randomBytes(1000), b = randomBytes(2000), c = randomBytes(300);
+    await writeFile(path.join(inside, 'a.mp4'), a);
+    await writeFile(path.join(root, 'b.png'), b);
+    await writeFile(path.join(root, '.hidden', 'c.mp4'), c);
+    const outside = await sub('outside');
+    await writeFile(path.join(outside, 'd.mp4'), randomBytes(10));
+    await symlink(path.join(outside, 'd.mp4'), path.join(root, 'link.mp4'));
+    const idA = expectedId(a, '.mp4'), idB = expectedId(b, '.png'), idC = expectedId(c, '.mp4'), idD = await mediaId(path.join(outside, 'd.mp4'));
+    const indexFile = path.join(dir, 'index.json');
+    const found = await findInFolders([root], new Set([idA, idB, idC, idD]), {indexFile});
+    assert.deepEqual([...found.keys()].sort(), [idA, idB].sort());
+    assert.equal(found.get(idA), path.join(inside, 'a.mp4'));
+    const index = JSON.parse(await readFile(indexFile, 'utf8'));
+    assert.equal(index.files[path.join(inside, 'a.mp4')].id, idA);
+    assert.equal((await stat(indexFile)).mode & 0o777, 0o600);
+    // A cached entry is trusted while size and mtime match ...
+    index.files[path.join(root, 'b.png')].id = 'local/' + 'f'.repeat(64) + '.png';
+    await writeFile(indexFile, JSON.stringify(index));
+    assert.equal((await findInFolders([root], new Set(['local/' + 'f'.repeat(64) + '.png']), {indexFile})).size, 1);
+    // ... and re-hashed once the file changes.
+    await utimes(path.join(root, 'b.png'), new Date(), new Date(Date.now() + 5000));
+    assert.equal((await findInFolders([root], new Set([idB]), {indexFile})).get(idB), path.join(root, 'b.png'));
+  });
+});
+
+describe('server media cache', () => {
+  let server, port, served;
+  before(async () => {
+    server = createServer((req, res) => {
+      const name = req.url.slice(1);
+      if (name === 'expired') { res.writeHead(403); return res.end(); }
+      if (!served[name]) { res.writeHead(404); return res.end(); }
+      res.writeHead(200); res.end(served[name]);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    port = server.address().port;
+  });
+  after(() => server.close());
+
+  it('downloads, verifies the content id and reuses verified files', async () => {
+    const cache = path.join(dir, 'cache');
+    const good = randomBytes(5000);
+    served = {good, bad: randomBytes(5000)};
+    const id = expectedId(good, '.mp4');
+    const url = (n) => `http://127.0.0.1:${port}/${n}`;
+    const file = await fetchToCache({id, url: url('good'), bytes: good.length}, cache);
+    assert.equal(file, path.join(cache, id.slice(6)));
+    assert.deepEqual(await readFile(file), good);
+    assert.equal((await stat(cache)).mode & 0o777, 0o700);
+    served = {};
+    assert.equal(await fetchToCache({id, url: url('good'), bytes: good.length}, cache), file);
+    served = {bad: randomBytes(5000)};
+    const wrong = expectedId(randomBytes(10), '.mp4');
+    await assert.rejects(fetchToCache({id: wrong, url: url('bad'), bytes: 5000}, cache), (e) => e instanceof MediaError && e.code === 'hash_mismatch');
+    await assert.rejects(fetchToCache({id: wrong, url: url('bad'), bytes: 4000}, cache), (e) => e.code === 'hash_mismatch');
+    await assert.rejects(fetchToCache({id: wrong, url: url('expired')}, cache), (e) => e.code === 'expired');
+    await assert.rejects(fetchToCache({id: wrong, url: 'http://evil.example/x'}, cache), (e) => e.code === 'download_failed');
+    await assert.rejects(fetchToCache({id: '../../etc/passwd', url: url('bad')}, cache), (e) => e.code === 'invalid_recipe');
+    assert.deepEqual((await readdir(cache)).filter((f) => f.startsWith('.part')), []);
+  });
+});
+
+describe('outputs and recipes', () => {
+  it('names outputs safely and never overwrites', async () => {
+    assert.equal(safeName('My film / 1: "cut"?', 'x'), 'My film 1 cut');
+    assert.equal(safeName('..', 'Project'), 'Project');
+    assert.equal(safeName('CON', 'Project'), 'Project');
+    const out = await sub('out');
+    for (let i = 0; i < 3; i++) await writeFile(path.join(out, `src${i}`), String(i));
+    await writeFile(path.join(out, 'shorts.mp4'), 'existing');
+    assert.equal(await publishUnique(path.join(out, 'src0'), out, 'shorts'), 'shorts (2).mp4');
+    assert.equal(await publishUnique(path.join(out, 'src1'), out, 'shorts'), 'shorts (3).mp4');
+    assert.equal(await readFile(path.join(out, 'shorts.mp4'), 'utf8'), 'existing');
+  });
+
+  it('accepts only recipes whose paths are the job content ids', () => {
+    const id = 'local/' + 'a'.repeat(64) + '.mp4';
+    const ids = new Set([id]);
+    assert.equal(checkRecipe({version: 1, job: {shots: [{path: id}]}}, ids), true);
+    assert.equal(checkRecipe({version: 1, job: {shots: [{path: id}], look: {layers: [{path: '/etc/passwd'}]}}}, ids), false);
+    assert.equal(checkRecipe({version: 1, job: {shots: [{path: 'local/' + 'b'.repeat(64) + '.mp4'}]}}, ids), false);
+    assert.equal(checkRecipe({version: 2, job: {shots: []}}, ids), false);
+  });
+});
+
+// A stand-in for `python -m agent_runtime.local_render --stdio`.
+async function fakePython(name, body) {
+  const file = path.join(dir, name);
+  await writeFile(file, `#!${process.execPath}\n` + `const chunks=[];process.stdin.on('data',c=>chunks.push(c));process.stdin.on('end',async()=>{
+const req=JSON.parse(Buffer.concat(chunks));const fs=require('node:fs');${body}});\n`);
+  await chmod(file, 0o755);
+  return file;
+}
+
+async function fakeStudio() {
+  const root = await sub('studio');
+  await mkdir(path.join(root, 'agent_runtime'), {recursive: true});
+  await writeFile(path.join(root, 'agent_runtime', 'local_render.py'), '');
+  return root;
+}
+
+function fakeApi(job) {
+  const calls = [];
+  let cancelAfter = Infinity;
+  return {calls, cancelAfter(n) { cancelAfter = n; },
+    heartbeat: async (id, body) => { calls.push(['heartbeat', body.stage]); return calls.filter((c) => c[0] === 'heartbeat').length > cancelAfter ? {status: 'canceled'} : {status: 'rendering'}; },
+    media: async () => ({media: job.media}),
+    complete: async (id, body) => { calls.push(['complete', body]); return {status: 'done'}; },
+    fail: async (id, body) => { calls.push(['fail', body]); return {status: 'failed'}; }};
+}
+
+describe('runJob', () => {
+  it('renders with linked folder media and reports metadata, then reports missing media', async () => {
+    const media = await sub('linked');
+    const clip = randomBytes(800);
+    await writeFile(path.join(media, 'clip.mp4'), clip);
+    const id = expectedId(clip, '.mp4');
+    const python = await fakePython('ok-python', `
+      if(!req.files.every(f=>fs.existsSync(f)))process.exit(3);
+      console.log(JSON.stringify({progress:1}));console.log(JSON.stringify({progress:0}));
+      fs.writeFileSync(req.output,'rendered-video');
+      console.log(JSON.stringify({result:{width:720,height:1280,fps:24,durationMs:1000}}));`);
+    const outputRoot = path.join(dir, 'Movies');
+    const job = {id: '0123456789abcdef', projectId: 'p1', projectName: 'My film / 1', label: 'shorts', media: [{id}],
+      recipe: {version: 1, job: {shots: [{path: id}], preview: false}}};
+    const api = fakeApi(job);
+    const ctx = {folders: [media], indexFile: path.join(dir, 'idx.json'), cacheDir: path.join(dir, 'c2'), outputRoot, studioRoot: await fakeStudio(), python};
+    assert.equal(await runJob(job, api, ctx), 'done');
+    const [, result] = api.calls.find((c) => c[0] === 'complete');
+    assert.match(result.filename, /^shorts-\d{8}-\d{6}\.mp4$/);
+    assert.equal(result.bytes, 14);
+    assert.equal(result.sha256, createHash('sha256').update('rendered-video').digest('hex'));
+    assert.equal(await readFile(path.join(outputRoot, 'My film 1', result.filename), 'utf8'), 'rendered-video');
+    assert.deepEqual(await readdir(path.join(outputRoot, '.staging')), []);
+    assert.deepEqual(api.calls.filter((c) => c[0] === 'heartbeat').map((c) => c[1]).slice(0, 2), ['media', 'render']);
+
+    const missingId = 'local/' + 'e'.repeat(64) + '.png';
+    const missing = {...job, media: [{id}, {id: missingId}], recipe: {version: 1, job: {shots: [{path: id}, {path: missingId}]}}};
+    const api2 = fakeApi(missing);
+    assert.equal(await runJob(missing, api2, ctx), 'failed');
+    assert.deepEqual(api2.calls.find((c) => c[0] === 'fail')[1].missing, [missingId]);
+  });
+
+  it('stops the render and cleans up when the job is canceled, and reports Python failures', async () => {
+    const media = await sub('linked2');
+    const clip = randomBytes(500);
+    await writeFile(path.join(media, 'clip.mp4'), clip);
+    const id = expectedId(clip, '.mp4');
+    const hang = await fakePython('hang-python', `fs.writeFileSync(req.output+'.partial','x');console.log(JSON.stringify({progress:1}));setInterval(()=>{},1000);`);
+    const job = {id: 'fedcba9876543210', projectId: 'p1', projectName: 'P', label: 'reels', media: [{id}], recipe: {version: 1, job: {shots: [{path: id}]}}};
+    const outputRoot = path.join(dir, 'Movies2');
+    const api = fakeApi(job);
+    api.cancelAfter(2); // media, render, then the progress beat says canceled
+    const ctx = {folders: [media], indexFile: path.join(dir, 'idx2.json'), cacheDir: path.join(dir, 'c3'), outputRoot, studioRoot: await fakeStudio(), python: hang, heartbeatMs: 100};
+    assert.equal(await runJob(job, api, ctx), 'canceled');
+    assert.equal(api.calls.some((c) => c[0] === 'complete' || c[0] === 'fail'), false);
+    assert.deepEqual(await readdir(path.join(outputRoot, '.staging')), []);
+
+    const broken = await fakePython('broken-python', `process.stderr.write('Traceback\\nValueError: Select all matching local originals\\n');process.exit(1);`);
+    const api2 = fakeApi(job);
+    assert.equal(await runJob(job, api2, {...ctx, python: broken}), 'failed');
+    assert.deepEqual(api2.calls.find((c) => c[0] === 'fail')[1], {code: 'render_failed', message: 'ValueError: Select all matching local originals'});
+  });
+});
+
+describe('serve', () => {
+  it('pulls a job from the server, refreshes a rejected access token under the lock, and renders it', async () => {
+    const home = await sub('home');
+    const linked = await sub('serve-media');
+    const clip = randomBytes(600);
+    await writeFile(path.join(linked, 'clip.mp4'), clip);
+    const id = expectedId(clip, '.mp4');
+    const seen = [];
+    let token = 'nka_' + '1'.repeat(64), claimed = false;
+    const server = createServer(async (req, res) => {
+      let raw = '';
+      for await (const c of req) raw += c;
+      const body = raw && req.url !== '/oauth/token' ? JSON.parse(raw) : {};
+      const send = (status, value) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(value === undefined ? '' : JSON.stringify(value)); };
+      if (req.url === '/oauth/token') {
+        const form = new URLSearchParams(raw);
+        seen.push(['refresh', form.get('refresh_token')]);
+        token = 'nka_' + '2'.repeat(64);
+        return send(200, {access_token: token, refresh_token: 'nkr_' + '3'.repeat(64), token_type: 'Bearer', expires_in: 3600, scope: 'render'});
+      }
+      if (req.headers.authorization !== 'Bearer ' + token) return send(401, {error: 'invalid_token'});
+      seen.push([req.url, body.stage ?? body.code ?? '']);
+      if (req.url === '/api/render-device/claim') {
+        if (claimed) return send(204);
+        claimed = true;
+        return send(200, {job: {id: 'aaaaaaaaaaaaaaaa', projectId: 'p1', projectName: 'Demo', label: 'none', media: [{id}], recipe: {version: 1, job: {shots: [{path: id}]}}, leaseMs: 120000}});
+      }
+      if (req.url.endsWith('/heartbeat')) return send(200, {status: 'rendering', leaseMs: 120000});
+      if (req.url.endsWith('/complete')) { seen.push(['result', body.filename]); return send(200, {status: 'done'}); }
+      return send(404);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const p = {...paths({NEKO_RENDERER_HOME: home}), cache: path.join(home, 'cache'), output: path.join(home, 'out')};
+    await folders(p, 'add', linked, () => {});
+    await writeFile(p.credentials, JSON.stringify({version: 1, url: origin + '/mcp', resource: origin + '/mcp', tokenEndpoint: origin + '/oauth/token', clientId: 'dcr.x',
+      accessToken: 'nka_' + '0'.repeat(64), refreshToken: 'nkr_' + '9'.repeat(64), expiresAt: Date.now() + 3600_000, scope: 'render'}), {mode: 0o600});
+    const python = await fakePython('serve-python', `fs.writeFileSync(req.output,'v');console.log(JSON.stringify({result:{width:2,height:2,fps:24,durationMs:100}}));`);
+    try {
+      const code = await serve({p, studioRoot: await fakeStudio(), python, once: true, wait: 0, print: () => {}});
+      assert.equal(code, 0);
+    } finally { server.close(); }
+    assert.deepEqual(seen[0], ['refresh', 'nkr_' + '9'.repeat(64)]);
+    assert.deepEqual(seen.map((s) => s[0]).filter((u) => u.startsWith('/api')).slice(0, 2), ['/api/render-device/claim', '/api/render-device/jobs/aaaaaaaaaaaaaaaa/heartbeat']);
+    assert.match(seen.find((s) => s[0] === 'result')[1], /^none-\d{8}-\d{6}\.mp4$/);
+    const creds = JSON.parse(await readFile(p.credentials, 'utf8'));
+    assert.equal(creds.accessToken, token);
+    assert.equal(creds.refreshToken, 'nkr_' + '3'.repeat(64));
+    assert.equal((await stat(p.credentials)).mode & 0o777, 0o600);
+    await assert.rejects(stat(p.pid));
+  });
+});
