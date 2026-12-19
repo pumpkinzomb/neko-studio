@@ -134,16 +134,32 @@ function json(res, status, value, headers = {}) {
   res.end(value === undefined ? undefined : JSON.stringify(value));
 }
 const oauthError = (res, status, error, description) => json(res, status, {error, ...(description ? {error_description: description} : {})});
-function html(res, status, title, body) {
+/** Both languages; site.js shows the one matching the Studio language choice. Arguments are HTML. */
+const both = (ko, en) => `<span lang="ko">${ko}</span><span lang="en">${en}</span>`;
+
+/**
+ * Same shell as the Google entry page (google-entry.mjs): /site/studio.css,
+ * site.js for language and theme, the dot field and the footer links.
+ * formTarget: origin the consent form may redirect to after the POST
+ * (CSP form-action also covers the redirect that follows a submission).
+ */
+function page(res, status, {title, lead, body = '', formTarget = ''}) {
   res.writeHead(status, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
-  res.end('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio · ' + esc(title) + '</title>' +
-    '<style>*{box-sizing:border-box}body{background:#0e1015;color:#f4f6ff;font:15px/1.65 system-ui;margin:6vh auto;padding:24px;max-width:520px}small,a{color:#a6c4ef}' +
-    'form{display:grid;gap:14px}fieldset{border:1px solid #373d4d;border-radius:10px;padding:12px 14px;display:grid;gap:6px}legend{padding:0 6px;color:#adb6c7}' +
-    'button{font:inherit;padding:12px;border:1px solid #373d4d;border-radius:10px;cursor:pointer;background:#bfd6ff;color:#121522;font-weight:600}.secondary{background:none;color:#eee}' +
-    '.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.host{font-size:18px;font-weight:600;word-break:break-all}.warn{color:#f2c879}aside{font-size:13px;color:#adb6c7}' +
-    '.projects{max-height:200px;overflow:auto;display:grid;gap:4px;padding-left:20px}</style><small>NEKO STUDIO　/　MCP</small>' + body + '</html>');
+    'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data:; " +
+      "form-action 'self'" + (formTarget ? ' ' + formTarget : '')});
+  res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neko Studio</title><link rel="stylesheet" href="/site/studio.css"></head>
+<body class="login consent"><div id="field" aria-hidden="true"></div><header class="top"></header>
+<main><span aria-hidden="true" class="mark"></span>
+<h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
+<p class="tagline">${both(...title)}</p><p class="sub">${both(...lead)}</p>
+${body}</main>
+<footer data-links></footer>
+<script src="/site/site.js"></script><script src="/site/motion.js" defer></script>
+</body></html>`);
 }
+const notice = (res, status, title, lead) => page(res, status, {title, lead});
+const REFUSED = ['요청을 거부했어요', 'Request refused'];
 
 /**
  * store(account, create) -> createAuthStore for that account (or null when it has none).
@@ -165,8 +181,8 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     const get = (k) => params.get(k) ?? '';
     const clientId = get('client_id'), redirectUri = get('redirect_uri');
     const registered = client(account, clientId);
-    if (!registered) return {fail: 'page', message: '등록되지 않은 앱이에요. 앱에서 연결을 다시 시작해 주세요.'};
-    if (!registered.redirectUris.includes(redirectUri)) return {fail: 'page', message: '등록된 돌아갈 주소와 다릅니다. 이 요청은 처리하지 않았어요.'};
+    if (!registered) return {fail: 'page', message: ['등록되지 않은 앱이에요. 앱에서 연결을 다시 시작해 주세요.', 'This app is not registered. Start the connection again from the app.']};
+    if (!registered.redirectUris.includes(redirectUri)) return {fail: 'page', message: ['등록된 돌아갈 주소와 달라서 요청을 처리하지 않았어요.', 'The return address does not match the registered one, so the request was not processed.']};
     const state = get('state');
     const back = (error, description) => ({fail: 'redirect', redirectUri, state, error, description});
     if (state.length > 1000) return back('invalid_request', 'state is too long');
@@ -195,53 +211,61 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
       .filter((k) => params.has(k)).map((k) => `<input type="hidden" name="${k}" value="${esc(params.get(k))}">`).join('');
     const list = projects.length
       ? projects.map((p) => `<label><input type="checkbox" name="project" value="${esc(p.sessionId)}"> ${esc(p.projectName || p.sessionId)}</label>`).join('')
-      : '<small>프로젝트가 없어요.</small>';
-    html(res, 200, '연결 승인', `<h1>앱 연결 승인</h1>
-      <p><b>${esc(request.clientName)}</b> <small>(앱이 직접 밝힌 이름, 확인되지 않음)</small>이 <b>@${esc(account)}</b> 계정의 Studio 프로젝트에 접근하려고 해요.</p>
-      <p>승인 후 돌아갈 주소<br><span class="host">${esc(target.host)}</span></p>
-      ${loopback ? '<p class="warn">이 컴퓨터에서 실행 중인 앱으로 돌아갑니다. 직접 시작한 연결이 아니라면 거부하세요.</p>' : ''}
-      <form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrf)}">
-        <fieldset><legend>권한</legend>
-          <label><input type="checkbox" checked disabled> 읽기 · 프로젝트, 타임라인, 대화</label>
-          <label><input type="checkbox" name="grant_edit" value="1"${request.wantsEdit ? ' checked' : ''}> 편집 · 제목, 자막, 화면 초점, 대화 메모</label>
-          <small>유료 생성, 렌더, 게시는 MCP로 할 수 없어요.</small>
-        </fieldset>
-        <fieldset><legend>프로젝트</legend>
-          <label><input type="radio" name="project_mode" value="all" checked> 모든 프로젝트</label>
-          <label><input type="radio" name="project_mode" value="selected"> 선택한 프로젝트만</label>
-          <div class="projects">${list}</div>
-        </fieldset>
-        <div class="row"><button class="secondary" name="decision" value="deny">거부</button><button name="decision" value="allow">승인</button></div>
-      </form>
-      <aside>승인하면 이 기기가 '설정 › MCP 연결'에 추가돼요. 앱은 1시간짜리 접근 토큰을 스스로 갱신하고, 30일 동안 쓰지 않으면 다시 승인해야 해요. 언제든 연결을 해제할 수 있어요.</aside>`);
+      : `<p class="note">${both('프로젝트가 없어요.', 'No projects yet.')}</p>`;
+    const app = `<b>${esc(request.clientName)}</b>`;
+    page(res, 200, {formTarget: target.origin,
+      title: ['앱 연결 승인', 'Approve app connection'],
+      lead: [`${app} 앱이 <b>@${esc(account)}</b> 계정의 Studio 프로젝트에 접근하려고 해요. 앱 이름은 앱이 직접 밝힌 것으로 확인되지 않았어요.`,
+        `${app} wants to access the Studio projects of <b>@${esc(account)}</b>. The name is provided by the app and not verified.`],
+      body: `<form class="consent-form" method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrf)}">
+  <div class="target">${both('승인 후 돌아갈 주소', 'Returns to')}<b>${esc(target.host)}</b>
+    ${loopback ? `<p class="note">${both('이 컴퓨터에서 실행 중인 앱으로 돌아갑니다. 직접 시작한 연결이 아니라면 거부하세요.', 'This returns to an app running on this computer. Deny if you did not start this connection.')}</p>` : ''}</div>
+  <fieldset><legend>${both('권한', 'Access')}</legend>
+    <label><input type="checkbox" checked disabled> ${both('읽기 · 프로젝트, 타임라인, 대화', 'Read · projects, timeline, conversation')}</label>
+    <label><input type="checkbox" name="grant_edit" value="1"${request.wantsEdit ? ' checked' : ''}> ${both('편집 · 제목, 자막, 화면 초점, 대화 메모', 'Edit · titles, captions, framing, conversation notes')}</label>
+    <p class="note">${both('유료 생성, 렌더, 게시는 MCP로 할 수 없어요.', 'Paid generation, rendering and publishing are not available over MCP.')}</p>
+  </fieldset>
+  <fieldset><legend>${both('프로젝트', 'Projects')}</legend>
+    <label><input type="radio" name="project_mode" value="all" checked> ${both('모든 프로젝트', 'All projects')}</label>
+    <label><input type="radio" name="project_mode" value="selected"> ${both('선택한 프로젝트만', 'Only selected projects')}</label>
+    <div class="projects">${list}</div>
+  </fieldset>
+  <div class="actions"><button class="secondary" name="decision" value="deny">${both('거부', 'Deny')}</button><button class="primary" name="decision" value="allow">${both('승인', 'Approve')}</button></div>
+  <p class="note">${both("승인하면 이 기기가 '설정 › MCP 연결'에 추가돼요. 앱은 1시간짜리 접근 토큰을 스스로 갱신하고, 30일 동안 쓰지 않으면 다시 승인해야 해요. 언제든 연결을 해제할 수 있어요.",
+    'The device appears in Settings › MCP connections. The app renews its one-hour access on its own; after 30 days unused it needs approval again. You can disconnect it any time.')}</p>
+</form>`});
   }
 
   /** GET/POST /oauth/authorize. `session` is the signed-in Studio session for this account, or null. */
   async function authorize(req, res, url, account, session) {
     if (req.method === 'GET') {
       const checked = checkAuthorize(url.searchParams, url, account);
-      if (checked.fail === 'page') return html(res, 400, '연결 오류', `<h1>연결할 수 없어요</h1><p>${esc(checked.message)}</p>`);
+      if (checked.fail === 'page') return notice(res, 400, ['연결할 수 없어요', 'Cannot connect'], checked.message);
       if (checked.fail === 'redirect') return redirectTo(res, {redirectUri: checked.redirectUri, state: checked.state, error: checked.error, error_description: checked.description}, url.origin);
       if (!session) {
-        return html(res, 200, '로그인 필요', `<h1>먼저 로그인하세요</h1><p><b>${esc(checked.request.clientName)}</b> 연결을 승인하려면 이 브라우저에서 <b>@${esc(account)}</b> 계정으로 Studio에 로그인해야 해요.</p>
-          <p><a href="/" target="_blank" rel="noopener">새 탭에서 로그인</a></p><p><a href="${esc(url.pathname + url.search)}">로그인했어요 · 다시 시도</a></p>`);
+        const app = `<b>${esc(checked.request.clientName)}</b>`;
+        return page(res, 200, {title: ['먼저 로그인하세요', 'Sign in first'],
+          lead: [`${app} 연결을 승인하려면 이 브라우저에서 <b>@${esc(account)}</b> 계정으로 Studio에 로그인해야 해요.`,
+            `To approve ${app}, sign in to Studio as <b>@${esc(account)}</b> in this browser.`],
+          body: `<div class="actions"><a class="button secondary" href="/" target="_blank" rel="noopener">${both('새 탭에서 로그인', 'Sign in in a new tab')}</a>` +
+            `<a class="button primary" href="${esc(url.pathname + url.search)}">${both('로그인했어요 · 다시 시도', 'Signed in · try again')}</a></div>`});
       }
       session.oauthCsrf ??= randomBytes(32).toString('hex');
       return consentPage(res, {request: checked.request, account, projects: await listProjects(account), csrf: session.oauthCsrf, params: url.searchParams});
     }
     if (req.method !== 'POST') { res.writeHead(405, {Allow: 'GET, POST'}); return res.end(); }
-    if (!session) return html(res, 401, '로그인 필요', '<h1>로그인이 필요해요</h1><p>Studio에 로그인한 뒤 앱에서 연결을 다시 시작해 주세요.</p>');
-    if (req.headers.origin !== url.origin || contentType(req) !== 'application/x-www-form-urlencoded') return html(res, 403, '거부됨', '<h1>요청을 거부했어요</h1>');
+    if (!session) return notice(res, 401, ['로그인이 필요해요', 'Sign-in required'], ['Studio에 로그인한 뒤 앱에서 연결을 다시 시작해 주세요.', 'Sign in to Studio, then start the connection again from the app.']);
+    if (req.headers.origin !== url.origin || contentType(req) !== 'application/x-www-form-urlencoded') return notice(res, 403, REFUSED, ['이 요청은 Studio 승인 화면에서 보낸 것이 아니에요.', 'This request did not come from the Studio approval page.']);
     const raw = await readBody(req);
-    if (raw === null) return html(res, 413, '거부됨', '<h1>요청이 너무 커요</h1>');
+    if (raw === null) return notice(res, 413, REFUSED, ['요청이 너무 커요.', 'The request is too large.']);
     const form = new URLSearchParams(raw);
     const csrf = form.get('csrf') ?? '';
     const expected = session.oauthCsrf ?? '';
     if (!expected || csrf.length !== expected.length || !timingSafeEqual(Buffer.from(csrf), Buffer.from(expected))) {
-      return html(res, 403, '거부됨', '<h1>요청을 확인할 수 없어요</h1><p>페이지를 새로 고친 뒤 다시 시도해 주세요.</p>');
+      return notice(res, 403, ['요청을 확인할 수 없어요', 'Could not verify the request'], ['앱에서 연결을 다시 시작해 주세요.', 'Start the connection again from the app.']);
     }
     const checked = checkAuthorize(form, url, account);
-    if (checked.fail === 'page') return html(res, 400, '연결 오류', `<h1>연결할 수 없어요</h1><p>${esc(checked.message)}</p>`);
+    if (checked.fail === 'page') return notice(res, 400, ['연결할 수 없어요', 'Cannot connect'], checked.message);
     if (checked.fail === 'redirect') return redirectTo(res, {redirectUri: checked.redirectUri, state: checked.state, error: checked.error, error_description: checked.description}, url.origin);
     const {request} = checked;
     if (form.get('decision') !== 'allow') return redirectTo(res, {redirectUri: request.redirectUri, state: request.state, error: 'access_denied'}, url.origin);
@@ -249,7 +273,7 @@ export function createOAuth({secretKey, store, listProjects, now = Date.now}) {
     if (form.get('project_mode') === 'selected') {
       const known = new Set((await listProjects(account)).map((p) => p.sessionId));
       projects = form.getAll('project').filter((p) => known.has(p));
-      if (!projects.length) return html(res, 400, '연결 오류', '<h1>프로젝트를 하나 이상 고르세요</h1><p>뒤로 가서 다시 선택해 주세요.</p>');
+      if (!projects.length) return notice(res, 400, ['프로젝트를 하나 이상 고르세요', 'Choose at least one project'], ['뒤로 가서 다시 선택해 주세요.', 'Go back and choose again.']);
     }
     const access = checkAccess({scopes: form.get('grant_edit') === '1' ? ['read', 'edit'] : ['read'], projects});
     const code = store(account, true).createCode({clientId: request.clientId, clientName: request.clientName, redirectUri: request.redirectUri,

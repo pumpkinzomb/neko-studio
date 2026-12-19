@@ -33,7 +33,7 @@ async function run(provider,overrides={},badCookie=false){
     req.method=body?'POST':'GET';
     req.headers={cookie,origin:from,'content-type':'application/x-www-form-urlencoded'};
     return service.handle({req,url:new URL(url,origin),res:{setHeader(k,v){if(k==='Set-Cookie')cookie=v.split(';')[0]}},
-      login:(name,key)=>({name,key}),send:(status,html)=>({status,html}),redirect:location=>({location})});
+      login:(name,key,profile)=>({name,key,profile}),send:(status,html)=>({status,html}),redirect:location=>({location})});
   }
   expect((await call(path+'/start','agree=yes','https://other.example')).status).toBe(403);
   const start=await call(path+'/start','agree=yes');
@@ -60,6 +60,8 @@ it('accepts signed Google and Apple responses, stable but distinct accounts',asy
   expect(google).toEqual(await run('google'));
   expect(google.name).not.toEqual(apple.name);
   expect(google.key).not.toEqual(apple.key);
+  expect(google.profile).toEqual({provider:'google',email:'tester@example.org',name:''});
+  expect(apple.profile.provider).toBe('apple');
 });
 it('blocks uninvited, unverified, wrong audience, issuer, nonce and browser',async()=>{
   for(const claims of [{email:'other@example.org'},{email_verified:false},{aud:'other'},{iss:'other'},{nonce:'wrong'}])

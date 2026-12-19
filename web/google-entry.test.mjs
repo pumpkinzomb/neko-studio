@@ -32,6 +32,7 @@ async function attempt(extra={},bad=false){
  expect((await call(finish,post)).location).toBe('/');
  expect((await call(finish,post)).status).toBe(403);
  expect((await call('/',null,home)).location).toBe('https://'+host+'/');
+ expect(session[3]).toEqual({provider:'google',email:'user@nekochat.xyz',name:extra.name??''});
  app.forget(session[2]);
  expect((await call('/',null,home)).status).toBe(200);
  expect(app.allowed(host)).toBe(false);
@@ -39,6 +40,8 @@ async function attempt(extra={},bad=false){
 }
 it('Google-only page, approved host, one-time handoff, return and logout',async()=>{
  expect(await attempt()).toMatch(/^id-/);
+ // Only verified ID-token claims reach the session, for display.
+ expect(await attempt({name:'Neko User'})).toMatch(/^id-/);
 });
 it('rejects invalid identity and CSRF before issuing any workspace ticket',async()=>{
  for(const c of [{aud:'other'},{email_verified:false},{email:'other@nekochat.xyz'},{nonce:'bad'},{hd:'other.test'}])

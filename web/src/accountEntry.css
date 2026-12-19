@@ -13,3 +13,17 @@
 .studio-account header button,.studio-account .stay{border:none;display:flex;align-items:center;padding:4px}
 .studio-account .stay{margin:auto;font-size:13px}
 .studio-account header button:hover,.studio-account .stay:hover{filter:brightness(1.12);text-decoration:underline}
+/* Account identity: Settings › Account and the sidebar chip share these. */
+.account-avatar{display:grid;flex:none;width:28px;height:28px;place-items:center;color:var(--ink);font-size:12px;font-weight:680;background:var(--surface);border:1px solid var(--line-strong);border-radius:50%}
+.account-names{display:grid;min-width:0;flex:1;gap:1px;text-align:left}
+.account-names strong{overflow:hidden;color:var(--ink);font-size:13px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.account-names small{overflow:hidden;color:var(--muted);font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.account-identity{display:flex;align-items:center;gap:10px;min-width:0}
+.account-identity form,.account-identity>button{margin-left:auto}
+.sidebar-account{position:relative;margin-top:auto;padding:10px;border-top:1px solid var(--line)}
+.sidebar .sidebar-account>button{min-height:48px}
+/* Not the blue first-item color of the main nav, in either theme. */
+.sidebar .sidebar-account button:first-child,html[data-theme] .sidebar .sidebar-account button:first-child{color:var(--ink)}
+.sidebar-account>button>svg:last-child{flex:none;color:var(--muted)}
+.sidebar-account-menu{position:absolute;right:10px;bottom:calc(100% - 4px);left:10px;display:grid;gap:2px;padding:4px;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 12px 30px rgb(0 0 0 / 14%)}
+.sidebar-account-menu form{margin:0}

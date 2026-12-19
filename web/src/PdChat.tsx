@@ -1,98 +1,134 @@
 import {useEffect, useRef, useState} from 'react';
-import {ArrowUp, RotateCcw} from 'lucide-react';
-import './pdChat.css';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, X} from 'lucide-react';
+import {useI18n} from './LocaleContext';
+import type {MessageKey} from './i18n';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
   meta?: {revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number}};
 
-const errorText = (status: number, code: string | undefined, ko: boolean) => {
-  if (code === 'notConfigured') return ko ? '설정에서 LLM 키를 먼저 저장해 주세요.' : 'Add an LLM key in Settings first.';
-  if (code === 'funding') return ko ? '계정에 저장한 내 키(BYOK)로만 실행돼요.' : 'Runs only with your own key (BYOK).';
-  if (status === 409) return ko ? 'AI PD가 이 프로젝트에서 다른 요청을 처리 중이에요.' : 'The AI PD is busy with this project.';
-  if (code === 'auth') return ko ? 'LLM 제공사가 키를 거부했어요.' : 'The provider rejected the key.';
-  if (code === 'timeout') return ko ? '응답이 너무 늦어요. 다시 시도해 주세요.' : 'The model timed out. Try again.';
-  return ko ? 'AI PD 요청이 실패했어요.' : 'The AI PD request failed.';
-};
+const errorKey = (status: number, code: string | undefined): MessageKey =>
+  code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
+    : code === 'auth' ? 'pdChat.error.auth' : code === 'timeout' ? 'pdChat.error.timeout' : 'pdChat.error.failed';
 
-/** Account-mode project chat. History lives on the server; edits arrive in the timeline via TimelineSync. */
-export function PdChat({projectId, ko}: {projectId: string; ko: boolean}) {
-  const t = (k: string, e: string) => ko ? k : e;
+/** Account-mode AI PD conversation for one project. History lives on the server. */
+export function usePdChat(projectId: string) {
+  const {t} = useI18n();
   const [messages, setMessages] = useState<PdMessage[]>([]);
-  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [pendingText, setPendingText] = useState('');
-  const list = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState('');
+  const history = (id: string, signal?: AbortSignal) => fetch('/api/pd-chat?session=' + encodeURIComponent(id), {signal, cache: 'no-store'})
+    .then(r => r.ok ? r.json() : Promise.reject(Error()));
 
   useEffect(() => {
-    setMessages([]); setError('');
+    setMessages([]); setError(''); setPendingText('');
     if (!projectId) return;
     const abort = new AbortController();
-    void fetch('/api/pd-chat?session=' + encodeURIComponent(projectId), {signal: abort.signal, cache: 'no-store'})
-      .then(r => r.ok ? r.json() : Promise.reject(Error()))
-      .then(data => setMessages(data.messages ?? []))
-      .catch(() => { if (!abort.signal.aborted) setError(t('대화를 불러오지 못했어요.', 'Could not load the conversation.')); });
+    history(projectId, abort.signal).then(data => setMessages(data.messages ?? []))
+      .catch(() => { if (!abort.signal.aborted) setError(t('pdChat.loadFailed')); });
     return () => abort.abort();
   }, [projectId]);
-  useEffect(() => { list.current?.scrollTo({top: list.current.scrollHeight}); }, [messages, pendingText]);
 
-  async function send() {
-    const text = draft.trim();
-    if (!text || busy || !projectId) return;
-    setBusy(true); setError(''); setPendingText(text); setDraft('');
+  /** Resolves false when the text should stay in the composer. */
+  async function send(text: string) {
+    if (!text || busy || !projectId) return false;
+    setBusy(true); setError(''); setPendingText(text);
     try {
       const r = await fetch('/api/pd-chat', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
         body: JSON.stringify({session: projectId, text})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setError(errorText(r.status, data.code, ko));
-        // The user message is stored even if the model failed; reload to show it.
-        const fresh = await fetch('/api/pd-chat?session=' + encodeURIComponent(projectId), {cache: 'no-store'}).then(x => x.json()).catch(() => null);
+        setError(t(errorKey(r.status, data.code)));
+        // The user message is stored even when the model failed.
+        const fresh = await history(projectId).catch(() => null);
         if (fresh?.messages) setMessages(fresh.messages);
-        return;
+        return true;
       }
       setMessages(cur => [...cur, ...data.messages]);
-    } catch { setError(t('서버에 연결하지 못했어요.', 'Could not reach the server.')); setDraft(text); }
-    finally { setBusy(false); setPendingText(''); }
+      return true;
+    } catch {
+      setError(t('pdChat.offline'));
+      return false;
+    } finally { setBusy(false); setPendingText(''); }
   }
-  async function restore(m: PdMessage) {
-    if (busy || !confirm(t(`v${m.meta?.revisionBefore} 상태로 되돌릴까요? 현재 버전도 기록에 남아요.`, `Restore v${m.meta?.revisionBefore}? The current version stays in history.`))) return;
+  async function restore(message: PdMessage) {
+    if (busy || !confirm(t('pdChat.restore.confirm', {revision: message.meta?.revisionBefore ?? ''}))) return;
     setBusy(true); setError('');
     try {
-      const r = await fetch('/api/pd-chat/restore', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session: projectId, messageId: m.id})});
+      const r = await fetch('/api/pd-chat/restore', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session: projectId, messageId: message.id})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw Error();
       setMessages(cur => [...cur, data.message]);
-    } catch { setError(t('복원하지 못했어요.', 'Restore failed.')); }
+    } catch { setError(t('pdChat.restore.failed')); }
     finally { setBusy(false); }
   }
+  return {projectId, messages, busy, pendingText, error, clearError: () => setError(''), send, restore,
+    hasConversation: messages.length > 0 || !!pendingText};
+}
+export type PdChat = ReturnType<typeof usePdChat>;
 
-  if (!projectId) return <p className="pd-chat-empty">{t('프로젝트를 열면 AI PD와 대화할 수 있어요.', 'Open a project to chat with the AI PD.')}</p>;
-  return <div className="pd-chat">
-    <div className="pd-chat-list" ref={list} aria-live="polite">
-      {!messages.length && !pendingText && <p className="pd-chat-empty">{t('AI PD에게 제목·자막·화면 초점 수정을 부탁해 보세요. 편집은 새 버전으로 저장되고 언제든 되돌릴 수 있어요.',
-        'Ask the AI PD to change titles, captions or framing. Every edit is a new version you can restore.')}</p>}
-      {messages.map(m => <div key={m.id} className={'pd-msg is-' + m.role}>
-        {m.role !== 'user' && <small className="pd-author">{m.role === 'assistant' ? 'AI PD' : m.meta?.source === 'mcp' ? t(`${m.author} · 외부 메모`, `${m.author} · external note`) : m.author}</small>}
-        <p>{m.text}</p>
-        {m.role === 'assistant' && m.meta?.revisionAfter !== undefined && <div className="pd-revision">
-          <span>{t('편집', 'Edit')} v{m.meta.revisionBefore} → v{m.meta.revisionAfter}</span>
-          <button type="button" disabled={busy} onClick={() => void restore(m)}><RotateCcw size={12}/>{t('이전 버전 복원', 'Restore previous')}</button>
+/** Messages in the conversation area, with the same rows as the local chat. */
+export function PdChatStream({chat}: {chat: PdChat}) {
+  const {t} = useI18n();
+  return <>
+    {chat.messages.map(m => {
+      if (m.role === 'user' || m.role === 'assistant') return <div key={m.id}>
+        <article className={'message-row role-' + m.role}>
+          <div className="message-body">
+            {m.role === 'assistant'
+              ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{a: (props) => <a {...props} target="_blank" rel="noreferrer"/>}}>{m.text}</ReactMarkdown>
+              : <p>{m.text}</p>}
+          </div>
+        </article>
+        {m.role === 'assistant' && m.meta?.revisionAfter !== undefined && <div className="activity-row status-done">
+          <span className="activity-indicator"><FilePenLine size={13} strokeWidth={1.8}/></span>
+          <div>
+            <strong>{t('pdChat.edit', {before: m.meta.revisionBefore ?? '', after: m.meta.revisionAfter})}</strong>
+            <button type="button" className="pd-restore" disabled={chat.busy} onClick={() => void chat.restore(m)}><RotateCcw size={11} aria-hidden="true"/>{t('pdChat.restore')}</button>
+          </div>
         </div>}
-      </div>)}
-      {pendingText && <div className="pd-msg is-user"><p>{pendingText}</p></div>}
-      {busy && pendingText && <div className="pd-msg is-assistant"><small className="pd-author">AI PD</small><p className="pd-thinking">{t('생각하는 중…', 'Thinking…')}</p></div>}
-    </div>
-    {error && <small className="pd-error" role="alert">{error}</small>}
-    <div className="composer pd-composer">
-      <textarea value={draft} rows={1} maxLength={2000} aria-label={t('AI PD에게 메시지', 'Message the AI PD')}
-        placeholder={t('AI PD에게 편집을 부탁하세요 · 내 LLM 키로 실행돼요', 'Ask the AI PD for an edit · runs on your key')}
+      </div>;
+      return <div key={m.id} className="activity-row status-done">
+        <span className="activity-indicator"><MessageSquareText size={13} strokeWidth={1.8}/></span>
+        <div><strong>{m.meta?.source === 'mcp' ? m.author : t('pdChat.note')}</strong><span>{m.text}</span></div>
+      </div>;
+    })}
+    {chat.pendingText && <article className="message-row role-user"><div className="message-body"><p>{chat.pendingText}</p></div></article>}
+    {chat.busy && chat.pendingText && <div className="thinking-row"><span className="thinking-mark"><i/><i/><i/></span><span>{t('activity.thinking')}</span></div>}
+  </>;
+}
+
+/** The standard composer, sending to the AI PD. */
+export function PdChatComposer({chat}: {chat: PdChat}) {
+  const {t} = useI18n();
+  const [draft, setDraft] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { setDraft(''); }, [chat.projectId]);
+  async function submit() {
+    const text = draft.trim();
+    if (!text || chat.busy) return;
+    setDraft('');
+    if (!await chat.send(text)) setDraft(text);
+    input.current?.focus();
+  }
+  return <>
+    {chat.error && <div className="inline-error" role="alert"><span>{chat.error}</span>
+      <button type="button" onClick={chat.clearError} aria-label={t('error.dismiss')}><X size={15}/></button></div>}
+    <div className={'composer' + (chat.busy ? ' is-busy' : '')}>
+      <textarea ref={input} value={draft} rows={1} maxLength={2000} disabled={!chat.projectId}
+        aria-label={t('pdChat.label')} placeholder={t('pdChat.placeholder')}
         onChange={e => setDraft(e.target.value)}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
         }}/>
-      <button className="send-button" onClick={() => void send()} disabled={busy || !draft.trim()} aria-label={t('보내기', 'Send')}><ArrowUp size={19}/></button>
+      <div className="composer-controls">
+        <div className="composer-spacer"/>
+        <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || !chat.projectId}
+          aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>
+      </div>
     </div>
-  </div>;
+  </>;
 }

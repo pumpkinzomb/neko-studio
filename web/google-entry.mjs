@@ -45,7 +45,7 @@ export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://
       const entry=handoffs.get(ticket);
       if(!entry||hostname!==entry.name+'.'+domain)return send(403);
       handoffs.delete(ticket);
-      await login(entry.name,entry.key,entry.home);
+      await login(entry.name,entry.key,entry.home,entry.profile);
       homes.set(entry.home,{name:entry.name,until:Date.now()+28800000});
       return redirect('/');
     }
@@ -58,7 +58,9 @@ export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://
       if(p.nonce!==sign('nonce',id)||typeof p.sub!=='string'||!p.sub||p.aud!==client||(p.azp&&p.azp!==client)||
         p.email_verified!==true||!invited.has(p.email?.toLowerCase())||p.hd!=='nekochat.xyz')return fail();
       const name='id-'+sign('name',p.sub).slice(0,26),ticket=uid(),home=uid(),script=uid();
-      handoffs.set(ticket,{name,key:sign('vault',p.sub),home,until:Date.now()+120000});
+      // Only claims from the verified ID token above, for display in Studio settings.
+      const profile={provider:'google',email:p.email,name:typeof p.name==='string'?p.name:''};
+      handoffs.set(ticket,{name,key:sign('vault',p.sub),home,profile,until:Date.now()+120000});
       const target='https://'+name+'.'+domain;
       res.setHeader('Set-Cookie',[nonceCookie+'='+attr+'; Max-Age=0',returnCookie+'='+home+attr+'; Max-Age=28800']);
       res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+target);

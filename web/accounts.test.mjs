@@ -126,6 +126,8 @@ it('keeps account MCP connections across logout and process restart until revoke
     const work=path.join(cwd,'.vimax/accounts/alice/work');
     await writeFile(path.join(work,'.vimax/sessions.json'),JSON.stringify({sessions:{p1:{session_id:'p1',project_name:'One'}}}));
     expect((await call('/api/mcp-connections')).status).toBe(401);
+    expect((await call('/api/account')).status).toBe(401);
+    expect((await call('/api/account',{cookie})).json()).toEqual({name:'alice',provider:'password'});
     expect((await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'x',scopes:['read']},origin:false})).status).toBe(403);
     const issued=await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'Claude Desktop',scopes:['read','edit']}});
     expect(issued.status).toBe(201);

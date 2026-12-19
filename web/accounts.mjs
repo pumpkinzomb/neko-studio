@@ -119,6 +119,11 @@ function expire(id){
   for(const r of s.live)r.destroy();
   if(![...sessions.values()].some(x=>x.name===s.name))workers.get(s.name)?.child.kill();
 }
+// Display identity from a verified ID token only. Never used for access decisions.
+function displayProfile(profile){
+  const text=(v,n)=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,n):'';
+  return {provider:['google','apple'].includes(profile?.provider)?profile.provider:'social',displayName:text(profile?.name,80),email:text(profile?.email,120)};
+}
 async function password(req){
   let raw='';
   for await(const chunk of req){raw+=chunk.toString();if(raw.length>2048)throw Error()}
@@ -128,7 +133,9 @@ const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Frame-Options','DENY');
-  res.setHeader('Referrer-Policy','no-referrer');
+  // same-origin, not no-referrer: under no-referrer browsers send `Origin: null` on form POSTs,
+  // which the origin checks below reject (password login, OAuth consent). Cross-origin requests still get no Referer.
+  res.setHeader('Referrer-Policy','same-origin');
   const send=(code,text='')=>{res.writeHead(code,{'Content-Type':'text/html;charset=utf-8'});res.end(text)};
   const redirect=location=>{res.writeHead(303,{Location:location});res.end()};
   try{
@@ -159,17 +166,17 @@ const server=createServer(async(req,res)=>{
       await publishingGateway.handle(req,res,url);return;
     }
     if(google&&((host===domain&&url.pathname==='/')||url.pathname.startsWith('/auth/social/'))){
-      return await google.handle({req,res,url,send,redirect,login:async(name,key,homePointer)=>{
+      return await google.handle({req,res,url,send,redirect,login:async(name,key,homePointer,profile)=>{
         const home=await workspace(name),token=random();
-        sessions.set(token,{name,home,key,homePointer,live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
+        sessions.set(token,{name,home,key,homePointer,profile:displayProfile(profile),live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
         res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
       }});
     }
     if(domain && url.pathname.startsWith('/auth/social/')){
-      return await social.handle({req,res,url,send,redirect,login:async(name,key)=>{
+      return await social.handle({req,res,url,send,redirect,login:async(name,key,profile)=>{
         const home=await workspace(name);
         const token=random();
-        sessions.set(token,{name,home,key,live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
+        sessions.set(token,{name,home,key,profile:displayProfile(profile),live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
         res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
         return redirect('/');
       }});
@@ -234,6 +241,10 @@ const server=createServer(async(req,res)=>{
       await publishingGateway.handle(req,res,url,session,id);return;
     }
     if(url.pathname==='/api/mcp-connections')return await mcp.manage(req,res,url,name);
+    if(url.pathname==='/api/account'&&req.method==='GET'){
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
+      return res.end(JSON.stringify({name,...(session.profile??{provider:'password'})}));
+    }
     if((url.pathname.startsWith('/api/agent/')&&url.pathname!=='/api/agent/start')||url.pathname==='/api/messages'||url.pathname==='/api/shot-actions')return send(403);
     const socketPath=await backend(name,session.home,session.key);
     if(!sessions.has(id))return send(401);

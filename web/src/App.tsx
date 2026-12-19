@@ -1,5 +1,5 @@
-import {CircleUserRound} from 'lucide-react';
 import {AccountEntry} from './AccountEntry';
+import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
 import {PublishPanel} from './publishing/PublishPanel';
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
@@ -50,7 +50,7 @@ import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
 import {NekoMark, Wordmark} from './Brand';
 import {GeneralSettings} from './GeneralSettings';
 import {McpSettings} from './McpSettings';
-import {PdChat} from './PdChat';
+import {PdChatComposer, PdChatStream, usePdChat} from './PdChat';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
@@ -60,11 +60,12 @@ const CONTEXT_TARGET = 160_000;
 type WorkspaceView = 'workspace' | 'settings';
 
 export default function App() {
-  const {t,locale} = useI18n();
+  const {t} = useI18n();
   // Account mode: the project chat runs the server-side AI PD instead of the local shell agent.
   const accountChat=location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
+  const pd = usePdChat(accountChat ? selectedSessionId : '');
   const [chat, setChat] = useState<ChatState>(() => createChatState());
   const [renderStage,setRenderStage]=useState<{id:string;value:import('./types').AgentEvent['stage']}>();
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
@@ -255,10 +256,11 @@ export default function App() {
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
+    const busy = accountChat ? pd.busy : chat.busy;
     // Empty chat snapshots must not scroll an opened production past its title.
-    if (!chat.busy && !chat.messages.length) return;
-    element.scrollTo({top: element.scrollHeight, behavior: chat.busy ? 'smooth' : 'auto'});
-  }, [chat.messages, chat.busy]);
+    if (!busy && !(accountChat ? pd.messages.length : chat.messages.length)) return;
+    element.scrollTo({top: element.scrollHeight, behavior: busy ? 'smooth' : 'auto'});
+  }, [chat.messages, chat.busy, pd.messages, pd.busy, pd.pendingText]);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -439,7 +441,7 @@ export default function App() {
   }
 
   const contextPercent = Math.min(100, Math.round((chat.promptTokens / CONTEXT_TARGET) * 100));
-  const hasConversation = chat.messages.length > 0 || chat.busy;
+  const hasConversation = accountChat ? pd.hasConversation : chat.messages.length > 0 || chat.busy;
   const plan = projectPlan.sessionId === selectedSessionId && selectedSessionId ? projectPlan : undefined;
   const selectedTitle = selectedSessionId ? sessionTitle(sessions.find((s) => s.sessionId === selectedSessionId), t) : '';
   const showPlan = !!plan && (!!plan.production || plan.status === 'error');
@@ -568,8 +570,10 @@ export default function App() {
               <p className="project-plan-loading" role="status">{t('projectPlan.loading')}</p>
             ) : hasConversation && (
               <div className={'message-stream' + (showPlan ? ' follows-plan' : '')}>
-                {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
-                {chat.busy && <ThinkingRow messages={chat.messages} />}
+                {accountChat ? <PdChatStream chat={pd}/> : <>
+                  {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
+                  {chat.busy && <ThinkingRow messages={chat.messages} />}
+                </>}
               </div>
             )}
           </div>
@@ -588,7 +592,7 @@ export default function App() {
             setDraft(command);
             textareaRef.current?.focus();
           }} />}
-          {accountChat ? <PdChat key={selectedSessionId} projectId={selectedSessionId} ko={locale==='ko'}/> :
+          {accountChat ? <PdChatComposer chat={pd}/> :
           <div className={`composer ${chat.busy ? 'is-busy' : ''}`}>
             <textarea
               ref={textareaRef}
@@ -751,7 +755,6 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
           <button onClick={onNew} title={t('nav.newProject')} aria-label={t('nav.newProject')}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
           <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace} title={t('nav.workspace')} aria-label={t('nav.workspace')}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
           <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings} title={t('nav.settings')} aria-label={t('nav.settings')}><Settings size={17} /><span>{t('nav.settings')}</span></button>
-          <AccountEntry />
         </nav>
         <div className="session-section">
           <div className="section-label"><span>{t('nav.projects')}</span></div>
@@ -775,6 +778,8 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
             {sessions.length === 0 && <span className="empty-list">{t('nav.noProjects')}</span>}
           </div>
         </div>
+        {/* One account slot: the signed-in chip, or the guest sign-in entry on a local Studio. */}
+        {isAccountMode() ? <SidebarAccount onSettings={onSettings}/> : <div className="primary-nav sidebar-account"><AccountEntry /></div>}
       </ResizablePanel>
     </>
   );
@@ -949,16 +954,7 @@ function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;the
   return (
     <section className="settings-view">
       <div className="settings-sections">
-        {(local||signedIn)&&<section className="config-section account-row">
-          <header><h2>{ko?'계정':'Account'}</h2>
-            <p>{signedIn?(ko?'이 계정의 프로젝트와 API 키를 사용합니다.':'Projects and API keys belong to this account.'):
-              (ko?'로그인하지 않아도 로컬에서 편집할 수 있어요.':'Edit locally without signing in.')}</p>
-          </header>
-          <div className="account-actions">
-            <span><CircleUserRound size={17}/>{signedIn?'@'+location.hostname.split('.')[0]:(ko?'게스트':'Guest')}</span>
-            {signedIn?<form method="post" action="/auth/logout"><button className="studio-secondary" type="submit">{ko?'로그아웃':'Sign out'}</button></form>:<AccountEntry settings/>}
-          </div>
-        </section>}
+        <AccountSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
         <section className="config-section channel-settings">
           <header><h2>{ko?'채널 연결':'Connected channels'}</h2>
@@ -966,8 +962,8 @@ function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;the
           </header>
           <PublishPanel title="" settings/>
         </section>
-        {signedIn&&<McpSettings ko={ko}/>}
       </div>
+      {signedIn&&<McpSettings/>}
       <div className="settings-subheader">
         <h2>{t('settings.providers')}</h2>
         {config && (

@@ -5302,3 +5302,8 @@ html[data-theme='dark'] .board-flow-actions .board-flow-run { color: var(--canva
  .settings-view .config-fields{grid-template-columns:minmax(0,1fr)}
  .channel-settings .publish-channel{font-size:11px}
 }
+
+/* AI PD edit rows: restore action inside an activity row. */
+.activity-row button.pd-restore{display:inline-flex;align-items:center;gap:4px;padding:0;color:var(--blue);font:inherit;background:transparent;border:0;cursor:pointer}
+.activity-row button.pd-restore:hover:not(:disabled){text-decoration:underline}
+.activity-row button.pd-restore:disabled{color:var(--faint);cursor:default}
