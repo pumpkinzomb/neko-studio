@@ -46,7 +46,7 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
 * `.github/workflows/studio.yml`: PR and main validation use the web suites plus
   native amd64 and arm64 builds and the isolated container test. Releases require
   main in the owner repository and the explicit repository variable
-  `STUDIO_PUBLISH=true`. The default is no registry write. No VM credentials or
+  `STUDIO_PUBLISH=true`. The same-named Actions secret is accepted only when the variable is unset. The default is no registry write. No VM credentials or
   public runners on the VM. Keep the separate public history; do not force push.
 * `ops/compose.vm.yaml`: single Linux VM, Python >=3.12, Docker Compose v2 with
   --wait. The external data volume must be dedicated, writable by

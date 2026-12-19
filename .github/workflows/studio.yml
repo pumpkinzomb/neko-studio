@@ -14,9 +14,22 @@ env:
   IMAGE: ghcr.io/pumpkinzomb/neko-studio
 jobs:
   test:
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Check explicit release opt-in
+        id: gate
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+        env:
+          RELEASE_FLAG: ${{ vars.STUDIO_PUBLISH || secrets.STUDIO_PUBLISH }}
+        run: |
+          if [[ "${RELEASE_FLAG,,}" =~ ^[[:space:]]*true[[:space:]]*$ ]]; then
+            echo "publish=enabled" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Publishing disabled. Set STUDIO_PUBLISH to true in repository Actions variables."
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -59,20 +72,20 @@ jobs:
         run: |
           docker run --rm -i --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=512m,mode=1777 --mount type=volume,dst=/data --entrypoint /app/.venv/bin/python studio:check - < tests/container_smoke.py
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+        if: needs.test.outputs.publish == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish tested candidate
-        if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+        if: needs.test.outputs.publish == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
         run: |
           ref="$IMAGE:ci-$GITHUB_RUN_ID-${{ matrix.arch }}"
           docker tag studio:check "$ref"
           docker push "$ref"
   release:
-    needs: image
-    if: vars.STUDIO_PUBLISH == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+    needs: [test, image]
+    if: needs.test.outputs.publish == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
