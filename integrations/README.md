@@ -87,3 +87,8 @@ The plugin uses the current directory by default. Set `VIMAX_WORKSPACE_ROOT` bef
 - `vimax_agent` delegates one turn to ViMax to discuss ideas, draft a script, or review project documents. Pass the session ID to use an existing project and include any context needed for that turn.
 
 Jobs run in the background and continue if the client disconnects. Use the returned job ID to check the result. Each workspace runs one MCP job at a time.
+
+## Neko Studio account integrations
+
+- [neko-studio-mcp-bridge](neko-studio-mcp-bridge/README.md): local stdio MCP bridge to the account MCP endpoint (read/edit).
+- [neko-studio-renderer](neko-studio-renderer/README.md) (Korean): renders the account's export jobs on your PC ("Render on my PC") with a render-only OAuth grant.
