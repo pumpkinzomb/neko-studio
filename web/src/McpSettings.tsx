@@ -97,7 +97,7 @@ export function McpSettings() {
     const open = expanded === d.id;
     const details: Array<[MessageKey, string]> = [
       ['mcp.detail.status', t(status(d))],
-      ['mcp.detail.access', d.scopes.map(s => t(s === 'edit' ? 'mcp.scope.edit' : 'mcp.scope.read')).join(' · ')],
+      ['mcp.detail.access', d.scopes.map(s => t(s === 'edit' ? 'mcp.scope.edit' : s === 'render' ? 'mcp.scope.render' : 'mcp.scope.read')).join(' · ')],
       ['mcp.detail.projects', d.projects ? t('mcp.projects.count', {count: d.projects.length}) : t('mcp.projects.all')],
       ['mcp.detail.client', [d.mcpClientName && d.mcpClientName !== d.clientName ? d.clientName : '', d.userAgent].filter(Boolean).join(' · ') || '—'],
       ['mcp.detail.connected', when(d.createdAt)],
@@ -110,7 +110,7 @@ export function McpSettings() {
         <button type="button" className="mcp-device-toggle" aria-expanded={open} title={t('mcp.details')} onClick={() => setExpanded(open ? undefined : d.id)}>
           <ChevronRight size={14} aria-hidden="true"/>
           <strong>{d.mcpClientName || d.clientName}</strong>
-          <i>{t(d.source === 'oauth' ? 'mcp.type.oauth' : 'mcp.type.manual')}</i>
+          <i>{t(d.scopes.includes('render') ? 'mcp.type.render' : d.source === 'oauth' ? 'mcp.type.oauth' : 'mcp.type.manual')}</i>
         </button>
         <span className="mcp-device-used">{t('mcp.device.lastUsed', {time: when(d.lastUsedAt)})}</span>
         {d.status === 'active' && <button type="button" className="studio-secondary" onClick={() => void disconnect(d)}>{t('mcp.disconnect')}</button>}

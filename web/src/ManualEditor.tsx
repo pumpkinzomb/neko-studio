@@ -18,6 +18,8 @@ import {independent,trackView,applyTrackView,timelineLength} from './independent
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
 import {ExportSettings,useOutput} from './ExportSettings';
+import {PcRenderStatus,createError,useRenderJobs} from './PcRender';
+import {exportChoice} from './renderDevice';
 import {tracks,activeItems,lockedChange,isSound} from './tracks';
 import {InsertControls,InsertPreview} from './VideoInserts';
 import {visibleInserts,sliceInserts} from './videoLayers';
@@ -278,6 +280,21 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  useEffect(()=>{if(active)pool(files)},[active,files]);
  const [checks,review]=useState<string[]>([]);
  const [proof,proofUrl]=useState('');
+ // Render on my PC: the account server queues the job, the user's render PC renders it (web/render-jobs.mjs).
+ const pc=useRenderJobs(id,active&&ready);
+ const onLocalhost=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+ const choice=exportChoice(pc.state,linked.length>0,onLocalhost);
+ async function renderOnPc(){review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
+ try{
+   status(t('PC 작업 등록 중','Queuing for your PC'));
+   for(const p of targets){
+     if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
+     // Device-linked files are found by the PC itself; server files must exist here.
+     if(clips.some(x=>!x.path.startsWith('local/')&&!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
+     const body=makeJob(id,draft,p,output,ratio);body.preview=false;
+     try{await pc.create(p,body)}catch(e){throw Error(createError(e,t))}
+   }
+ }catch(e){fail(e instanceof Error?e.message:String(e))}finally{status('')}}
  function exportRecipe(){
    try{
      if(view==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Check the source aspect ratio.'));
@@ -331,7 +348,7 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  <aside className="m-bin"><strong>{t('프로젝트 미디어','Media bin')}</strong>
  <label className="m-add">＋ {t('내 기기에서 연결','Link local files')}<input type="file" hidden multiple accept="video/*,image/*,audio/*" onChange={e=>{const list=Array.from(e.target.files||[]);e.target.value='';if(list.length)void linkLocal(list)}}/></label>
  <small>{t('업로드 없이 편집 · 다시 열면 같은 파일을 선택하세요.','No upload. Reselect the same files when reopening.')}</small>
- {linked.length>0&&<small>{t('Mac 개인용 · 첫 출력 시 파일 창에서 원본을 모두 다시 선택하세요. 원본은 업로드되지 않습니다.','Personal Mac: reselect all originals on first render. No media upload.')}</small>}
+ {linked.length>0&&<small>{pc.state.supported?t('내 PC에서 출력하면 렌더 PC가 연결한 폴더에서 같은 파일을 찾아요. 원본은 업로드되지 않습니다.','Render on my PC finds the same files in the render PC\'s linked folders. No media upload.'):t('Mac 개인용 · 첫 출력 시 파일 창에서 원본을 모두 다시 선택하세요. 원본은 업로드되지 않습니다.','Personal Mac: reselect all originals on first render. No media upload.')}</small>}
  {missingLocal.length>0&&<small role="alert">{t('다시 연결할 파일','Relink files')} · {missingLocal.length} {clips.filter(x=>missingLocal.includes(x.path)).map(x=>x.name).join(', ')}</small>}
  <TimelineSync key={id} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{change(independent(next),Math.max(0,next.clips.findIndex(x=>x.id===c?.id)));return localStorage.getItem(key)===JSON.stringify(independent(next))}}/>
  <label className="m-add">↑ {t('서버에 업로드','Upload to server')}<input type="file" hidden multiple accept="video/*,image/*,audio/*" onChange={async e=>{const fs=Array.from(e.target.files||[]);e.target.value='';status('Import');try{for(const f of fs)await uploadWorkspaceFile(id,f)}catch(x){fail(String(x))}finally{status('');refresh();getArtifacts(id).then(a=>pool(a.artifacts)).catch(e=>fail(String(e)))}}}/></label>
@@ -457,7 +474,9 @@ export function ManualEditor({id,files,refresh,active,startAt,onPosition}:{
  {proof&&active&&<div className="mx-proof"><video controls playsInline src={proof} onLoadStart={initPreviewVolume}/><button onClick={()=>proofUrl('')}>×</button></div>}
  <ExportSettings output={output} onChange={v=>{configure(v);proofUrl('');link([])}} ko={ko} portrait busy={!!progress}/>
  <footer>{linked.length>0&&<button type="button" disabled={!!progress||!c||!!missingLocal.length} title={t('현재 화면 비율 · 로컬 엔진에서 실행','Current layout · run in the local engine')} onClick={exportRecipe}>{t('로컬 렌더 지시서 저장','Save local render recipe')}</button>}<button disabled={!!progress||!c||!!missingLocal.length} onClick={()=>render(true)}>{t('전환·효과 미리보기','Preview mix')}</button>{(Object.keys(platforms) as Target[]).filter(p=>view==='none'?p==='none':p!=='none').map(p=><label key={p}><input type="checkbox" disabled={!!progress} checked={targets.includes(p)} onChange={()=>check(targets.includes(p)?targets.filter(x=>x!==p):[...targets,p])}/>{p==='none'?t('원본 비율','Original'):platforms[p]}</label>)}
- <button disabled={!targets.length||!clips.length||!!progress||!!missingLocal.length} onClick={()=>render()}>{progress||(linked.length?t('로컬 출력','Render locally'):t('선택 출력','Export selected'))}</button>
+ {pc.state.supported&&<button type="button" className={choice==='pc'?undefined:'m-secondary'} disabled={!targets.length||!clips.length||!!progress} title={t('계정 서버가 작업을 보내고 내 PC가 출력해요','The server sends the job and your PC renders it')} onClick={()=>void renderOnPc()}>{t('내 PC에서 출력','Render on my PC')}</button>}
+ <button className={choice==='pc'?'m-secondary':undefined} disabled={!targets.length||!clips.length||!!progress||!!missingLocal.length} onClick={()=>render()}>{progress||(linked.length?t('로컬 출력','Render locally'):t('선택 출력','Export selected'))}</button>
  {links.map(x=><a key={x.label} download={id+'-'+x.label+'.mp4'} href={x.url}>↓ {x.label}</a>)}
+ <PcRenderStatus pc={pc} t={t} clips={clips} ko={ko}/>
  {err&&<small role="alert">{err}</small>}</footer></section>
 }

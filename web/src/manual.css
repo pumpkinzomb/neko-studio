@@ -144,3 +144,9 @@
 .manual .motion-graph circle{fill:var(--blue);cursor:ns-resize}
 .manual .mask-pad{position:relative;aspect-ratio:1;max-width:135px;overflow:hidden;cursor:crosshair;margin:6px auto;border:1px solid var(--line)}
 .manual .mask-pad span{position:absolute;border:1px solid var(--blue);background:color-mix(in srgb,var(--blue) 14%,transparent);pointer-events:none}
+/* Render on my PC: the lead export is filled, the other one is outlined. */
+.manual footer button.m-secondary,.manual .m-pc button.m-secondary{background:var(--sidebar);color:var(--ink);border-color:var(--line-strong)}
+.manual .m-pc{display:flex;flex-direction:column;gap:3px;flex-basis:100%;min-width:0}
+.manual .m-pc-job{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.manual .m-pc-job.is-failed{color:var(--red)}
+.manual .m-pc button{padding:2px 8px;font-weight:500}
