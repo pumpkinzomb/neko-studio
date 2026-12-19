@@ -22,6 +22,7 @@ import {readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {parse, stringify} from 'yaml';
 import {appRoot, frameFormats as formats} from './server-lib.mjs';
+import {writeSettingsSummary} from './settings-summary.mjs';
 
 const SECTION_FIELDS = {
   llm: ['model_provider', 'model', 'base_url'],
@@ -33,7 +34,13 @@ const SECTION_FIELDS = {
 
 export async function readAgentConfig(repoRoot) {
   const {payload} = await loadConfig(repoRoot);
-  return publicConfig(payload);
+  return summarized(repoRoot, publicConfig(payload));
+}
+
+// Account workers keep a redacted, key-free copy for the account MCP server (settings-summary.mjs).
+async function summarized(repoRoot, config) {
+  if (vaultKey) await writeSettingsSummary(repoRoot, config).catch(() => console.warn('Settings summary was not saved'));
+  return config;
 }
 
 // Same precedence and defaults as agent_runtime/config.py, so the AI director
@@ -140,7 +147,7 @@ export async function saveAgentConfig(repoRoot, input) {
   const temporaryPath = `${configPath}.${process.pid}.tmp`;
   await writeFile(temporaryPath, seal(stringify(payload, {lineWidth: 0})), {mode: 0o600});
   await rename(temporaryPath, configPath);
-  return publicConfig(payload);
+  return summarized(repoRoot, publicConfig(payload));
 }
 
 async function loadConfig(repoRoot) {

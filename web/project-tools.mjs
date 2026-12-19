@@ -15,6 +15,7 @@ import {CONVERSATION_MAX_TEXT} from './conversation-store.mjs';
 import {createLocalStores} from './local-stores.mjs';
 import {createKeywordKnowledge} from './knowledge.mjs';
 import {readSavedProduction} from './production-projects.mjs';
+import {settingsView} from './settings-summary.mjs';
 import {applyTimeline, arrangeTimeline, checkTimeline, formatCaptions} from './timeline.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
@@ -219,20 +220,6 @@ function fullTimeline(data, projectId) {
   };
 }
 
-/** Only these settings fields are ever returned. Keys and full endpoint URLs are not among them. */
-function redactSettings(config) {
-  const host = (url) => { try { return url ? new URL(url).hostname : ''; } catch { return ''; } };
-  const roles = {};
-  for (const [role, section] of Object.entries(config?.sections ?? {})) {
-    const model = config.models?.[role];
-    roles[role] = {model: String(model?.current ?? section?.model ?? ''), provider: String(section?.model_provider ?? ''),
-      host: host(section?.base_url) || String(model?.host ?? ''), hasApiKey: section?.has_api_key === true,
-      ...(model ? {keySource: String(model.keySource ?? ''), lockedByEnvironment: model.locked === true} : {})};
-  }
-  const motion = Object.fromEntries(Object.entries(config?.motion ?? {}).map(([name, value]) => [name, {configured: value?.configured === true}]));
-  return {roles, motion, aspectRatios: Array.isArray(config?.aspectRatios) ? config.aspectRatios.filter((r) => typeof r === 'string') : []};
-}
-
 function productionView(production, detail) {
   const head = {title: production.title, idea: production.idea, synopsis: production.synopsis, style: production.style, preset: production.preset,
     language: production.language, targetSeconds: production.targetSeconds, continuity: production.continuity, avoid: production.avoid};
@@ -255,7 +242,7 @@ const renderView = (job) => ({id: job.id, label: job.label, status: job.status, 
  * search over the account's stored chunks: no provider calls.
  * services: optional host capabilities, each async; a tool that needs a missing one answers `unavailable`.
  *   signMedia(projectId, relativePath) -> URL   listRenders(projectId, limit) -> jobs
- *   publishStatus() -> {channels}               readSettings() -> readAgentConfig() result (redacted here)
+ *   publishStatus() -> {channels}               readSettings() -> readAgentConfig() result or stored summary, or null (redacted here)
  *   storyboardStatus(projectId) -> {state}|{error}   reviewExport(projectId, name, title, ctx) -> {status, review}
  * Every call takes an access context:
  *   {scopes: ['read','edit'], projects: null | string[], author: 'Claude Desktop', source: 'mcp' | 'pd'}
@@ -388,7 +375,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         inputTokens: n(r.input), outputTokens: n(r.output), cachedTokens: n(r.cached), usd: n(r.usd), incomplete: n(r.incomplete), failed: n(r.failed)}))};
     },
     async settings_read() {
-      return {status: 'ok', ...redactSettings(await services.readSettings())};
+      const settings = await services.readSettings();
+      if (!settings) return {status: 'unavailable', reason: 'No settings summary yet. Open Studio once (or save Settings) so it is written.'};
+      const {updatedAt} = settings;
+      return {status: 'ok', ...settingsView(settings), ...(typeof updatedAt === 'string' && updatedAt ? {updatedAt} : {})};
     },
     async export_review(args, ctx, {sessionId: id}) {
       const result = await services.reviewExport(id, args.name, args.check_title ? TITLE_PROBE : undefined, ctx);

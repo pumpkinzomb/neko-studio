@@ -382,6 +382,8 @@ if (process.env.NEKO_SOCKET && process.send) {
     if(msg?.type!=='vault')return;
     process.off('message',unlock);
     unlockAccount(msg.vault);
+    // Refresh the redacted settings summary the account MCP server reads (settings_read).
+    void readAgentConfig(repoRoot).catch(()=>{});
     server.listen(process.env.NEKO_SOCKET,()=>process.send?.('ready'));
   };
   process.on('message',unlock);

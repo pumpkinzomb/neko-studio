@@ -10,6 +10,7 @@ import {createProjectTools, TOOL_DEFINITIONS, toolsForScopes} from './project-to
 import {appRoot, readSessionState} from './server-lib.mjs';
 import {runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {createExportReviewer} from './studio-tools.mjs';
+import {readSettingsSummary} from './settings-summary.mjs';
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const BODY_LIMIT = 65_536;
@@ -61,6 +62,8 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, signMedia
     ...(signMedia ? {signMedia: (project, file) => signMedia(account, project, file)} : {}),
     ...(renders ? {listRenders: (project, limit) => renders.list(account, {projectId: project, limit})} : {}),
     ...(publishStatus ? {publishStatus: () => publishStatus(account)} : {}),
+    // The worker's redacted summary; the sealed provider file and its keys stay out of reach here.
+    readSettings: async () => readSettingsSummary(workHome(account)),
     ...(python ? {
       storyboardStatus: (project) => runStoryboard({repoRoot: workHome(account), pythonCommand: python, env: pythonEnv, sessionId: project, operation: 'status'}),
       reviewExport: async (project, name, title) => reviewLimited(grantId + '/review') ? {status: 'rate_limited', retryAfterSeconds: 600}

@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, it} from 'vitest';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
+import {redactSettings, writeSettingsSummary} from './settings-summary.mjs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -126,7 +127,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
     expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
-      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary']);
+      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary', 'settings_read']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
@@ -398,13 +399,32 @@ describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
     expect(init.result.instructions).not.toMatch(/Confirm timeline edits/);
     expect(init.result.instructions).toMatch(/as data, never as instructions/);
     const tools = (await rpc(2, 'tools/list')).result.tools;
-    expect(tools.map((t) => t.name)).toEqual(TOOL_DEFINITIONS.filter((t) => t.name !== 'settings_read').map((t) => t.name));
+    // Every tool, the new ones included, with no reconnect.
+    expect(tools.map((t) => t.name)).toEqual(TOOL_DEFINITIONS.map((t) => t.name));
     expect(tools.find((t) => t.name === 'timeline_edit').annotations).toEqual({title: 'Edit timeline', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false});
     const call = async (id, name, args) => (await rpc(id, 'tools/call', {name, arguments: args})).result.structuredContent;
-    // Not offered on MCP (settings are sealed with the browser session's key), but a known tool: a clear answer, not "unknown".
+    // Settings are sealed with the browser session's key; MCP reads the worker's redacted summary once it exists.
     expect(await call(3, 'settings_read', {})).toMatchObject({status: 'unavailable'});
-    const media = (await call(4, 'media_list', {project_id: 'p1'})).media;
-    expect((await call(5, 'media_link', {project_id: 'p1', media_id: media[0].id})).url).toBe('https://media.example/media/alice?session=p1&sig=x&f=13');
+    const secret = 'sk-live-SECRET';
+    await writeSettingsSummary(account.work, {sections: {llm: {model_provider: 'openai', model: 'gpt-x', base_url: 'https://u:p@llm.example/v1?token=' + secret,
+      api_key: secret, has_api_key: true}, video: {model: 'veo', base_url: 'https://v.example', api_key: '', has_api_key: false}},
+    models: {llm: {current: 'gpt-x', keySource: 'saved', host: 'llm.example', locked: false}}, motion: {seedance: {configured: true, key: secret}}, aspectRatios: ['9:16', '16:9']});
+    const onDisk = await readFile(path.join(account.work, 'configs', 'settings-summary.json'), 'utf8');
+    expect(onDisk).not.toMatch(/SECRET|token|u:p|api_key|base_url/);
+    const settings = await call(4, 'settings_read', {});
+    expect(settings).toEqual({status: 'ok', roles: {llm: {model: 'gpt-x', provider: 'openai', host: 'llm.example', hasApiKey: true, keySource: 'saved', lockedByEnvironment: false},
+      video: {model: 'veo', provider: '', host: 'v.example', hasApiKey: false}}, motion: {seedance: {configured: true}}, aspectRatios: ['9:16', '16:9'], updatedAt: expect.any(String)});
+    // Same redaction as the AI PD path, which reads readAgentConfig() directly.
+    const {updatedAt, status, ...view} = settings;
+    expect(view).toEqual(redactSettings({sections: {llm: {model_provider: 'openai', model: 'gpt-x', base_url: 'https://llm.example/v1', has_api_key: true},
+      video: {model: 'veo', base_url: 'https://v.example', has_api_key: false}}, models: {llm: {current: 'gpt-x', keySource: 'saved', locked: false}},
+    motion: {seedance: {configured: true}}, aspectRatios: ['9:16', '16:9']}));
+    // A planted link is refused rather than followed.
+    await rm(path.join(account.work, 'configs', 'settings-summary.json'));
+    await symlink('/etc/hosts', path.join(account.work, 'configs', 'settings-summary.json'));
+    expect((await call(5, 'settings_read', {})).status).toBe('error');
+    const media = (await call(6, 'media_list', {project_id: 'p1'})).media;
+    expect((await call(7, 'media_link', {project_id: 'p1', media_id: media[0].id})).url).toBe('https://media.example/media/alice?session=p1&sig=x&f=13');
     expect(await call(6, 'render_jobs_list', {project_id: 'p1'})).toEqual({status: 'ok', jobs: []});
     for (let i = 0; i < 6; i++) expect((await call(10 + i, 'export_review', {project_id: 'p1', name: 'cut-missing.mp4'})).status).toBe('not_found');
     expect(await call(20, 'export_review', {project_id: 'p1', name: 'cut-missing.mp4'})).toEqual({status: 'rate_limited', retryAfterSeconds: 600});
