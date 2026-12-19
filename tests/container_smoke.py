@@ -26,7 +26,8 @@ else:
     assert not any(Path(p).exists() for p in ['.git', '.working_dir', '.vimax', 'configs/agent.local.yaml'])
     assert not list(Path('web').rglob('.env*'))
 assert not list(root.iterdir()), 'Use only a fresh, empty, temporary data volume'
-password = urlencode({'password': secrets.token_hex(24)}).encode()
+passphrase = secrets.token_hex(24)
+password = urlencode({'password': passphrase, 'confirm': passphrase, 'agree': 'yes'}).encode()
 host = 'alice.localhost:4174'
 
 

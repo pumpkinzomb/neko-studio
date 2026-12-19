@@ -5,14 +5,14 @@ import {snapMove,snapPoints} from './trimModel';
 import {useEffect,useLayoutEffect,useRef,useState,type DragEvent,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {arrangement,type Draft} from './manualModel';
-import {activeLanes,lanes,place,sceneAt,setLane,type Lane,type Source} from './laneEdit';
+import {activeLanes,lanes,place,shiftGroup,sceneAt,setLane,type Lane,type Source} from './laneEdit';
 import {frameStep} from './TimelineZoom';
 import type {Artifact} from './types';
 import './laneMenu.css';
 
 export type LaneProps={draft:Draft;commit:(next:Draft,ms?:number)=>void;busy:boolean};
 type Menu={x:number;y:number;ms:number;lane?:Lane;slot?:number;id?:string};
-type Props=LaneProps & {importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
+type Props=LaneProps & {importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number,muted?:boolean,rate?:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
 export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,commit,busy,ko,assets,at,jump}:Props){
  const [menu,open]=useState<Menu>();
  const [notice,tell]=useState('');
@@ -20,6 +20,15 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
  const box=useRef<HTMLDivElement>(null);
  const drag=useRef<{source:Source;offset:number;duration:number}>();
  const {clips}=draft;
+ const [selection,select]=useState<{items:typeof draft.overlays;slots:number[]}>({items:undefined,slots:[]});
+ const items=clips[0]?.inserts;
+ const picked=selection.items===items?selection.slots:[];
+ useEffect(()=>{
+   if(!picked.length)return;
+   const clear=(e:KeyboardEvent)=>{if(e.key==='Escape')select({items,slots:[]})};
+   window.addEventListener('keydown',clear);
+   return ()=>window.removeEventListener('keydown',clear);
+ },[selection,items]);
  const list=tracks(draft),enabled=list.map(t=>t.id);
  const [editing,rename]=useState<number>();
  function finish(row:Track,name:string){
@@ -116,11 +125,19 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
      setHover({lane,ms,snapped});return;
    }
    drag.current=undefined;setHover(undefined);
+   if(source&&'slot' in source&&source.slot!=null&&picked.length>1&&picked.includes(source.slot)){
+     if(source.lane!==lane||!items)return tell(t('묶음은 원래 트랙에서 좌우로 이동하세요.','Move the group horizontally on its original tracks.'));
+     const next=shiftGroup(draft,picked,ms-items[source.slot].at);
+     if(typeof next==='string')return tell(next==='negative'?t('시작점보다 앞이에요.','Before timeline start.'):
+       next==='locked'?t('잠긴 트랙이 있어요.','A track is locked.'):t('다른 클립과 겹쳐요.','Overlaps another clip.'));
+     select({items:next.clips[0].inserts,slots:picked});
+     tell('');commit(next,ms);return;
+   }
    if(local)return put(local.source,lane,ms);
    const rawIndex=e.dataTransfer.getData('scene');
    if(rawIndex!==''){
      const clip=main.clips[Number(rawIndex)];
-     if(clip)put({path:clip.path,sourceMs:clip.startMs,duration:clip.durationMs},lane,ms);
+     if(clip)put({path:clip.path,sourceMs:clip.startMs,rate:clip.rate,duration:clip.durationMs},lane,ms);
      return;
    }
    const f=playable.find(a=>a.path===e.dataTransfer.getData('media'));
@@ -128,21 +145,31 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
  };
  const rows=list.map(({id:lane,locked,hidden,type,collapsed})=><div data-type={type} key={lane} data-lane={lane} className="insert-lane" data-over={hover?.lane===lane}
   title={t('미디어를 끌어 넣거나 우클릭하세요 · V1은 복사','Drop media or right-click · V1 copies here')}
+  onClick={e=>{if(e.target===e.currentTarget)select({items,slots:[]})}}
   onContextMenu={e=>show(e,lane,undefined,msAt(e.currentTarget,e.clientX))}
   onDragOver={e=>handle(e,lane,false)} onDrop={e=>handle(e,lane,true)}
   onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHover(undefined)}}>
   {clips.flatMap((clip,i)=>(clip.inserts??[]).map((v,slot)=>{
     if(v.lane!==lane)return null;
     const start=starts[i]+v.at;
-    return <button key={clip.id+':'+slot} title={v.label||v.path} draggable={!busy&&!locked} data-muted={!!v.hidden||!!hidden}
+    return <button key={clip.id+':'+slot} aria-pressed={picked.includes(slot)} title={(v.label||v.path)+t(' · Shift+클릭으로 여러 클립 선택',' · Shift-click to select multiple clips')} draggable={!busy&&!locked} data-muted={!!v.hidden||!!hidden}
       onContextMenu={e=>show(e,lane,clip.id,start,slot)}
       onDragStart={e=>{
         const r=e.currentTarget.getBoundingClientRect();
+        if(!picked.includes(slot))select({items,slots:[]});
         drag.current={duration:v.duration,source:{id:clip.id,lane,slot},offset:Math.round(v.duration*Math.min(1,Math.max(0,e.clientX-r.left)/Math.max(1,r.width)))};
         e.dataTransfer.setData('application/x-neko-overlay',clip.id);e.dataTransfer.effectAllowed='move';
       }} onDragEnd={()=>{drag.current=undefined;setHover(undefined)}}
-      onClick={e=>{e.stopPropagation();jump(start)}} style={{left:pct(start),width:pct(v.duration)}}>
-      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration)}</button>
+      onClick={e=>{
+        e.stopPropagation();
+        if(e.shiftKey||e.metaKey||e.ctrlKey){
+          if(!busy&&!locked)select({items,slots:picked.includes(slot)?picked.filter(x=>x!==slot):[...picked,slot]});
+          return;
+        }
+        select({items,slots:locked?[]:[slot]});jump(start);
+      }} style={{left:pct(start),width:pct(v.duration)}}>
+      {v.keyframes?.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><b className="motion-diamond" key={k.ms} aria-hidden="true" style={{left:100*k.ms/v.duration+'%'}}>◆</b>)}
+      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,row?.type!=='audio',v.rate)}</button>
   }))}
   {!locked&&!collapsed&&handles(lane)}
   {hover?.lane===lane&&<span className="drop-marker" data-snapped={hover.snapped} style={{left:pct(hover.ms)}}/>}
@@ -177,5 +204,5 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
    </>}
    {(['visual','text','audio'] as const).map(k=><button role="menuitem" key={k} onClick={()=>commit(addRow(draft,k,ko))}>＋ {roleName(k,ko)}</button>)}
  </div>,document.body);
- return {labels,list,rows,enabled,popup,notice,show,msAt};
+ return {labels,list,rows,enabled,popup,notice:notice||(picked.length>1?t(picked.length+'개 선택 · 좌우로 이동 · Esc 해제',picked.length+' selected · drag horizontally · Esc clears'):''),show,msAt};
 }

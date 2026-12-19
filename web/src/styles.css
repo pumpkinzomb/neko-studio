@@ -1191,30 +1191,6 @@ html[data-theme='dark'] .creation-mode {
   scrollbar-color: #d5dae0 transparent;
 }
 
-.settings-view > header {
-  display: flex;
-  max-width: 980px;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-  margin: 0 auto 28px;
-}
-
-.settings-view > header span:first-child {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.settings-view h1 {
-  margin: 5px 0 0;
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: 0;
-}
-
 .settings-save-group {
   display: flex;
   align-items: center;
@@ -1236,8 +1212,9 @@ html[data-theme='dark'] .creation-mode {
   color: var(--green);
 }
 
-.settings-save {
+button.studio-primary,button.studio-secondary {
   display: inline-flex;
+  justify-content: center;
   height: 34px;
   align-items: center;
   gap: 7px;
@@ -1251,7 +1228,13 @@ html[data-theme='dark'] .creation-mode {
   cursor: pointer;
 }
 
-.settings-save:hover:not(:disabled) {
+button.studio-secondary {
+  background:transparent;
+  color:var(--ink);
+  border:1px solid var(--line-strong);
+}
+button.studio-secondary:hover:not(:disabled){background:var(--surface-soft)}
+button.studio-primary:hover:not(:disabled) {
   background: var(--blue);
 }
 
@@ -2906,7 +2889,7 @@ html[data-theme='dark'] .send-button.stop {
   background: #252a30;
 }
 
-html[data-theme='dark'] .settings-save,
+html[data-theme='dark'] button.studio-primary,
 html[data-theme='dark'] .send-button:not(.stop):not(:disabled),
 html[data-theme='dark'] .dialog-actions button.primary {
   color: #111318;
@@ -3332,14 +3315,6 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 
   .settings-view {
     padding: 26px 16px 40px;
-  }
-
-  .settings-view > header {
-    align-items: flex-start;
-  }
-
-  .settings-view h1 {
-    font-size: 21px;
   }
 
   .settings-save-group > span {
@@ -4575,14 +4550,19 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
 
 /* Full production inside the planner -------------------------------------- */
 .empty-state-planners {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  width: min(100%, 680px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr));
+  grid-auto-rows: 1fr;
+  justify-items: center;
   gap: 10px;
   margin-top: 22px;
 }
 
 .empty-state-planners .empty-state-planner {
+  width: min(100%, 335px);
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin-top: 0;
 }
 
@@ -5287,3 +5267,38 @@ html[data-theme='dark'] .board-flow-actions .board-flow-run { color: var(--canva
 .motion-box small{overflow-wrap:anywhere;line-height:1.45}
 .motion-box pre{font:inherit;white-space:pre-wrap;overflow:auto;max-height:12em;margin:0}
 .motion-box [role=alert]{color:#ee986f}
+
+.studio-info,.model-health {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:12px;line-height:1.55}
+.studio-info a,.model-health button {color:var(--blue);text-underline-offset:3px}
+.studio-info label {flex-basis:100%}
+.model-health {grid-column:1/-1;color:var(--muted);overflow-wrap:anywhere}
+.model-health small,#composer-model-options small {font-size:11px}
+.model-health button {background:none;border:0;padding:2px 0;cursor:pointer;font:inherit;margin-left:auto}
+#composer-model-options {max-height:min(66dvh,540px);width:min(390px,calc(100% - 20px))}
+
+.settings-view{container-type:inline-size;padding-top:6px}
+.settings-view>.settings-sections:first-child{border-top:0}
+.settings-view .config-section>header p,.settings-byok{font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.settings-view .config-section>header h2{font-size:14px}
+.settings-view .config-fields label>.settings-select select{font-size:13px}
+.settings-view .account-row{align-items:center}
+.account-actions,.account-actions>span{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.account-actions{justify-content:space-between;min-width:0;overflow-wrap:anywhere}
+.channel-settings .publish-panel{min-width:0;margin:0;border:0;background:none}
+.channel-settings .publish-body{padding:0;gap:8px}
+.channel-settings .publish-field{gap:12px}
+.channel-settings .publish-channels{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;background:var(--surface-soft)}
+.channel-settings .publish-channel{min-width:0;padding:9px 2px;overflow-wrap:anywhere;color:var(--ink)}
+.channel-settings .publish-channel.is-selected{background:var(--surface);box-shadow:0 0 0 1px var(--line-strong)}
+.channel-settings .publish-channel small{display:block;font-weight:400;color:var(--muted);margin-top:4px}
+.channel-settings .publish-note{line-height:1.6;font-size:12px;overflow-wrap:anywhere}
+.channel-settings summary{color:var(--blue);cursor:pointer;margin-top:4px}
+.settings-view>.studio-info,.settings-byok{max-width:980px;margin:20px auto;color:var(--muted)}
+.settings-view>.studio-info{gap:10px 20px;padding:14px 0}
+.settings-view>.studio-info a{color:var(--muted);text-decoration:none}
+.settings-view>.studio-info a:hover{color:var(--blue);text-decoration:underline}
+@container (max-width:620px){
+ .settings-view .config-section{grid-template-columns:minmax(0,1fr);gap:14px;padding:20px 0}
+ .settings-view .config-fields{grid-template-columns:minmax(0,1fr)}
+ .channel-settings .publish-channel{font-size:11px}
+}

@@ -1,3 +1,5 @@
+import {CircleUserRound} from 'lucide-react';
+import {AccountEntry} from './AccountEntry';
 import {PublishPanel} from './publishing/PublishPanel';
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
@@ -63,6 +65,7 @@ export default function App() {
   const [renderStage,setRenderStage]=useState<{id:string;value:import('./types').AgentEvent['stage']}>();
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [shotAction, setShotAction] = useState<{shot: string; action: string} | null>(null);
+  const [providerFocus,focusProvider]=useState<string>();
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
   const [mode, setMode] = useState<CreationMode>('chat');
   const experimental = mode === 'experimental';
@@ -464,6 +467,7 @@ export default function App() {
           setMobileSidebarOpen(false);
         }}
         onSettings={() => {
+          focusProvider(undefined);
           setWorkspaceView('settings');
           setMobileSidebarOpen(false);
         }}
@@ -523,7 +527,7 @@ export default function App() {
               )}
               <div className="workspace-title-copy">
                 <strong>{t('settings.title')}</strong>
-                <span>configs/agent.local.yaml</span>
+
               </div>
             </div>
           </header>
@@ -566,7 +570,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <SettingsView theme={theme} onTheme={setTheme} />
+          <SettingsView providerFocus={providerFocus} theme={theme} onTheme={setTheme} />
         )}
 
         {workspaceView === 'workspace' && <div className="composer-zone">
@@ -643,7 +647,7 @@ export default function App() {
               >
                 <Plus size={20} />
               </button>
-              <ComposerModels onSettings={()=>setWorkspaceView('settings')} experimental={experimental} key={mode} busy={chat.busy} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
+              <ComposerModels onSettings={role=>{focusProvider(role);setWorkspaceView('settings')}} experimental={experimental} key={mode} busy={chat.busy} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
                 onRatio={setDraftRatio} onNewProject={openNewProjectDialog} />
               {!experimental && <ComposerSkills busy={chat.busy}/>}
               <div className="composer-spacer" />
@@ -742,6 +746,7 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
           <button onClick={onNew} title={t('nav.newProject')} aria-label={t('nav.newProject')}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
           <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace} title={t('nav.workspace')} aria-label={t('nav.workspace')}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
           <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings} title={t('nav.settings')} aria-label={t('nav.settings')}><Settings size={17} /><span>{t('nav.settings')}</span></button>
+          <AccountEntry />
         </nav>
         <div className="session-section">
           <div className="section-label"><span>{t('nav.projects')}</span></div>
@@ -886,8 +891,11 @@ const CONFIG_SECTIONS: Array<{key: keyof AgentConfig['sections']; title: Message
   {key: 'reranker', title: 'settings.reranker', description: 'settings.reranker.description'},
 ];
 
-function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) => void}) {
-  const {t} = useI18n();
+function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;theme: Theme; onTheme: (theme: Theme) => void}) {
+  const {t,locale} = useI18n();
+  const ko=locale==='ko';
+  const signedIn=location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]');
+  const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   const [config, setConfig] = useState<AgentConfig>();
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -903,6 +911,9 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(()=>{
+    if(!loading&&providerFocus)document.getElementById('provider-key-'+providerFocus)?.focus();
+  },[loading,providerFocus]);
   function update(section: keyof AgentConfig['sections'], field: keyof ConfigSection, value: string) {
     setStatus('');
     setSaved(false);
@@ -932,14 +943,24 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
 
   return (
     <section className="settings-view">
-      <header>
-        <div><span>{t('settings.eyebrow')}</span><h1>{t('settings.title')}</h1></div>
-        {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&<form method="post" action="/auth/logout"><button type="submit">@{location.hostname.split('.')[0]} · {document.documentElement.lang==='ko'?'로그아웃':'Sign out'}</button></form>}
-      </header>
       <div className="settings-sections">
-        {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&<section className="config-section"><header><h2>BYOK · Bring your own key</h2><p>{document.documentElement.lang==='ko'?'AI 감독은 이 계정에 저장한 LLM 키로만 호출합니다. 사용료는 제공자가 청구하며 Studio 크레딧으로 자동 전환하지 않습니다. 샷 영상 생성은 전용 키와 별도 승인이 필요합니다.':'AI Director only uses your own LLM key. Your provider bills usage. No Studio credit fallback. Shot generation uses separate keys and explicit approval.'}</p></header></section>}
+        {(local||signedIn)&&<section className="config-section account-row">
+          <header><h2>{ko?'계정':'Account'}</h2>
+            <p>{signedIn?(ko?'이 계정의 프로젝트와 API 키를 사용합니다.':'Projects and API keys belong to this account.'):
+              (ko?'로그인하지 않아도 로컬에서 편집할 수 있어요.':'Edit locally without signing in.')}</p>
+          </header>
+          <div className="account-actions">
+            <span><CircleUserRound size={17}/>{signedIn?'@'+location.hostname.split('.')[0]:(ko?'게스트':'Guest')}</span>
+            {signedIn?<form method="post" action="/auth/logout"><button className="studio-secondary" type="submit">{ko?'로그아웃':'Sign out'}</button></form>:<AccountEntry settings/>}
+          </div>
+        </section>}
         <GeneralSettings theme={theme} onTheme={onTheme} />
-        <PublishPanel title="" settings/>
+        <section className="config-section channel-settings">
+          <header><h2>{ko?'채널 연결':'Connected channels'}</h2>
+            <p>{ko?'게시할 계정을 플랫폼별로 관리하세요.':'Manage publishing accounts by platform.'}</p>
+          </header>
+          <PublishPanel title="" settings/>
+        </section>
       </div>
       <div className="settings-subheader">
         <h2>{t('settings.providers')}</h2>
@@ -947,12 +968,13 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
           <div className="settings-save-group">
             {saved && <span className="is-saved" role="status">{t('common.saved')}</span>}
             {status && <span className="is-error" role="alert">{status}</span>}
-            <button className="settings-save" onClick={() => void save()} disabled={saving}>
+            <button className="settings-save studio-primary" onClick={() => void save()} disabled={saving}>
               <Save size={15} />{t(saving ? 'common.saving' : 'common.save')}
             </button>
           </div>
         )}
       </div>
+      {signedIn&&<p className="settings-byok">{ko?'AI 감독은 계정에 저장한 LLM 키를 사용하며 제공사가 요금을 청구합니다. 크레딧으로 자동 전환되지 않아요. 샷 생성에는 전용 키와 별도 승인이 필요합니다.':'AI Director uses your own key. Your provider bills usage; there is no Studio credit fallback. Shot generation needs separate keys and explicit approval.'}</p>}
       {loading ? <div className="settings-loading" role="status">{t('settings.loading')}</div>
         : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
         : (
@@ -968,6 +990,9 @@ function SettingsView({theme, onTheme}: {theme: Theme; onTheme: (theme: Theme) =
             ))}
           </div>
         )}
+        <nav className="studio-info" aria-label="Neko Studio">
+          {['index','privacy','terms','data-deletion','contact'].map((slug,i)=><a key={slug} href={'/site/'+slug+'.html'} target="_blank" rel="noreferrer">{(ko?['서비스 소개','개인정보처리방침','이용약관','데이터 삭제','문의']:['About','Privacy','Terms','Data deletion','Contact'])[i]}</a>)}
+        </nav>
     </section>
   );
 }
@@ -980,7 +1005,7 @@ function ConfigSectionEditor({definition, value, onChange}: {
   const {t,locale} = useI18n();
   const ko=locale==='ko';
   const kind=definition.key;
-  const presets:Record<string,[string,string]>={OpenRouter:['https://openrouter.ai/api/v1',kind==='llm'?'openai/gpt-4o':kind==='image'?'openai/gpt-image-2':'google/veo-3.1-lite']};
+  const presets:Record<string,[string,string]>={OpenRouter:['https://openrouter.ai/api/v1',kind==='llm'?'google/gemini-3.5-flash':kind==='image'?'openai/gpt-image-2':'google/veo-3.1-lite']};
   if(kind==='llm')presets.OpenAI=['https://api.openai.com/v1','gpt-4o'];
   else presets['Google Gemini']=['https://generativelanguage.googleapis.com/v1beta',kind==='image'?'gemini-2.5-flash-image':'veo-3.1-fast-generate-preview'];
   const selected=Object.keys(presets).find(name=>presets[name][0]===value.base_url.replace(/\/+$/,''))||'';
@@ -1007,7 +1032,7 @@ function ConfigSectionEditor({definition, value, onChange}: {
         <label className="config-field-wide">
           <span>{t('config.apiKey')} <i className={value.has_api_key ? 'is-configured' : ''}>{t(value.has_api_key ? 'config.configured' : 'config.notConfigured')}</i></span>
           {(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))&&value.has_api_key&&<button type="button" onClick={()=>{onChange('api_key','');onChange('remove_key',value.remove_key==='yes'?'':'yes')}}>{value.remove_key==='yes'?(ko?'키 삭제 취소':'Undo removal'):(ko?'저장 시 키 삭제':'Remove key on save')}</button>}
-          <input type="password" disabled={value.remove_key==='yes'} value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={t(value.has_api_key ? 'config.keepKey' : 'config.enterKey')} autoComplete="off" />
+          <input id={'provider-key-'+kind} type="password" disabled={value.remove_key==='yes'} value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={t(value.has_api_key ? 'config.keepKey' : 'config.enterKey')} autoComplete="off" />
         </label>
       </div>
     </section>
@@ -1147,7 +1172,7 @@ function MotionKeys({config,update}:{config:AgentConfig;update:(value:AgentConfi
   const ko=useI18n().locale==='ko';
   const motion=config.motion;
   return <section className="config-section">
-    <h3>{ko?'샷 영상 생성 · 개인 키':'Shot generation · BYOK'}</h3>
+    <header><h2>{ko?'샷 영상 생성':'Shot generation'}</h2><p>{ko?'영상 생성에 사용할 개인 API 키를 등록하세요.':'Use your own API keys for video generation.'}</p></header>
     {!motion?<small>{ko?'영상 생성 서버 업데이트가 필요해요.':'Update the Studio server to enable generation.'}</small>:
     <div className="config-fields">{(['magi','seedance'] as const).map(provider=>{
       const entry=motion[provider];

@@ -41,7 +41,7 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   neko-studio:local - < tests/container_smoke.py
 ```
 
-### Inactive single-VM templates (not installed)
+### Opt-in single-VM deployment
 
 * `.github/workflows/studio.yml`: PR and main validation use the web suites plus
   native amd64 and arm64 builds and the isolated container test. Releases require
@@ -49,7 +49,7 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   `STUDIO_PUBLISH=true`. The default is no registry write. No VM credentials or
   public runners on the VM. Keep the separate public history; do not force push.
 * `ops/compose.vm.yaml`: single Linux VM, Python >=3.12, Docker Compose v2 with
-  --wait and Buildx. The external data volume must be dedicated, writable by
+  --wait. The external data volume must be dedicated, writable by
   UID 10001, with a disk retention policy. Never reuse the personal checkout or
   its data. Provision the first account in a private local instance first.
 * `ops/Caddyfile` assumes a host proxy, root + wildcard DNS and provisioned
@@ -70,7 +70,19 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   via python3 with the above environment. The operator is responsible for read-only
   registry access. Cache the prior image for rollback. No initial release is automatic.
   `sync` follows stable by immutable digest only after opt-in. It snapshots before
-  switching releases. A failing health check reactivates the previous image, not
+  switching releases. The VM verifies the repository label and the current public
+  GitHub main revision, then pins the pulled registry digest. To adopt an existing
+  Compose install, set STUDIO_COMPOSE_ENV=/opt/neko-studio/.env and set the
+  rollback-only STUDIO_BOOTSTRAP and STUDIO_BOOTSTRAP_ID to the verified running
+  local tag and its full sha256 image ID. Set STUDIO_RESERVE_BYTES for disk headroom.
+  Install ops/neko-studio@.service and both timers under /etc/systemd/system,
+  daemon-reload, test backup and isolated restore, then enable the timers.
+  Backup at 04:00 Asia/Seoul stops Studio briefly; sessions may require login.
+  Sync polls every 15 minutes and does not restart an unchanged digest.
+  Google-only deployments also need STUDIO_LOGIN=yes. The domain proxy must
+  forward the exact /api/publishing/youtube/callback path to the gateway.
+  Never install the YouTube app secret in GitHub Actions or a browser.
+   A failing health check reactivates the previous image, not
   an older database. Keep schema migrations backwards compatible. Before upgrades
   and scheduled shutdowns drain all renders; this is a downtime-based preview.
 * The two optional systemd timers invoke neko-studio@.service: daily cold backup at
@@ -86,3 +98,36 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   `.venv/bin/python -m tests.container_smoke --local` (or pipe the script to
   `.venv/bin/python - --local`). The latter uses random loopback ports and a
   temporary test root. HTTPS origins are simulated; no TLS or VM is provisioned.
+
+### Invitation-only Google / Apple preview
+
+Use ops/compose.vm.yaml plus -f ops/compose.login.yaml for a manual HTTPS preview.
+For release.py set STUDIO_LOGIN=yes in /etc/neko/vm.env. Deploy, backup restart and rollback then use the same override.
+Install /etc/neko/login.env as a regular 0600 file owned by container UID 10001,
+outside Git and outside studio-data. Do not paste credentials into logs or chats.
+- NEKO_LOGIN_MASTER: generate a random 32-byte secret (64 hex digits) once,
+  retain in a separate protected backup. Changing it changes workspace IDs and vault keys.
+- NEKO_LOGIN_EMAILS: comma-separated preapproved, provider-verified addresses.
+  Apple Hide My Email requires inviting the relay address instead.
+- Google web client: NEKO_GOOGLE_CLIENT_ID and NEKO_GOOGLE_CLIENT_SECRET.
+  Register https://studio.nekochat.xyz/auth/social/google/callback.
+- Apple dedicated Services ID: NEKO_APPLE_CLIENT_ID, NEKO_APPLE_TEAM_ID,
+  NEKO_APPLE_KEY_ID and NEKO_APPLE_PRIVATE_KEY (quoted PKCS8 with escaped newlines).
+  Register studio.nekochat.xyz and https://studio.nekochat.xyz/auth/social/apple/callback.
+- Both require the base and wildcard DNS/TLS. Never log callback query strings or bodies.
+  Configure only ready providers. Do not grant publishing scopes for login.
+  Google, Apple and local logins intentionally open different workspaces, even for
+  the same email. Removing an invitation blocks future login, not existing sessions.
+  Restrict this to trusted testers: account workers share a container and OS user.
+
+### Production Google-only gateway
+
+Use ops/Caddyfile.google with the login overlay. Set NEKO_LOGIN_MODE=google,
+NEKO_GOOGLE_CLIENT_ID (public GIS web ID), NEKO_LOGIN_MASTER and NEKO_LOGIN_EMAILS
+in /etc/neko/login.env. Requires the nekochat.xyz Workspace hosted domain and a
+verified invited address. This mode does not use Google client secrets, passwords,
+guest sessions, Apple or channel permissions. The canonical HTTPS origin is
+https://studio.nekochat.xyz and GIS redirects to /auth/social/google/callback.
+The wildcard DNS record points to the VM. On-demand TLS checks the private
+loopback /internal/cert allowlist: only verified handoffs or active homes may
+request a workspace certificate. Never expose that endpoint or port 4174.

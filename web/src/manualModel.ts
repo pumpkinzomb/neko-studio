@@ -8,15 +8,15 @@ import type {Caption} from './captionDirection';
 import {safeInsets} from './safeArea/safeModel';
 export const platforms={none:'None',shorts:'YouTube Shorts',reels:'Instagram Reels',tiktok:'TikTok'};
 export type Target=keyof typeof platforms;
-export type Clip={credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
-export type Draft={storyLayout?:'mint'|'comic';endingTitle?:string;headingStyle?:Typography;overlays?:Insert[];tracks?:Track[];nextTrack?:number;headingPoint?:{x:number;y:number;size?:number};lanes?:number[];version:1;heading:string;clips:Clip[]};
+export type Clip={rate?:number;credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
+export type Draft={markers?:{id:string;at:number;label:string;color:number}[];storyLayout?:'mint'|'comic';endingTitle?:string;headingStyle?:Typography;overlays?:Insert[];tracks?:Track[];nextTrack?:number;headingPoint?:{x:number;y:number;size?:number};lanes?:number[];version:1;heading:string;clips:Clip[]};
 // Both trim and split cut the same scene-relative tracks. Negative start reveals earlier footage.
 export function sliceScene(x:Clip,a:number,b:number):Clip {
  const fx=x.fx?.filter(f=>f.at<b&&f.at+f.duration>a&&(f.kind==='image'||f.kind==='badge'||f.at>=a))
    .map(f=>({...f,at:Math.max(0,f.at-a),duration:Math.min(f.at+f.duration,b)-Math.max(a,f.at)}));
  const cues=x.cues.filter(c=>c.startMs<b&&c.endMs>a)
    .map(c=>({...c,startMs:Math.max(0,c.startMs-a),endMs:Math.min(b,c.endMs)-a}));
- return {...x,inserts:sliceInserts(x.inserts,a,b),startMs:x.startMs+a,durationMs:b-a,fx,cues};
+ return {...x,inserts:sliceInserts(x.inserts,a,b),startMs:x.startMs+Math.round(a*(x.rate??1)),durationMs:b-a,fx,cues};
 }
 export function splitClip(x:Clip,t:number){
  if(t<100||x.durationMs-t<100)throw Error('Short clip');

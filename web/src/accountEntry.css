@@ -1,0 +1,15 @@
+.studio-account{width:min(398px,92vw);border:1px solid var(--line);border-radius:16px;background:var(--sidebar);color:var(--ink);padding:24px;box-shadow:0 20px 60px #0003}
+.studio-account::backdrop{background:#05081088}
+.studio-account header,.studio-account form div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.studio-account strong{font-size:18px}
+.studio-account p,.studio-account small{color:var(--muted);line-height:1.6;font-size:13px;display:block;margin:14px 0;word-break:keep-all}
+.studio-account small{font-size:12px;margin-top:6px}
+.studio-account input,.studio-account header button,.studio-account .stay{background:transparent;color:inherit;border:1px solid var(--line);border-radius:8px;font:inherit;padding:10px}
+.studio-account input{width:100%;margin-top:8px;background:var(--canvas)}
+.studio-account button{cursor:pointer}
+.studio-account form button{flex:1}
+.studio-account form label{font-size:13px;font-weight:600}
+.studio-account input{font-weight:400;height:36px}
+.studio-account header button,.studio-account .stay{border:none;display:flex;align-items:center;padding:4px}
+.studio-account .stay{margin:auto;font-size:13px}
+.studio-account header button:hover,.studio-account .stay:hover{filter:brightness(1.12);text-decoration:underline}

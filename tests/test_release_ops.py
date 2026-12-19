@@ -54,6 +54,48 @@ class ReleaseChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'checksum'):
                     release.restore(archive,'neko-restore-check','neko-data')
 
+    def test_login_overlay_for_stop_and_restart(self):
+        from types import SimpleNamespace
+        with patch.dict('os.environ',{'STUDIO_LOGIN':'yes'}), patch.object(release,'run') as docker:
+            with patch.object(Path,'is_file',return_value=False), self.assertRaises(ValueError):
+                release.activate(GOOD)
+            docker.assert_not_called()
+            with patch.object(Path,'is_file',return_value=True), patch.object(Path,'is_symlink',return_value=False), patch.object(Path,'stat',return_value=SimpleNamespace(st_uid=10001,st_mode=0o600)):
+                release.activate(GOOD)
+                self.assertIn(str(release.BASE/'compose.login.yaml'),docker.call_args.args)
+                with patch.object(Path,'stat',return_value=SimpleNamespace(st_uid=10001,st_mode=0o644)),self.assertRaises(ValueError):
+                    release.activate(GOOD)
+
+    def test_reject_stale_and_wrong_sources(self):
+        labels={'org.opencontainers.image.source':'https://github.com/pumpkinzomb/neko-studio',
+                'org.opencontainers.image.revision':'1'*40}
+        info={'Config':{'Labels':labels},'RepoDigests':[NEW]}
+        self.assertEqual(release.resolve_candidate(info,'1'*40),NEW)
+        with self.assertRaises(ValueError): release.resolve_candidate(info,'2'*40)
+        labels['org.opencontainers.image.source']='unrelated'
+        with self.assertRaises(ValueError): release.resolve_candidate(info,'1'*40)
+
+    def test_update_only_active_ref(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Path(tmp)/'.env'
+            f.write_text('STUDIO_VOLUME=neko-data\nSTUDIO_IMAGE='+GOOD+'\n')
+            with patch.dict('os.environ',{'STUDIO_COMPOSE_ENV':str(f)}):
+                self.assertEqual(release.active_ref(f),GOOD)
+                release.save_current(f,NEW)
+                self.assertEqual(release.active_ref(f),NEW)
+                self.assertIn('STUDIO_VOLUME=neko-data',f.read_text())
+                with self.assertRaises(ValueError): release.save_current(f,'some:latest')
+
+    def test_bootstrap_pin_is_rollback_only(self):
+        from types import SimpleNamespace
+        tag='neko-studio:bootstrap'
+        with patch.dict('os.environ',{'STUDIO_BOOTSTRAP':tag,'STUDIO_BOOTSTRAP_ID':'sha256:'+'a'*64}),patch.object(release,'run') as docker:
+            docker.return_value=SimpleNamespace(stdout='sha256:'+'a'*64)
+            self.assertEqual(release.installed(tag),tag)
+            with self.assertRaises(ValueError): release.image(tag)
+            docker.return_value=SimpleNamespace(stdout='sha256:'+'b'*64)
+            with self.assertRaises(ValueError): release.installed(tag)
+
     def test_digest_selection(self):
         row='Digest:  '+GOOD.split('@')[1]+'\n'
         self.assertEqual(release.published_digest(row),GOOD)

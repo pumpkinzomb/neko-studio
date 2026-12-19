@@ -1,4 +1,5 @@
 import {useEffect,useState,useRef} from 'react';
+import {getAgentConfig} from './api';
 import type {PromptTarget} from './shotPlan';
 import {initPreviewVolume} from './previewVolume';
 type Job={token:string;status:string;provider:string;duration:number;ratio:string;shot:string;file?:string};
@@ -9,6 +10,19 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
  const [ratio,aspect]=useState('16:9'),[audio,sound]=useState(true);
  const [ticket,prepare]=useState<Ticket>(),[job,record]=useState<Job>(),[error,fail]=useState('');
  const [busy,wait]=useState(false),lock=useRef(false);
+ const [check,recheck]=useState(0);
+ const [keyState,keyStatus]=useState<'checking'|'missing'|'ready'|'offline'>('checking');
+ useEffect(()=>{
+   if(!session)return;
+   let current=true;
+   keyStatus('checking');
+   getAgentConfig().then(config=>{
+     if(current)keyStatus(config.motion?.[provider]?.configured===true?'ready':config.motion?.[provider]?.configured===false?'missing':'offline');
+   }).catch(()=>{if(current)keyStatus('offline')});
+   const refresh=()=>recheck(x=>x+1);
+   window.addEventListener('focus',refresh);
+   return ()=>{current=false;window.removeEventListener('focus',refresh)};
+ },[session,provider,check]);
  const signature=JSON.stringify([session,shot,provider,prompt,duration,ratio,audio]);
  const quote=ticket?.signature===signature?ticket:undefined;
  const max=provider==='magi'?30:15;
@@ -28,6 +42,7 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
    }catch(e){
      if(action==='submit')prepare(undefined);
      const reason=e instanceof Error?e.message:'';
+     if(reason==='missing_key'||reason==='changed_key')recheck(x=>x+1);
      const errors:Record<string,string>={
        missing_key:t('설정 → 샷 영상 생성에서 해당 키를 저장하세요.','Add the matching key under Settings → Shot generation.'),
        changed_key:t('작업에 사용한 키를 확인하세요.','Check the original provider key.'),
@@ -64,8 +79,14 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
    </div>}
    {error&&<small role="alert">{error}</small>}
    {(error||pending)&&<button type="button" className="planner-button" disabled={busy} onClick={()=>void call(pending?'poll':'status')}>{t('상태 확인','Check status')}</button>}
-   {!pending&&!uncertain&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
-   {quote&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {ratio} · {duration}s</small>
+   {!pending&&!uncertain&&keyState!=='ready'&&<div>
+    <small role="status">{keyState==='checking'?t('생성 키 확인 중…','Checking key…'):keyState==='missing'?
+      t('전용 키가 없습니다. 설정 → 샷 영상 생성에서 연결하세요. 로컬 편집과 출력은 그대로 가능합니다.','No provider key. Connect in Settings → Shot generation. Local editing and export still work.'):
+      t('키 설정을 확인하지 못했어요.','Could not check key settings.')}</small>
+    {keyState!=='checking'&&<button type="button" className="planner-button" onClick={()=>recheck(x=>x+1)}>{t('다시 확인','Recheck')}</button>}
+   </div>}
+   {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
+   {quote&&keyState==='ready'&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {ratio} · {duration}s</small>
     <pre>{prompt}</pre><strong>{t('비용 미확정 · 개인 API 키로 제공사가 직접 과금합니다.','Price unknown · provider bills your API key directly.')}</strong>
     <button type="button" className="planner-button is-primary" disabled={busy||blocked} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
     <button type="button" disabled={busy} className="planner-button" onClick={()=>prepare(undefined)}>{t('취소','Cancel')}</button></>}

@@ -369,3 +369,18 @@ describe('publishing route', () => {
     expect((await fetch(origin + '/api/publishing/nope')).status).toBe(404);
   });
 });
+
+it('charges only valid YouTube starts, including uncertain failures, across sessions',async()=>{
+ const provider=fakeProvider({[YOUTUBE_UPLOAD_URL]:()=>new Response(null,{status:503})});
+ const {origin}=await start({provider,env:{NEKO_YOUTUBE_DAILY_LIMIT:'1'}});
+ const a=await connectYoutube(origin),b=await connectYoutube(origin);
+ const status=async()=> (await (await fetch(origin+'/api/publishing/status',{headers:{cookie:b}})).json()).channels.youtube.quota;
+ expect((await uploadRequest(origin,a,{meta:{confirmed:false}})).status).toBe(400);
+ expect((await status()).used).toBe(0);
+ expect((await uploadRequest(origin,a)).status).toBe(502);
+ expect(await status()).toMatchObject({used:1,remaining:0});
+ const denied=await uploadRequest(origin,b);
+ expect(denied.status).toBe(429);
+ expect((await denied.json()).code).toBe('uploadQuota');
+ expect(provider.calls.filter(c=>c.url===YOUTUBE_UPLOAD_URL)).toHaveLength(1);
+});

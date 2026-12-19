@@ -12,7 +12,7 @@ export function setLane(draft:Draft,lane:Lane,enabled:boolean):Draft {
     clips:enabled?draft.clips:draft.clips.map(c=>({...c,inserts:c.inserts?.filter(v=>v.lane!==lane)}))};
 }
 
-export type Source={id:string;lane:Lane;slot?:number}|{path:string;label?:string;sourceMs?:number;duration?:number};
+export type Source={id:string;lane:Lane;slot?:number}|{path:string;label?:string;sourceMs?:number;rate?:number;duration?:number};
 export function sceneAt(draft:Draft,ms:number){
   const {starts}=arrangement(draft.clips);
   let i=0;
@@ -31,13 +31,13 @@ export function place(draft:Draft,source:Source,lane:Lane,ms:number){
   const old='id' in source?(source.slot===undefined?from?.inserts?.find(v=>v.lane===source.lane):from?.inserts?.[source.slot]):undefined;
   let item:Insert;
   if('path' in source){
-    if(row.type==='text'?!source.label:!/^uploads\/[^/\\]+\.(mp4|mov|m4v|webm|png|webp|gif|jpe?g|wav|mp3|aac|m4a|ogg|flac)$/i.test(source.path))return 'invalid';
+    if(row.type==='text'?!source.label:!/^(?:uploads|local)\/[^/\\]+\.(mp4|mov|m4v|webm|png|webp|gif|jpe?g|wav|mp3|aac|m4a|ogg|flac)$/i.test(source.path))return 'invalid';
     if(row.type==='audio'&&isStill(source.path)||row.type==='visual'&&isSound(source.path))return 'invalid';
     const full=!!draft.overlays&&row.type!=='text';
     if(full&&(!source.duration||source.duration<1))return 'invalid';
     const at=full?Math.max(0,Math.round(ms-starts[i])):Math.max(0,Math.min(room-100,Math.round(ms-starts[i])));
     const gap=Math.min(room,...(target.inserts??[]).filter(v=>v.lane===lane&&v.at>at).map(v=>v.at))-at;
-    item={lane,at,path:source.path,label:source.label,sourceMs:source.sourceMs??0,duration:full?source.duration!:Math.min(source.duration??3000,gap),
+    item={lane,at,rate:source.rate,path:source.path,label:source.label,sourceMs:source.sourceMs??0,duration:full?source.duration!:Math.min(source.duration??3000,gap),
       x:50,y:50,size:100,opacity:100};
     if(row.type==='text')Object.assign(item,{x:50,y:50,size:60});
   }else{
@@ -69,4 +69,19 @@ export function place(draft:Draft,source:Source,lane:Lane,ms:number){
     return {...c,inserts};
   });
   return {draft:{...draft,tracks:rows,clips:next},ms:starts[i]+item.at,item};
+}
+
+// Move independent clips as a single edit on their original tracks. Reject, never trim, a collision.
+export function shiftGroup(view:Draft,slots:number[],delta:number){
+  const interval=view.clips[0],items=interval?.inserts;
+  const picked=new Set(slots);
+  if(view.clips.length!==1||!items||picked.size<2||!Number.isSafeInteger(delta)||
+    slots.some(i=>!Number.isInteger(i)||!items[i]))return 'invalid';
+  const rows=tracks(view);
+  if(slots.some(i=>!rows.some(r=>r.id===items[i].lane&&!r.locked)))return 'locked';
+  const inserts=items.map((item,i)=>picked.has(i)?{...item,at:item.at+delta}:item);
+  if(slots.some(i=>inserts[i].at<0))return 'negative';
+  const next={...interval,inserts,durationMs:inserts.reduce((end,v)=>Math.max(end,v.at+v.duration),interval.durationMs)};
+  if(slots.some(i=>!canPlace(next,inserts[i],inserts[i])))return 'occupied';
+  return {...view,clips:[next]};
 }

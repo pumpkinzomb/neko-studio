@@ -1,3 +1,6 @@
+import {googleEntry} from './google-entry.mjs';
+import {socialLogin} from './social-login.mjs';
+import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
 import {parseEnv} from 'node:util';
 import {homedir} from 'node:os';
@@ -39,14 +42,34 @@ try{
   if(!file.isFile() || (file.mode & 0o077)!==0)throw Error('channels.env must be a private regular file (chmod 600)');
   Object.assign(channelEnv,parseEnv(await readFile('channels.env','utf8')));
 }catch(e){if(e.code!=='ENOENT')throw e}
-const publishingGateway=channelGateway({env:{...channelEnv,...process.env}});
+const loginEnv={};
+if(domain && process.env.NEKO_LOGIN_FILE){
+  const file=process.env.NEKO_LOGIN_FILE;
+  const info=await lstat(file);
+  if(!info.isFile() || (info.mode & 0o077)!==0)throw Error('Login configuration must be private');
+  Object.assign(loginEnv,parseEnv(await readFile(file,'utf8')));
+}
+const loginSettings={...loginEnv,...process.env};
+const googleOnly=domain&&loginSettings.NEKO_LOGIN_MODE==='google';
+const google=googleOnly?googleEntry(domain,loginSettings):null;
+const social=googleOnly?null:socialLogin(domain,loginSettings);
+const channelSettings={...channelEnv,...process.env,NEKO_ACCOUNT_HOME:process.cwd()};
+const publishingGateway=channelGateway({env:channelSettings,quota:persistentQuota(channelSettings)});
 await directory('.vimax');await directory(base);
-function page(name='',note=''){
-  return '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio · Accounts</title>'+
-  '<style>body{background:#0e1015;color:#f4f6ff;font:15px system-ui;margin:13vh auto;padding:24px;max-width:360px}small,a{color:#99accc}form{display:grid;gap:14px}input,button{font:inherit;padding:13px;border:1px solid #373d4d;border-radius:10px;background:#191c24;color:inherit}button{cursor:pointer;background:#c5d9ff;color:#121522;font-weight:600}button+button{background:none;color:#eee}</style>'+
-  '<small>NEKO STUDIO · LOCAL</small><h1>'+(name?'@'+name:'작업 공간 열기')+'</h1><p>'+note+'</p>'+
-  (name?'<form method="post" action="/auth/login"><input type="hidden" name="name" autocomplete="username" value="'+name+'"><input type="password" name="password" required minlength="12" maxlength="128" autocomplete="current-password" placeholder="비밀번호 · 12자 이상"><button>로그인</button>'+(domain?'':'<button formaction="/auth/create">새 계정 만들기</button>')+'</form><p><a href="'+landing()+'/">다른 계정</a></p>':
-  '<form method="get" action="/"><input name="name" placeholder="계정 이름 · 영문 소문자로 시작" required pattern="[a-z][a-z0-9\\-]{2,29}" maxlength="30"><button>계속</button><small>'+(domain?'등록된 계정으로 로그인하세요.':'처음이라면 다음 화면에서 새 계정을 만드세요. 기존 개인용 자료는 가져오지 않습니다.')+'</small></form>')+'</html>';
+function page(name='',note='',signup=false){
+  const create=signup&&!domain;
+  const mode=create?'회원가입':'로그인';
+  const terms='<a href="/site/privacy.html" target="_blank" rel="noreferrer">개인정보처리방침</a> · <a href="/site/terms.html" target="_blank" rel="noreferrer">이용약관</a>';
+  const entry='<form method="get" action="/"><label>계정 이름<input name="name" placeholder="영문 소문자로 시작 · 3~30자" required pattern="[a-z][a-z0-9\\-]{2,29}" maxlength="30" autocomplete="username"></label><button>로그인</button>'+
+    (domain?'':'<button class="secondary" name="signup" value="1">회원가입</button>')+'</form>';
+  const account='<form method="post" action="/auth/'+(create?'create':'login')+'"><input type="hidden" name="name" autocomplete="username" value="'+name+'">'+
+    '<label>비밀번호<input type="password" name="password" required minlength="12" maxlength="128" autocomplete="'+(create?'new-password':'current-password')+'" placeholder="12~128자"></label>'+
+    (create?'<label>비밀번호 확인<input type="password" name="confirm" required minlength="12" maxlength="128" autocomplete="new-password"></label><label><input type="checkbox" name="agree" value="yes" required> '+terms+'에 동의합니다.</label>':'')+
+    '<button>'+mode+'</button></form><p>'+(domain?'':'<a href="'+(create?'/':'/?signup=1')+'">'+(create?'로그인':'회원가입')+'</a> · ')+'<a href="'+landing()+'/">다른 계정</a></p>';
+  return '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio · '+mode+'</title>'+
+    '<style>*{box-sizing:border-box}body{background:#0e1015;color:#f4f6ff;font:15px/1.65 system-ui;margin:8vh auto;padding:24px;max-width:460px}small,a{color:#a6c4ef}form{display:grid;gap:16px}input:not([type=checkbox]),button{width:100%;font:inherit;padding:12px;border:1px solid #373d4d;border-radius:10px;background:#191c24;color:inherit}button{cursor:pointer;background:#bfd6ff;color:#121522;font-weight:600}.secondary{background:none;color:#eee}aside{font-size:13px;color:#adb6c7;margin:22px 0}label input{margin-top:5px}</style>'+
+    '<small>NEKO STUDIO　/　ACCOUNTS</small><h1>'+(name?mode+' · @'+name:'내 작업 공간')+'</h1>'+(note?'<p role="alert">'+note+'</p>':'')+
+    (name?account:social.buttons(terms)+entry)+'<aside>프로젝트와 업로드한 파일은 Studio 서버에 계정별로 저장됩니다. 일부 초안은 이 브라우저에만 남습니다. 개인용 작업은 자동으로 옮겨지지 않습니다.</aside><small><a href="/site/index.html">소개</a> · '+terms+'</small></html>';
 }
 async function workspace(name){
   const dir=path.join(base,name);
@@ -77,6 +100,7 @@ function backend(name,home,key){
 }
 function expire(id){
   const s=sessions.get(id);if(!s)return;
+  google?.forget(s.homePointer);
   sessions.delete(id);clearTimeout(s.timer);
   publishingGateway.clear(s.name,id,![...sessions.values()].some(x=>x.name===s.name));
   for(const r of s.live)r.destroy();
@@ -85,7 +109,7 @@ function expire(id){
 async function password(req){
   let raw='';
   for await(const chunk of req){raw+=chunk.toString();if(raw.length>2048)throw Error()}
-  return new URLSearchParams(raw).get('password')||'';
+  return new URLSearchParams(raw);
 }
 const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
@@ -98,17 +122,51 @@ const server=createServer(async(req,res)=>{
     const host=req.headers.host, p=server.address().port;
     if(!host||!req.url.startsWith('/')||req.url.startsWith('//'))return send(400);
     if(req.method==='GET'&&req.url==='/healthz'&&host==='127.0.0.1:'+p)return send(200,'ok');
+    if(google&&host==='127.0.0.1:'+p&&req.method==='GET'&&req.url.startsWith('/internal/cert?')){
+      const requested=new URL(req.url,'http://'+host).searchParams.get('domain');
+      return send(google.allowed(requested)?200:403);
+    }
     if(domain&&host!==domain&&!host.endsWith('.'+domain))return send(403);
     const url=new URL(req.url,scheme+'//'+host);
     if(url.host!==host)return send(403);
+    const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain'};
+    const siteName=url.pathname.slice(6);
+    if(req.method==='GET' && url.pathname.startsWith('/site/') && Object.hasOwn(siteTypes,siteName)){
+      const file=siteName==='motion.js'?'dist':'public';
+      const bytes=await readFile(new URL('./'+file+'/site/'+siteName,import.meta.url));
+      res.writeHead(200,{'Content-Type':siteTypes[siteName],'Cache-Control':'no-cache'});
+      return res.end(bytes);
+    }
+    if(req.method==='GET'&&/^\/site\/(index|privacy|terms|data-deletion|contact)\.html$/.test(url.pathname)){
+      const file=url.pathname.slice(1);
+      const read=dir=>readFile(new URL('./'+dir+'/'+file,import.meta.url),'utf8');
+      return send(200,await read('public').catch(()=>read('dist')));
+    }
     if(url.pathname.startsWith('/api/publishing/')&&url.pathname.endsWith('/callback')){
       await publishingGateway.handle(req,res,url);return;
+    }
+    if(google&&((host===domain&&url.pathname==='/')||url.pathname.startsWith('/auth/social/'))){
+      return await google.handle({req,res,url,send,redirect,login:async(name,key,homePointer)=>{
+        const home=await workspace(name),token=random();
+        sessions.set(token,{name,home,key,homePointer,live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
+        res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
+      }});
+    }
+    if(domain && url.pathname.startsWith('/auth/social/')){
+      return await social.handle({req,res,url,send,redirect,login:async(name,key)=>{
+        const home=await workspace(name);
+        const token=random();
+        sessions.set(token,{name,home,key,live:new Set(),timer:setTimeout(()=>expire(token),8*3600000).unref()});
+        res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
+        return redirect('/');
+      }});
     }
     const name=host.split('.')[0];
     if(domain?host===domain:(host==='127.0.0.1:'+p||host==='localhost:'+p)){
       if(req.method==='GET'&&url.pathname==='/healthz')return send(200,'ok');
+      if(google)return send(404);
       const account=url.searchParams.get('name')||'';
-      return valid.test(account)?redirect(scheme+'//'+account+'.'+(domain||'localhost:'+p)+'/'):send(200,page());
+      return valid.test(account)?redirect(scheme+'//'+account+'.'+(domain||'localhost:'+p)+(!domain&&url.searchParams.get('signup')==='1'?'/?signup=1':'/')):send(200,page());
     }
     if(!valid.test(name)||host!==name+'.'+(domain||'localhost:'+p)||url.host!==host)return send(403);
     if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==url.origin)return send(403);
@@ -118,21 +176,27 @@ const server=createServer(async(req,res)=>{
     if(req.method==='POST'&&url.pathname==='/auth/logout'){
       if(auth)expire(id);
       res.setHeader('Set-Cookie',cookieName+'=; Max-Age=0'+cookieAttrs);
-      return redirect('/');
+      return redirect(google?landing()+'/':'/');
     }
+    if(google&&url.pathname.startsWith('/auth/'))return send(404);
+    if(google&&!auth)return req.method==='GET'&&url.pathname==='/'?redirect(landing()+'/'):send(401);
     if(domain&&url.pathname==='/auth/create')return send(403);
     if(req.method==='POST'&&['/auth/login','/auth/create'].includes(url.pathname)){
       if(!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded'))return send(415);
-      const pass=await password(req);
-      if(pass.length<12||pass.length>128)return send(400,page(name,'비밀번호는 12~128자입니다.'));
+      const creating=url.pathname==='/auth/create';
+      const form=await password(req);
+      const pass=form.get('password')||'';
+      if(creating&&form.get('agree')!=='yes')return send(400,page(name,'가입하려면 약관을 확인해 주세요.',true));
+      if(creating&&form.get('confirm')!==pass)return send(400,page(name,'비밀번호가 일치하지 않습니다.',true));
+      if(pass.length<12||pass.length>128)return send(400,page(name,'비밀번호는 12~128자입니다.',creating));
       const now=Date.now();
       const recent=(attempts.get(name)||[]).filter(t=>now-t<60000);
       if(recent.length>=6)return send(429,page(name,'잠시 후 다시 시도하세요.'));
       attempts.set(name,[...recent,now]);
       const dir=path.join(base,name), file=path.join(dir,'identity.json');
-      const creating=url.pathname==='/auth/create';
+
       if(creating)await directory(dir);
-      const record=creating?{salt:random()}:await readFile(file,'utf8').then(JSON.parse).catch(()=>null);
+      const record=creating?{salt:random(),acceptedAt:new Date().toISOString(),policyVersion:'studio-draft-1'}:await readFile(file,'utf8').then(JSON.parse).catch(()=>null);
       const hash=await derive(pass,record?.salt||random(),64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
       if(creating){
         try{await writeFile(file,JSON.stringify({...record,hash:hash.subarray(0,32).toString('hex')}),{flag:'wx',mode:0o600})}
@@ -146,7 +210,7 @@ const server=createServer(async(req,res)=>{
       res.setHeader('Set-Cookie',cookieName+'='+token+cookieAttrs+'; Max-Age=28800');
       return redirect('/');
     }
-    if(!auth)return url.pathname==='/'?send(200,page(name)):send(401);
+    if(!auth)return url.pathname==='/'?send(200,page(name,'',url.searchParams.get('signup')==='1')):send(401);
     if(url.pathname.startsWith('/api/publishing/')){
       await publishingGateway.handle(req,res,url,session,id);return;
     }
@@ -154,7 +218,7 @@ const server=createServer(async(req,res)=>{
     const socketPath=await backend(name,session.home,session.key);
     if(!sessions.has(id))return send(401);
     const headers={host};
-    for(const k of ['x-neko-billing','origin','content-type','content-length','range','accept','last-event-id'])if(req.headers[k])headers[k]=req.headers[k];
+    for(const k of ['x-neko-billing','x-neko-project','origin','content-type','content-length','range','accept','last-event-id'])if(req.headers[k])headers[k]=req.headers[k];
     const upstream=request({socketPath,path:url.pathname+url.search,method:req.method,headers,agent:false},r=>{
       const out={...r.headers,'cache-control':'no-store'};
       delete out['set-cookie'];

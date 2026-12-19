@@ -1,0 +1,12 @@
+# Add after compose.vm.yaml. Keep credentials outside the application data/backup tree.
+services:
+  studio:
+    environment:
+      NEKO_LOGIN_FILE: /run/secrets/studio-login
+    volumes:
+      - type: bind
+        source: /etc/neko/login.env
+        target: /run/secrets/studio-login
+        read_only: true
+        bind:
+          create_host_path: false

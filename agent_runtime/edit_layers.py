@@ -38,11 +38,7 @@ def compose(graph, inputs, plan, layers, project, work, fps):
                 pen.text((pad-l,pad-t),label,font=font,fill='#17191d')
                 image.save(temp)
             else:
-                path=item.get('path')
-                if not isinstance(path,str) or not re.fullmatch(r'uploads/[^/\\]+\.(?:png|jpe?g|webp)',path,re.I):
-                    raise ValueError('Expected project image')
-                source=project/path
-                if source.resolve()!=source or not source.is_file() or source.stat().st_nlink!=1: raise ValueError('Unsupported image path')
+                source=_source(project,item.get('path'),r'png|jpe?g|webp')
                 with Image.open(source,formats=('PNG','JPEG','WEBP')) as im:
                     if im.width*im.height>24000000: raise ValueError('Oversized graphic')
                     width=round(plan.width*.27)
@@ -53,14 +49,16 @@ def compose(graph, inputs, plan, layers, project, work, fps):
             v=f'layer{i}'
         elif kind=='audio':
             source=_source(project,item.get('path'),r'mp4|mov|m4v|webm|mp3|wav|aac|m4a|ogg|flac')
+            rate=_rate(item)
+            tempo=f'atempo={rate},' if rate!=1 else ''
             gain=item.get('gain',100)
             offset=item.get('sourceMs')
             if type(gain)!=int or not 0<=gain<=100 or type(offset)!=int or not 0<=offset<=86400000:
                 raise ValueError('Invalid audio settings')
             idx=inputs.count('-i')
-            inputs.extend(['-ss',str(offset/1000),'-t',str(end-start),'-protocol_whitelist','file',
+            inputs.extend(['-ss',str(offset/1000),'-t',str((end-start)*rate),'-protocol_whitelist','file',
                            '-format_whitelist','mov,matroska,webm,matroska_webm,mp3,wav,aac,ogg,flac','-i',str(source)])
-            graph+=(f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,volume={gain/100},'
+            graph+=(f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={end-start:.6f},volume={gain/100},'
                     f'adelay={round(start*1000)}:all=1[fx{i}];[{a}][fx{i}]amix=inputs=2:duration=first:normalize=0,'
                     f'alimiter=limit=0.97:level=0:latency=1[mix{i}]')
             a=f'mix{i}'
@@ -74,12 +72,120 @@ def compose(graph, inputs, plan, layers, project, work, fps):
 
 
 def _source(project,path,formats):
+    if isinstance(project,dict):
+        if not isinstance(path,str) or path not in project or not re.fullmatch(
+                r'local/[a-f0-9]{64}\.(?:'+formats+r')',path,re.I):
+            raise ValueError("Select matching local media")
+        return project[path]
     if not isinstance(path,str) or not re.fullmatch(r'uploads/[^/\\]+\.(?:'+formats+r')',path,re.I):
         raise ValueError("Expected uploaded project file")
     file=project/path
     if file.resolve()!=file or not file.is_file() or file.stat().st_nlink!=1:
         raise ValueError("Invalid insert file")
     return file
+
+
+def _rate(v):
+    rate = v.get('rate',1)
+    if type(rate) not in (int,float) or not .5<=rate<=2:
+        raise ValueError('Invalid layer rate')
+    return rate
+
+
+def _keys(v):
+    keys = v.get('keyframes', [])
+    if not isinstance(keys, list) or len(keys) > 32:
+        raise ValueError('Invalid keyframe count')
+    last = -86400001
+    for key in keys:
+        if (not isinstance(key, dict) or type(key.get('ms')) is not int
+                or ('curve' in key and (not isinstance(key['curve'],list) or len(key['curve'])!=2
+                    or any(type(n) is not int or not 0<=n<=100 for n in key['curve'])))
+                or key.get('ease','linear') not in ('linear','in','out','smooth')
+                or not last < key['ms'] <= 86400000
+                or any(type(key.get(k)) is not int or not 0 <= key[k] <= 100
+                       for k in ('x','y','size','opacity')) or key['size'] < 10):
+            raise ValueError('Invalid layer keyframe')
+        last = key['ms']
+    return keys
+
+
+def _curve(keys, prop, clock):
+    # Sum clamped ramps; flat before the first and after the last point.
+    parts = [str(keys[0][prop])]
+    for a,b in zip(keys, keys[1:]):
+        change = b[prop]-a[prop]
+        if change:
+            u = f"clip((({clock})-({a['ms']}))/{b['ms']-a['ms']},0,1)"
+            ramp = {'in': f'({u}*{u})', 'out': f'({u}*(2-{u}))',
+                    'smooth': f'({u}*{u}*(3-2*{u}))'}.get(a.get('ease'),u)
+            if 'curve' in a:
+                p,q = a['curve']
+                ramp = f"({u}*({3*p/100}+{u}*({(3*q-6*p)/100}+{u}*{1+3*(p-q)/100})))"
+            parts.append(f"{change}*{ramp}")
+    return '('+'+'.join(parts)+')'
+
+
+def _mask_factor(v):
+    if 'mask' not in v:
+        return '1'
+    mask = v['mask']
+    if (v.get('kind') not in ('video','picture') or not isinstance(mask,dict)
+            or mask.get('shape') not in ('circle','rect','diamond','ellipse')
+            or any(type(mask.get(k,50)) is not int or not 0<=mask.get(k,50)<=100 for k in ('cx','cy'))
+            or type(mask.get('rotation',0)) is not int or abs(mask.get('rotation',0))>180
+            or type(mask.get('size')) is not int or not 5 <= mask['size'] <= 100
+            or type(mask.get('feather')) is not int or not 0 <= mask['feather'] <= 100):
+        raise ValueError('Invalid visual mask')
+    radius = mask['size']/100
+    feather = radius*mask['feather']/100
+    def fade(distance):
+        if not feather:
+            return f'lte({distance},{radius})'
+        return f'clip(({radius}-({distance}))/{feather},0,1)'
+    import math
+    x = f"(2*X+1-{mask.get('cx',50)/50}*W)"
+    y = f"(2*Y+1-{mask.get('cy',50)/50}*H)"
+    if mask['shape']=='circle':
+        return fade(f'hypot({x},{y})/min(W,H)')
+    angle = math.radians(mask.get('rotation',0))
+    co,si = round(math.cos(angle),9),round(math.sin(angle),9)
+    u,vv = f'abs({co}*{x}/W+({si})*{y}/H)', f'abs({co}*{y}/H-({si})*{x}/W)'
+    if mask['shape']=='ellipse':
+        return fade(f'hypot({u},{vv})')
+    if mask['shape']=='diamond':
+        return fade(f'({u}+{vv})')
+    return fade(u)+'*'+fade(vv)
+
+
+def _animated_layer(i, idx, v, label, plan, start, end, fps):
+    keys = _keys(v) or [dict(v,ms=0)]
+    mask = _mask_factor(v)
+    local = f'n*1000/{fps}'
+    main = f'(t*{fps}-{start})*1000/{fps}'
+    x,y = (_curve(keys,k,main) for k in ('x','y'))
+    size = _curve(keys,'size',local)
+    opacity = _curve(keys,'opacity',f'N*1000/{fps}')
+    title = v['kind']=='title'
+    base = max(k['size'] for k in keys) if title else 100
+    width,height = (f'max(2,2*round({d}*{size}/{2*base}))' for d in (plan.width,plan.height))
+    if title:
+        ox,oy = f'W*{x}/100-w/2',f'H*{y}/100-h/2'
+    else:
+        box = _curve(keys,'size',main)
+        ox = f'(W-W*{box}/100)*{x}/100+(W*{box}/100-w)/2'
+        oy = f'(H-H*{box}/100)*{y}/100+(H*{box}/100-h)/2'
+    chain = (f';[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},format=yuva420p,'
+             f'tpad=stop_mode=clone:stop={end-start},trim=end_frame={end-start},')
+    if mask!='1' or len({k['opacity'] for k in keys})>1:
+        chain += (f"split[rgba{i}][mask{i}];[mask{i}]alphaextract,"
+                  f"geq=lum='lum(X,Y)*{opacity}/100*{mask}'[alpha{i}];[rgba{i}][alpha{i}]alphamerge,")
+    else:
+        chain += f"colorchannelmixer=aa={keys[0]['opacity']/100},"
+    return (chain+f"scale=w='{width}':h='{height}':eval=frame:force_original_aspect_ratio=decrease:"
+            f"force_divisible_by=2,format=yuva420p,setsar=1,setpts=PTS+{start}/{fps}/TB[ins{i}];"
+            f"{label}[ins{i}]overlay=x='{ox}':y='{oy}':repeatlast=1:"
+            f"enable='gte(n,{start})*lt(n,{end})'[stack{i}]")
 
 
 def video_stack(inputs, plan, layers, project, fps, probe):
@@ -91,7 +197,10 @@ def video_stack(inputs, plan, layers, project, fps, probe):
     if len(inserts)>40 or sum(v.get('kind') in ('video','audio') for v in layers)>12:
         raise ValueError("Too many video inserts")
     used={}
+    for layer in layers:
+        if 'mask' in layer: _mask_factor(layer)
     for v in inserts:
+        _keys(v)
         for key in ('shot','lane','sourceMs','at','duration','x','y','size','opacity'):
             if type(v.get(key)) is not int:
                 raise ValueError("Invalid insert property")
@@ -131,6 +240,8 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             if not isinstance(text,str) or not text.strip() or len(text)>100: raise ValueError('Invalid text')
             from .social_frame import draw_styled,style_options,styled_font,inline_runs,draw_runs
             style=style_options(v.get('typography'))
+            if v.get('keyframes'):
+                v=dict(v,x=50,y=50,size=max(k['size'] for k in v['keyframes']))
             font=styled_font(_font,round(plan.width*v['size']/1000),style)
             lines=balanced_lines(text,font.getlength,plan.width*.66)
             img=Image.new('RGBA',(plan.width,plan.height))
@@ -160,12 +271,16 @@ def video_stack(inputs, plan, layers, project, fps, probe):
                 meta=probe(str(file))
                 if meta['still'] or (meta['duration'] and offset>=meta['duration']):
                     raise ValueError("Invalid insert start")
-                inputs.extend(['-ss',str(offset),'-t',str((end-start+1)/fps),'-protocol_whitelist','file',
+                inputs.extend(['-ss',str(offset),'-t',str((end-start+1)*_rate(v)/fps),'-protocol_whitelist','file',
                                '-format_whitelist','mov,matroska,webm,matroska_webm','-i',str(file)])
             if 'z' in v:
                 ox=f"(W-{w})*{v['x']}/100+({w}-w)/2"
                 oy=f"(H-{h})*{v['y']}/100+({h}-h)/2"
-        graph+=(f";[{idx}:v:0]setpts=PTS-STARTPTS,fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+        if v.get('keyframes') or 'mask' in v:
+            graph+=_animated_layer(i,idx,v,label,plan,start,end,fps)
+            label=f'[stack{i}]'
+            continue
+        graph+=(f";[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:"
                 f"force_divisible_by=2,setsar=1,format=yuva420p,colorchannelmixer=aa={v['opacity']/100},"
                 f"setpts=PTS+{start}/{fps}/TB[ins{i}];{label}[ins{i}]overlay="
                 f"x={ox}:y={oy}:repeatlast=1:"

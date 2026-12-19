@@ -12,6 +12,7 @@ const AUTHORIZE_ORIGINS: Record<Channel, string> = {youtube: 'https://accounts.g
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,32}$/;
 
 export type ChannelStatus = {
+  quota?:{day:string;used:number;limit:number;mine:number;personal:number;remaining:number}|{unavailable:true;remaining:0};
   available: boolean;
   connected: boolean;
   maxBytes: number;
@@ -139,6 +140,8 @@ const en = {
   'error.pendingLimit': 'TikTok has too many pending inbox uploads. Finish or delete drafts in the app first.',
   'error.tooLarge': 'The file is larger than the upload limit.',
   'error.notMp4': 'The server did not accept the file as MP4.',
+  'error.uploadQuota': 'Daily upload allowance reached. Use YouTube Studio or wait until midnight Pacific.',
+  'error.quotaUnavailable': 'Could not verify the daily allowance. No upload was started.',
   'error.busy': 'Another upload is already running.',
   'error.origin': 'This request did not come from the Studio address registered for the channel.',
   'error.uploadUnconfirmed': 'YouTube accepted the file but did not confirm a video ID. Check YouTube Studio before retrying.',
@@ -215,6 +218,8 @@ const ko: Record<PublishKey, string> = {
   'error.pendingLimit': '틱톡에 대기 중인 받은편지함 업로드가 너무 많습니다. 앱에서 초안을 마무리하거나 삭제하세요.',
   'error.tooLarge': '업로드 한도보다 큰 파일입니다.',
   'error.notMp4': '서버가 이 파일을 MP4로 받지 않았습니다.',
+  'error.uploadQuota': '오늘의 직접 업로드 한도에 도달했어요. YouTube Studio에서 직접 올리거나 미국 서부 자정 이후에 시도하세요.',
+  'error.quotaUnavailable': '한도를 확인하지 못해 업로드를 시작하지 않았어요.',
   'error.busy': '이미 다른 업로드가 진행 중입니다.',
   'error.origin': '이 요청이 채널에 등록된 Studio 주소에서 오지 않았습니다.',
   'error.uploadUnconfirmed': '유튜브가 파일을 받았지만 동영상 ID를 확인해 주지 않았습니다. 다시 시도하기 전에 YouTube Studio를 확인하세요.',
@@ -232,7 +237,7 @@ export function publishTranslator(locale: Locale): PublishTranslate {
 }
 
 const KNOWN_ERRORS = new Set([
-  'network', 'expired', 'notConnected', 'forbidden', 'rateLimited', 'pendingLimit', 'tooLarge', 'notMp4', 'busy', 'origin',
+  'uploadQuota','quotaUnavailable','network', 'expired', 'notConnected', 'forbidden', 'rateLimited', 'pendingLimit', 'tooLarge', 'notMp4', 'busy', 'origin',
   'uploadUnconfirmed', 'uploadFailed','connectionChanged','instagramUnconfirmed','processingTimeout',
 ]);
 

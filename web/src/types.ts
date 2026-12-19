@@ -24,7 +24,7 @@ export type AgentConfig = {
   motion?:Record<'magi'|'seedance',{configured:boolean;key?:string;remove?:boolean}>;
   aspectRatios: string[];
   sections: Record<'llm' | 'image' | 'video' | 'embedding' | 'reranker', ConfigSection>;
-  models: Record<ModelKind, {openRouter?:boolean; current: string; choices: string[]; locked: boolean}>;
+  models: Record<ModelKind, {openRouter?:boolean; host?:string; keySource?:'environment'|'saved'|'runtimeShared'|'missing'; current: string; choices: string[]; locked: boolean}>;
 };
 
 export type ModelKind = 'llm' | 'image' | 'video';

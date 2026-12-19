@@ -1,3 +1,4 @@
+import {uploadQuota} from './uploadQuota.mjs';
 import {createInstagramAdapter,readInstagramConfig} from './instagram.mjs';
 // Opt-in channel upload for the local Studio: YouTube (private by default) and TikTok
 // (inbox draft). Mount once in server.mjs:
@@ -38,7 +39,7 @@ export const DESTINATIONS = {youtube: 'youtube:private', tiktok: 'tiktok:inbox',
 const CLOSE_SCRIPT = 'window.opener&&window.opener.postMessage("vimax-publishing","*");setTimeout(function(){window.close()},400);';
 const CLOSE_SCRIPT_HASH = createHash('sha256').update(CLOSE_SCRIPT).digest('base64');
 
-export function createPublishingRoute({env = process.env, fetchImpl = fetch, now = Date.now, account} = {}) {
+export function createPublishingRoute({env = process.env, fetchImpl = fetch, now = Date.now, account, quota=uploadQuota({env,now}), actor=':local'} = {}) {
   const maxBytes = publishMaxBytes(env);
   const configs = {youtube: readYoutubeConfig(env), tiktok: readTiktokConfig(env), instagram:readInstagramConfig(env)};
   const adapters = {
@@ -95,6 +96,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     const session = sessionFor(request);
     const channels = {};
     for (const channel of CHANNELS) channels[channel] = channelStatus(channel, session, url);
+    if(channels.youtube.available)channels.youtube.quota=quota.status(actor);
     sendJson(response, 200, {channels});
   }
 
@@ -255,6 +257,9 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       let result;
       try {
         if (liveToken(session,adapter.id)!==token)throw new PublishError(409,'connectionChanged','Review the channel again.');
+        // Reserve only after consent, binding, metadata and file checks. A lost
+        // response may still have consumed Google's request; never refund it blindly.
+        if(adapter.id==='youtube')quota.reserve(actor);
         result = await adapter.upload({accessToken: token.accessToken,accountId:token.accountId,title,video,release});
       } catch (error) {
         if (error instanceof PublishError && error.code === 'expired'&&session.tokens[adapter.id]===token){delete session.tokens[adapter.id]; account?.save()}

@@ -1,9 +1,11 @@
+import {rebaseKeys,type MotionKey} from './keyframes';
 import type {Typography} from './Typography';
 import type {Clip} from './manualModel';
 
 // Positions are fractions of the free space, not of the source resolution.
 export type Insert = {
-  typography?:Typography;
+  rate?:number;
+  mask?:import('./layerMask').LayerMask; keyframes?:MotionKey[]; typography?:Typography;
   lane: number; label?:string; gain?:number; path: string; at: number; duration: number; sourceMs: number;
   x: number; y: number; size: number; opacity: number; hidden?: boolean;
 };
@@ -12,8 +14,8 @@ export function sliceInserts(items: Insert[] = [], start: number, end: number) {
   return items.flatMap(item => {
     const first = Math.max(start, item.at);
     const last = Math.min(end, item.at + item.duration);
-    return first < last ? [{...item, at:first-start, duration:last-first,
-      sourceMs:item.sourceMs + first-item.at}] : [];
+    return first < last ? [{...rebaseKeys(item,first-item.at), at:first-start, duration:last-first,
+      sourceMs:item.sourceMs + Math.round((first-item.at)*(item.rate??1))}] : [];
   });
 }
 

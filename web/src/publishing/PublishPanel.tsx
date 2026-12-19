@@ -1,3 +1,4 @@
+import {ManualYoutube,UploadAllowance} from './UploadAllowance';
 import {getArtifacts} from '../api';
 import type {Artifact} from '../types';
 import {releaseYoutube,verifyChannel,type Release} from './publishApi';
@@ -61,6 +62,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   },[projectId,ko]);
   const [open, setOpen] = useState(true);
   const [status, setStatus] = useState<PublishStatus | 'loading' | 'error'>('loading');
+  const [agreed,agree]=useState(false);
   const [channel, setChannel] = useState<Channel>('youtube');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -122,7 +124,8 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
       ?(ko?'썸네일은 2MB 이하의 JPG 또는 PNG여야 해요.':'Use a JPEG or PNG up to 2 MB.'):'';
   const visible=visibilityName(release.visibility,ko);
   const [failedChecks,setFailedChecks]=useState<string[]>([]);
-  const ready = Boolean(!failedChecks.includes(channelStatus?.binding??"")&&!releaseIssue&&channelStatus?.binding&&channelStatus.label&&file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
+  const quota=channel==='youtube'?channelStatus?.quota:undefined;
+  const ready = Boolean(quota?.remaining!==0&&(channel!=='youtube'||agreed)&&!failedChecks.includes(channelStatus?.binding??"")&&!releaseIssue&&channelStatus?.binding&&channelStatus.label&&file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
   const uploading = phase === 'uploading';
 
   function chooseFile(next: File | null) {
@@ -182,6 +185,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   }
 
   async function connect() {
+    if(channel==='youtube'&&!agreed)return;
     setError('');
     setNotice('');
     setBusy(true);
@@ -231,17 +235,17 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
       setError(errorMessage(t, code));
       setPhase('idle');
       if (code === 'expired' || code === 'notConnected'||code==='connectionChanged') void refresh();
-    } finally {sending.current=false}
+    } finally {sending.current=false;if(channel==='youtube')void refresh()}
   }
 
   return (
-    <section className={'publish-panel' + (open ? ' is-open' : '')} aria-labelledby={bodyId + '-title'}>
-      <button type="button" className="publish-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+    <section className={'publish-panel' + (open ? ' is-open' : '')} aria-labelledby={settings?undefined:bodyId + '-title'}>
+      {!settings&&<button type="button" className="publish-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
         <Upload size={15} aria-hidden="true" />
-        <span id={bodyId + '-title'}>{settings?(locale==='ko'?'연결된 채널':'Connected channels'):t('panel.title')}</span>
+        <span id={bodyId + '-title'}>{t('panel.title')}</span>
         <small>{t('panel.summary')}</small>
         <ChevronDown size={15} aria-hidden="true" className="publish-chevron" />
-      </button>
+      </button>}
       {open && (
         <div id={bodyId} className="publish-body">
           {!settings&&<div className="publish-field">
@@ -265,8 +269,8 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
               {t(`file.${problem}` as PublishKey, {limit: formatBytes(channelStatus?.maxBytes ?? 0)})}</p>}
           </div>}
 
-          <div className="publish-field" role="radiogroup" aria-label={t('channel.label')}>
-            <span className="publish-label">{t('channel.label')}</span>
+          <div className="publish-field" role="radiogroup"  aria-label={t('channel.label')}>
+            {!settings&&<span className="publish-label">{t('channel.label')}</span>}
             <div className="publish-channels">
               {CHANNELS.map((option) => (
                 <button key={option} type="button" role="radio" aria-checked={channel === option} disabled={uploading||busy}
@@ -276,6 +280,13 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                 </button>
               ))}
             </div>
+          {channel==='youtube'&&(!settings||channelStatus?.available)&&<div className="studio-info">
+            <a href="/site/privacy.html" target="_blank" rel="noreferrer">{ko?'개인정보처리방침':'Privacy policy'}</a>
+            <a href="/site/terms.html" target="_blank" rel="noreferrer">{ko?'이용약관':'Studio terms'}</a>
+            <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">{ko?'YouTube 약관':'YouTube terms'}</a>
+            <label><input type="checkbox" checked={agreed} disabled={busy||uploading} onChange={e=>{agree(e.target.checked);setPhase('idle')}}/> {ko?'개인정보처리방침 및 위 약관에 동의합니다.':'I agree to the privacy policy and both terms.'}</label>
+          </div>}
+            {quota&&<UploadAllowance quota={quota} ko={ko} refresh={refresh}/>}
             {status === 'loading' && <p className="publish-note" role="status">{t('channel.loading')}</p>}
             {status === 'error' && <p className="publish-note">{t('channel.statusError')}</p>}
             {channelStatus && (channelStatus.available ? (
@@ -285,7 +296,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                 </span>
                 {channelStatus.connected&&<>
                   <button type="button" className="publish-button" disabled={busy||uploading} onClick={verify}>{ko?'계정 확인':'Verify account'}</button>
-                  <button type="button" className="publish-button" disabled={busy||uploading} onClick={()=>{setPhase('idle');void connect()}}>{ko?'계정 변경':'Switch account'}</button>
+                  <button type="button" className="publish-button" disabled={busy||uploading||(channel==='youtube'&&!agreed)} onClick={()=>{setPhase('idle');void connect()}}>{ko?'계정 변경':'Switch account'}</button>
                   {checked&&checked===channelStatus.binding&&<small>{ko?'확인 완료':'Verified'}</small>}
                 </>}
                 {channelStatus.connected ? (
@@ -293,13 +304,13 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                     <Link2Off size={14} aria-hidden="true" /><span>{t('channel.disconnect')}</span>
                   </button>
                 ) : (
-                  <button type="button" className="publish-button" disabled={busy} onClick={() => void connect()}>
+                  <button type="button" className="publish-button" disabled={busy||(channel==='youtube'&&!agreed)} onClick={() => void connect()}>
                     <Link2 size={14} aria-hidden="true" /><span>{t('channel.connect')}</span>
                   </button>
                 )}
               </div>
             ) : (
-              <div className="publish-note">{reasonMessage(t, channelStatus)}
+              <div className="publish-note">{settings&&channelStatus.reason==='notConfigured'?(ko?'연결하려면 서버에 앱 정보를 등록하세요.':'Register the app on the server to enable linking.'):reasonMessage(t, channelStatus)}
                {channelStatus.reason==='notConfigured'&&<details>
                 <summary>{ko?'계정 연동 준비':'Set up account linking'}</summary>
                 <p>{ko?'서버에 아래 항목을 설정하고 재시작한 뒤 연결을 눌러 주세요.':'Configure these server variables, restart Studio, then select Connect.'}</p>
@@ -310,7 +321,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             {reviewed&&phase==='confirm'&&reviewed!==channelStatus?.binding&&<p role="alert">{t('error.connectionChanged')}</p>}
             {channel==='instagram'&&<p className="publish-note">{locale==='ko'?'Facebook 페이지에 연결된 프로페셔널 계정 한 개를 선택하세요.':'Select one professional account linked to a Facebook Page.'}</p>}
             {channelStatus?.available && <p className="publish-note">{(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))?(locale==='ko'?'이 계정에 암호화해 저장합니다. 만료되면 다시 연결하세요.':'Encrypted for this account. Reconnect after expiry.'):t('channel.memoryOnly')}</p>}
-            {channel === 'tiktok' && channelStatus && !channelStatus.available && (
+            {!settings && channel === 'tiktok' && channelStatus && !channelStatus.available && (
               <div className="publish-manual">
                 <strong>{t('manual.title')}</strong>
                 <ol>
@@ -331,9 +342,10 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
           </div>
 
           {channel==='youtube'&&<>
-           <ReleaseFields key={file?.name} ko={ko} release={release} change={r=>{setPhase('idle');setRelease(r)}} disabled={busy||uploading}
+           <ReleaseFields projectId={projectId} key={file?.name} ko={ko} release={release} change={r=>{setPhase('idle');setRelease(r)}} disabled={busy||uploading}
             headline={headline} setHeadline={setHeadline} video={player} title={videoTitle||title} brief={brief}
             useCopy={p=>{setPhase('idle');setTitleEdited(true);setVideoTitle(p.title);setHeadline(p.headline);setRelease(r=>({...r,description:p.description}))}}/>
+           <ManualYoutube ko={ko} file={file} title={videoTitle} description={release.description} cover={release.cover} blocked={quota?.remaining===0}/>
            {releaseIssue&&<p role="alert">{releaseIssue}</p>}
           </>}
           {phase === 'confirm' && file ? (

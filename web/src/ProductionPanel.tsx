@@ -70,7 +70,7 @@ export function ProductionPanel({projectId, production, remote, activeShotId, pa
             </button>
           </div>
         )}
-        <ProductionComposer onApply={onApply} />
+        <ProductionComposer projectId={projectId} onApply={onApply} />
       </div>
     );
   }
@@ -171,7 +171,7 @@ export function failureText(failure: unknown) {
   return failure instanceof Error ? failure.message : String(failure);
 }
 
-function ProductionComposer({onApply}: {onApply: (production: Production) => Promise<void>}) {
+function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (production: Production) => Promise<void>}) {
   const {t, locale} = useI18n();
   const [hook,setHook]=useState<Hook|''>('');
   const [idea, setIdea] = useState('');
@@ -230,7 +230,7 @@ function ProductionComposer({onApply}: {onApply: (production: Production) => Pro
     setError(undefined);
     setInfo(undefined);
     try {
-      const value = await askProduction(sent, abort.signal);
+      const value = await askProduction(sent, abort.signal, projectId);
       if (id !== sequence.current) return;
       show(checkServerProduction(value, sent), 'llm');
     } catch (failure) {

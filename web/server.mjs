@@ -1,7 +1,7 @@
 import {createReadStream, existsSync} from 'node:fs';
 import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
-import {openRouterCatalog,unlockAccount,fundingPlan} from './config-store.mjs';
+import {checkRouterKey,openRouterCatalog,unlockAccount,fundingPlan} from './config-store.mjs';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -9,8 +9,10 @@ import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {readAgentConfig, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
+import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {createPublishingRoute} from './publishing/index.mjs';
 import {createTrendSearch,createReleaseSearch} from './trends.mjs';
+import {usageStore} from './pd-usage.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, storyboardEnv} from './production-storyboard.mjs';
@@ -27,7 +29,7 @@ import {
 } from './server-lib.mjs';
 
 import {createMotion} from './motion.mjs';
-import {validateCut, renderCut} from './cut-route.mjs';
+import {validateCut, renderCut, localAllowed, createLocalRenderer} from './cut-route.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(process.env.VIMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
@@ -41,6 +43,7 @@ async function skillsEnabled() {
   catch (err) { if (err.code === 'ENOENT') return false; throw err; }
 }
 const isDev = process.argv.includes('--dev');
+const renderLocal = createLocalRenderer();
 const host = process.env.VIMAX_WEB_HOST || '127.0.0.1';
 const port = Number(process.env.VIMAX_WEB_PORT || 4173);
 const configuredUploadLimit = Number(process.env.VIMAX_WEB_UPLOAD_MAX_BYTES || 100 * 1024 * 1024);
@@ -62,10 +65,11 @@ let shotWorker = null;
 const steerReplies = new Map();
 
 let vite = null;
-const publishing = createPublishingRoute();
+const publishing = createPublishingRoute({quota:persistentQuota()});
 const searchTrends = createTrendSearch();
 const searchReleases = createReleaseSearch();
-const director = createDirectorRoute({loadEndpoint: () => readLlmEndpoint(repoRoot)});
+const pdUsage=usageStore(repoRoot);
+const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 const productions = createProductionProjectsRoute({
   repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},
   sessionExists: async (id) => (await readSessionState(repoRoot)).sessions.some((s) => s.sessionId === id),
@@ -88,12 +92,17 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
   try {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
+    if(url.pathname==='/api/director/usage' && request.method==='GET'){
+      response.setHeader('Cache-Control','no-store');
+      try{return sendJson(response,200,{rows:pdUsage.summary(request.headers['x-neko-project'])})}
+      catch{return sendJson(response,503,{error:'Usage unavailable'})}
+    }
     if(url.pathname==='/api/director' && request.method==='POST'){
       const source=request.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok');
       try { fundingPlan('llm',source); }
       catch { return sendJson(response,409,{error:'Explicit BYOK required; Studio credits are not enabled.'}); }
     }
-    if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits') {
+    if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits'||url.pathname === '/api/studio-timeline') {
       const {createStudioTools}=await import('./studio-tools.mjs');
       studioTools??=createStudioTools({root:repoRoot,appRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
         readBody:readBinaryBody,send:sendJson,exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)});
@@ -108,13 +117,15 @@ const server = createServer(async (request, response) => {
       const [status,data] = await (url.pathname==='/api/release-research'?searchReleases:searchTrends)(body??{});
       return sendJson(response,status,data);
     }
-    if (url.pathname === '/api/cut' && request.method === 'POST') {
+    const local = url.pathname === '/api/local-render';
+    if (local && !localAllowed(request,host)) return sendJson(response,403,{error:'local_only'});
+    if ((local || url.pathname === '/api/cut') && request.method === 'POST') {
       if (request.headers.origin !== url.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')
         return sendJson(response,403,{error:'Expected same-origin JSON.'});
       let body;
       try { body = JSON.parse((await readBinaryBody(request, 512000)).toString()); }
       catch { return sendJson(response,400,{error:'Invalid edit request.'}); }
-      if (!body || !validateCut(body)) return sendJson(response,400,{error:'Check clip and caption durations.'});
+      if (!body || !validateCut(body,local)) return sendJson(response,400,{error:'Check clip and caption durations.'});
       if (!(await readSessionState(repoRoot)).sessions.some(s => s.sessionId === body.sessionId))
         return sendJson(response,404,{error:'Project not found.'});
       if (productions.busy() || pending || opening || shotAction || savingConfig) return sendJson(response,409,{error:'Studio busy.'});
@@ -126,7 +137,7 @@ const server = createServer(async (request, response) => {
             broadcast({type:'render_stage',stage},body.sessionId);
           };
           notify('start');
-          const result = await renderCut(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath),i=>notify(i?'shot':'encode',i));
+          const result = await (local?renderLocal:renderCut)(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath),i=>notify(i?'shot':'encode',i));
           broadcast({type:'render_stage',stage:null},body.sessionId);
           return sendJson(response,200,result);
         } catch {
@@ -163,6 +174,13 @@ const server = createServer(async (request, response) => {
       await writeFile(temp, JSON.stringify({enabled}), {mode: 0o600, flag: 'wx'});
       await rename(temp, skillPreference);
       return sendJson(response, 200, {enabled});
+    }
+    if(url.pathname==='/api/model-check'&&request.method==='POST'){
+      if(request.headers.origin!==url.origin||request.headers['content-type']?.split(';')[0]!=='application/json')return sendJson(response,403,{error:'origin'});
+      let role;
+      try{role=JSON.parse((await readBinaryBody(request,256)).toString()).role}catch{}
+      if(!['llm','image','video'].includes(role))return sendJson(response,400,{error:'role'});
+      return sendJson(response,200,await checkRouterKey(repoRoot,role));
     }
     if (url.pathname === '/api/openrouter-catalog' && request.method === 'POST') {
       if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Expected same origin'});

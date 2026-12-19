@@ -10,8 +10,8 @@ export function validCopy(v:unknown):v is Copy{
  typeof c.description==='string'&&new TextEncoder().encode(c.description).length<=5000&&
  typeof c.headline==='string'&&c.headline.length<=40&&!/[<>\0]/.test(c.title+c.description+c.headline);
 }
-export function ReleaseFields({ko,release,change,headline,setHeadline,video:player,disabled,title,brief,useCopy}:{
- ko:boolean;release:Release;change:(r:Release)=>void;headline:string;setHeadline:(s:string)=>void;
+export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,video:player,disabled,title,brief,useCopy}:{
+ projectId?:string;ko:boolean;release:Release;change:(r:Release)=>void;headline:string;setHeadline:(s:string)=>void;
  video:{readonly current:HTMLVideoElement|null};disabled:boolean;title:string;brief:string;useCopy:(c:Copy)=>void}){
  const [cover,url]=useState(''),[error,fail]=useState(''),[asking,wait]=useState(false);
  const [proposal,suggest]=useState<Copy>();
@@ -42,7 +42,7 @@ export function ReleaseFields({ko,release,change,headline,setHeadline,video:play
   try{
    const references=report?.items.map(({title,views,excerpt})=>({title,views,excerpt}))??[];
    const body=JSON.stringify({kind:'release',consent:true,language:ko?'ko':'en',title,brief:brief.slice(0,900),notes:release.description.slice(0,400),references});
-   const r=await fetch('/api/director',{method:'POST',headers:{'Content-Type':'application/json','x-neko-billing':'byok'},body});
+   const r=await fetch('/api/director',{method:'POST',headers:{'Content-Type':'application/json','x-neko-billing':'byok','x-neko-project':projectId||''},body});
    const p=(await r.json()).release;
    if(!r.ok||!validCopy(p))throw Error();
    suggest(p);

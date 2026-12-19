@@ -17,3 +17,46 @@ it('allows only supported export profiles',()=>{
   for(const option of [{resolution:480},{resolution:'1080'},{fps:0},{fps:29.97},{fps:null},{quality:'unknown'}])
     expect(validateCut({...edit,look:{output:option}})).toBe(false);
 });
+
+import {createLocalRenderer,localAllowed} from './cut-route.mjs';
+import {mkdtemp,mkdir,rm,readFile,stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {storyboardEnv} from './production-storyboard.mjs';
+it('only offers the native picker on a loopback personal Mac',()=>{
+ const r={headers:{host:'localhost:4173'},socket:{remoteAddress:'127.0.0.1'}};
+ const allowed=(env={},host='127.0.0.1')=>localAllowed(r,host,'darwin',env);
+ expect(allowed()).toBe(true);
+ expect(allowed({NEKO_SOCKET:'worker'})).toBe(false);
+ expect(allowed({},'0.0.0.0')).toBe(false);
+ r.headers.host='example.org';expect(allowed()).toBe(false);
+ r.headers.host='localhost';r.socket.remoteAddress='10.0.0.1';expect(allowed()).toBe(false);
+});
+it.skipIf(!process.env.NEKO_TEST_LOCAL_RENDER)('renders a local preview and export via stdio with one project-specific selection',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'studio-render-'));
+ try{
+  const python={command:process.env.VIMAX_PYTHON_CMD,args:['-B']};
+  const env=storyboardEnv(process.env,resolve('..'));
+  const photo=join(root,'원본 A.png');
+  execFileSync(python.command,['-B','-c','from PIL import Image; import sys; Image.new("RGB",(640,360),"red").save(sys.argv[1])',photo]);
+  const hash=b=>createHash('sha256').update(b).digest();
+  const path='local/'+hash(hash(await readFile(photo))).toString('hex')+'.png';
+  const job={...edit,shots:[{...shot,path}],transitions:[],look:{style:'plain',heading:'',layers:[],safe:{top:.05,bottom:.05,left:.04,right:.04},output:{resolution:720,fps:24,quality:'standard'}}};
+  let picks=0;
+  const render=createLocalRenderer(async()=>{if(++picks>1)throw Error('select again');return [photo]});
+  for(const id of ['test-1','test-2'])await mkdir(join(root,'.working_dir',id),{recursive:true});
+  const preview=await render(root,{...job,preview:true},python,env);
+  const result=await render(root,{...job,handle:preview.handle},python,env);
+  expect(picks).toBe(1);
+  expect(JSON.stringify(result)).not.toContain(photo);
+  for(const output of [result,preview]){
+   const file=join(root,'.working_dir','test-1','exports',output.name);
+   expect((await stat(file)).size).toBeGreaterThan(1000);
+   expect(execFileSync('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name',file]).toString()).toContain('h264');
+  }
+  await expect(render(root,{...job,handle:preview.handle,sessionId:'test-2'},python,env)).rejects.toThrow('select again');
+  await expect(render(root,{...job,handle:preview.handle,shots:[{...shot,path:'local/'+'0'.repeat(64)+'.png'}]},python,env)).rejects.toThrow();
+ }finally{await rm(root,{force:true,recursive:true})}
+},30000);

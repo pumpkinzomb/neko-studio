@@ -88,7 +88,7 @@ export function EditMonitor({projectId,files,production,stage,refresh}:{projectI
       <button type="button" onClick={refresh}>{ko?'새로고침':'Refresh'}</button>
       {clip&&!editing&&<a download={clip.name} href={clip.url}>{ko?'MP4 저장':'Download MP4'}</a>}
     </div>
-    {visited&&<div hidden={!editing}><ManualEditor id={projectId} files={files} refresh={refresh} active={editing} startAt={startAt.current} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
+    {visited&&<div hidden={!editing}><ManualEditor key={projectId} id={projectId} files={files} refresh={refresh} active={editing} startAt={startAt.current} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
     {clip&&<div className="edit-screen">
       <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onLoadedMetadata={e=>setPlay({url:clip.url,at:0,length:e.currentTarget.duration})}

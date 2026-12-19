@@ -23,3 +23,8 @@
 .manual .insert-controls details summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 0}
 .manual .insert-controls details[open]{display:grid;gap:4px}
 .manual .insert-controls textarea{width:100%}
+.manual .mx-lanes .insert-lane button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue);outline:1px solid var(--blue);outline-offset:-1px}
+.manual .motion-keys{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:6px 0}
+.manual .motion-keys small{flex-basis:100%;color:var(--muted);line-height:1.45}
+.manual .motion-keys button[aria-pressed=true]{color:var(--blue);border:1px solid currentColor}
+.manual .insert-lane .motion-diamond{position:absolute;bottom:0;transform:translateX(-50%);font-size:10px;line-height:12px;color:#ffd36e;pointer-events:none;z-index:1;text-shadow:0 1px 2px #000}

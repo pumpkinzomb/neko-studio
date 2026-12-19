@@ -26,7 +26,7 @@ const SERVER_ERRORS = new Set([
  * Plans a shot from a one-line idea. The result is a read-only candidate; the
  * editor only changes through `onApply`, which the user triggers explicitly.
  */
-export function ShotDirector({plan, target, onApply}: {
+export function ShotDirector({plan, target, onApply, projectId}: {projectId:string;
   /** The editor's current plan: only its genre and length are read. */
   plan: ShotPlan;
   target: PromptTarget;
@@ -85,7 +85,7 @@ export function ShotDirector({plan, target, onApply}: {
     setError(undefined);
     setInfo(undefined);
     try {
-      const plan = await askDirector(sent, abort.signal);
+      const plan = await askDirector(sent, abort.signal, projectId);
       if (id !== sequence.current) return;
       show(checkServerPlan(plan, sent), 'llm');
     } catch (failure) {

@@ -320,3 +320,11 @@
 .release-fields textarea.publish-input{height:auto;resize:vertical}
 .publish-confirm dd,.release-fields p{white-space:pre-wrap;overflow-wrap:anywhere}
 .publish-channel small{display:block;max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.78}
+
+.yt-allowance{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:12px}
+.yt-allowance small{grid-column:1;color:var(--muted);font-size:11px;line-height:1.45}
+.yt-allowance button{grid-column:2;grid-row:1/3}
+.yt-manual{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.yt-manual summary,.yt-manual a{color:var(--blue);cursor:pointer}
+.yt-manual p{margin:6px 0;color:var(--muted)}
+.yt-manual .publish-row{flex-wrap:wrap}

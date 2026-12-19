@@ -24,16 +24,17 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Validate disabled VM templates and recovery paths
+      - name: Validate VM templates and recovery paths
         run: |
           docker compose config --quiet
           NEKO_DOMAIN=studio.example.test STUDIO_VOLUME=neko-test STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml config --quiet
+          NEKO_DOMAIN=studio.example.test STUDIO_VOLUME=neko-test STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml -f ops/compose.login.yaml config --quiet
           python3 -m unittest discover -s tests -p test_release_ops.py
       - working-directory: web
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run src/ accounts.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs publishing/ cut-route.test.mjs
+          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs publishing/ cut-route.test.mjs
   image:
     needs: test
     strategy:
@@ -91,4 +92,5 @@ jobs:
           docker buildx imagetools inspect "$ref" >> "$GITHUB_STEP_SUMMARY"
           if [ "$(git ls-remote https://github.com/pumpkinzomb/neko-studio.git refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
             docker buildx imagetools create -t "$IMAGE:stable" "$ref"
+            docker buildx imagetools inspect "$IMAGE:stable" >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -116,3 +116,17 @@ results by available lifetime views, not a platform-wide or recent trend chart.
 Review the top three titles and excerpts before requesting a BYOK suggestion.
 Only the confirmed project text and references go to the LLM, never the video.
 Use copy changes the draft only. Capture the cover again to apply changed text.
+
+### YouTube upload allowance
+
+The account gateway and standalone Studio share a local SQLite counter when
+they use the same NEKO_ACCOUNT_HOME (default ~/.neko-studio). One database per
+Google API project, on a single host; separate deployments do not coordinate.
+NEKO_YOUTUBE_DAILY_LIMIT defaults to 100; NEKO_YOUTUBE_ACCOUNT_LIMIT defaults
+to 10 per signed-in Studio account. Set either to 0 to disable that path.
+Standalone local editing uses only the shared cap. Restart after changing limits.
+The counter tracks validated upload starts, not completed videos, and resets at
+midnight America/Los_Angeles. It is not a live Google quota reading. Other apps,
+per-channel restrictions and rate limits can cause earlier failures.
+At the limit, save the MP4, optional thumbnail and title/description locally for
+manual use in YouTube Studio. Never automatically retry a possibly accepted upload.

@@ -1,3 +1,8 @@
+import {type EffectProps,EffectButtons,capture,pasteInsert} from './EffectClipboard';
+import {MotionTools,MaskPad} from './MotionTools';
+import {maskStyle,type LayerMask} from './layerMask';
+import type {Ease} from './keyframes';
+import {poseAt,setPose,removeKey,maxKeys} from './keyframes';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
 import type {ImportSource} from './sourceLength';
@@ -8,44 +13,48 @@ import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
 import {canPlace,isSound,isStill,type Track} from './tracks';
 
-function TimedMedia({src,at,playing,audio,gain}:{src:string;at:number;playing:boolean;audio:boolean;gain:number}){
+function TimedMedia({src,at,playing,audio,gain,mask,rate=1}:{rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
  useEffect(()=>{
    const v=ref.current;if(!v)return;
+   v.preservesPitch=true;v.playbackRate=rate;
    v.volume=audio?gain/200:0;
    if(!playing||Math.abs(v.currentTime-at)>.16)v.currentTime=at;
    if(!playing)v.pause();
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
- },[at,playing,src,gain,audio]);
+ },[at,playing,src,gain,audio,rate]);
  return <video className="insert-preview" ref={ref} src={src} muted={!audio} playsInline
-   style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none'}}/>;
+   onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)v.style.setProperty('--media-ratio',String(v.videoWidth/v.videoHeight))}}
+   style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...maskStyle(mask)}}/>;
 }
-export function InsertPreview({item:v,src,time,playing,track,pause,put}:{
+export function InsertPreview({item:base,src,time,playing,track,pause,put}:{
  item:Insert;src?:string;time:number;playing:boolean;track:Track;pause:()=>void;put:(item:Insert)=>void;
 }){
- const media=src&&<TimedMedia src={src} at={(time-v.at+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} gain={v.gain??100}/>;
+ const ms=Math.round(time-base.at);
+ const v={...base,...poseAt(base,ms)};
+ const media=src&&<TimedMedia mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
  const point=text?{x:v.x/100,y:v.y/100}:{x:(v.size/2+free*v.x/100)/100,y:(v.size/2+free*v.y/100)/100};
  const pos=(n:number)=>free?Math.max(0,Math.min(100,Math.round((n*100-v.size/2)*100/free))):50;
- return <StageItem typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked}
-   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',fontSize:'calc(var(--frame-width)*'+v.size/1000+')',...typeStyle(v.typography)}:{width:v.size+'%',height:v.size+'%'})}}
-   save={p=>put({...v,size:text?p.size??v.size:v.size,x:text?Math.round(p.x*100):pos(p.x),y:text?Math.round(p.y*100):pos(p.y)})}
-   text={v.label} limit={100} edit={text?(label,typography=v.typography)=>put({...v,label,typography}):undefined}>
-   {text?v.label:isStill(v.path)?<img draggable={false} src={src} style={{objectFit:'contain',pointerEvents:'none'}} alt=""/>:media}
+ return <StageItem typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked||((base.keyframes?.length??0)>=maxKeys&&!base.keyframes?.some(k=>k.ms===ms))}
+   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask?'size':undefined})}}
+   save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:text?Math.round(p.x*100):pos(p.x),y:text?Math.round(p.y*100):pos(p.y)}))}
+   text={v.label} limit={100} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
+   {text?v.label:isStill(v.path)?<img draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight)img.style.setProperty('--media-ratio',String(img.naturalWidth/img.naturalHeight))}} style={{objectFit:'contain',pointerEvents:'none',...maskStyle(v.mask)}} alt=""/>:media}
  </StageItem>
 }
 
-export function InsertControls({importSource,c,assets,time,ko,update,rows}:{
- importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
+export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
+ jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
 }){
  const items=c.inserts??[];
  const t=(k:string,e:string)=>ko?k:e;
  return <div className="insert-controls">
  {rows.map(row=>{
    const lane=row.id,text=row.type==='text',audio=row.type==='audio';
-   const sources=assets.filter(f=>f.path.startsWith('uploads/')&&(audio?!isStill(f.path):!isSound(f.path)));
+   const sources=assets.filter(f=>(f.path.startsWith('uploads/')||f.path.startsWith('local/'))&&(audio?!isStill(f.path):!isSound(f.path)));
    const list=items.filter(x=>x.lane===lane);
    const at=Math.max(0,Math.min(Math.round(time),c.durationMs-100));
    const gap=Math.min(c.durationMs,...list.filter(v=>v.at>at).map(v=>v.at))-at;
@@ -60,14 +69,57 @@ export function InsertControls({importSource,c,assets,time,ko,update,rows}:{
     <option value="">＋ {audio?t('오디오','Audio'):t('영상 · 이미지','Video / image')}</option>
     {sources.map(f=><option key={f.path} value={f.path}>{f.name}</option>)}</select>}
     {list.map((v,i)=>{
+      const ms=Math.round(time-v.at);
+      const active=ms>=0&&ms<v.duration;
+      const keys=v.keyframes??[];
+      const segment=keys.findIndex((k,j)=>k.ms<=ms&&keys[j+1]?.ms>ms);
+      const exact=keys.some(k=>k.ms===ms);
+      const full=keys.length>=maxKeys&&!exact;
+      const frozen=row.locked||(!audio&&keys.length>0&&(!active||full));
+      const pose={...v,...poseAt(v,ms)};
       const put=(patch:Partial<Insert>)=>{
        const next={...v,...patch};
        if(!row.locked&&canPlace(c,next,v))update({inserts:items.map(x=>x===v?next:x)});
       };
       return <details key={i} open={time>=v.at&&time<v.at+v.duration}>
        <summary>{(v.at/1000).toFixed(2)} · {v.label??v.path.split('/').pop()}</summary>
+       <EffectButtons effects={effects} ko={ko} kind={row.type} locked={row.locked} read={()=>capture(row.type,v)} apply={e=>put(pasteInsert(e,row.type,v))}/>
+       {!audio&&<div className="motion-keys">
+        <button type="button" disabled={row.locked||!active||full} aria-pressed={exact}
+          onClick={()=>{pause();put(exact?removeKey(v,ms):setPose(v,ms,{},true))}}>
+          {exact?'◆ − ':'◇ ＋ '}{t('키프레임','Keyframe')} · {keys.length}
+        </button>
+        {keys.length>0&&<button type="button" disabled={row.locked} onClick={()=>{pause();put({...pose,x:Math.round(pose.x),y:Math.round(pose.y),size:Math.round(pose.size),opacity:Math.round(pose.opacity),keyframes:undefined})}}>{t('현재 값 고정','Freeze here')}</button>}
+        <small>{full?t('최대 32개','32 keys maximum'):keys.length?t('다른 시점에서 값을 바꾸면 키가 추가됩니다.','Adjust elsewhere to add a key.'):t('첫 키를 찍고 재생 위치를 옮겨 보세요.','Add a key, then move the playhead.')}</small>
+        {keys.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><button type="button" key={k.ms} aria-pressed={ms===k.ms} onClick={()=>jump(v.at+k.ms)}>◆ {((v.at+k.ms)/1000).toFixed(3)}s</button>)}
+       </div>}
+       {!audio&&keys.length>1&&<label>{t('다음 키까지 움직임','Ease to next key')}
+        <select disabled={row.locked||segment<0||!active} value={keys[segment]?.curve?'custom':keys[segment]?.ease??'linear'}
+          onChange={e=>{pause();put({keyframes:keys.map((k,j)=>j===segment?{...k,curve:undefined,ease:e.target.value as Ease}:k)})}}>
+          {keys[segment]?.curve&&<option disabled value="custom">{t("직접 조절","Custom")}</option>}<option value="linear">{t('일정한 속도','Linear')}</option><option value="in">{t('서서히 가속','Ease in')}</option>
+          <option value="out">{t('서서히 감속','Ease out')}</option><option value="smooth">{t('부드러운 시작과 끝','Ease in and out')}</option>
+        </select>
+        {segment<0&&<small>{t('앞쪽 키를 선택하세요.','Select the earlier key.')}</small>}
+       </label>}
+       {!audio&&keys.length>0&&<MotionTools {...{v,segment,ko,locked:row.locked,pause,jump,put,text}}/>}
+       {!text&&!audio&&<label>{t('마스크','Mask')}
+        <select disabled={row.locked} value={v.mask?.shape??'off'} onChange={e=>{
+          pause();const shape=e.target.value;put({mask:shape==='circle'||shape==='rect'||shape==='ellipse'||shape==='diamond'?{size:90,feather:8,...v.mask,shape}:undefined});
+        }}><option value="off">{t('없음','None')}</option><option value="circle">{t('원형','Circle')}</option>
+        <option value="rect">{t('사각형','Rectangle')}</option><option value="ellipse">{t('타원','Ellipse')}</option><option value="diamond">{t('마름모','Diamond')}</option></select>
+       </label>}
+       {!text&&!audio&&v.mask&&<MaskPad mask={v.mask} {...{put,pause,ko,locked:row.locked}}/>}
+       {!text&&!audio&&v.mask&&(['size','feather'] as const).map(k=><label key={k}>
+         {k==='size'?t('마스크 크기','Mask size'):t('가장자리 흐림','Feather')} {v.mask![k]}%
+         <input disabled={row.locked} type="range" min={k==='size'?5:0} max={100} value={v.mask![k]}
+           onPointerDown={pause} onChange={e=>put({mask:{...v.mask!,[k]:+e.target.value}})}/>
+       </label>)}
+       {!text&&!isStill(v.path)&&<label>{t('속도 · 길이 고정','Speed · fixed duration')}
+        <select disabled={row.locked} value={v.rate??1} onChange={e=>{pause();put({rate:+e.target.value})}}>
+         {[.5,.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
+        </select></label>}
        {text?<RangeInput disabled={row.locked} limit={100} label={row.name} value={v.label??''} style={v.typography} put={(label,typography)=>put({label,typography})}/>:null}
-       {text&&<TypePanel ko={ko} disabled={row.locked} value={v.typography} put={typography=>put({typography})} size={v.size} resize={size=>put({size})}/>}
+       {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}
        <button disabled={row.locked} onClick={()=>put({hidden:!v.hidden})}>{v.hidden?t('표시','Show'):t('숨기기','Hide')}</button>
        <button disabled={row.locked} onClick={()=>update({inserts:items.filter(x=>x!==v)})}>{t('제거','Remove')}</button>
        {(['at','sourceMs','duration'] as const).map((k,j)=>k==='sourceMs'&&(text||isStill(v.path))?null:
@@ -75,8 +127,8 @@ export function InsertControls({importSource,c,assets,time,ko,update,rows}:{
         <input disabled={row.locked} type="number" step=".001" min={0} value={v[k]/1000}
          onChange={e=>put({[k]:Math.min(86400000,Math.max(0,Math.round(+e.target.value*1000)))})}/></label>)}
        {(['size','x','y','opacity','gain'] as const).map((k,j)=>audio!==(k==='gain')?null:
-        <label key={k}>{(ko?['크기','가로','세로','불투명도','음량']:['Size','X','Y','Opacity','Volume'])[j]} {v[k]??100}%
-        <input disabled={row.locked} type="range" min={k==='size'?(text?30:10):0} max={100} value={v[k]??100} onChange={e=>put({[k]:+e.target.value})}/></label>)}
+        <label key={k}>{(ko?['크기','가로','세로','불투명도','음량']:['Size','X','Y','Opacity','Volume'])[j]} {Math.round(pose[k]??100)}%
+        <input disabled={frozen} onPointerDown={pause} type="range" min={k==='size'?(text?30:10):0} max={100} value={Math.round(pose[k]??100)} onChange={e=>put(k==='gain'?{gain:+e.target.value}:setPose(v,ms,{[k]:+e.target.value}))}/></label>)}
       </details>
     })}
    </section>

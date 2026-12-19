@@ -69,3 +69,13 @@ it('routes the metadata-only PD request through one completion',async()=>{
  const result=await runDirector({kind:'edit',intent:'plan',scenes:[{label:'a'}],consent:true},{endpoint:{apiKey:'mock',model:'mock',baseUrl:'https://example.test/v1'},fetchImpl});
  expect(result.edit).toEqual(edit);expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
+
+for(const provider of ['magi','seedance']){
+ it(provider+' stops before contacting the provider without a dedicated key',()=>fixture(async deps=>{
+   await saveAgentConfig(deps.root,{sections:{llm:{api_key:'mock-llm-only'}},motion:{[provider]:{remove:true}}});
+   const fetcher=vi.fn();
+   const {run}=createMotion({...deps,fetcher});
+   await expect(run({...input,provider})).rejects.toMatchObject({status:409,publicCode:'missing_key'});
+   expect(fetcher).not.toHaveBeenCalled();
+ }));
+}

@@ -1,3 +1,4 @@
+import {checkTimeline} from './timeline.mjs';
 import {lstat,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -19,9 +20,10 @@ export function validSnapshot(data){
   return fields.every(k=>data.fields[k]===null||typeof data.fields[k]==='string')&&Object.keys(data.fields).length===fields.length;
 }
 export function createStudioTools({root,appRoot,python,env,readBody,send,exists}){
-  let db,scanning=false;
+  let db,timelineDb,scanning=false;
   const cache=new Map();
   return async (req,res,url)=>{
+    const timeline=url.pathname==='/api/studio-timeline';
     const review=url.pathname==='/api/export-review';
     const fail=(status,error)=>send(res,status,{error});
     const get=!review&&req.method==='GET';
@@ -31,8 +33,15 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists}
     const id=get?url.searchParams.get('session'):body?.session;
     if(typeof id!=='string'||!/^[A-Za-z0-9][\w-]{0,95}$/.test(id)||!await exists(id))return fail(404,'project');
     if(!review){
-      if(!get&&(!Number.isSafeInteger(body.revision)||body.revision<0||!validSnapshot(body.data)))return fail(400,'snapshot');
+      if(!get&&(!Number.isSafeInteger(body.revision)||body.revision<0||(!timeline&&!validSnapshot(body.data))))return fail(400,'snapshot');
       try{
+        if(timeline){
+          if(!get){try{checkTimeline(body.data)}catch{return fail(400,'timeline')}}
+          timelineDb??=createEditStore(root,'timeline');
+          res.setHeader?.('Cache-Control','no-store');
+          const entry=get?timelineDb.read(id):timelineDb.save(id,body.revision,body.data);
+          return send(res,200,get&&url.searchParams.has('versionOnly')?{revision:entry.revision}:entry);
+        }
         db??=createEditStore(root);
         const result=get?db.read(id):db.save(id,body.revision,body.data);
         return send(res,200,result);

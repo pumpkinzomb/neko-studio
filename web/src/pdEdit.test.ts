@@ -44,3 +44,35 @@ it('moves dialogue above the action without changing the type or locked lines',(
  expect(locked.point?.y).toBe(.72);
  expect(result.directions).toHaveLength(1);
 });
+
+const long='오늘은 여기까지 하고, 내일 다시 처음부터 시작해 보자';
+const scene={...draft.clips[0],cues:[{text:long,startMs:100,endMs:4900}]};
+const full={...draft,clips:[scene]};
+const punch={...plan,cuts:[{...plan.cuts[0],to:4900,accent:'내일',notes:[{cue:1,tone:'punch' as const,place:'keep' as const,reason:'turn'}]}]};
+it('times a single payoff after trimming, without changing the original',()=>{
+ const bins=Array(70).fill(1);bins[24]=0;
+ const r=pdCandidate(full,punch,false,{split:true,energy:()=>bins});
+ expect(r.pauses).toBe(1);
+ const lines=r.next.clips[0].cues;
+ expect(lines.map(q=>q.startMs)).toEqual([0,2050]);
+ expect(lines[0].typography).toBeUndefined();
+ expect(lines[1].typography?.intro).toBe('pop');
+ expect(r.accents[0].line).toBe(lines[1]);
+ expect(r.pacing[0].parts).toEqual(lines);
+ expect(scene.cues).toEqual([{text:long,startMs:100,endMs:4900}]);
+ expect(pdCandidate(full,punch).pacing).toHaveLength(0);
+});
+it('can reuse a local caption style only on the accented phrase',()=>{
+ const r=pdCandidate(full,punch,false,{split:true,sample:{kind:'caption',comicRole:'aside',direction:undefined,point:{x:.4,y:.6},typography:{ink:'#ffee00',keyword:undefined,marks:undefined}}});
+ expect(r.accents[0].line).toMatchObject({text:'내일 다시 처음부터 시작해 보자',point:{x:.4,y:.6},typography:{ink:'#ffee00',keyword:'내일'}});
+ expect(r.next.clips[0].cues[0].point).toBeUndefined();
+});
+it('leaves held, protected and bilingual lines intact',()=>{
+ for(const tone of ['quiet','aside','preserve'] as const){
+  const cut=punch.cuts[0];
+  expect(pdCandidate(full,{...punch,cuts:[{...cut,notes:[{...cut.notes[0],tone}]}]},false,{split:true}).pacing).toHaveLength(0);
+ }
+ for(const q of [{...scene.cues[0],styleLocked:true},{...scene.cues[0],text:long+'\ntranslation'}]){
+  expect(pdCandidate({...full,clips:[{...scene,cues:[q]}]},punch,false,{split:true}).pacing).toHaveLength(0);
+ }
+});

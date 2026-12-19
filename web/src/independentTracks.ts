@@ -10,8 +10,8 @@ export function independent(d:Draft):Draft {
  const clips=d.clips.map(({inserts,...clip},i)=>{
    for(const v of inserts??[]){
      const last=tails.get(v.lane),p=last?.item;
-     if(last&&p&&last.scene===i-1&&v.at===0&&p.at+p.duration===starts[i]&&
-       p.sourceMs+p.duration===v.sourceMs&&
+     if(last&&p&&!p.mask&&!v.mask&&!p.keyframes&&!v.keyframes&&last.scene===i-1&&v.at===0&&p.at+p.duration===starts[i]&&
+       p.rate===v.rate&&p.sourceMs+Math.round(p.duration*(p.rate??1))===v.sourceMs&&
        (['path','label','gain','x','y','size','opacity','hidden'] as const).every(k=>p[k]===v[k])){
        p.duration+=v.duration;
        last.scene=i;

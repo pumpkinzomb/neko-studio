@@ -1,3 +1,6 @@
+import {splitScene} from './captionSplit';
+import {pasteCaption,type captionStyle} from './EffectClipboard';
+import type {Caption} from './captionDirection';
 import {arrangement,sliceScene,type Draft,type Target} from './manualModel';
 import type {Transition} from './cut/cutModel';
 export function storyBrief(ko:boolean){
@@ -14,7 +17,11 @@ type Note={cue:number;tone:'preserve'|'plain'|'quiet'|'aside'|'punch'|'breath';p
 type Edit={notes?:Note[];id:number;from:number;to:number;join:Transition['type'];accent:string;why:string};
 type Proposal={closingTitle?:string;intent:string;hook:string;ending:string;cuts:Edit[]};
 const valid=(s:unknown,n=250)=>typeof s==='string'&&s.length<=n;
-export function pdCandidate(d:Draft,p:Proposal,story=false){
+export type PDOptions={split?:boolean;energy?:(path:string)=>number[]|undefined;sample?:ReturnType<typeof captionStyle>};
+export function pdCandidate(d:Draft,p:Proposal,story=false,options:PDOptions={}){
+ let pauses=0;
+ const pacing:{id:number;original:string;parts:Caption[]}[]=[];
+ const accents:{id:number;line:Caption;sample:boolean}[]=[];
  if(!p||![p.intent,p.hook,p.ending].every(x=>valid(x)&&x.trim())||!Array.isArray(p.cuts)||!p.cuts.length||p.cuts.length>d.clips.length)throw Error('Invalid PD plan');
  const directions:{id:number;line:string;note:Note}[]=[];
  if(p.closingTitle!=null&&(!valid(p.closingTitle,70)||p.closingTitle.split('\n').length>2))throw Error('Invalid closing title');
@@ -43,6 +50,8 @@ export function pdCandidate(d:Draft,p:Proposal,story=false){
      byCue.set(n.cue,n);
    }
    const kept=c.cues.map((q,j)=>q.startMs<to&&q.endMs>from?j+1:0).filter(Boolean);
+   const original=x.cues;
+   const emphasized=new Set<number>();
    let marked=false;
    x.cues=x.cues.map((q,j)=>{
      if(q.styleLocked)return q;
@@ -50,7 +59,7 @@ export function pdCandidate(d:Draft,p:Proposal,story=false){
      if(n){
        directions.push({id,line:q.text,note:n});
        const punch=n.tone==='punch'&&highlights<3;
-       if(punch)highlights++;
+       if(punch){highlights++;emphasized.add(j)}
        const quiet=n.tone==='quiet'||n.tone==='aside';
        const role=punch?'emphasis' as const:quiet?'aside' as const:'dialogue' as const;
        const placement=n.place==='upper'?'picture':n.place==='keep'?q.direction?.placement??'lower':n.place;
@@ -68,22 +77,49 @@ export function pdCandidate(d:Draft,p:Proposal,story=false){
          point:n.place==='keep'?q.point:{x:.5,y}};
      }
      if(q.styleLocked||!accent||!q.text.includes(accent))return q;
-     if(story&&(marked||highlights>=3))return q;
+     if(marked||highlights>=3)return q;
+     emphasized.add(j);
      marked=true;highlights++;
      return {...q,typography:{...q.typography,keyword:accent,accent:story?'#76E3D1':'#ffd448',intro:story?'off' as const:'pop' as const,exit:!story}};
+   });
+   // Keep the model's original cue numbers until after trimming and direction.
+   const eligible=(j:number)=>{
+     const tone=byCue.get(kept[j])?.tone;
+     if(emphasized.has(j)&&/\s/.test(accent)&&original[j].text.includes(accent))return false;
+     return tone!=='preserve'&&tone!=='quiet'&&tone!=='aside';
+   };
+   const split=options.split?splitScene(x.cues,x.startMs,options.energy?.(x.path),eligible,x.rate):undefined;
+   pauses+=split?.pauses??0;
+   const groups=new Map(split?.changes.map(change=>[change.index,change.parts]));
+   x.cues=x.cues.flatMap((q,j)=>{
+     const parts=groups.get(j)??[q];
+     const focus=accent?parts.findIndex(part=>part.text.includes(accent)):-1;
+     const styled=parts.map((part,k)=>{
+       if(!emphasized.has(j))return part;
+       if(k!==(focus<0?parts.length-1:focus)){
+         const base=original[j];
+         return {...base,text:part.text,startMs:part.startMs,endMs:part.endMs,reaction:part.reaction,
+           typography:base.typography&&{...base.typography,marks:part.typography?.marks}};
+       }
+       const line=options.sample?pasteCaption(options.sample,part):part;
+       accents.push({id,line,sample:!!options.sample});
+       return line;
+     });
+     if(parts.length>1)pacing.push({id,original:q.text,parts:styled});
+     return styled;
    });
    return x;
  });
  const main=arrangement(clips).total;
- return {plan:p,directions,next:{...d,clips,...(d.storyLayout&&p.closingTitle?.trim()?{endingTitle:p.closingTitle}: {})},main,overhang:d.overlays?.some(v=>v.at+v.duration>main)};
+ return {plan:p,directions,pacing,pauses,accents,next:{...d,clips,...(d.storyLayout&&p.closingTitle?.trim()?{endingTitle:p.closingTitle}: {})},main,overhang:d.overlays?.some(v=>v.at+v.duration>main)};
 }
 
 export async function reviewOutput(session:string,name:string,ko:boolean){
  const res=await fetch('/api/export-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,name})});
  if(!res.ok)throw Error('Review unavailable');
  const data=await res.json();
- const issues:string[]=data.issues.map((i:{code:string;start:number})=>i.code+' @ '+Number(i.start).toFixed(2)+'s');
- for(const k of ['decode','ending_transition','blurred_fill'])if(!data.checks.includes(k))issues.push(k+' ?');
+ const issues:string[]=data.issues.map((i:{code:string;start:number})=>(ko&&i.code==='transient_banner'?'하단 배너 의심':i.code)+' @ '+Number(i.start).toFixed(2)+'s');
+ for(const k of ['decode','ending_transition','blurred_fill','transient_banner'])if(!data.checks.includes(k))issues.push(k+' ?');
  return issues.length?(ko?'검토 필요: ':'Check: ')+issues.slice(0,6).join(', '):
-  ko?'디코딩·엔딩·블러 검사 통과. 의도·싱크·음량은 직접 확인하세요.':'Decode, ending and blur checks passed. Review story, sync and audio manually.';
+  ko?'디코딩·엔딩·블러·하단 배너 검사 통과. 의도·싱크·음량은 직접 확인하세요.':'Decode, ending, blur and banner checks passed. Review story, sync and audio manually.';
 }

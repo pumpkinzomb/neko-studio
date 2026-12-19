@@ -1,8 +1,8 @@
 [Unit]
 Description=Daily cold backup of Neko Studio
 [Timer]
-OnCalendar=*-*-* 04:00:00 UTC
-Persistent=true
+OnCalendar=*-*-* 04:00:00 Asia/Seoul
+Persistent=false
 Unit=neko-studio@backup.service
 [Install]
 WantedBy=timers.target

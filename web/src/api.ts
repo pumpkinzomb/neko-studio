@@ -153,12 +153,12 @@ export class DirectorRequestError extends Error {
 }
 
 /** One billable call. Only the idea and its three settings are sent. */
-export async function askDirector(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal) {
+export async function askDirector(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal, projectId='') {
   let response: Response;
   try {
     response = await fetch('/api/director', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok'},
+      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok','X-Neko-Project':projectId},
       body: JSON.stringify({idea: body.idea, preset: body.preset, duration: body.duration, language: body.language, consent: true}),
       signal,
     });
@@ -179,12 +179,12 @@ export async function askDirector(body: {idea: string; preset: string; duration:
 }
 
 /** One billable whole-work call. Only the idea and its three settings are sent. */
-export async function askProduction(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal) {
+export async function askProduction(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal, projectId='') {
   let response: Response;
   try {
     response = await fetch('/api/director', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok'},
+      headers: {'Content-Type': 'application/json', 'X-Neko-Billing':'byok','X-Neko-Project':projectId},
       body: JSON.stringify({kind: 'production', idea: body.idea, preset: body.preset, duration: body.duration, language: body.language, consent: true}),
       signal,
     });

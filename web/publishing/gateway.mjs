@@ -1,3 +1,4 @@
+import {uploadQuota} from './uploadQuota.mjs';
 import {createPublishingRoute} from './index.mjs';
 import {createCipheriv,createDecipheriv,hkdfSync,randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -26,7 +27,7 @@ function tokenStore(session){
 
 // Shared registered callbacks never accept account names or destinations from the provider.
 // Only a short-lived opaque ticket returns to the initiating account origin.
-export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now}={}){
+export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quota=uploadQuota({env,now})}={}){
   const routes=new Map(),pending=new Map(),tickets=new Map();
   const prefix='/api/publishing/';
   function remember(map,key,entry,ms){
@@ -62,7 +63,7 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now}={}
       const account=tokenStore(session);
       account.origin=url.origin;
       account.onState=(state,callback,sessionId)=>remember(pending,state,{callback:new URL(callback),origin:account.origin,sid:sessionId},600000);
-      routes.set(session.name,createPublishingRoute({account,env,fetchImpl,now}));
+      routes.set(session.name,createPublishingRoute({account,env,fetchImpl,now,quota,actor:session.name}));
     }
     req.studioSession=sid;
     return routes.get(session.name).handle(req,res,url);

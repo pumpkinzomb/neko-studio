@@ -23,16 +23,35 @@ it('separates accounts, provider settings, media, edits and project access via H
     });
     expect((await call('127.0.0.1','/healthz')).status).toBe(403);
     expect((await fetch('http://127.0.0.1:'+port+'/healthz')).status).toBe(200);
-    const pass='password='+randomUUID();
+    for(const signup of [false,true]){
+      const res=await fetch('http://127.0.0.1:'+port+'/?name=alice'+(signup?'&signup=1':''),{redirect:'manual'});
+      expect(res.headers.get('location')).toBe('http://alice.localhost:'+port+'/'+(signup?'?signup=1':''));
+    }
+    for(const slug of ['index','privacy','terms','data-deletion','contact']){
+      const page=await call('alice','/site/'+slug+'.html');
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('mailto:zombcat@nekochat.xyz');
+      if(slug==='privacy')expect(page.text).toContain('박태원');
+    }
+    const signup=()=>{const value=randomUUID();return new URLSearchParams({password:value,confirm:value,agree:'yes'}).toString()};
+    const pass=signup();
+    expect((await call('alice','/?signup=1')).text).toContain('name="confirm"');
+    expect((await call('alice','/auth/create','','POST','password='+randomUUID())).status).toBe(400);
+    expect((await call('alice','/auth/create','','POST',pass.replace('confirm=','confirm=x'))).status).toBe(400);
     const a=(await call('alice','/auth/create','','POST',pass)).cookie;
-    const b=(await call('bobby','/auth/create','','POST','password='+randomUUID())).cookie;
+    const b=(await call('bobby','/auth/create','','POST',signup())).cookie;
     expect(a).toBeTruthy();expect(b).toBeTruthy();
+    expect((await call('alice','/api/director/usage',b)).status).toBe(401);
+    expect((await call('alice','/api/director/usage',a)).json()).toEqual({rows:[]});
     expect((await call('alice','/api/config')).status).toBe(401);
     expect((await call('alice','/api/config',b)).status).toBe(401);
     const A=(...args)=>call('alice',args[0],a,...args.slice(1));
     const B=(...args)=>call('bobby',args[0],b,...args.slice(1));
     expect((await call('alice','/api/publishing/status',b)).status).toBe(401);
     expect(Object.keys((await A('/api/publishing/status')).json().channels).sort()).toEqual(['instagram','tiktok','youtube']);
+    expect((await B('/api/model-check','POST',{role:'llm'})).json()).toEqual({status:'missing'});
+    expect((await B('/api/model-check','POST',{role:'invalid'})).status).toBe(400);
+    expect((await call('alice','/api/model-check',a,'POST',{role:'llm'},'bobby')).status).toBe(403);
     const marker=randomUUID();
     const config=await A('/api/config','PUT',{sections:{llm:{api_key:marker,model:'account-a'}}});
     expect(config.status).toBe(200);expect(config.text).not.toContain(marker);
@@ -54,6 +73,14 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await B(file)).status).toBe(404);
     expect((await B('/api/sessions?session='+id,'DELETE')).status).toBe(404);
     const fields=Object.fromEntries(['captions','transitions','look','links','music','offset','review','layout'].map(k=>[k,null]));
+    const item={session:id,revision:0,data:{version:1,heading:'Studio timeline',clips:[{id:'x',path:'local/abc.mp4',startMs:0,durationMs:2000,cues:[]}]}};
+    const route='/api/studio-timeline';
+    expect((await A(route,'PUT',item)).json().revision).toBe(1);
+    expect((await A(route+'?session='+id)).json().data).toEqual(item.data);
+    expect((await A(route+'?session='+id+'&versionOnly=1')).json()).toEqual({revision:1});
+    expect((await B(route+'?session='+id)).status).toBe(404);
+    expect((await A(route,'PUT',item)).status).toBe(409);
+    expect((await A(route,'PUT',{...item,revision:1,data:{...item.data,url:'blob:private'}})).status).toBe(400);
     const snapshot={session:id,revision:0,data:{work:'work',fields}};
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(200);
     expect((await B('/api/studio-edits','PUT',snapshot)).status).toBe(404);

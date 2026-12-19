@@ -59,7 +59,7 @@ export async function resolveModelCall(repoRoot, role, source, env=process.env) 
   const variables = vaultKey ? {} : env;
   const pick = (name, field, fallback='') => variables[prefix+name] ||
     (typeof section[field] === 'string' && section[field] ? section[field] : fallback);
-  const defaults = role==='llm' && !vaultKey ? LLM_DEFAULTS : {};
+  const defaults = vaultKey ? {} : role==='llm'?LLM_DEFAULTS:{model:MODEL_DEFAULTS[role][0],base_url:MODEL_DEFAULTS[role][1]};
   const endpoint = {
     baseUrl:pick('BASE_URL','base_url',defaults.base_url),
     model:pick('MODEL','model',defaults.model),
@@ -158,7 +158,7 @@ function publicConfig(payload) {
   }
   const models = composerModels(sections);
   const choices = (kind) => {
-    const base = process.env['VIMAX_' + kind.toUpperCase() + '_BASE_URL'] || sections[kind].base_url || MODEL_DEFAULTS[kind][1];
+    const base = (!vaultKey && process.env['VIMAX_' + kind.toUpperCase() + '_BASE_URL']) || sections[kind].base_url || MODEL_DEFAULTS[kind][1];
     let host;
     try { host = new URL(base).hostname; } catch { /* custom endpoint */ }
     return formats.profiles[formats[kind][host + '/' + models[kind].current]] || ['16:9'];
@@ -172,7 +172,7 @@ function publicConfig(payload) {
 const MODEL_PRESETS = {
   'yunwu.ai': {llm: ['gpt-5.5', 'gpt-4o'], image: ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'], video: ['veo3.1-fast']},
   'openrouter.ai': {
-    llm: ['openai/gpt-4o', 'google/gemini-2.5-flash', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-1214'],
+    llm: ['google/gemini-3.5-flash', 'openai/gpt-4o', 'google/gemini-2.5-flash', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-1214'],
     image: ['openai/gpt-image-2', 'google/gemini-nano-banana-3', 'black-forest-labs/flux.2-klein-4b'],
     video: ['google/veo-3.1-lite', 'bytedance/seedance-2.0-fast', 'minimax/hailuo-3-max', 'alibaba/happywan'],
   },
@@ -181,21 +181,26 @@ const MODEL_PRESETS = {
   'api.minimax.io': {llm: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed']},
 };
 const MODEL_DEFAULTS = {
-  llm: ['gpt-5.5', 'https://yunwu.ai'],
+  llm: ['gpt-5.5', 'https://yunwu.ai/v1'],
   image: ['gemini-3.1-flash-image-preview', 'https://yunwu.ai'],
-  video: ['veo3.1-fast', 'https://openrouter.ai'],
+  video: ['veo3.1-fast', 'https://openrouter.ai/api/v1'],
 };
 
 function composerModels(sections) {
   const models = {};
+  const env=vaultKey?{}:process.env;
   for (const [kind, [fallbackModel, fallbackUrl]] of Object.entries(MODEL_DEFAULTS)) {
     const prefix = 'VIMAX_' + kind.toUpperCase();
-    const override = process.env[prefix + '_MODEL'];
+    const override = env[prefix + '_MODEL'];
     const current = override || sections[kind].model || fallbackModel;
-    const base = process.env[prefix + '_BASE_URL'] || sections[kind].base_url || fallbackUrl;
+    const base = env[prefix + '_BASE_URL'] || sections[kind].base_url || fallbackUrl;
     let host;
     try { host = new URL(base).hostname; } catch { /* custom endpoint without presets */ }
-    models[kind] = {current, openRouter: /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base), locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
+    const own=env[prefix+'_API_KEY']||(kind==='llm'&&env.VIMAX_API_KEY);
+    const same=!vaultKey&&kind!=='llm'&&base.replace(/\/+$/,'')===(env.VIMAX_LLM_BASE_URL||sections.llm.base_url||LLM_DEFAULTS.base_url).replace(/\/+$/,'');
+    const keySource=own?'environment':sections[kind].has_api_key?'saved':
+      same&&(env.VIMAX_LLM_API_KEY||env.VIMAX_API_KEY||sections.llm.has_api_key)?'runtimeShared':'missing';
+    models[kind] = {current,keySource,host:host||'', openRouter: /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base), locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
   }
   return models;
 }
@@ -228,4 +233,19 @@ export function openRouterCatalog(){
     return {llm,image,video};
   });
   return catalogPromise;
+}
+
+// Provider authentication only: no generation, custom URL, model prompt or response body escapes.
+export async function checkRouterKey(root,role,fetchImpl=fetch,env=process.env){
+  const {endpoint}=await resolveModelCall(root,role,'byok',env);
+  if(!/^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(endpoint.baseUrl))return {status:'unsupported'};
+  const key=endpoint.apiKey?.trim();
+  if(!key)return {status:'missing'};
+  try{
+    const r=await fetchImpl('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+key},
+      redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!r.ok){await r.body?.cancel();return {status:[401,403].includes(r.status)?'rejected':'unavailable'}}
+    const info=await r.json();
+    return {status:info?.data&&typeof info.data==='object'&&!Array.isArray(info.data)?'verified':'unavailable'};
+  }catch{return {status:'unavailable'}}
 }

@@ -34,3 +34,21 @@ it('moves the grabbed overlay across cuts without restarting the source',()=>{
  expect(r.draft.clips[0].inserts).toMatchObject([{at:4000,duration:1000,sourceMs:2300}]);
  expect(r.draft.clips[1].inserts).toMatchObject([{at:0,duration:2000,sourceMs:3300}]);
 });
+
+import {shiftGroup} from './laneEdit';
+import {trackView} from './independentTracks';
+const multi=trackView({...base,overlays:[2,3,2].map((lane,i)=>({lane,at:[500,800,2500][i],
+ path:'uploads/a.mp4',duration:500,sourceMs:30,x:0,y:0,size:100,opacity:100}))});
+it('shifts independent rows atomically without changing sources or relative timing',()=>{
+ const result=shiftGroup(multi,[0,1],1500);
+ if(typeof result==='string')throw Error(result);
+ expect(result.clips[0].inserts?.map(x=>x.at)).toEqual([2000,2300,2500]);
+ expect(result.clips[0].inserts?.[1].sourceMs).toBe(30);
+ expect(multi.clips[0].inserts?.[0].at).toBe(500);
+});
+it('refuses an entire group for one collision, missing item, negative time or lock',()=>{
+ expect(shiftGroup(multi,[0,1],1600)).toBe('occupied');
+ expect(shiftGroup(multi,[0,8],500)).toBe('invalid');
+ expect(shiftGroup(multi,[0,1],-501)).toBe('negative');
+ expect(shiftGroup({...multi,tracks:[2,3].map(id=>({id,name:'x',role:'overlay',type:'visual',locked:id===3}))},[0,1],500)).toBe('locked');
+});

@@ -1,3 +1,4 @@
+import {rebaseKeys} from './keyframes';
 import {arrangement,type Draft} from './manualModel';
 import type {Insert} from './videoLayers';
 
@@ -14,7 +15,7 @@ export function spanInsert(d:Draft,old:Insert,item:Insert,start:number){
    if(a<b){
      const at=a-starts[i],duration=b-a;
      if(inserts.some(v=>v.lane===item.lane&&v.at<at+duration&&v.at+v.duration>at))return;
-     const piece={...item,at,duration,sourceMs:item.sourceMs+a-start};
+     const piece={...rebaseKeys(item,a-start),at,duration,sourceMs:item.sourceMs+Math.round((a-start)*(item.rate??1))};
      const slot=c.inserts?.indexOf(old)??-1;
      inserts.splice(slot<0?inserts.length:slot,0,piece);
    }

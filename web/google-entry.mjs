@@ -1,0 +1,86 @@
+import {createHmac,randomBytes} from 'node:crypto';
+import {createRemoteJWKSet,jwtVerify} from 'jose';
+
+const uid=()=>randomBytes(32).toString('hex');
+const attr='; Path=/; Secure; HttpOnly; SameSite=Lax';
+const nonceCookie='__Host-studio_nonce';
+const returnCookie='__Host-studio_home';
+function cookie(req,key){
+  const values=(req.headers.cookie||'').split(/;\s*/).filter(v=>v.startsWith(key+'='));
+  return values.length===1?values[0].slice(key.length+1):'';
+}
+async function readForm(req){
+  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))throw Error();
+  const chunks=[];let n=0;
+  for await(const part of req){n+=part.length;if(n>16384)throw Error();chunks.push(Buffer.from(part))}
+  return new URLSearchParams(Buffer.concat(chunks).toString());
+}
+export function googleEntry(domain,env,keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))){
+  const origin='https://'+domain,client=env.NEKO_GOOGLE_CLIENT_ID,master=env.NEKO_LOGIN_MASTER;
+  const invited=new Set((env.NEKO_LOGIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
+  if(!/^[a-z0-9-]+\.apps\.googleusercontent\.com$/.test(client)||!/^[a-f0-9]{64}$/.test(master||'')||!invited.size)throw Error('Incomplete Google login configuration');
+  const handoffs=new Map(),homes=new Map();
+  const sign=(purpose,value)=>createHmac('sha256',Buffer.from(master,'hex')).update(JSON.stringify([purpose,'https://accounts.google.com',value])).digest('hex');
+  function allowed(host){
+    return [...handoffs.values(),...homes.values()].some(x=>x.until>Date.now()&&host===x.name+'.'+domain);
+  }
+  async function handle({req,res,url,redirect,send,login}){
+    const {hostname,pathname:route}=url;
+    const now=Date.now();
+    for(const map of [handoffs,homes])for(const [k,v] of map)if(v.until<=now)map.delete(k);
+    const fail=()=>redirect(origin+'/?error=login');
+    res.setHeader('Referrer-Policy','strict-origin');
+    if(hostname===domain&&route==='/'&&req.method==='GET'){
+      const home=homes.get(cookie(req,returnCookie));
+      if(home&&!url.searchParams.has('error'))return redirect('https://'+home.name+'.'+domain+'/');
+      const id=uid(),nonce=sign('nonce',id);
+      res.setHeader('Set-Cookie',nonceCookie+'='+id+'; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=600');
+      res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; font-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
+      return send(200,screen(client,nonce,origin,url.searchParams.has('error')));
+    }
+    if(req.method!=='POST')return send(404);
+    if(route==='/auth/social/finish'&&hostname!==domain){
+      if(req.headers.origin!==origin)return send(403);
+      const ticket=(await readForm(req)).get('ticket');
+      const entry=handoffs.get(ticket);
+      if(!entry||hostname!==entry.name+'.'+domain)return send(403);
+      handoffs.delete(ticket);
+      await login(entry.name,entry.key,entry.home);
+      homes.set(entry.home,{name:entry.name,until:Date.now()+28800000});
+      return redirect('/');
+    }
+    if(hostname!==domain||route!=='/auth/social/google/callback')return send(404);
+    try{
+      const fields=await readForm(req), csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
+      if(!csrf||fields.get('g_csrf_token')!==csrf||!/^([a-f0-9]{64})$/.test(id))return fail();
+      const {payload:p}=await jwtVerify(fields.get('credential'),keys,{issuer:['https://accounts.google.com','accounts.google.com'],audience:client,
+        algorithms:['RS256'],requiredClaims:['iat','exp','sub','nonce'],maxTokenAge:'10m'});
+      if(p.nonce!==sign('nonce',id)||typeof p.sub!=='string'||!p.sub||p.aud!==client||(p.azp&&p.azp!==client)||
+        p.email_verified!==true||!invited.has(p.email?.toLowerCase())||p.hd!=='nekochat.xyz')return fail();
+      const name='id-'+sign('name',p.sub).slice(0,26),ticket=uid(),home=uid(),script=uid();
+      handoffs.set(ticket,{name,key:sign('vault',p.sub),home,until:Date.now()+120000});
+      const target='https://'+name+'.'+domain;
+      res.setHeader('Set-Cookie',[nonceCookie+'='+attr+'; Max-Age=0',returnCookie+'='+home+attr+'; Max-Age=28800']);
+      res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+script+"'; form-action "+target);
+      return send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio</title><body style="background:#090a0c;color:#eef1f4;display:grid;min-height:95vh;place-items:center;font:14px system-ui"><form method="post" action="'+target+'/auth/social/finish"><input type="hidden" name="ticket" value="'+ticket+'">작업 공간을 여는 중…<noscript><button>계속</button></noscript></form><script nonce="'+script+'">document.forms[0].submit()</script></body></html>');
+    }catch{return fail()}
+  }
+  return {handle,allowed,forget:home=>homes.delete(home)};
+}
+
+function screen(client,nonce,origin,error){
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neko Studio · 로그인</title><link rel="stylesheet" href="/site/studio.css"></head>
+<body class="login"><div id="field" aria-hidden="true"></div><header class="top"></header>
+<main><span aria-hidden="true" class="mark"></span>
+<h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
+<div lang="ko"><p class="tagline">한 장면에서 시작해, 한 편으로.</p><p class="sub">기획부터 컷 편집, 자막까지 AI와 함께 만드는 영상 스튜디오</p></div>
+<div lang="en"><p class="tagline">From one scene to a finished film.</p><p class="sub">Plan your story, cut footage and add captions with AI.</p></div>
+<section class="sign"><div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
+<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280"></div></section>
+${error?'<div role="alert"><span lang="ko">로그인하지 못했어요. 초대받은 Google 계정으로 다시 시도해 주세요.</span><span lang="en">Sign-in failed. Try again with your invited Google account.</span></div>':''}
+<noscript>Google 로그인에는 JavaScript가 필요합니다. Enable JavaScript to sign in.</noscript></main>
+<footer data-links></footer>
+<script src="/site/site.js"></script><script src="/site/motion.js" defer></script><script src="https://accounts.google.com/gsi/client" async defer></script>
+</body></html>`;
+}

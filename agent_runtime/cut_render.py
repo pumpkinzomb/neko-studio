@@ -69,6 +69,7 @@ class ShotPlan:
     tail_frames: int  # frames blended into the next transition
     start_frame: int  # absolute frame where this shot begins in the output
     cues: tuple[Cue, ...]
+    rate: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -197,7 +198,10 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         frames = _ms_to_frames(scene_ms[i]+_duration_ms, fps) - start_frame
         if frames < max(1, head+tail):
             raise ValueError("Shot is too short for its transitions")
-        shot_plans.append(ShotPlan(i, path, start_ms, frames, focus_x, shots[i].get("fit") is True, head, tail, start_frame, cues))
+        rate = shots[i].get("rate", 1)
+        if type(rate) not in (int, float) or not .5 <= rate <= 2:
+            raise ValueError("Invalid playback rate")
+        shot_plans.append(ShotPlan(i, path, start_ms, frames, focus_x, shots[i].get("fit") is True, head, tail, start_frame, cues, rate))
         cursor = start_frame + frames
     if _frames_to_ms(cursor, fps) > MAX_TOTAL_MS:
         raise ValueError("The cut is longer than one hour")
@@ -563,7 +567,7 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
     else:
         if media["duration"] and shot.start_ms / 1000 >= media["duration"]:
             raise ValueError(f"Shot {shot.index}: startMs is past the end of the video")
-        inputs = ["-ss", f"{shot.start_ms / 1000:.3f}", "-t", seconds, "-i", shot.path]
+        inputs = ["-ss", f"{shot.start_ms / 1000:.3f}", "-t", str(float(seconds)*shot.rate), "-i", shot.path]
     w, h = plan.width, plan.height
     x,y=(.5,.41 if social else .5) if shot.fit else (shot.focus_x,.5)
     if pan is not None:
@@ -580,12 +584,14 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
         bg='0xe6f1f6' if comic else 'black'
         framing=(f"scale={w}:{w}:force_original_aspect_ratio=increase:flags=lanczos,"
                  f"crop={w}:{w}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f},pad={w}:{h}:0:{top}:color={bg}")
-    video = (f"[0:v:0]setpts=PTS-STARTPTS,fps={plan.fps},{framing},setsar=1,format=yuv420p,"
+    tempo = f"atempo={shot.rate}," if shot.rate != 1 else ""
+    rate = 1 if media["still"] else shot.rate
+    video = (f"[0:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{rate},fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")
     samples = frames * plan.samples_per_frame
     if media["audio"] and not media["still"]:
         audio = (f"[0:a:0]asetpts=PTS-STARTPTS,aresample={SAMPLE_RATE}:async=1:first_pts=0,"
-                 f"aformat=sample_fmts=flt:channel_layouts=stereo,apad,atrim=end_sample={samples}")
+                 f"aformat=sample_fmts=flt:channel_layouts=stereo,{tempo}apad,atrim=end_sample={samples}")
     else:
         audio = f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={samples}"
 
@@ -690,7 +696,13 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
     graph += f";[{track}:a:0]{chain},volume={gain:.4f}dB[a]"
     from .edit_layers import compose
     graph, video_label, audio_label = compose(graph, inputs, plan, layers or [], project, out.parent, plan.fps)
-    _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, "-filter_complex", graph,
+    # Multiple animated layers can exceed the platform's per-argument size limit.
+    filters = ['-filter_complex', graph]
+    if len(graph.encode()) > 96000:
+        script = out.parent / 'animated-filter-graph.txt'
+        script.write_text(graph, encoding='utf-8')
+        filters = ['-filter_complex_script', str(script)]
+    _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, *filters,
           "-map", video_label, "-map", audio_label, "-frames:v", str(plan.total_frames), *_x264(plan, True),
           "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k", "-ar", str(SAMPLE_RATE),
           "-ac", "2", "-movflags", "+faststart", str(out)], timeout=timeout)
@@ -708,7 +720,7 @@ def _publish(source: Path, output: Path) -> None:
 
 
 def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, portrait: bool = True,
-               preview: bool = False, music=None, look=None, normalize=False, progress=None,
+               preview: bool = False, music=None, look=None, normalize=False, progress=None, local_media=None,
                resolution: int = 1080, fps: int = FPS, quality: str = "standard") -> dict:
     """Render ``shots`` joined by ``transitions`` into a new MP4 at ``output``.
 
@@ -764,7 +776,7 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         result = work / "out.mp4"
         if progress:
             progress(0)
-        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, output.parent.parent.resolve())
+        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve())
         _publish(result, output)
 
     return {

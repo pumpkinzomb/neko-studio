@@ -248,6 +248,47 @@ def title_issues(result):
 # ---------------------------------------------------------------- decode
 
 
+def banner_edge(gray):
+    """Find a broad, bright lower-third border above a darker panel, not isolated glyphs."""
+    h, w = gray.shape
+    if h < 40 or w < 80:
+        return None
+    y = int(.67*h)
+    region = gray[y:, ::max(1, w//360)]
+    step = max(2, round(.007*h))
+    edges = (region[:-step] > 180) & (region[step:] < 130)
+    counts = edges.sum(axis=1)
+    row = int(counts.argmax())
+    if counts[row] < .30*region.shape[1]:
+        return None
+    cols = np.flatnonzero(edges[row])
+    groups = np.split(cols, np.flatnonzero(np.diff(cols)>3)+1)
+    if max(map(len, groups)) < .105*region.shape[1]:
+        return None
+    return (y+row)/h
+
+
+def transient_banners(hits, fps, frames):
+    """Flag short runs moving into/out of the bottom edge. Never erase captions."""
+    issues = []
+    groups = []
+    for i, y in hits:
+        if not groups or i-groups[-1][-1][0] > max(2,round(.08*fps)):
+            groups.append([])
+        groups[-1].append((i,y))
+    for group in groups:
+        first, last = group[0][0], group[-1][0]
+        if len(group)<3 or last-first>fps*5:
+            continue
+        ys = np.asarray([y for _,y in group])
+        if ys.max()<.91 or np.ptp(ys)<.035:
+            continue
+        # Include the approach: subtitles may obscure the border for a few frames.
+        issues.append(_issue("transient_banner", max(0,first/fps-.2), min(frames/fps,(last+1)/fps+.1),
+            "A wide panel moves near the bottom edge. Inspect the source for a subscription or promo banner."))
+    return issues
+
+
 def decode(path):
     import cv2
 
@@ -268,6 +309,7 @@ def decode(path):
         wanted = set()
         if reported > 2 * margin:
             wanted = {int(v) for v in np.linspace(margin, reported - 1 - margin, FILL_SAMPLES)}
+        banner_hits = []
         samples, count, full_height, size = [], 0, 0, None
         while True:
             ok, frame = cap.read()
@@ -281,6 +323,9 @@ def decode(path):
                 size = (width, max(1, round(full_height * width / w)))
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+            edge = banner_edge(gray)
+            if edge is not None:
+                banner_hits.append((count,edge))
             tail.append(small)
             if count in wanted:
                 samples.append((count, small))
@@ -288,7 +333,7 @@ def decode(path):
         if not count:
             raise ReviewError("No decodable frames")
         return {"fps": fps, "frames": count, "reported": reported,
-                "tail": list(tail), "samples": samples, "height": full_height}
+                "banners": transient_banners(banner_hits, fps, count), "tail": list(tail), "samples": samples, "height": full_height}
     finally:
         cap.release()
 
@@ -302,6 +347,7 @@ def review(request):
                              f"Decoded {frames} of {video['reported']} reported frames."))
     for name, found in (
         ("ending_transition", ending_transition(video["tail"], fps, frames)),
+        ("transient_banner", video["banners"]),
         ("blurred_fill", blurred_fill(video["samples"], fps, video["height"])),
     ):
         if found is None:

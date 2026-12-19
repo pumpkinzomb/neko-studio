@@ -1,0 +1,40 @@
+{
+    admin localhost:2019
+    email zombcat@nekochat.xyz
+    on_demand_tls {
+        ask http://127.0.0.1:4174/internal/cert
+    }
+}
+(studio_headers) {
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin
+        X-Frame-Options DENY
+    }
+}
+studio.nekochat.xyz {
+    import studio_headers
+    @base path / /healthz /site/* /auth/social/google/callback /api/publishing/youtube/callback
+    handle @base {
+        reverse_proxy 127.0.0.1:4174
+    }
+    handle {
+        respond 404
+    }
+}
+https:// {
+    tls {
+        on_demand
+    }
+    import studio_headers
+    @workspace host *.studio.nekochat.xyz
+    handle @workspace {
+        @private path /internal/*
+        respond @private 404
+        reverse_proxy 127.0.0.1:4174
+    }
+    handle {
+        respond 404
+    }
+}

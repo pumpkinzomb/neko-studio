@@ -1,3 +1,4 @@
+import {rebaseKeys} from './keyframes';
 import {spanInsert} from './spanInsert';
 import {tracks,canPlace,isStill} from './tracks';
 import {arrangement,sliceScene,type Draft} from './manualModel';
@@ -9,10 +10,13 @@ const clamp=(x:number,low:number,high:number)=>Math.max(low,Math.min(x,high));
 
 export function snapPoints(d:Draft,playhead:number,exclude?:{id:string;lane:number}){
  const {starts,total}=arrangement(d.clips);
- const points=new Set([0,total,Math.round(playhead),...starts]);
+ const points=new Set([0,total,Math.round(playhead),...starts,...(d.markers??[]).map(m=>m.at)]);
  d.clips.forEach((clip,i)=>{
   const add=(a:number,b:number)=>{points.add(starts[i]+a);points.add(starts[i]+b)};
-  clip.inserts?.forEach(v=>{if(!v.hidden&&!(exclude?.id===clip.id&&exclude.lane===v.lane))add(v.at,v.at+v.duration)});
+  clip.inserts?.forEach(v=>{if(!v.hidden&&!(exclude?.id===clip.id&&exclude.lane===v.lane)){
+    add(v.at,v.at+v.duration);
+    for(const k of v.keyframes??[])if(k.ms>=0&&k.ms<v.duration)points.add(starts[i]+v.at+k.ms);
+  }});
   clip.cues.forEach(q=>add(q.startMs,q.endMs));
   clip.fx?.forEach(f=>add(f.at,f.at+f.duration));
  });
@@ -29,7 +33,7 @@ export function trimBounds(d:Draft,{index:i,track,edge,slot}:Target){
  const length=v?.duration??c.durationMs;
  const out=start+length-(v?0:tail);
  const min=v?Math.min(100,v.duration):Math.max(100,2*tail,2*(transitions[i-1]?.durationMs??0));
- const source=v?.sourceMs??c.startMs;
+ const source=v?Math.floor(v.sourceMs/(v.rate??1)):Math.floor(c.startMs/(c.rate??1));
  if(v&&slot!=null){
    let low=Math.max(0,d.overlays?0:out-60000,v.label||isStill(v.path)?0:start-source);
    let high=d.overlays?total:Math.min(total,start+60000);
@@ -68,12 +72,12 @@ export function trimTo(d:Draft,target:Target,raw:number,points:number[]=[],radiu
  if(track!==1&&target.slot!=null){
    const v=c.inserts?.[target.slot];if(!v||v.lane!==track)return;
    const duration=v.duration-left+right;
-   const next=spanInsert(d,v,{...v,duration,sourceMs:Math.max(0,v.sourceMs+left)},bounds.start+left);
+   const next=spanInsert(d,v,{...rebaseKeys(v,left),duration,sourceMs:Math.max(0,v.sourceMs+Math.round(left*(v.rate??1)))},bounds.start+left);
    if(!next)return;
    return {draft:next,value,delta,snap,ms:edge==='in'?value:Math.max(bounds.start,value-Math.round(1000/fps)),duration};
  }
  const next=track===1?sliceScene(c,left,c.durationMs+right):{...c,inserts:c.inserts?.map((v,j)=>
-    v.lane!==track||(target.slot!=null&&j!==target.slot)?v:{...v,at:v.at+left,sourceMs:Math.max(0,v.sourceMs+left),duration:v.duration-left+right})};
+    v.lane!==track||(target.slot!=null&&j!==target.slot)?v:{...rebaseKeys(v,left),at:v.at+left,sourceMs:Math.max(0,v.sourceMs+Math.round(left*(v.rate??1))),duration:v.duration-left+right})};
  if(target.slot!=null&&next.inserts&&!canPlace(c,next.inserts[target.slot],c.inserts?.[target.slot]))return;
  const clips=d.clips.map((old,j)=>j===i?next:old);
  const {starts,total}=arrangement(clips);

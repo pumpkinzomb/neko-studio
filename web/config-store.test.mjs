@@ -30,6 +30,8 @@ describe('agent config store', () => {
     const root = await fixture();
     await rm(path.join(root, 'configs/agent.local.yaml'));
     const initial = await readAgentConfig(root);
+    expect(initial.models.llm.current).toBe('google/gemini-3.5-flash');
+    expect(initial.sections.llm.model).toBe(initial.models.llm.current);
     expect(initial.aspectRatios).toEqual(['16:9', '9:16']);
     for (const section of Object.values(initial.sections)) {
       expect(section.base_url).toBe('https://openrouter.ai/api/v1');
@@ -95,4 +97,32 @@ it('requires a new key on endpoint change and never echoes it',async()=>{
   const config=await saveAgentConfig(root,{sections:{llm:{...llm,api_key:'test-only-key'}}});
   expect(config.models.llm.openRouter).toBe(true);
   expect(JSON.stringify(config)).not.toContain('test-only-key');
+});
+
+it('checks only the saved OpenRouter origin and never forwards the provider response',async()=>{
+  const {checkRouterKey,resolveModelCall}=await import('./config-store.mjs');
+  const root=await fixture();
+  let requests=0;
+  const check=async(url,init)=>{
+    requests++;
+    expect(url).toBe('https://openrouter.ai/api/v1/key');
+    expect(init.redirect).toBe('error');
+    expect(init.headers.Authorization).toBe('Bearer sample-role-key');
+    return Response.json({data:{label:'private label'}});
+  };
+  expect(await checkRouterKey(root,'llm',check,{})).toEqual({status:'unsupported'});
+  expect(requests).toBe(0);
+  await rm(path.join(root,'configs/agent.local.yaml'));
+  for(const role of ['llm','image','video']){
+    expect(await checkRouterKey(root,role,check,{})).toEqual({status:'missing'});
+    await saveAgentConfig(root,{sections:{[role]:{api_key:'sample-role-key',model:'example/'+role}}});
+    const current=await readAgentConfig(root);
+    expect(current.models[role].keySource).toBe('saved');
+    expect(JSON.stringify(current)).not.toContain('sample-role-key');
+    expect((await resolveModelCall(root,role,'byok',{})).endpoint.model).toBe('example/'+role);
+    expect(await checkRouterKey(root,role,check,{})).toEqual({status:'verified'});
+  }
+  expect(requests).toBe(3);
+  expect(await checkRouterKey(root,'video',async()=>new Response('',{status:401}),{})).toEqual({status:'rejected'});
+  expect(await checkRouterKey(root,'image',async()=>{throw Error('private')},{})).toEqual({status:'unavailable'});
 });

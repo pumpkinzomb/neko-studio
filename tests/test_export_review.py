@@ -52,6 +52,24 @@ def talking_frame(t, base):
     return static_chrome(frame)
 
 
+class BannerReview(unittest.TestCase):
+    def test_half_second_banner_and_static_subtitles(self):
+        hits = []
+        for i in range(12):
+            frame = np.full((360,640), 55, dtype=np.uint8)
+            frame[294:303,180:460:3] = 225
+            self.assertIsNone(er.banner_edge(frame))
+            y = 304 + i*4
+            frame[y:y+2,120:520] = 240
+            hits.append((i+48, er.banner_edge(frame)))
+        flags = er.transient_banners(hits,24,90)
+        self.assertEqual([f['code'] for f in flags],['transient_banner'])
+        self.assertLessEqual(flags[0]['start'],2)
+        self.assertGreaterEqual(flags[0]['end'],2.5)
+        self.assertFalse(er.transient_banners([(i,.96) for i in range(24)],24,90))
+        self.assertFalse(er.transient_banners(hits[:2],24,90))
+
+
 class EndingTransitionTest(unittest.TestCase):
     def setUp(self):
         self.base = photo(340, W)
@@ -203,7 +221,7 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(result["frames"], 60)
             self.assertEqual(result["issues"], [])
-            self.assertEqual(result["checks"], ["decode", "ending_transition", "blurred_fill"])
+            self.assertEqual(result["checks"], ["decode", "ending_transition", "transient_banner", "blurred_fill"])
         with tempfile.TemporaryDirectory() as d:
             code, result = self.run_main({"path": self.write(d, [portrait("blur")] * 60)})
             self.assertEqual([i["code"] for i in result["issues"]], ["blurred_fill"])

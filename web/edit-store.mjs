@@ -11,7 +11,8 @@ export const EDIT_STORE_MAX_BYTES = 1024 * 1024;
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const SCHEMA_VERSION = 1;
 
-export function createEditStore(root) {
+export function createEditStore(root,scope='snapshot') {
+  if(!['timeline','snapshot'].includes(scope))throw Error('Unknown edit scope');
   const db = openDatabase(root);
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const insert = db.prepare('INSERT INTO edit_revisions (project_id, revision, data, created_at) VALUES (?, ?, ?, ?)');
@@ -25,6 +26,7 @@ export function createEditStore(root) {
     read(projectId) {
       ensureOpen();
       validateProjectId(projectId);
+      if(scope==='timeline')projectId='timeline:'+projectId;
       const row = latest.get(projectId);
       if (!row) return {revision: 0, data: {}};
       return {revision: Number(row.revision), data: JSON.parse(row.data)};
@@ -33,6 +35,7 @@ export function createEditStore(root) {
     save(projectId, expectedRevision, data) {
       ensureOpen();
       validateProjectId(projectId);
+      if(scope==='timeline')projectId='timeline:'+projectId;
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         throw invalid('The expected revision must be a non-negative integer.');
       }

@@ -487,7 +487,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
             </fieldset>
             )}
 
-            <ShotDirector plan={plan} target={target} onApply={applyDirector} />
+            <ShotDirector projectId={projectId} plan={plan} target={target} onApply={applyDirector} />
 
             <PlannerSection title={t('planner.section.shot')}>
               <TextField label={t('planner.field.scene')} value={plan.scene} rows={2} invalid={fieldError('scene')} required

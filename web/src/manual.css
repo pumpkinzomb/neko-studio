@@ -131,3 +131,16 @@
 .manual .bin-group video{width:100%;max-height:200px}
 .manual .mx-lanes .insert-lane[data-type=text] button{background:#624e36;color:#fff1d7}
 .manual .mx-lanes .insert-lane[data-type=audio] button{background:#284d4b;color:#bcffea}
+
+.split-review{width:min(470px,92vw);max-height:72vh;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);padding:20px;line-height:1.55;font-size:14px;overflow-wrap:anywhere}
+.split-review::backdrop{background:#0008}
+.split-review section{padding:10px 0;border-top:1px solid var(--line)}
+.split-review p,.split-review small{color:var(--muted);margin:6px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.split-review footer{position:sticky;bottom:-20px;background:inherit;padding:14px 0;display:flex;justify-content:flex-end;gap:10px}
+.split-review button{padding:6px 12px;border-radius:7px;color:inherit;background:transparent;border:1px solid var(--line)}
+.split-review button:last-child{background:var(--ink);color:var(--surface)}
+.split-review button:disabled{opacity:.45}
+.manual .motion-graph svg,.manual .mask-pad{display:block;width:100%;background:var(--canvas);border-radius:6px;touch-action:none;user-select:none}
+.manual .motion-graph circle{fill:var(--blue);cursor:ns-resize}
+.manual .mask-pad{position:relative;aspect-ratio:1;max-width:135px;overflow:hidden;cursor:crosshair;margin:6px auto;border:1px solid var(--line)}
+.manual .mask-pad span{position:absolute;border:1px solid var(--blue);background:color-mix(in srgb,var(--blue) 14%,transparent);pointer-events:none}

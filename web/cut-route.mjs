@@ -6,7 +6,7 @@ import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
 
 const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
-export function validateCut({shots, transitions, sessionId, portrait, preview, look}) {
+export function validateCut({shots, transitions, sessionId, portrait, preview, look}, local=false) {
   const settings = look?.output;
   if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings))) return false;
   const {resolution=1080,fps=30,quality='standard'} = settings ?? {};
@@ -18,9 +18,9 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
   if(look?.timelineMs!=null&&(!Number.isSafeInteger(look.timelineMs)||look.timelineMs<1||look.timelineMs>limit))return false;
   let total = 0;
   for (const s of shots) {
-    if (!s || typeof s.path !== 'string' || !allowed.test(s.path) || s.path.includes('\0') ||
+    if (!s || typeof s.path !== 'string' || !(local ? localPath : allowed).test(s.path) || s.path.includes('\0') ||
         !Number.isInteger(s.durationMs) || s.durationMs < 100 || s.durationMs > (look?.style==='plain'||look?.style==='social'?limit:60000) ||
-        !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
+        (s.rate!==undefined&&(!Number.isFinite(s.rate)||s.rate<.5||s.rate>2)) || !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
         !Array.isArray(s.cues) || s.cues.length > 100 || s.cues.some(c => !c || !Number.isInteger(c.startMs) || !Number.isInteger(c.endMs) ||
           c.startMs < 0 || c.endMs <= c.startMs || c.endMs > s.durationMs || typeof c.text !== 'string' || !c.text.trim() || c.text.length > 500)) return false;
     total += s.durationMs;
@@ -34,10 +34,10 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   const {sessionId,portrait,preview,transitions} = data;
   const base = path.join(await realpath(root), '.working_dir', sessionId);
   if (await realpath(base) !== base) throw Error('Unexpected project location');
-  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX}) => {
+  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX,rate}) => {
     const file = resolveArtifactPath(root, sessionId, rel);
     if (await realpath(file) !== path.join(base,rel) || !(await lstat(file)).isFile()) throw Error('Invalid source');
-    return {path:file,startMs,durationMs,cues,fit:fit===true,focusX:focusX??0.5};
+    return {path:file,startMs,durationMs,rate,cues,fit:fit===true,focusX:focusX??0.5};
   }));
   let music;
   if (data.music) {
@@ -64,4 +64,57 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   });
   if (!(await lstat(output)).size) throw Error('Empty export');
   return {url:'/api/artifact?session='+encodeURIComponent(sessionId)+'&path='+encodeURIComponent('exports/'+name),name};
+}
+
+const localPath = /^local\/[a-f0-9]{64}\.(mp4|mov|webm|m4v|png|jpe?g|gif|webp)$/;
+export function localAllowed(req,host,platform=process.platform,env=process.env){
+  const loopback=['localhost','127.0.0.1','::1'];
+  return platform==='darwin' && !env.NEKO_SOCKET && !env.NEKO_DOMAIN &&
+    loopback.includes(host) && loopback.includes(req.socket.remoteAddress) &&
+    /^((localhost|127\.0\.0\.1|\[::1\])(:\d+)?)$/.test(req.headers.host) &&
+    !Object.keys(req.headers).some(k=>k==='forwarded'||k.startsWith('x-forwarded-'));
+}
+
+function selectOriginals(){
+  // Static JXA: never interpolate browser input into the OS dialog.
+  const script = `const app = Application.currentApplication();
+    app.includeStandardAdditions = true;
+    JSON.stringify(app.chooseFile({withPrompt:"Neko Studio: 편집에 사용한 원본을 모두 선택하세요",multipleSelectionsAllowed:true}).map(f=>f.toString()))`;
+  return new Promise((resolve,reject)=>execFile('/usr/bin/osascript',['-l','JavaScript','-e',script],
+    {timeout:120000},(err,out)=>{
+      try { if(err)throw err; resolve(JSON.parse(out)); }catch(e){reject(e)}
+    }));
+}
+
+export function createLocalRenderer(choose=selectOriginals){
+  const grants=new Map();
+  return async (root,data,python,env)=>{
+    if(!validateCut(data,true)||data.music)throw Error('Invalid local edit');
+    const {sessionId,preview,handle,...rest}=data;
+    const base=path.join(await realpath(root),'.working_dir',sessionId);
+    if(await realpath(base)!==base)throw Error('Invalid project');
+    const folder=path.join(base,'exports');
+    await mkdir(folder,{recursive:true});
+    if(await realpath(folder)!==folder)throw Error('Invalid output');
+    const name=(preview?'preview-':'cut-')+randomUUID()+'.mp4';
+    const output=path.join(folder,name);
+    const now=Date.now();
+    for(const [key,v] of grants)if(v.until<=now)grants.delete(key);
+    const cached=grants.get(handle);
+    const reuse=cached?.base===base;
+    const files=reuse?cached.files:await choose();
+    if(!Array.isArray(files)||!files.length||files.length>500)throw Error('Missing files');
+    const payload={files,output,preview,recipe:{version:1,job:{...rest,sessionId,preview}}};
+    await new Promise((resolve,reject)=>{
+      const proc=execFile(python.command,[...python.args,'-m','agent_runtime.local_render','--stdio'],
+        {cwd:root,env,timeout:900000,maxBuffer:262144},err=>err?reject(err):resolve());
+      proc.stdin.on('error',reject);
+      proc.stdin.end(JSON.stringify(payload));
+    });
+    if(!(await lstat(output)).size)throw Error('Empty output');
+    const token=reuse?handle:randomUUID();
+    if(!reuse&&grants.size>=32)grants.delete(grants.keys().next().value);
+    grants.set(token,{base,files,until:Date.now()+1800000});
+    return {handle:token,name,url:'/api/artifact?session='+encodeURIComponent(sessionId)+'&path='+encodeURIComponent('exports/'+name)};
+  };
 }
