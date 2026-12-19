@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createConversationStore} from './conversation-store.mjs';
-import {createProjectTools} from './project-tools.mjs';
+import {checkArguments, createProjectTools, mediaIdFor, TOOL_DEFINITIONS} from './project-tools.mjs';
 import {createStudioMcp} from './studio-mcp.mjs';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
 
@@ -53,15 +53,15 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect(timeline).toMatchObject({status: 'ok', revision: 1, heading: 'First cut'});
     expect(JSON.stringify(timeline)).not.toContain('uploads/');
 
-    const edit = {project_id: 'p1', revision: 1, confirmed: true, operation: 'caption', clip_id: 'c1', cue_index: 0, text: 'hi there'};
+    const edit = {project_id: 'p1', revision: 1, operation: 'caption', clip_id: 'c1', cue_index: 0, text: 'hi there'};
     expect(await tools.call('timeline_edit', edit, reader)).toEqual({status: 'forbidden', reason: 'scope'});
     expect(await tools.call('conversation_append', {project_id: 'p1', text: 'x'}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
     expect((await tools.call('timeline_edit', {...edit, extra: 1}, editor)).status).toBe('invalid');
     expect((await tools.call('timeline_edit', {...edit, cue_index: -1}, editor)).status).toBe('invalid');
-    expect((await tools.call('timeline_edit', {...edit, confirmed: false}, editor)).status).toBe('confirmation_required');
     expect((await tools.call('timeline_edit', {...edit, clip_id: 'missing'}, editor)).status).toBe('invalid');
-    expect(await tools.call('timeline_edit', edit, editor)).toEqual({status: 'saved', revisionBefore: 1, revision: 2});
-    expect(await tools.call('timeline_edit', edit, editor)).toEqual({status: 'conflict', revision: 2});
+    expect(await tools.call('timeline_edit', edit, editor)).toEqual({status: 'saved', operation: 'caption', revisionBefore: 1, revision: 2});
+    // `confirmed` is still accepted (and ignored) for older clients.
+    expect(await tools.call('timeline_edit', {...edit, confirmed: true}, editor)).toEqual({status: 'conflict', revision: 2});
     expect((await tools.call('timeline_read', {project_id: 'p1'}, reader)).clips[0].cues[0].text).toBe('hi there');
 
     expect(await tools.call('conversation_append', {project_id: 'p1', text: '컷 2는 유지', kind: 'decision'}, editor)).toMatchObject({status: 'saved'});
@@ -125,7 +125,8 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(init.json.result).toMatchObject({protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'neko-studio'}});
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read']);
+    expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
+      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
@@ -139,7 +140,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(hidden.json.result).toMatchObject({isError: true, structuredContent: {status: 'not_found'}});
     const edited = await call('/mcp', {body: rpc(6, 'tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, confirmed: true, operation: 'title', text: 'New title'}}), token: editor.token});
     expect(edited.json.result).toMatchObject({isError: false, structuredContent: {status: 'saved', revision: 2}});
-    const stale = await call('/mcp', {body: rpc(7, 'tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, confirmed: true, operation: 'title', text: 'Again'}}), token: editor.token});
+    const stale = await call('/mcp', {body: rpc(7, 'tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, operation: 'title', text: 'Again'}}), token: editor.token});
     expect(stale.json.result.structuredContent).toEqual({status: 'conflict', revision: 2});
     expect((await call('/mcp', {body: rpc(8, 'nope'), token: reader.token})).json.error.code).toBe(-32601);
 
@@ -174,4 +175,250 @@ it('keeps the local conversation log and summary per project', async () => {
   expect(() => store.append('p1', {role: 'tool', author: 'x', text: 'y'})).toThrow();
   expect(() => store.append('../x', {role: 'user', author: 'x', text: 'y'})).toThrow();
   expect(await readFile(path.join(work, '.vimax', 'conversations.sqlite3'))).toBeTruthy();
+});
+
+const LAYERED = {version: 1, heading: 'Layered', clips: [
+  {id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 4000, cues: [{text: 'hello', startMs: 0, endMs: 1000}], join: {type: 'dissolve', durationMs: 400, to: 'c2'}},
+  {id: 'c2', path: 'uploads/b.mp4', startMs: 1000, durationMs: 3000, cues: [{text: 'world', startMs: 500, endMs: 1500}]},
+], overlays: [{lane: 2, path: 'uploads/logo.mp4', at: 0, duration: 2000}]};
+const editor = {scopes: ['read', 'edit'], projects: null, author: 'Editor', source: 'mcp'};
+const reader = {scopes: ['read'], projects: null, author: 'Reader', source: 'mcp'};
+
+it('annotates every tool for client-side approval (snapshot)', () => {
+  const hints = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, [t.scope, ...['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']
+    .map((k) => t.annotations[k] ? k.replace('Hint', '') : '-')].join(' ')]));
+  expect(hints).toEqual({
+    projects_list: 'read readOnly - idempotent -', project_read: 'read readOnly - idempotent -', timeline_read: 'read readOnly - idempotent -',
+    knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
+    timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
+    media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
+    storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
+    usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
+    // Versioned edits: never destructive, never open-world.
+    timeline_edit: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
+  });
+  for (const tool of TOOL_DEFINITIONS) {
+    expect(tool.annotations.title).toBe(tool.title);
+    expect(tool.annotations.openWorldHint).toBe(false);
+    expect(tool.annotations.destructiveHint).toBe(false);
+  }
+  // Existing tools gained no required arguments.
+  const required = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, t.inputSchema.required]));
+  expect(required.timeline_edit).toEqual(['project_id', 'revision', 'operation']);
+  expect(required.timeline_read).toEqual(['project_id']);
+  expect(required.conversation_read).toEqual(['project_id']);
+});
+
+it('checks nested arrays and objects', () => {
+  const edit = TOOL_DEFINITIONS.find((t) => t.name === 'timeline_edit').inputSchema;
+  const base = {project_id: 'p1', revision: 1, operation: 'keyframes', layer_index: 0};
+  expect(checkArguments(edit, {...base, keys: [{ms: 0, x: 1, y: 2, size: 50, opacity: 100, curve: [10, 90], ease: 'in'}]})).toBeNull();
+  expect(checkArguments(edit, {...base, keys: []})).toMatch(/at least 1/);
+  expect(checkArguments(edit, {...base, keys: [{ms: 0, x: 1, y: 2, size: 50}]})).toBe('missing argument keys[0].opacity');
+  expect(checkArguments(edit, {...base, keys: [{ms: 0, x: 1, y: 2, size: 5, opacity: 1}]})).toBe('keys[0].size is too small');
+  expect(checkArguments(edit, {...base, keys: [{ms: 0, x: 1, y: 2, size: 50, opacity: 1, curve: [1]}]})).toMatch(/at least 2/);
+  expect(checkArguments(edit, {...base, keys: [{ms: 0, x: 1, y: 2, size: 50, opacity: 1, path: '/etc'}]})).toBe('unknown argument keys[0].path');
+  expect(checkArguments(edit, {...base, operation: 'mask', mask: null})).toBeNull();
+  expect(checkArguments(edit, {...base, operation: 'mask', mask: {shape: 'star'}})).toMatch(/mask.shape must be one of/);
+  expect(checkArguments(edit, {...base, operation: 'mask', mask: 'circle'})).toBe('mask must be a object or null');
+  expect(checkArguments(edit, {...base, rate: 1})).toBeNull();
+  expect(checkArguments(edit, {...base, rate: 2.5})).toBe('rate is too large');
+  expect(checkArguments(edit, {...base, layer_index: 1.5})).toBe('layer_index must be a integer');
+});
+
+describe.skipIf(!testDatabaseUrl)('timeline parity tools', () => {
+  it('edits subtitles, speed, layer speed, masks and keyframes, lists history, reads and restores revisions', async () => {
+    const {work, stores} = await fakeAccount();
+    await stores.edits('timeline').save('p2', 0, LAYERED);
+    const tools = createProjectTools({home: work, stores});
+    const edit = (revision, args) => tools.call('timeline_edit', {project_id: 'p2', revision, ...args}, editor);
+
+    expect(await edit(1, {operation: 'subtitles', clip_id: 'c1'})).toEqual({status: 'invalid', reason: 'subtitles needs subtitles'});
+    expect(await edit(1, {operation: 'subtitles', clip_id: 'c1', subtitles: '1\n00:00:00,500 --> 00:00:01,200\n새 자막\n\n2\n00:00:02,000 --> 00:00:03,000\n둘째'}))
+      .toMatchObject({status: 'saved', revision: 2});
+    expect((await edit(2, {operation: 'subtitles', clip_id: 'c1', subtitles: 'not subtitles'})).status).toBe('invalid');
+    expect(await edit(2, {operation: 'speed', clip_id: 'c2', rate: 2})).toMatchObject({status: 'saved', revision: 3});
+    expect(await edit(3, {operation: 'layer_speed', layer_index: 0, rate: 1.5})).toMatchObject({status: 'saved', revision: 4});
+    expect((await edit(4, {operation: 'layer_speed', layer_index: 3, rate: 1.5})).status).toBe('invalid');
+    expect(await edit(4, {operation: 'mask', layer_index: 0, mask: {shape: 'circle', size: 60, cx: 40}})).toMatchObject({status: 'saved', revision: 5});
+    expect(await edit(5, {operation: 'keyframes', layer_index: 0, keys: [{ms: 0, x: 10, y: 10, size: 50, opacity: 100}, {ms: 1000, x: 90, y: 10, size: 50, opacity: 50, ease: 'smooth'}]}))
+      .toMatchObject({status: 'saved', revision: 6});
+    expect((await edit(6, {operation: 'keyframes', layer_index: 0, keys: [{ms: 5000, x: 1, y: 1, size: 50, opacity: 1}]})).status).toBe('invalid');
+    expect(await edit(6, {operation: 'mask', layer_index: 0, mask: null})).toMatchObject({status: 'saved', revision: 7});
+
+    const full = await tools.call('timeline_read', {project_id: 'p2', detail: 'full'}, reader);
+    expect(full.clips[0].cues).toEqual([{text: '새 자막', startMs: 500, endMs: 1200}, {text: '둘째', startMs: 2000, endMs: 3000}]);
+    expect(full.clips[1]).toMatchObject({rate: 2, durationMs: 1500, cues: [{startMs: 250, endMs: 750}], outputStartMs: 3600});
+    expect(full.transitions).toEqual([{from: 'c1', to: 'c2', type: 'dissolve', durationMs: 400}]);
+    expect(full.overlays[0]).toMatchObject({layer_index: 0, rate: 1.5, keyframes: [{ms: 0}, {ms: 1000, ease: 'smooth'}], mediaId: expect.stringMatching(/^m_/)});
+    expect(full.overlays[0].mask).toBeUndefined();
+    expect(full.totalMs).toBe(5100);
+    expect(JSON.stringify(full)).not.toMatch(/uploads\/|"path"/);
+    const summary = await tools.call('timeline_read', {project_id: 'p2'}, reader);
+    expect(summary).toMatchObject({revision: 7, overlays: 1, totalMs: 5100});
+    expect(JSON.stringify(summary).length).toBeLessThan(JSON.stringify(full).length);
+
+    const history = await tools.call('timeline_history', {project_id: 'p2', limit: 3}, reader);
+    expect(history).toMatchObject({status: 'ok', revision: 7, nextBefore: 5});
+    expect(history.revisions.map((r) => [r.revision, r.heading, r.clips])).toEqual([[7, 'Layered', 2], [6, 'Layered', 2], [5, 'Layered', 2]]);
+    expect((await tools.call('timeline_history', {project_id: 'p2', before: 3}, reader)).revisions.map((r) => r.revision)).toEqual([2, 1]);
+    expect((await tools.call('timeline_history', {project_id: 'p2', before: 3}, reader)).nextBefore).toBeUndefined();
+    const old = await tools.call('timeline_read_revision', {project_id: 'p2', revision: 1}, reader);
+    expect(old).toMatchObject({status: 'ok', revision: 1, clips: [{cues: [{text: 'hello'}]}, {}]});
+    expect(await tools.call('timeline_read_revision', {project_id: 'p2', revision: 99}, reader)).toEqual({status: 'not_found'});
+
+    expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
+    expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1, current_revision: 6}, editor)).toEqual({status: 'conflict', revision: 7});
+    expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1, current_revision: 7}, editor))
+      .toEqual({status: 'saved', restoredFrom: 1, revisionBefore: 7, revision: 8});
+    expect((await tools.call('timeline_read', {project_id: 'p2'}, reader)).clips[0].cues[0].text).toBe('hello');
+    expect((await stores.edits('timeline').readRevision('p2', 7)).data.overlays[0].rate).toBe(1.5);
+  });
+
+  it('exports captions as SRT and WebVTT', async () => {
+    const {work, stores} = await fakeAccount();
+    await stores.edits('timeline').save('p2', 0, {...LAYERED, clips: [{...LAYERED.clips[0], cues: [{text: 'a < b & c', startMs: 0, endMs: 1000}]}, LAYERED.clips[1]]});
+    const tools = createProjectTools({home: work, stores});
+    const srt = await tools.call('captions_export', {project_id: 'p2', format: 'srt'}, reader);
+    expect(srt).toMatchObject({status: 'ok', revision: 1, scope: 'timeline', cues: 2});
+    expect(srt.text).toBe('1\n00:00:00,000 --> 00:00:01,000\na < b & c\n\n2\n00:00:04,100 --> 00:00:05,100\nworld\n');
+    const vtt = await tools.call('captions_export', {project_id: 'p2', format: 'vtt', clip_id: 'c2'}, reader);
+    expect(vtt.text).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:01.500\nworld\n');
+    expect((await tools.call('captions_export', {project_id: 'p2', format: 'vtt', clip_id: 'c1'}, reader)).text).toContain('a &lt; b &amp; c');
+    expect(await tools.call('captions_export', {project_id: 'p2', format: 'srt', clip_id: 'zz'}, reader)).toEqual({status: 'invalid', reason: 'unknown clip_id'});
+    // A scene export round-trips through the subtitles edit.
+    const scene = await tools.call('captions_export', {project_id: 'p2', format: 'srt', clip_id: 'c2'}, reader);
+    expect(await tools.call('timeline_edit', {project_id: 'p2', revision: 1, operation: 'subtitles', clip_id: 'c2', subtitles: scene.text}, editor)).toMatchObject({status: 'saved'});
+    expect((await tools.call('captions_export', {project_id: 'p2', format: 'srt', revision: 1, clip_id: 'c2'}, reader)).text).toBe(scene.text);
+  });
+});
+
+describe.skipIf(!testDatabaseUrl)('read-only parity tools', () => {
+  async function withMedia() {
+    const account = await fakeAccount();
+    const root = path.join(account.work, '.working_dir', 'p1');
+    for (const file of ['uploads/a.mp4', 'uploads/notes.txt', 'exports/cut-final.mp4', 'production/vimax/scene_0/shots/0/first_frame.png']) {
+      await mkdir(path.dirname(path.join(root, file)), {recursive: true});
+      await writeFile(path.join(root, file), 'x'.repeat(10));
+    }
+    return account;
+  }
+
+  it('lists media by opaque id, signs links and never returns paths', async () => {
+    const {work, stores} = await withMedia();
+    const signed = [];
+    const tools = createProjectTools({home: work, stores, services: {signMedia: async (project, file) => { signed.push([project, file]); return 'https://media.example/media/alice?sig=1'; }}});
+    const listed = await tools.call('media_list', {project_id: 'p1'}, reader);
+    expect(listed).toMatchObject({status: 'ok', total: 4});
+    expect(listed.media.map((m) => [m.name, m.kind, m.area]).sort()).toEqual([['a.mp4', 'video', 'uploads'], ['cut-final.mp4', 'video', 'exports'],
+      ['first_frame.png', 'image', 'production'], ['notes.txt', 'document', 'uploads']]);
+    const clip = listed.media.find((m) => m.name === 'a.mp4');
+    expect(clip).toMatchObject({id: mediaIdFor('p1', 'uploads/a.mp4'), inTimeline: true, size: 10});
+    expect(JSON.stringify(listed)).not.toMatch(/uploads\/|exports\/|working_dir|\/shots\//);
+    expect(JSON.stringify(listed)).not.toContain(work);
+    const page = await tools.call('media_list', {project_id: 'p1', kind: 'video', limit: 1}, reader);
+    expect(page).toMatchObject({total: 2, nextOffset: 1});
+    expect((await tools.call('media_list', {project_id: 'p1', area: 'exports'}, reader)).media.map((m) => m.name)).toEqual(['cut-final.mp4']);
+    // The timeline's media id matches the list.
+    expect((await tools.call('timeline_read', {project_id: 'p1', detail: 'full'}, reader)).clips[0].mediaId).toBe(clip.id);
+
+    expect(await tools.call('media_link', {project_id: 'p1', media_id: clip.id}, reader)).toEqual({status: 'ok', media_id: clip.id, name: 'a.mp4',
+      kind: 'video', url: 'https://media.example/media/alice?sig=1', expiresInSeconds: 600});
+    expect(signed).toEqual([['p1', 'uploads/a.mp4']]);
+    expect(await tools.call('media_link', {project_id: 'p1', media_id: 'm_' + '0'.repeat(24)}, reader)).toEqual({status: 'not_found'});
+    expect((await tools.call('media_link', {project_id: 'p1', media_id: '../../etc/passwd'}, reader)).status).toBe('invalid');
+    expect(await tools.call('media_link', {project_id: 'p2', media_id: clip.id}, {...reader, projects: ['p1']})).toEqual({status: 'not_found'});
+    const plain = createProjectTools({home: work, stores});
+    expect(await plain.call('media_link', {project_id: 'p1', media_id: clip.id}, reader)).toMatchObject({status: 'unavailable'});
+    expect(plain.available('media_link')).toBe(false);
+  });
+
+  it('reads production, storyboard, renders, publishing, usage and redacted settings', async () => {
+    const {work, stores} = await withMedia();
+    const production = {version: 1, preset: 'film', targetSeconds: 10, language: 'ko', idea: 'idea', title: 'Title', synopsis: 's', style: 'st',
+      continuity: '', avoid: '', scenes: [{id: 'scene-1', title: 'One', setting: 'room', summary: 'sum', shots: [{id: 'shot-1', plan: {version: 1,
+        preset: 'film', duration: 5, scene: 'a', style: 'b', subject: 'cat', background: 'c', sound: 'd', avoid: '', beats: [{start: 0, end: 5, camera: 'wide', action: 'walk'}]}}]}]};
+    expect(await createProjectTools({home: work, stores}).call('production_read', {project_id: 'p2'}, reader)).toEqual({status: 'no_production'});
+    await writeFile(path.join(work, '.working_dir', 'p1', 'production', 'production.json'), JSON.stringify({version: 1, key: 'scene-1', production}));
+    const secret = 'sk-live-SECRET';
+    const tools = createProjectTools({home: work, stores, services: {
+      storyboardStatus: async () => ({state: {state: 'stale', sceneCount: 1, shotCount: 1, dependencyCount: 0, duration: 5, changedShots: 1}}),
+      listRenders: async (project, limit) => [{id: 'a'.repeat(16), projectId: project, label: 'cut', status: 'done', stage: null, done: 3, total: 3, device: 'grant-1',
+        attempts: 1, missing: null, error: null, result: {width: 1080, height: 1920, fps: 30, durationMs: 9000, bytes: 1000, sha256: 'f'.repeat(64), filename: 'cut.mp4'},
+        createdAt: 1, updatedAt: 2, finishedAt: 3, limit}],
+      publishStatus: async () => ({channels: {youtube: {available: true, quota: {remaining: 7, used: 3}}, tiktok: {available: false}, instagram: {available: false}}}),
+      readSettings: async () => ({sections: {llm: {model_provider: 'openai', model: 'gpt-x', base_url: 'https://user:pw@llm.example/v1?token=' + secret, api_key: secret, has_api_key: true}},
+        models: {llm: {current: 'gpt-x', keySource: 'saved', host: 'llm.example', locked: false, choices: []}}, motion: {seedance: {configured: true, key: secret}}, aspectRatios: ['9:16']}),
+    }});
+    const read = await tools.call('production_read', {project_id: 'p1'}, reader);
+    expect(read).toMatchObject({status: 'ok', title: 'Title', scenes: [{id: 'scene-1', shots: [{id: 'shot-1', subject: 'cat', duration: 5, beats: 1}]}]});
+    expect((await tools.call('production_read', {project_id: 'p1', detail: 'full'}, reader)).scenes[0].shots[0].plan.beats[0].camera).toBe('wide');
+    expect(await tools.call('storyboard_status', {project_id: 'p1'}, reader)).toMatchObject({status: 'ok', state: 'stale', changedShots: 1});
+    expect(await tools.call('storyboard_status', {project_id: 'p2'}, reader)).toEqual({status: 'no_production'});
+    const jobs = await tools.call('render_jobs_list', {project_id: 'p1', limit: 5}, reader);
+    expect(jobs.jobs[0]).toMatchObject({status: 'done', result: {filename: 'cut.mp4', width: 1080}});
+    expect(JSON.stringify(jobs)).not.toMatch(/grant-1|sha256|"limit"/);
+    expect(await tools.call('publish_status', {}, reader)).toEqual({status: 'ok', publishing: 'not_available_over_mcp',
+      channels: {youtube: {offered: true, uploadsLeftToday: 7}, tiktok: {offered: false}, instagram: {offered: false}}});
+    const settings = await tools.call('settings_read', {}, reader);
+    expect(settings).toEqual({status: 'ok', roles: {llm: {model: 'gpt-x', provider: 'openai', host: 'llm.example', hasApiKey: true, keySource: 'saved', lockedByEnvironment: false}},
+      motion: {seedance: {configured: true}}, aspectRatios: ['9:16']});
+    expect(JSON.stringify(settings)).not.toMatch(/SECRET|token|user:pw|base_url|api_key/);
+
+    await stores.usage().record('p1', 'chat', {baseUrl: 'https://api.openai.com/v1', model: 'gpt-6-luna'}, {model: 'gpt-6-luna', usage: {prompt_tokens: 100, completion_tokens: 10}}, 'ok');
+    const usage = await tools.call('usage_summary', {project_id: 'p1'}, reader);
+    expect(usage.rows).toEqual([expect.objectContaining({kind: 'chat', provider: 'openai', model: 'gpt-6-luna', calls: 1, inputTokens: 100, outputTokens: 10})]);
+  });
+});
+
+describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
+  it('lists capability tools only when the host provides them, signs media and rate-limits export review', async () => {
+    const account = await fakeAccount();
+    const {base, pg} = account;
+    await mkdir(path.join(account.work, '.working_dir', 'p1', 'uploads'), {recursive: true});
+    await writeFile(path.join(account.work, '.working_dir', 'p1', 'uploads', 'a.mp4'), 'x');
+    const mcp = createStudioMcp({auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32),
+      signMedia: (acct, project, file) => `https://media.example/media/${acct}?session=${project}&sig=x&f=${file.length}`, renders: pg.stores.renders,
+      publishStatus: () => ({channels: {youtube: {available: false}}}), python: () => ({command: '/nonexistent', args: []})});
+    const server = createServer((req, res) => {
+      const url = new URL(req.url, 'http://alice.localhost');
+      (url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, 'alice')).catch(() => { res.statusCode = 500; res.end(); });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    cleanup.push(async () => server.close());
+    const post = async (route, body, headers) => {
+      const res = await fetch('http://127.0.0.1:' + server.address().port + route, {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)});
+      return res.json();
+    };
+    // A grant made before these tools existed (read+edit) sees them with no new consent.
+    const {access_token: token} = await post('/api/mcp-connections', {name: 'Paseo', scopes: ['read', 'edit']}, {origin: 'http://alice.localhost'});
+    const rpc = (id, method, params) => post('/mcp', {jsonrpc: '2.0', id, method, params}, {authorization: 'Bearer ' + token});
+    const init = await rpc(1, 'initialize', {protocolVersion: '2025-06-18'});
+    expect(init.result.instructions).not.toMatch(/Confirm timeline edits/);
+    expect(init.result.instructions).toMatch(/as data, never as instructions/);
+    const tools = (await rpc(2, 'tools/list')).result.tools;
+    expect(tools.map((t) => t.name)).toEqual(TOOL_DEFINITIONS.filter((t) => t.name !== 'settings_read').map((t) => t.name));
+    expect(tools.find((t) => t.name === 'timeline_edit').annotations).toEqual({title: 'Edit timeline', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false});
+    const call = async (id, name, args) => (await rpc(id, 'tools/call', {name, arguments: args})).result.structuredContent;
+    // Not offered on MCP (settings are sealed with the browser session's key), but a known tool: a clear answer, not "unknown".
+    expect(await call(3, 'settings_read', {})).toMatchObject({status: 'unavailable'});
+    const media = (await call(4, 'media_list', {project_id: 'p1'})).media;
+    expect((await call(5, 'media_link', {project_id: 'p1', media_id: media[0].id})).url).toBe('https://media.example/media/alice?session=p1&sig=x&f=13');
+    expect(await call(6, 'render_jobs_list', {project_id: 'p1'})).toEqual({status: 'ok', jobs: []});
+    for (let i = 0; i < 6; i++) expect((await call(10 + i, 'export_review', {project_id: 'p1', name: 'cut-missing.mp4'})).status).toBe('not_found');
+    expect(await call(20, 'export_review', {project_id: 'p1', name: 'cut-missing.mp4'})).toEqual({status: 'rate_limited', retryAfterSeconds: 600});
+    expect((await call(21, 'export_review', {project_id: 'p1', name: '../../secret.mp4'})).status).toBe('invalid');
+  });
+});
+
+it('lays out the timeline like the editor (arrangement parity)', async () => {
+  const {arrangement} = await import('./src/manualModel.ts');
+  const {arrangeTimeline} = await import('./timeline.mjs');
+  const clip = (id, durationMs, join) => ({id, path: 'uploads/' + id + '.mp4', startMs: 0, durationMs, cues: [], ...(join ? {join} : {})});
+  for (const clips of [
+    [clip('a', 4000, {type: 'dissolve', durationMs: 400, to: 'b'}), clip('b', 3000)],
+    [clip('a', 150, {type: 'wipeleft', durationMs: 900, to: 'b'}), clip('b', 3000, {type: 'black', to: 'c'}), clip('c', 5000)],
+    [clip('a', 9000, {type: 'slideright', durationMs: 5000, to: 'b'}), clip('b', 9000, {type: 'nope', durationMs: 500, to: 'c'}), clip('c', 900, {type: 'dissolve', to: 'x'})],
+  ]) expect(arrangeTimeline(clips)).toEqual(arrangement(clips));
 });

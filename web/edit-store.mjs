@@ -18,6 +18,8 @@ export function createEditStore(root,scope='snapshot') {
   const db = openDatabase(root);
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const exact = db.prepare('SELECT revision, data, created_at FROM edit_revisions WHERE project_id = ? AND revision = ?');
+  const history = db.prepare(`SELECT revision, created_at, json_extract(data, '$.heading') AS heading,
+    json_array_length(data, '$.clips') AS clips FROM edit_revisions WHERE project_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?`);
   const insert = db.prepare('INSERT INTO edit_revisions (project_id, revision, data, created_at) VALUES (?, ?, ?, ?)');
   let closed = false;
 
@@ -43,6 +45,14 @@ export function createEditStore(root,scope='snapshot') {
       if (!Number.isSafeInteger(revision) || revision < 1) return null;
       const row = exact.get(projectId, revision);
       return row ? {revision: Number(row.revision), data: JSON.parse(row.data), createdAt: row.created_at} : null;
+    },
+
+    // Newest first: revision, time and a one-line label. Data stays in readRevision.
+    list(projectId, {before = null, limit = 20} = {}) {
+      ensureOpen();
+      validateProjectId(projectId);
+      if(scope==='timeline')projectId='timeline:'+projectId;
+      return history.all(projectId, ...historyWindow(before, limit)).map(historyRow);
     },
 
     save(projectId, expectedRevision, data) {
@@ -147,6 +157,15 @@ function migrate(db) {
     throw error;
   }
 }
+
+/** [before, limit] bounds for a history page: before is exclusive. */
+export function historyWindow(before, limit) {
+  return [Number.isSafeInteger(before) && before > 0 && before <= 2_147_483_647 ? before : 2_147_483_647,
+    Math.max(1, Math.min(100, Number.isSafeInteger(limit) ? limit : 20))];
+}
+
+export const historyRow = (row) => ({revision: Number(row.revision), createdAt: row.created_at,
+  heading: typeof row.heading === 'string' ? row.heading : null, clips: row.clips == null ? null : Number(row.clips)});
 
 export function validateProjectId(projectId) {
   if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) throw invalid('Invalid project id.');

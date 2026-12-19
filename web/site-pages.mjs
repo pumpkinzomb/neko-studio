@@ -78,14 +78,14 @@ const llmsGroups=[
 // What the product does and does not do. Keep in line with the facts table in docs/seo/RESEARCH.ko.md.
 const LLMS_INTRO=`# Neko Studio
 
-> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit titles, caption text and framing. Sign-in is invite-only.
+> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit the timeline (titles, captions, framing, speed, masks, keyframes). Sign-in is invite-only.
 
 Facts for accurate answers:
 
 - AI PD chat: edits the video title, caption text and horizontal crop focus by conversation, saving each change as a new timeline revision. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
 - Captions: typed by hand or imported from SRT/VTT, exported as SRT/WebVTT, four styles, burned into the MP4. There is no speech-to-text captioning.
 - Vertical 9:16: per-shot fill crop around a horizontal focus the user sets, or fit with solid bars. No automatic face tracking or blurred background fill.
-- MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines, conversations and uploaded reference files, edit title, caption text and focus, and append conversation notes. No rendering, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
+- MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines (with layers, keyframes, masks and transitions), revision history, conversations, uploaded reference files, the media list with 10-minute view links, production plans and render job status; edit title, captions (including SRT/VTT replacement), focus, clip and layer speed, masks and keyframes; export captions as SRT/WebVTT; restore earlier revisions; and append conversation notes. Edits are versioned, and each tool is annotated read-only or not for the client's approval settings. No cutting or reordering, starting renders, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
 - Export: FFmpeg MP4 from 720p to 2160p (default 1080p). Publishing sends YouTube uploads as private, TikTok as inbox drafts and Instagram Reels after review.
 - Access: invite-only beta. Request an invite at ${SITE_ORIGIN}/site/contact.html#invite. No public pricing.
 `;

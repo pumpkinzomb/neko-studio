@@ -136,35 +136,9 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
     });
   }
 
-  function productionDir(sessionId) {
-    const workingRoot = path.resolve(repoRoot, '.working_dir');
-    return {workingRoot, sessionRoot: path.join(workingRoot, sessionId), dir: path.join(workingRoot, sessionId, 'production')};
-  }
-
-  // Refuses symbolic links anywhere between .working_dir and the file.
-  async function assertNoLinks(paths) {
-    for (const entry of paths) {
-      const info = await lstat(entry).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
-      if (info?.isSymbolicLink()) throw Object.assign(new Error('The project folder is not safe.'), {statusCode: 409});
-    }
-  }
-
-  async function readSaved(sessionId) {
-    const {workingRoot, sessionRoot, dir} = productionDir(sessionId);
-    const file = path.join(dir, 'production.json');
-    await assertNoLinks([workingRoot, sessionRoot, dir, file]);
-    let saved;
-    try { saved = JSON.parse(await readFile(file, 'utf8')); }
-    catch (error) {
-      if (error.code === 'ENOENT') return null;
-      throw Object.assign(new Error('The saved production is unreadable.'), {statusCode: 422});
-    }
-    const production = checkProduction(saved?.production);
-    if (!production || saved.version !== 1 || saved.key !== production.scenes[0].id) {
-      throw Object.assign(new Error('The saved production is unreadable.'), {statusCode: 422});
-    }
-    return {key: saved.key, production};
-  }
+  const productionDir = (sessionId) => productionPaths(repoRoot, sessionId);
+  const assertNoLinks = assertNoLinksIn;
+  const readSaved = (sessionId) => readSavedProduction(repoRoot, sessionId);
 
   async function writeSaved(sessionId, payload) {
     const {workingRoot, sessionRoot, dir} = productionDir(sessionId);
@@ -208,6 +182,38 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
     handle, serialize, busy: () => running > 0,
     hasProduction: async (sessionId) => (await readSaved(sessionId)) !== null,
   };
+}
+
+function productionPaths(repoRoot, sessionId) {
+  const workingRoot = path.resolve(repoRoot, '.working_dir');
+  return {workingRoot, sessionRoot: path.join(workingRoot, sessionId), dir: path.join(workingRoot, sessionId, 'production')};
+}
+
+// Refuses symbolic links anywhere between .working_dir and the file.
+async function assertNoLinksIn(paths) {
+  for (const entry of paths) {
+    const info = await lstat(entry).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (info?.isSymbolicLink()) throw Object.assign(new Error('The project folder is not safe.'), {statusCode: 409});
+  }
+}
+
+/** {key, production} saved for a project, or null. Throws 409/422 for an unsafe or unreadable file. */
+export async function readSavedProduction(repoRoot, sessionId) {
+  if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) return null;
+  const {workingRoot, sessionRoot, dir} = productionPaths(repoRoot, sessionId);
+  const file = path.join(dir, 'production.json');
+  await assertNoLinksIn([workingRoot, sessionRoot, dir, file]);
+  let saved;
+  try { saved = JSON.parse(await readFile(file, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw Object.assign(new Error('The saved production is unreadable.'), {statusCode: 422});
+  }
+  const production = checkProduction(saved?.production);
+  if (!production || saved.version !== 1 || saved.key !== production.scenes[0].id) {
+    throw Object.assign(new Error('The saved production is unreadable.'), {statusCode: 422});
+  }
+  return {key: saved.key, production};
 }
 
 async function readJson(request) {

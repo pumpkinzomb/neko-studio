@@ -79,6 +79,21 @@ describe('edit store', () => {
     ]);
   });
 
+  it('lists revisions newest first with labels, paged by before', async () => {
+    const root = await tempRoot();
+    const store = createEditStore(root, 'timeline');
+    stores.push(store);
+    store.save('alpha', 0, {version: 1, heading: 'One', clips: [{}]});
+    store.save('alpha', 1, {other: 1});
+    store.save('alpha', 2, {version: 1, heading: 'Three', clips: [{}, {}, {}]});
+    expect(store.list('alpha').map((r) => [r.revision, r.heading, r.clips])).toEqual([[3, 'Three', 3], [2, null, null], [1, 'One', 1]]);
+    expect(store.list('alpha', {before: 3, limit: 1}).map((r) => r.revision)).toEqual([2]);
+    expect(store.list('alpha', {limit: 999}).length).toBe(3);
+    expect(store.list('beta')).toEqual([]);
+    expect(createEditStore(root, 'snapshot').list('alpha')).toEqual([]);
+    expect(() => store.list('../x')).toThrow();
+  });
+
   it('lets only one of two concurrent writers win the same revision', async () => {
     const root = await tempRoot();
     const first = open(root);

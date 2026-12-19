@@ -148,3 +148,48 @@ export function parseSubtitles(input,duration){
   if(!cues.length)fail();
   return cues;
 }
+
+// Same rules as arrangement() in src/manualModel.ts and clampTransition() in src/cut/cutModel.ts.
+const TRANSITIONS=['dissolve','black','wipeleft','slideright'];
+function clampJoin(v,prev,next){
+  if(!v||!TRANSITIONS.includes(v.type))return {type:'cut',durationMs:0};
+  const cap=Math.min(1500,Math.floor(Math.min(prev,next)/2));
+  if(cap<100)return {type:'cut',durationMs:0};
+  const raw=typeof v.durationMs==='number'&&Number.isFinite(v.durationMs)?Math.round(v.durationMs):500;
+  return {type:v.type,durationMs:Math.max(100,Math.min(cap,raw))};
+}
+/** Where each main clip starts on the output timeline, the total length and the n-1 joins. */
+export function arrangeTimeline(clips){
+  const transitions=clips.slice(1).map((next,i)=>clampJoin(clips[i].join?.to===next.id?clips[i].join:undefined,clips[i].durationMs,next.durationMs));
+  let total=0;
+  const starts=clips.map((c,i)=>{const at=total;total+=c.durationMs-(transitions[i]?.durationMs||0);return at});
+  return {starts,total,transitions};
+}
+
+/**
+ * Captions as SRT or WebVTT text. With clipId: that scene only, scene-relative times
+ * (the form the `subtitles` edit reads back). Without: every scene on output time.
+ */
+export function formatCaptions(d,format,clipId){
+  checkTimeline(d);
+  const {starts}=arrangeTimeline(d.clips);
+  const picked=clipId===undefined?d.clips.map((c,i)=>[c,starts[i]]):d.clips.filter(c=>c.id===clipId).map(c=>[c,0]);
+  if(!picked.length)fail();
+  const stamp=ms=>{
+    const h=Math.floor(ms/3600000),m=Math.floor(ms/60000)%60,s=Math.floor(ms/1000)%60,f=ms%1000;
+    return [h,m,s].map(n=>String(n).padStart(2,'0')).join(':')+(format==='vtt'?'.':',')+String(f).padStart(3,'0');
+  };
+  const clean=t=>{
+    const line=t.replace(/\r\n?/g,'\n').replace(/\n[ \t]*\n+/g,'\n').replaceAll('-->','→').trim();
+    return format==='vtt'?line.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'):line;
+  };
+  const blocks=[];
+  for(const [c,offset] of picked)for(const q of c.cues){
+    const text=clean(q.text);
+    if(!text)continue;
+    const end=Math.min(q.endMs,c.durationMs);
+    if(end<=q.startMs)continue;
+    blocks.push((format==='vtt'?'':blocks.length+1+'\n')+stamp(offset+q.startMs)+' --> '+stamp(offset+end)+'\n'+text);
+  }
+  return {text:(format==='vtt'?'WEBVTT\n\n':'')+blocks.join('\n\n')+(blocks.length?'\n':''),cues:blocks.length};
+}

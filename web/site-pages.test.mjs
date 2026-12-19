@@ -231,6 +231,24 @@ it('guide copy stays inside the product facts',async()=>{
   }
 });
 
+it('MCP copy matches the shipped tool scope',async()=>{
+  const files=['mcp-video-editing.html','en/mcp-video-editing.html','guides/claude-video-editing.html','en/guides/claude-video-editing.html',
+    'guides/codex-cursor-video-editing.html','en/guides/codex-cursor-video-editing.html'];
+  for(const file of files){
+    const html=await read(file);
+    // Edits no longer need a server-side confirmation flag; approval is the client's setting.
+    expect(html,file).not.toMatch(/confirmation flag|확인 표시가 없는 편집|confirm edits with you|확인받은 뒤|확인을 받고|agent confirms/);
+    // Rendering and publishing stay unavailable over MCP until they ship.
+    expect(html,file).toMatch(/렌더링|render/i);
+  }
+  for(const file of ['mcp-video-editing.html','en/mcp-video-editing.html'])expect(await read(file),file).toMatch(/키프레임|keyframes/);
+  for(const file of ['guides/claude-video-editing.html','en/guides/claude-video-editing.html'])
+    for(const tool of ['timeline_restore','timeline_history','captions_export','media_list','media_link'])expect(await read(file),file+' '+tool).toContain(tool);
+  const llms=(await crawlerFile('/llms.txt',{})).body;
+  expect(llms).toContain('restore earlier revisions');
+  expect(llms).toContain('No cutting or reordering, starting renders, generation, billing or publishing over MCP.');
+});
+
 it('serves llms.txt and llms-full.txt as plain text with every public page and the product limits',async()=>{
   const llms=await crawlerFile('/llms.txt',{});
   expect(llms.type).toBe('text/plain;charset=utf-8');

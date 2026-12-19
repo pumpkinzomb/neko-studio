@@ -4,7 +4,7 @@
 // methods, and is always bound to one account.
 import {randomBytes} from 'node:crypto';
 import {CONVERSATION_MAX_SUMMARY, CONVERSATION_ROLES, checkMessage} from '../conversation-store.mjs';
-import {serializeEditData, validateProjectId} from '../edit-store.mjs';
+import {historyRow, historyWindow, serializeEditData, validateProjectId} from '../edit-store.mjs';
 import {measure, projectKey} from '../pd-usage.mjs';
 import {createPgKnowledgeStore} from './knowledge-store.mjs';
 import {createPgRenderStore} from './render-store.mjs';
@@ -59,6 +59,15 @@ export function createPgEditStore(db, accountId, scope = 'snapshot') {
       const row = (await db.query(`SELECT revision, data::text AS data, created_at FROM edit_revisions
         WHERE account_id = $1 AND scope = $2 AND project_id = $3 AND revision = $4`, [...key, projectId, revision])).rows[0];
       return row ? {revision: row.revision, data: JSON.parse(row.data), createdAt: row.created_at} : null;
+    },
+    async list(projectId, {before = null, limit = 20} = {}) {
+      validateProjectId(projectId);
+      const [below, n] = historyWindow(before, limit);
+      const {rows} = await db.query(`SELECT revision, created_at, data->>'heading' AS heading,
+          CASE WHEN json_typeof(data->'clips') = 'array' THEN json_array_length(data->'clips') END AS clips
+        FROM edit_revisions WHERE account_id = $1 AND scope = $2 AND project_id = $3 AND revision < $4
+        ORDER BY revision DESC LIMIT $5`, [...key, projectId, below, n]);
+      return rows.map(historyRow);
     },
     async save(projectId, expectedRevision, data) {
       validateProjectId(projectId);

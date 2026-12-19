@@ -14,7 +14,7 @@
 | 자막 | 직접 입력, SRT/VTT 가져오기·내보내기, EN/KO, 스타일 4종, MP4에 번인 | 음성 인식 자동 자막 생성(STT 없음) |
 | 세로 9:16 | 수동 가로 포커스 크롭, 단색 여백 맞춤(fit) | 얼굴 자동 추적, 블러 배경 채우기 |
 | 음악 | BPM·악센트 감지로 컷 맞추기를 돕는다 | 비트에 자동으로 컷이 붙는다 |
-| MCP | 원격 Streamable HTTP + 계정별 OAuth 2.1. 프로젝트 목록·조회, 타임라인 읽기, 제목·자막·포커스 수정, 대화 추가. "Claude·Codex 같은 원격 HTTP+OAuth 지원 MCP 클라이언트" | Claude·Codex 공식 지원/제휴 |
+| MCP | 원격 Streamable HTTP + 계정별 OAuth 2.1. 프로젝트 목록·조회, 타임라인(레이어·키프레임·마스크·전환)과 버전 기록 읽기, 미디어 목록과 10분짜리 보기 링크, 제작 기획안·렌더 작업 상태 읽기, 제목·자막(SRT·VTT 교체)·포커스·속도·마스크·키프레임 수정, 자막 내보내기, 버전 복원, 대화 추가. 렌더링 시작·게시는 MCP로 불가. "Claude·Codex 같은 원격 HTTP+OAuth 지원 MCP 클라이언트" | Claude·Codex 공식 지원/제휴 |
 | 모델 | BYOK, OpenAI 호환 엔드포인트(OpenRouter, OpenAI, Gemini, MiniMax). 영상 생성 Veo 3.1, Seedance 2.0 Fast, Hailuo, Wan. 이미지 gpt-image, Gemini, FLUX.2 프리셋(**온라인 계정 모드에서는 이미지·영상 키를 저장만 하고 생성에 연결하지 않음**, web/README.md "Local account preview") | Anthropic 프리셋, TTS, 음악 생성, 서비스 자체가 무료 |
 | 렌더 | 호스트의 FFmpeg, 720p~2160p(기본 1080p). "로컬 편집과 출력은 API 키 없이" | 가격 |
 | 게시 | YouTube(기본 비공개), TikTok 인박스 초안, Instagram Reels | 자동 공개 게시 |

@@ -92,30 +92,33 @@ export function createProductionStoryboardRoute({
     return true;
   }
 
-  function runBoard(sessionId, operation) {
-    const {command, args} = pythonCommand();
-    return new Promise((resolve) => {
-      let worker;
-      try {
-        worker = spawn(command, [...args, '-m', MODULE], {
-          cwd: repoRoot, env, stdio: ['pipe', 'pipe', 'ignore'], timeout: TIMEOUT[operation], windowsHide: true,
-        });
-      } catch {
-        return resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500});
-      }
-      let output = '';
-      worker.stdout.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-MAX_OUTPUT); });
-      worker.stdin.on('error', () => {});
-      worker.once('error', () => resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500}));
-      worker.once('close', (code, signal) => {
-        if (signal) return resolve({error: 'The storyboard tool did not finish in time.', statusCode: 504});
-        resolve(parseBoardOutput(output, code));
-      });
-      worker.stdin.end(JSON.stringify({sessionId, operation}));
-    });
-  }
+  const runBoard = (sessionId, operation) => runStoryboard({repoRoot, pythonCommand, env, sessionId, operation});
 
   return {handle};
+}
+
+/** Runs the board worker once: {state} or {error, statusCode}. `status` only reads. */
+export function runStoryboard({repoRoot, pythonCommand, env, sessionId, operation}) {
+  const {command, args} = pythonCommand();
+  return new Promise((resolve) => {
+    let worker;
+    try {
+      worker = spawn(command, [...args, '-m', MODULE], {
+        cwd: repoRoot, env, stdio: ['pipe', 'pipe', 'ignore'], timeout: TIMEOUT[operation], windowsHide: true,
+      });
+    } catch {
+      return resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500});
+    }
+    let output = '';
+    worker.stdout.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-MAX_OUTPUT); });
+    worker.stdin.on('error', () => {});
+    worker.once('error', () => resolve({error: 'Could not start the Neko Studio Python runtime.', statusCode: 500}));
+    worker.once('close', (code, signal) => {
+      if (signal) return resolve({error: 'The storyboard tool did not finish in time.', statusCode: 504});
+      resolve(parseBoardOutput(output, code));
+    });
+    worker.stdin.end(JSON.stringify({sessionId, operation}));
+  });
 }
 
 function answer(response, result) {

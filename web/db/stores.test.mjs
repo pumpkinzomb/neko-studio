@@ -40,6 +40,15 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     expect((await snap.readRevision('p1', 1)).data).toEqual({b: 1, a: [2]});
     await expect(db.query("UPDATE edit_revisions SET data = '{}'")).rejects.toThrow(/append-only/);
     await expect(db.query('DELETE FROM edit_revisions')).rejects.toThrow(/append-only/);
+    // History listing: newest first, paged with before, labels from the stored timeline.
+    await line.save('p1', 0, {version: 1, heading: 'One', clips: [{}, {}]});
+    await line.save('p1', 1, {version: 1, heading: 'Two', clips: []});
+    await line.save('p1', 2, {weird: true});
+    expect((await line.list('p1')).map((r) => [r.revision, r.heading, r.clips, typeof r.createdAt])).toEqual([[3, null, null, 'string'], [2, 'Two', 0, 'string'], [1, 'One', 2, 'string']]);
+    expect((await line.list('p1', {before: 3, limit: 1})).map((r) => r.revision)).toEqual([2]);
+    expect(await line.list('p9')).toEqual([]);
+    expect(await b.edits('timeline').list('p1')).toEqual([]);
+    await expect(line.list('../x')).rejects.toMatchObject({statusCode: 400});
     await expect(snap.save('../x', 0, {})).rejects.toMatchObject({statusCode: 400});
     await expect(snap.save('p2', 0, [])).rejects.toMatchObject({statusCode: 400});
   });
@@ -81,6 +90,7 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     expect(await remote.edits('timeline').save('p1', 0, {v: 1})).toEqual({revision: 1, data: {v: 1}});
     await expect(remote.edits('timeline').save('p1', 0, {v: 2})).rejects.toMatchObject({statusCode: 409, currentRevision: 1});
     expect((await stores.forAccount('alice').edits('timeline').read('p1')).revision).toBe(1);
+    expect((await remote.edits('timeline').list('p1')).map((r) => r.revision)).toEqual([1]);
     await remote.usage().record('p1', 'chat', {baseUrl: 'https://api.openai.com/v1', model: 'x', apiKey: 'sk-secret'},
       {usage: {prompt_tokens: 1}, messages: ['private prompt']}, 'ok');
     expect(JSON.stringify(seen)).not.toMatch(/sk-secret|private prompt/);

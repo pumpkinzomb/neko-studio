@@ -1,5 +1,8 @@
 import {uploadQuota} from './uploadQuota.mjs';
 import {createPublishingRoute} from './index.mjs';
+import {readYoutubeConfig} from './youtube.mjs';
+import {readTiktokConfig} from './tiktok.mjs';
+import {readInstagramConfig} from './instagram.mjs';
 import {createCipheriv,createDecipheriv,hkdfSync,randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import path from 'node:path';
@@ -68,5 +71,11 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quo
     req.studioSession=sid;
     return routes.get(session.name).handle(req,res,url);
   }
-  return {handle,clear};
+  /** Channels this deployment offers and the account's YouTube allowance today. No tokens, secrets or connection state. */
+  function overview(name){
+    const youtube=readYoutubeConfig(env).available;
+    return {channels:{youtube:{available:youtube,...(youtube?{quota:quota.status(name)}:{})},
+      tiktok:{available:readTiktokConfig(env).available},instagram:{available:readInstagramConfig(env).available}}};
+  }
+  return {handle,clear,overview};
 }

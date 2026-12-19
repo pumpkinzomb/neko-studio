@@ -19,8 +19,7 @@ export function validSnapshot(data){
   return fields.every(k=>data.fields[k]===null||typeof data.fields[k]==='string')&&Object.keys(data.fields).length===fields.length;
 }
 export function createStudioTools({root,appRoot,python,env,readBody,send,exists,stores}){
-  let scanning=false;
-  const cache=new Map();
+  const reviewer=createExportReviewer({appRoot,python,env});
   return async (req,res,url)=>{
     const timeline=url.pathname==='/api/studio-timeline';
     const review=url.pathname==='/api/export-review';
@@ -46,29 +45,50 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
         return send(res,200,result);
       }catch(e){return e.statusCode===409?fail(409,'conflict'):fail(500,'storage')}
     }
-    if(typeof body.name!=='string'||!/^cut-[\w-]{1,80}\.mp4$/.test(body.name))return fail(400,'file');
-    const title=body.title;
-    if(title&&(!Array.isArray(title.roi)||title.roi.length!==4||!title.roi.every(v=>Number.isFinite(v)&&v>=0&&v<=1)||title.roi[2]<=0||title.roi[3]<=0||title.roi[0]+title.roi[2]>1||title.roi[1]+title.roi[3]>1||!Number.isFinite(title.until)||title.until<=0||title.until>300||!Number.isFinite(title.sample)||title.sample<0||title.sample>=title.until))return fail(400,'title');
-    const file=path.join(await realpath(root),'.working_dir',id,'exports',body.name);
-    let stat;
-    try{stat=await lstat(file);if(!stat.isFile()||await realpath(file)!==file||stat.size>2000000000)return fail(400,'file')}catch{return fail(404,'file')}
-    const key=JSON.stringify([file,stat.size,stat.mtimeMs,title]);
-    if(cache.has(key))return send(res,200,cache.get(key));
-    if(scanning)return fail(409,'busy');
+    const result=await reviewer.review(root,id,body.name,body.title);
+    if(result.status==='ok')return send(res,200,result.review);
+    return fail({invalid:400,not_found:404,busy:409}[result.status]??422,result.reason);
+  };
+}
+
+const EXPORT_NAME=/^cut-[\w-]{1,80}\.mp4$/;
+const checkTitleProbe=title=>!title||(Array.isArray(title.roi)&&title.roi.length===4&&title.roi.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&title.roi[2]>0&&title.roi[3]>0&&title.roi[0]+title.roi[2]<=1&&title.roi[1]+title.roi[3]<=1&&Number.isFinite(title.until)&&title.until>0&&title.until<=300&&Number.isFinite(title.sample)&&title.sample>=0&&title.sample<title.until);
+
+/**
+ * Local checks of one exported cut (exports/cut-*.mp4): frame, audio and caption-area scans.
+ * One scan at a time per process; finished results are cached by file size and time.
+ * review(root, project, name, title?) -> {status:'ok', review} | {status, reason}
+ */
+export function createExportReviewer({appRoot,python,env}){
+  let scanning=false;
+  const cache=new Map();
+  async function review(root,id,name,title){
+    if(typeof name!=='string'||!EXPORT_NAME.test(name))return {status:'invalid',reason:'file'};
+    if(!checkTitleProbe(title))return {status:'invalid',reason:'title'};
+    let file,stat;
+    try{
+      file=path.join(await realpath(root),'.working_dir',id,'exports',name);
+      stat=await lstat(file);
+      if(!stat.isFile()||await realpath(file)!==file||stat.size>2000000000)return {status:'invalid',reason:'file'};
+    }catch{return {status:'not_found',reason:'file'}}
+    const key=JSON.stringify([file,stat.size,stat.mtimeMs,title??null]);
+    if(cache.has(key))return {status:'ok',review:cache.get(key)};
+    if(scanning)return {status:'busy',reason:'busy'};
     scanning=true;
     try{
       const options={cwd:root,env};
       const py=python();
       const local=await run(py.command,[...py.args,'-m','agent_runtime.export_review'],options,{path:file,...(title?{title}:{})});
-      if(!Array.isArray(local?.issues)||!Array.isArray(local?.checks)||!local.frames||!local.fps)return fail(422,'scan');
+      if(!Array.isArray(local?.issues)||!Array.isArray(local?.checks)||!local.frames||!local.fps)return {status:'failed',reason:'scan'};
       let boxes=null;
       if(process.platform==='darwin')try{
         boxes=await run('/usr/bin/swift',['-suppress-warnings',path.join(appRoot,'agent_runtime/screen_review.swift'),file],options,{});
       }catch{ /* Still report the independent video checks. */ }
       const result={...local,boxes};
       if(boxes){if(cache.size>=8)cache.delete(cache.keys().next().value);cache.set(key,result)}
-      return send(res,200,result);
-    }catch{return fail(422,'scan')}
+      return {status:'ok',review:result};
+    }catch{return {status:'failed',reason:'scan'}}
     finally{scanning=false}
-  };
+  }
+  return {review};
 }

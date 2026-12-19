@@ -119,6 +119,32 @@ it('serves the chat over HTTP with origin, funding and busy checks', async () =>
   expect((await (await fetch(base + '/api/pd-chat?session=p1')).json()).messages).toHaveLength(2);
 });
 
+it('offers the parity edit tools without forcing confirmation, and only host-provided capabilities', async () => {
+  const home = await project();
+  const model = scriptedModel([
+    {reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'speed', clip_id: 'c1', rate: 2}},
+      {tool: 'settings_read', arguments: {}}, {tool: 'media_link', arguments: {media_id: 'm_' + '0'.repeat(24)}}]},
+    {reply: '되돌릴게요', actions: [{tool: 'timeline_restore', arguments: {revision: 1}}]},
+    {reply: '빠르게 했다가 되돌렸어요.', actions: []},
+  ]);
+  const chat = createPdChat({home, loadEndpoint: async () => endpoint, fetchImpl: model.fetchImpl, timeoutMs: 5000,
+    services: {readSettings: async () => ({sections: {llm: {model: 'm', base_url: 'https://h.example/v1', api_key: 'sk-hidden', has_api_key: true}}})}});
+  const turn = await chat.runTurn('p1', '두 배속으로 해보고 다시 원래대로');
+  const prompt = model.requests[0].body.messages[0].content;
+  expect(prompt).toContain('layer_speed');
+  expect(prompt).toContain('keys:[{ms,x,y,size,opacity,curve,ease}]');
+  expect(prompt).toContain('- timeline_restore(');
+  expect(prompt).toContain('- settings_read(');
+  for (const hidden of ['projects_list', 'media_link', 'export_review', 'render_jobs_list', 'publish_status', 'confirmed']) expect(prompt).not.toContain(hidden + '(');
+  const results = model.requests[1].body.messages.at(-1).content;
+  expect(results).toContain('"status":"saved"');
+  expect(results).toContain('"hasApiKey":true');
+  expect(results).not.toContain('sk-hidden');
+  expect(results).toContain('unknown_tool');
+  expect(turn.messages[1].meta.edits).toEqual([{operation: 'speed', revisionBefore: 1, revision: 2}, {operation: 'restore', revisionBefore: 2, revision: 3}]);
+  expect(turn.revision).toBe(3);
+});
+
 it('parses model answers defensively', () => {
   expect(parsePdAnswer('plain words')).toEqual({reply: 'plain words', actions: [], memory: undefined});
   expect(parsePdAnswer('```json\n{"reply":"a","actions":[{"tool":"x","arguments":[]},{"tool":"y"}]}\n```').actions).toEqual([{tool: 'y'}]);

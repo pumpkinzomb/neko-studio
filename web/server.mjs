@@ -18,7 +18,7 @@ import {createWorkerStores} from './worker-stores.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {createPdChat} from './pd-chat.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
-import {createProductionStoryboardRoute, storyboardEnv} from './production-storyboard.mjs';
+import {createProductionStoryboardRoute, runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {
   appRoot,
   artifactContentType,
@@ -83,7 +83,10 @@ const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
   reranker: async () => createReranker((await readKnowledgeEndpoints(repoRoot)).reranker)}) : null;
 const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 // Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
+// The chat reads model settings (redacted in project-tools.mjs) and the storyboard state in this process.
 const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,loadEndpoint:()=>readLlmEndpoint(repoRoot),
+  services:{readSettings:()=>readAgentConfig(repoRoot),
+    storyboardStatus:(id)=>productions.serialize(()=>runStoryboard({repoRoot,pythonCommand,env:storyboardEnv(process.env,pythonPath),sessionId:id,operation:'status'}))},
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
 const productions = createProductionProjectsRoute({
   repoRoot, pythonCommand, env: {...process.env, PYTHONPATH: pythonPath},

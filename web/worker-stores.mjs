@@ -4,7 +4,7 @@
 // Same shape as createPgStores().forAccount() in db/stores.mjs.
 
 const METHODS = {
-  edits: ['read', 'readRevision', 'save'],
+  edits: ['read', 'readRevision', 'list', 'save'],
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
   knowledge: ['list', 'add', 'remove', 'search', 'pending', 'embed', 'conversationIndex', 'appendConversation'],
