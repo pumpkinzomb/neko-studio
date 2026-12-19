@@ -333,7 +333,9 @@ describe('manual connections and storage', () => {
     const made = await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: {name: 'Neko Agent', scopes: ['read', 'edit']}});
     expect(made.status).toBe(201);
     expect(made.json).toMatchObject({clientId: 'manual', endpoint: ORIGIN + '/mcp', tokenEndpoint: ORIGIN + '/oauth/token',
-      expires_in: 7 * 86400, refresh_expires_in: 30 * 86400, device: {source: 'manual', clientName: 'Neko Agent'}});
+      expires_in: 7 * 86400, refresh_expires_in: 30 * 86400, device: {source: 'manual', clientName: 'Neko Agent', status: 'active'}});
+    expect(made.json.device.accessExpiresAt).toBe(clock.t + 7 * DAY);
+    expect(made.json.device.refreshExpiresAt).toBe(clock.t + 30 * DAY);
     clock.t += 7 * DAY - 1000;
     expect((await list(call, made.json.access_token)).status).toBe(200);
     clock.t += 1001;

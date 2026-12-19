@@ -174,7 +174,9 @@ export function createAuthStore(dir, {create = true, now = Date.now} = {}) {
         const type = source === 'manual' ? 'manual' : 'oauth';
         q.insertGrant.run(id, clientId, name, summarizeUserAgent(userAgent) || null, JSON.stringify(access.scopes),
           access.projects ? JSON.stringify(access.projects) : null, resource, type, now());
-        return {grant: view(q.grant.get(id)), tokens: issuePair(id, type)};
+        // Issue first so the returned view already carries the new expiries and 'active' status.
+        const tokens = issuePair(id, type);
+        return {grant: view(q.grant.get(id)), tokens};
       });
     },
 
