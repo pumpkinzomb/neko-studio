@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {generateKeyPair,SignJWT} from 'jose';
 import {Readable} from 'node:stream';
-import {googleEntry} from './google-entry.mjs';
+import {googleEntry,safeReturnPath} from './google-entry.mjs';
 const domain='studio.example.test',origin='https://'+domain,client='test.apps.googleusercontent.com';
 const keys=await generateKeyPair('RS256');
 const cfg={NEKO_LOGIN_EMAILS:'user@nekochat.xyz',NEKO_LOGIN_MASTER:'ca'.repeat(32),NEKO_GOOGLE_CLIENT_ID:client};
@@ -27,7 +27,8 @@ async function attempt(extra={},bad=false){
    page.headers['Set-Cookie'].split(';')[0]+'; g_csrf_token='+(bad?'bad':'csrf'),'https://accounts.google.com');
  if(!session)return result.location;
  // Signed in on the same origin: the session cookie stays and the nonce cookie is cleared.
- expect(result.location).toBe(origin+'/');
+ // Production lands on the return resolver: the Lax return cookie cannot ride Google's cross-site POST.
+ expect(result.location).toBe(origin+'/auth/social/return');
  expect(result.headers['Set-Cookie'][0]).toBe('__Host-neko_session=s');
  expect(result.headers['Set-Cookie'][1]).toMatch(/^__Host-studio_nonce=; .*Max-Age=0$/);
  expect(session[2]).toEqual({provider:'google',email:'user@nekochat.xyz',name:extra.name??''});
@@ -153,4 +154,58 @@ it('devLoginEnabled refuses public domains and non-loopback listeners',()=>{
  for(const h of ['localhost:1','127.0.0.1:4174','[::1]:80','localhost'])expect(isLoopbackHost(h)).toBe(true);
  for(const h of ['evil.localhost:1','localhost.evil.test','10.0.0.1:80','studio.nekochat.xyz',''])expect(isLoopbackHost(h)).toBe(false);
  expect(()=>googleEntry(loginSite({port}),{...cfg,NEKO_LOGIN_EMAILS:''},keys.publicKey)).toThrow('Incomplete');
+});
+
+// --- Returning to the OAuth consent page after a same-tab sign-in ---
+const consentPath='/oauth/authorize?response_type=code&client_id=dcr.abc.def&redirect_uri=http%3A%2F%2F127.0.0.1%3A3%2Fcb&state=s1';
+it('safeReturnPath accepts only same-origin /oauth/authorize? paths',()=>{
+ expect(safeReturnPath(consentPath,origin)).toBe(consentPath);
+ for(const bad of [undefined,null,'','/','/oauth/authorize','/oauth/authorize/x?a=1','/oauth/authorizex?a=1','/settings?x=/oauth/authorize?',
+   'https://evil.test/oauth/authorize?a=1',origin+'/oauth/authorize?a=1','//evil.test/oauth/authorize?a=1','/\\evil.test/oauth/authorize?a=1',
+   '/oauth/authorize?a=\\b','/oauth/authorize?a=1\r\nSet-Cookie: x=1','/oauth/authorize?a=1 b','javascript:alert(1)','/oauth/authorize?'+'a'.repeat(3000)])
+   expect(safeReturnPath(bad,origin),String(bad)).toBe('');
+});
+const returnCookieOf=set=>[set].flat().find(c=>/^(__Host-)?studio_return=/.test(c||''));
+it('production: landing stores the return path, the resolver consumes it once',async()=>{
+ const call=harness(googleEntry(domain,cfg,keys.publicKey),origin);
+ const page=await call('/?return_to='+encodeURIComponent(consentPath));
+ const set=returnCookieOf(page.headers['Set-Cookie']);
+ expect(set).toMatch(/^__Host-studio_return=[A-Za-z0-9_-]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/);
+ // Rejected values never become a cookie.
+ for(const bad of ['https://evil.test/','//evil.test/oauth/authorize?a','/settings','/oauth/authorize?a=\\x'])
+   expect(returnCookieOf((await call('/?return_to='+encodeURIComponent(bad))).headers['Set-Cookie'])).toBe(undefined);
+ const jarValue=set.split(';')[0];
+ const back=await call('/auth/social/return',{cookie:jarValue});
+ expect(back.location).toBe(origin+consentPath);
+ expect(returnCookieOf(back.headers['Set-Cookie'])).toMatch(/^__Host-studio_return=; .*SameSite=Lax; Max-Age=0$/);
+ // Without the cookie (consumed, or a normal sign-in) it goes home. A forged cookie is ignored.
+ expect((await call('/auth/social/return')).location).toBe(origin+'/');
+ const forged='__Host-studio_return='+Buffer.from('https://evil.test/').toString('base64url');
+ expect((await call('/auth/social/return',{cookie:forged})).location).toBe(origin+'/');
+ expect((await call('/auth/social/return',{cookie:'__Host-studio_return='+Buffer.from('//evil.test/oauth/authorize?a').toString('base64url')})).location).toBe(origin+'/');
+ // Opening the landing without return_to clears a stale return.
+ expect(returnCookieOf((await call('/',{cookie:jarValue})).headers['Set-Cookie'])).toMatch(/Max-Age=0$/);
+});
+it('local mode: confirm returns straight to the consent URL and clears the cookie',async()=>{
+ const app=googleEntry(loginSite({port}),cfg,keys.publicKey),call=harness(app,localOrigin);
+ const page=await call('/?return_to='+encodeURIComponent(consentPath));
+ const cookies=jar(page.headers['Set-Cookie']);
+ expect(returnCookieOf(page.headers['Set-Cookie'])).toMatch(/^studio_return=[A-Za-z0-9_-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600$/);
+ const nonce=page.html.match(/data-nonce="([^"]+)"/)[1];
+ const first=await call('/auth/social/google/callback',{body:new URLSearchParams({credential:await token(nonce),g_csrf_token:'csrf'}).toString(),from:'https://accounts.google.com'});
+ const step=first.html.match(/name="step" value="([^"]+)"/)[1];
+ const done=await call('/auth/social/google/confirm',{body:'step='+step,cookie:cookies+'; g_csrf_token=csrf'});
+ expect(done.session[0]).toMatch(/^id-/);
+ expect(done.location).toBe(localOrigin+consentPath);
+ expect(returnCookieOf(done.headers['Set-Cookie'])).toMatch(/^studio_return=; .*Max-Age=0$/);
+ // A failed attempt keeps the pending return on the error page.
+ const failed=await call('/auth/social/google/confirm',{body:'step=nope',cookie:cookies+'; g_csrf_token=csrf'});
+ expect(failed.location).toBe(localOrigin+'/?error=login&return_to='+encodeURIComponent(consentPath));
+});
+it('dev sign-in returns to the consent URL too',async()=>{
+ const call=harness(googleEntry(loginSite({port}),{NEKO_LOGIN_MASTER:cfg.NEKO_LOGIN_MASTER},keys.publicKey,{dev:true}),localOrigin);
+ const page=await call('/?return_to='+encodeURIComponent(consentPath));
+ const done=await call('/auth/dev/start',{body:'',cookie:jar(page.headers['Set-Cookie'])});
+ expect(done.session[0]).toBe('dev-local');
+ expect(done.location).toBe(localOrigin+consentPath);
 });

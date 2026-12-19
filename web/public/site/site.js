@@ -37,6 +37,8 @@
     function renderGoogle(){
       if(doc)return;
       const el=document.querySelector('.g_id_signin');
+      // Pages that share this script without the Google button (OAuth consent, notices).
+      if(!el)return;
       el.dataset.locale=root.lang;
       el.dataset.theme=themeName();
       if(!window.google?.accounts?.id)return;

@@ -44,6 +44,8 @@ option{background:var(--canvas);color:var(--ink)}
 .consent .projects{display:grid;gap:6px;max-height:200px;overflow:auto;padding-left:26px}
 .consent .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .consent-form .actions{padding-top:16px;border-top:1px solid var(--line)}
+.consent .actions.single{grid-template-columns:1fr;margin-bottom:12px}
+.consent .note a{color:var(--ink)}
 .consent .actions .button,.consent .actions button{display:flex;align-items:center;justify-content:center;min-height:42px;padding:0 14px;border-radius:9px;font-size:14px;font-weight:600;text-decoration:none}
 .consent .primary{background:var(--ink);color:var(--canvas)}
 .consent .primary:hover{background:var(--accent);color:#fff}

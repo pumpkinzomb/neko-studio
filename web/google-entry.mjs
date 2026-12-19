@@ -21,6 +21,16 @@ function addCookie(res,value){
   const prev=res.getHeader?.('Set-Cookie');
   res.setHeader('Set-Cookie',[...[prev].flat().filter(Boolean),value]);
 }
+// After sign-in the browser may return to one place only: an OAuth consent URL on this origin.
+const RETURN_PREFIX='/oauth/authorize?',RETURN_MAX=2900;
+/** A same-origin relative `/oauth/authorize?…` path, or '' for anything else. */
+export function safeReturnPath(value,origin){
+  if(typeof value!=='string'||!value.startsWith(RETURN_PREFIX)||value.length>RETURN_MAX)return '';
+  if(/[\\\u0000-\u001f\u007f\s]/.test(value))return '';
+  let url;
+  try{url=new URL(value,origin)}catch{return ''}
+  return url.origin===origin&&url.pathname==='/oauth/authorize'?value:'';
+}
 const autoPost=(action,name,value,label)=>'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neko Studio</title><body style="background:#090a0c;color:#eef1f4;display:grid;min-height:95vh;place-items:center;font:14px system-ui"><form method="post" action="'+action+'"><input type="hidden" name="'+name+'" value="'+value+'">'+label+'<noscript><button>계속</button></noscript></form>';
 /**
  * Google sign-in for the one Studio origin. GET / (signed out) shows the landing page; Google
@@ -40,6 +50,15 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
   if(!/^[a-f0-9]{64}$/.test(master||'')||((site.secure||client||invited.size)&&!configured))throw Error('Incomplete Google login configuration');
   const nonceCookie=site.cookie('studio_nonce');
   const clearNonce=nonceCookie+'='+site.attrs+'; SameSite=Lax; Max-Age=0';
+  // Where to go after sign-in (see safeReturnPath). Lax: it reaches the same-origin confirm/dev POST and
+  // the top-level GET to /auth/social/return, never a cross-site POST.
+  const returnCookie=site.cookie('studio_return');
+  const clearReturn=returnCookie+'='+site.attrs+'; SameSite=Lax; Max-Age=0';
+  // base64url keeps the cookie value to one safe alphabet whatever the query holds.
+  const readReturn=req=>{
+    const raw=cookie(req,returnCookie);
+    return /^[A-Za-z0-9_-]{1,4000}$/.test(raw)?safeReturnPath(Buffer.from(raw,'base64url').toString(),origin):'';
+  };
   const pending=new Map();
   // Unchanged derivation: the same Google account keeps its account id and vault key.
   const sign=(purpose,value)=>createHmac('sha256',Buffer.from(master,'hex')).update(JSON.stringify([purpose,'https://accounts.google.com',value])).digest('hex');
@@ -51,10 +70,14 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
       p.email_verified!==true||!invited.has(p.email?.toLowerCase())||(hd&&p.hd!==hd))return null;
     return p;
   }
-  async function open(res,redirect,login,{name,key,profile}){
+  async function open(req,res,redirect,login,{name,key,profile}){
     await login(name,key,profile);
     addCookie(res,clearNonce);
-    return redirect(origin+'/');
+    const back=readReturn(req);
+    if(back){addCookie(res,clearReturn);return redirect(origin+back)}
+    // Production: Google's callback is a cross-site POST, so the Lax return cookie is not sent here.
+    // The next top-level GET carries it; /auth/social/return resolves and consumes it.
+    return redirect(origin+(site.secure?'/auth/social/return':'/'));
   }
   const google=p=>({name:'id-'+sign('name',p.sub).slice(0,26),key:sign('vault',p.sub),
     // Only claims from the verified ID token above, for display in Studio settings.
@@ -64,7 +87,8 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
     const {host,pathname:route}=url;
     const now=Date.now();
     for(const [k,v] of pending)if(v.until<=now)pending.delete(k);
-    const fail=()=>redirect(origin+'/?error=login');
+    // Keeps a pending consent return across a failed attempt (when the cookie reached this request).
+    const fail=()=>{const back=readReturn(req);return redirect(origin+'/?error=login'+(back?'&return_to='+encodeURIComponent(back):''))};
     res.setHeader('Referrer-Policy','strict-origin');
     if(host!==site.root)return send(404);
     if(route==='/'&&req.method==='GET'){
@@ -75,14 +99,22 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
         // Local http: Lax, checked on the same-site confirm step instead.
         res.setHeader('Set-Cookie',nonceCookie+'='+id+site.attrs+(site.secure?'; SameSite=None':'; SameSite=Lax')+'; Max-Age=600');
       }
+      const back=safeReturnPath(url.searchParams.get('return_to'),origin);
+      if(back)addCookie(res,returnCookie+'='+Buffer.from(back).toString('base64url')+site.attrs+'; SameSite=Lax; Max-Age=600');
+      else if(cookie(req,returnCookie))addCookie(res,clearReturn);
       res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; font-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com");
       return send(200,screen({client:configured?client:'',nonce,origin,error:url.searchParams.has('error'),dev,env}));
+    }
+    if(route==='/auth/social/return'&&req.method==='GET'){
+      const back=readReturn(req);
+      if(cookie(req,returnCookie))addCookie(res,clearReturn);
+      return redirect(origin+(back||'/'));
     }
     if(req.method!=='POST')return send(404);
     if(route==='/auth/dev/start'&&dev){
       // Re-checked per request: loopback Host, loopback peer and same-origin form only.
       if(site.secure||!isLoopbackHost(host)||!isLoopbackAddress(req.socket?.remoteAddress)||req.headers.origin!==origin)return send(403);
-      return open(res,redirect,login,{name:DEV_ACCOUNT,key:sign('vault','dev:'+DEV_ACCOUNT),profile:{provider:'dev',email:'',name:'Dev (local)'}});
+      return open(req,res,redirect,login,{name:DEV_ACCOUNT,key:sign('vault','dev:'+DEV_ACCOUNT),profile:{provider:'dev',email:'',name:'Dev (local)'}});
     }
     if(!configured)return send(404);
     try{
@@ -93,7 +125,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
           if(!csrf||fields.get('g_csrf_token')!==csrf||!/^([a-f0-9]{64})$/.test(id))return fail();
           const p=await verified(fields.get('credential'));
           if(!p||p.nonce!==sign('nonce',id))return fail();
-          return await open(res,redirect,login,google(p));
+          return await open(req,res,redirect,login,google(p));
         }
         // Local http: the cross-site POST from Google carries no Lax cookies. Keep the verified token
         // server-side for two minutes and bind it to this browser on a same-origin confirm POST.
@@ -110,7 +142,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
         pending.delete(step);
         const csrf=cookie(req,'g_csrf_token'),id=cookie(req,nonceCookie);
         if(!entry||!csrf||entry.csrf!==csrf||!/^([a-f0-9]{64})$/.test(id)||entry.p.nonce!==sign('nonce',id))return fail();
-        return await open(res,redirect,login,google(entry.p));
+        return await open(req,res,redirect,login,google(entry.p));
       }
       return send(404);
     }catch{return fail()}

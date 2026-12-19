@@ -10,6 +10,7 @@ import {createPgAuthStore} from './db/stores.mjs';
 import {CODE_TTL_MS, TOKEN_TTL_MS} from './mcp-auth-store.mjs';
 import {checkRedirectUri, pkceChallenge} from './oauth.mjs';
 import {createStudioMcp, isPublicMcpPath} from './studio-mcp.mjs';
+import {safeReturnPath} from './google-entry.mjs';
 
 const ORIGIN = 'http://localhost:4174';
 const REDIRECT = 'http://127.0.0.1:33418/callback';
@@ -162,6 +163,15 @@ describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
     const signedOut = await call(authorizeQuery(clientId, pkceChallenge(verifier)));
     expect(signedOut.status).toBe(200);
     expect(signedOut.text).toContain('먼저 로그인하세요');
+    // Same-tab sign-in is the primary action and carries this exact authorize URL back; a new tab is secondary.
+    const query = authorizeQuery(clientId, pkceChallenge(verifier));
+    const primary = /<a class="button primary" href="([^"]+)">/.exec(signedOut.text);
+    expect(primary[0]).not.toContain('target=');
+    const landing = new URL(primary[1].replaceAll('&amp;', '&'), ORIGIN);
+    expect(landing.pathname).toBe('/');
+    expect(landing.searchParams.get('return_to')).toBe(query);
+    expect(safeReturnPath(landing.searchParams.get('return_to'), ORIGIN)).toBe(query);
+    expect(signedOut.text).toContain('href="/" target="_blank" rel="noopener"');
     const back = await approve(call, clientId, verifier);
     expect(back.origin + back.pathname).toBe(REDIRECT);
     expect(back.searchParams.get('state')).toBe('st-123');

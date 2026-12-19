@@ -256,8 +256,11 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
         return page(res, 200, {title: ['먼저 로그인하세요', 'Sign in first'],
           lead: [`${app} 연결을 승인하려면 이 브라우저에서 Studio에 로그인해야 해요.`,
             `To approve ${app}, sign in to Studio in this browser.`],
-          body: `<div class="actions"><a class="button secondary" href="/" target="_blank" rel="noopener">${both('새 탭에서 로그인', 'Sign in in a new tab')}</a>` +
-            `<a class="button primary" href="${esc(url.pathname + url.search)}">${both('로그인했어요 · 다시 시도', 'Signed in · try again')}</a></div>`});
+          // Same tab by default: the landing keeps this exact URL and returns here after sign-in.
+          // Embedded browsers often cannot open a new tab, so that is only the secondary option.
+          body: `<div class="actions single"><a class="button primary" href="/?return_to=${esc(encodeURIComponent(url.pathname + url.search))}">${both('로그인하고 계속하기', 'Sign in and continue')}</a></div>` +
+            `<p class="note">${both('다른 탭에서 로그인하려면', 'Prefer another tab?')} <a href="/" target="_blank" rel="noopener">${both('새 탭에서 로그인', 'Sign in in a new tab')}</a> · ` +
+            `<a href="${esc(url.pathname + url.search)}">${both('로그인했어요 · 다시 시도', 'Signed in · try again')}</a></p>`});
       }
       session.oauthCsrf ??= randomBytes(32).toString('hex');
       return consentPage(res, {request: checked.request, label: session.label || session.accountId, projects: await listProjects(session.accountId),
