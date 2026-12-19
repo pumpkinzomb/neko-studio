@@ -305,4 +305,6 @@ MCP·클로드·Codex
 ## 구현 현황 (2026-12-19)
 
 - 만든 페이지: `/ai-video-editor`, `/shorts-editor`, `/mcp-video-editing`와 각 `/en/` 페이지. 파일은 `web/public/site/`, 목록과 sitemap·robots는 `web/site-pages.mjs`.
+- 가이드: `/guides`(허브), `/guides/claude-video-editing`(P2 `클로드 mcp 연결`, 페이지 계획 8번), `/guides/codex-cursor-video-editing`(P1 `codex 영상 편집`), `/guides/ai-subtitle-editing`(P2 자막 편집·`srt 자막 수정 방법`), `/guides/horizontal-to-vertical-video`(P1 `가로 영상 세로로 변환`)와 각 `/en/` 짝. 대상 도메인은 이제 `https://nekostudio.app`입니다.
+- `/llms.txt`, `/llms-full.txt`, IndexNow 키 파일(`NEKO_INDEXNOW_KEY`)과 `web/scripts/indexnow.mjs`.
 - 오너 작업은 [CHECKLIST.ko.md](CHECKLIST.ko.md)를 보세요.
