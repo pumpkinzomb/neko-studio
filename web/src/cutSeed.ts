@@ -1,4 +1,4 @@
-// "Start editing from this cut": turns the reviewed cut (production shots mapped onto the latest
+// Turn the reviewed cut (production shots mapped onto the chosen
 // export) into a first manual timeline. Pure; the editor commits the result through its normal path.
 import {splitClip, type Clip, type Draft} from './manualModel';
 import type {Artifact} from './types';
@@ -17,17 +17,29 @@ export function reviewExport(files: Artifact[]) {
 }
 
 /**
- * What the seed can be built from. Shot videos win when every timed shot has one
+ * With no explicit version, shot videos win when every timed shot has one
  * (board dir + /video.*); otherwise the latest export, split at the shot boundaries.
  */
-export function planCutSeed(shots: SeedShot[], files: Artifact[]): CutSeedPlan {
+export function planCutSeed(shots: SeedShot[], files: Artifact[], reviewedPath?: string): CutSeedPlan {
   const timed = shots.filter(s => s.durationMs > 0);
   if (!timed.length) return null;
+  // An explicit review version wins even when other shot files exist.
+  if(reviewedPath){
+    const source=files.find(f=>f.kind==='video'&&f.path===reviewedPath&&CUT.test(f.path));
+    return source?{kind:'export',source,shots:timed}:null;
+  }
   const clipFor = (dir: string) => files.find(f => f.kind === 'video' && f.size > 0 && /^video\.(mp4|webm|mov|m4v)$/i.test(f.path.slice(dir.length + 1)) && f.path.startsWith(dir + '/'))?.path;
   const withClips = timed.map(s => ({...s, path: clipFor(s.boardDir)}));
   if (withClips.every(s => s.path)) return {kind: 'shots', shots: withClips as (SeedShot & {path: string})[]};
   const source = reviewExport(files);
   return source ? {kind: 'export', shots: timed, source} : null;
+}
+
+/** Bind an existing shot by identity. Recut timelines use the review time. */
+export function reviewPosition(clips: Clip[], starts: number[], shot: string|undefined, at: number, total: number) {
+  const i=shot?clips.findIndex(c=>c.id===shot):-1;
+  if(i>=0 && (at<starts[i] || at>=starts[i]+clips[i].durationMs)) return starts[i];
+  return Math.min(Math.max(0,Math.round(at)),Math.max(0,total-1));
 }
 
 const clip = (name: string, path: string, durationMs: number, newId: () => string): Clip =>

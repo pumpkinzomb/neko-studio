@@ -254,3 +254,57 @@ html.nle-open,html.nle-open body{overflow:hidden}
 }
 .manual.nle .nle-timeline>.nle-tl-bar{flex-wrap:nowrap}
 .manual.nle .nle-timeline .mx-tools{z-index:6;background:var(--surface);padding:4px 0}
+
+/* Keep the project card surfaces and controls inside the full-screen workspace. */
+.manual.nle .nle-origin{max-width:150px;font-size:12px;border-radius:8px;background:var(--surface-soft);padding:5px}
+.manual.nle .nle-source{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+.manual.nle .nle-outputs{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface-soft)}
+.manual.nle .nle-outputs summary{cursor:pointer;font-size:12px;font-weight:600}
+.manual.nle .nle-outputs video{width:100%;max-height:180px;margin-top:8px;border-radius:7px}
+.manual.nle .nle-outputs>div{display:flex;align-items:center;gap:6px;margin-top:6px}
+.manual.nle .nle-outputs button{display:block;min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual.nle .nle-outputs a{padding:5px 9px;color:var(--ink)}
+.manual.nle label[tabindex]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.manual.nle .nle-clip-tabs{flex-wrap:wrap}
+.manual.nle .nle-clip-tabs button{white-space:nowrap}
+@media(min-width:761px){
+ .manual.nle .nle-body{padding:8px 10px 0;background:var(--surface-soft)}
+ .manual.nle .nle-body>aside,.manual.nle .nle-player,.manual.nle .nle-timeline{border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+ .manual.nle .nle-timeline{margin:0 10px 8px}
+ .manual.nle{background:var(--surface-soft)}
+ .manual.nle .nle-player{overflow:hidden}
+}
+@media(max-width:760px){
+ .manual.nle .nle-source{flex-basis:35%;max-width:100%}
+ .manual.nle .nle-player-bar{flex-wrap:wrap}
+ .manual.nle .mx-tools{flex-wrap:nowrap;overflow-x:auto}
+ .manual.nle .mx-tools>*{flex:none}
+ .manual.nle .nle-title{overflow:visible}
+ .manual.nle .nle-sync-pop{position:fixed;left:8px;right:8px;top:48px;width:auto}
+}
+@media(pointer:coarse){
+ .manual.nle .nle-tile .m-append{opacity:1;width:42px;height:42px}
+ .manual.nle .nle-tl-bar button{min-height:38px;min-width:38px}
+}
+.manual.nle .nle-preview{display:grid;gap:6px;background:var(--surface-soft);padding:8px;border-radius:10px;border:1px solid var(--line)}
+.manual.nle .nle-preview>div{display:flex;align-items:center;justify-content:space-between}
+.manual.nle .nle-preview :is(img,audio,video){display:block;width:100%;height:auto;max-height:180px;object-fit:contain;border-radius:7px}
+.manual.nle .nle-preview small{overflow-wrap:anywhere}
+.manual.nle .main-lane button{container-type:inline-size}
+.manual.nle .main-lane button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue)}
+.manual.nle .main-lane .clip-poster{float:left;height:100%;width:42%;max-width:76px;margin-right:6px;object-fit:cover;pointer-events:none;border-radius:3px}
+@container(max-width:55px){.manual.nle .main-lane .clip-poster{display:none}}
+.manual.nle .main-lane button{justify-content:flex-start;gap:0}
+.manual.nle .main-lane .clip-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left;font-weight:550;pointer-events:none}
+.manual.nle .main-lane .clip-poster{flex:none;height:calc(100% - 3px);width:min(34%,76px)}
+.manual.nle .main-lane button:has(.clip-poster) .clip-wave{left:calc(min(34%,76px) + 12px);width:calc(100% - min(34%,76px) - 16px)}
+@container(max-width:72px){
+ .manual.nle .main-lane .clip-poster{display:none}
+ .manual.nle .main-lane button:has(.clip-poster) .clip-wave{left:0;width:100%}
+}
+@media(max-width:760px){
+ .manual.nle .nle-timeline .mx-tools{min-height:36px;gap:6px}
+ .manual.nle .nle-tl-bar b{display:none}
+ .manual.nle .nle-tl-bar{padding-inline:6px;gap:4px}
+ .manual.nle .nle-tl-bar button{padding-inline:6px}
+}

@@ -92,7 +92,8 @@ export function ProductionPanel({projectId, production, remote, activeShotId, pa
 }
 
 /** Scenes, Captions and Upload for one production. Used in the planner and the project's main view. */
-export function ProductionStages({projectId, production, activeShotId, parkedShotIds, onEditShot}: {
+export function ProductionStages({projectId, production, activeShotId, parkedShotIds, onEditShot, onEditVideo}: {
+  onEditVideo?: (shotId:string)=>void;
   projectId: string;
   production: Production;
   activeShotId?: string;
@@ -114,7 +115,7 @@ export function ProductionStages({projectId, production, activeShotId, parkedSho
           </button>
         ))}
       </div>
-      {stage === 'scenes' && <ProductionView production={production} activeShotId={activeShotId} parkedShotIds={parkedShotIds} onEditShot={onEditShot} />}
+      {stage === 'scenes' && <ProductionView onEditVideo={onEditVideo} production={production} activeShotId={activeShotId} parkedShotIds={parkedShotIds} onEditShot={onEditShot} />}
       {stage === 'captions' && <CaptionEditor key={workId} projectId={projectId} productionId={workId} shots={shots} title={production.title} />}
       {stage === 'publish' && <>
         <p className="planner-director-note">{t('production.publishHint')}</p>
@@ -463,7 +464,8 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
 }
 
 /** Read-only production: synopsis, fixed elements and the timed shot list. */
-export function ProductionView({production, activeShotId, parkedShotIds, onEditShot}: {
+export function ProductionView({production, activeShotId, parkedShotIds, onEditShot, onEditVideo}: {
+  onEditVideo?: (shotId:string)=>void;
   production: Production;
   activeShotId?: string;
   parkedShotIds?: ReadonlySet<string>;
@@ -527,14 +529,18 @@ export function ProductionView({production, activeShotId, parkedShotIds, onEditS
                       ))}
                       {plan.sound && <p className="production-shot-sound">♪ {plan.sound}</p>}
                     </div>
+                    <div className="production-shot-actions">
+                    {onEditVideo&&<button type="button" className="planner-button production-shot-edit" onClick={()=>onEditVideo(entry.shot.id)}
+                      aria-label={t('production.videoAt',{n:entry.number})}><Film size={13} aria-hidden="true"/>{t('production.videoEdit')}</button>}
                     {onEditShot && (
                       <button type="button" className="planner-button production-shot-edit" onClick={() => onEditShot(entry.shot.id)}
-                        aria-label={t('production.editShot', {n: entry.number})}>
+                        aria-label={t(onEditVideo?'production.planAt':'production.editShot', {n: entry.number})}>
                         <PencilLine size={13} aria-hidden="true" />
-                        <span>{active ? t('production.editing') : t('common.edit')}</span>
+                        <span>{active ? t('production.editing') : t(onEditVideo?'production.planEdit':'common.edit')}</span>
                         {parked && <span className="production-shot-dot" title={t('production.parked')} aria-label={t('production.parked')} />}
                       </button>
                     )}
+                    </div>
                   </li>
                 );
               })}

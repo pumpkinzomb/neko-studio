@@ -15,7 +15,7 @@ export function useLive(id:string){
 export function Join({clips,i,ko,onChange}:{clips:Clip[];i:number;ko:boolean;onChange:(t:Transition)=>void}){
  const t=arrangement(clips).transitions[i];if(!t)return null;
  const cap=Math.min(1500,Math.floor(Math.min(clips[i].durationMs,clips[i+1].durationMs)/2));
- return <div className="mix-join"><span>{i+1} → {i+2}</span>
+ return <div className="mix-join"><span>{ko?'전환':'Transition'} · {i+1} → {i+2}</span>
  <select aria-label={ko?'씬 전환':'Transition'} value={t.type} onChange={e=>onChange({type:e.target.value as Transition['type'],durationMs:e.target.value==='cut'?0:Math.min(cap,t.durationMs||400)})}>
  {TRANSITION_TYPES.map((v,k)=><option key={v} value={v} disabled={!!k&&cap<100}>{(ko?['컷','디졸브','암전','와이프','슬라이드']:['Cut','Dissolve','Black','Wipe','Slide'])[k]}</option>)}</select>
  {t.type!=='cut'&&<><input aria-label="Transition ms" type="range" min={100} max={cap} step={10} value={t.durationMs} onChange={e=>onChange({...t,durationMs:Number(e.target.value)})}/>{t.durationMs}ms</>}</div>

@@ -55,3 +55,6 @@ details.studio-sub[open]>summary{margin-bottom:8px}
 .project-plan .edit-monitor .edit-list button b{font-weight:650}
 .project-plan .edit-monitor .edit-list button:disabled{opacity:.7;cursor:default}
 .project-plan .edit-monitor .edit-list button[aria-current=step]{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--surface))}
+.production-shot-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.production-shot-actions:empty{display:none}
+@media(max-width:760px){.production-shot-actions{flex-direction:column;align-items:stretch}}

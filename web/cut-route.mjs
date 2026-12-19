@@ -6,7 +6,7 @@ import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
 import {GRADES, MAX_CLIPS, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
-export const allowed = /^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
+export const allowed = /^exports\/cut-[\w-]+\.mp4$|^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
 // local: false = server files only (/api/cut), true = content ids only (/api/local-render),
 // 'mixed' = either, for jobs rendered on the user's PC (render-jobs.mjs).
 // Server renders (/api/cut) run on the Studio host, so they keep a lower cap.

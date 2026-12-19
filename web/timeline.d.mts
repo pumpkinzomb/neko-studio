@@ -1,4 +1,5 @@
 import type {Draft} from './src/manualModel';
+export function isReviewCut(p:unknown):boolean;
 export function applyTimeline(d:Draft,op:{type:'subtitles';clipId:string;text:string}|{type:'speed';clipId:string;rate:number}|{type:'layerSpeed';index:number;rate:number}|{type:'mask';index:number;mask:import('./src/layerMask').LayerMask|null}|{type:'keyframes';index:number;keys:import('./src/keyframes').MotionKey[]}|{type:'title';text:string;style?:Draft['headingStyle']}|{type:'focus';clipId:string;x:number}|{type:'caption';clipId:string;index:number;text:string}|TimelineEdit):Draft;
 type Targets={clipId:string;clipIds?:undefined}|{clipIds:string[];clipId?:undefined};
 export type ClipFields=Partial<Omit<import('./src/manualModel').Clip,'path'|'durationMs'>>&{path:string;durationMs:number};

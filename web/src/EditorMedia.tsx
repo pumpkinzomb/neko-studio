@@ -6,6 +6,14 @@ import type {Clip} from './manualModel';
 import type {Artifact} from './types';
 
 type T = (ko: string, en: string) => string;
+const fileButton = {
+  tabIndex:0, role:'button',
+  onKeyDown:(e:React.KeyboardEvent<HTMLLabelElement>)=>{
+    if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){
+      e.preventDefault();e.currentTarget.querySelector('input')?.click();
+    }
+  }
+};
 export const MEDIA_ACCEPT = 'video/*,image/*,audio/*';
 
 /** Files from a drop or a file input that the editor can link. */
@@ -16,7 +24,7 @@ export function droppedFiles(list: FileList | null | undefined) {
 /** The big first step: link files from this PC (no upload). */
 export function DropZone({t, onFiles, compact, children}: {t: T; onFiles: (f: File[]) => void; compact?: boolean; children?: ReactNode}) {
   const [over, setOver] = useState(false);
-  return <label className={'nle-drop' + (compact ? ' is-compact' : '')} data-over={over || undefined}
+  return <label {...fileButton} className={'nle-drop' + (compact ? ' is-compact' : '')} data-over={over || undefined}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
     onDragLeave={() => setOver(false)}
     onDrop={e => { const files = droppedFiles(e.dataTransfer.files); setOver(false); if (files.length) { e.preventDefault(); e.stopPropagation(); onFiles(files); } }}>
@@ -41,37 +49,48 @@ function ImportMenu({t, onLink, onUpload}: {t: T; onLink: (f: File[]) => void; o
   }, [open]);
   const pick = (fn: (f: File[]) => void) => (e: ChangeEvent<HTMLInputElement>) => { const list = droppedFiles(e.target.files); e.target.value = ''; setOpen(false); if (list.length) fn(list); };
   return <div className="nle-import" ref={box}>
-    <label className="nle-import-main" title={t('업로드 없이 이 PC의 파일을 연결해요', 'Link files from this PC without uploading')}>
+    <label {...fileButton} className="nle-import-main" title={t('업로드 없이 이 PC의 파일을 연결해요', 'Link files from this PC without uploading')}>
       <Plus size={15} aria-hidden="true"/>{t('가져오기', 'Import')}
       <input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={pick(onLink)}/>
     </label>
     <button type="button" className="nle-import-more" aria-haspopup="menu" aria-expanded={open} aria-label={t('가져오기 방법', 'Import options')} onClick={() => setOpen(v => !v)}><ChevronDown size={14}/></button>
     {open && <div className="nle-menu" role="menu">
-      <label role="menuitem" tabIndex={0}><HardDrive size={15} aria-hidden="true"/>
+      <label {...fileButton} role="menuitem"><HardDrive size={15} aria-hidden="true"/>
         <span><b>{t('이 PC에서 연결', 'Link from this PC')}</b><small>{t('업로드 없음 · 다시 열 때 같은 파일을 다시 선택해요', 'No upload · reselect the same files when you reopen')}</small></span>
         <input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={pick(onLink)}/></label>
-      <label role="menuitem" tabIndex={0}><CloudUpload size={15} aria-hidden="true"/>
+      <label {...fileButton} role="menuitem"><CloudUpload size={15} aria-hidden="true"/>
         <span><b>{t('서버에 업로드', 'Upload to server')}</b><small>{t('파일을 Studio 서버에 올려요. 다른 기기와 서버 내보내기에서도 쓸 수 있어요.', 'Copies files to the Studio server so other devices and server export can use them.')}</small></span>
         <input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={pick(onUpload)}/></label>
     </div>}
   </div>;
 }
 
-export function EditorMedia({t, project, assets, selected, select, add, linkLocal, upload, missing, clips, starts, jump, clock}: {
-  t: T; project: string; assets: Artifact[]; selected?: {project: string; path: string}; select: (v?: {project: string; path: string}) => void;
+export function EditorMedia({t, project, outputs, active: visible, assets, selected, select, add, linkLocal, upload, missing, clips, starts, jump, clock}: {
+  t: T; project: string; outputs: Artifact[]; active: boolean; assets: Artifact[]; selected?: {project: string; path: string}; select: (v?: {project: string; path: string}) => void;
   add: (f: Artifact) => void; linkLocal: (f: File[]) => void; upload: (f: File[]) => void;
   missing: string[]; clips: Clip[]; starts: number[]; jump: (ms: number) => void; clock: (ms: number) => string;
 }) {
   const [filter, setFilter] = useState<MediaFilter>('all');
+  const [preview,showPreview]=useState('');
+  const output=outputs.find(f=>f.path===preview);
   const chips = mediaFilters(assets);
   const active = chips.some(c => c.id === filter) ? filter : 'all';
+  const source=visible&&selected?.project===project?assets.find(f=>f.path===selected.path):undefined;
   const shown = assets.filter(f => inFilter(f, active));
   const names: Record<MediaFilter, string> = {all: t('전체', 'All'), video: t('영상', 'Video'), image: t('사진', 'Photos'), audio: t('오디오', 'Audio'), ai: t('AI 생성', 'AI')};
   return <aside className="m-bin nle-media" aria-label={t('미디어', 'Media')}>
     <div className="nle-panel-head"><strong>{t('미디어', 'Media')}</strong><ImportMenu t={t} onLink={linkLocal} onUpload={upload}/></div>
+    {outputs.length>0&&<details className="nle-outputs" onToggle={e=>{if(!e.currentTarget.open)showPreview('')}}>
+      <summary>{t('이전 출력물','Earlier exports')} · {outputs.length}</summary>
+      {visible&&output&&<video controls playsInline preload="metadata" key={output.url} src={output.url}/>}
+      {outputs.map(f=><div key={f.path}>
+        <button type="button" aria-pressed={preview===f.path} onClick={()=>showPreview(preview===f.path?'':f.path)}>{f.name}</button>
+        <a href={f.url} download={f.name} aria-label={t('다운로드','Download')+' '+f.name}>↓</a>
+      </div>)}
+    </details>}
     {missing.length > 0 && <div className="nle-relink" role="alert">
       <span>{t('다시 연결할 파일', 'Relink files')} · {missing.length} <small>{clips.filter(x => missing.includes(x.path)).map(x => x.name).join(', ')}</small></span>
-      <label>{t('파일 선택', 'Choose files')}<input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) linkLocal(list); }}/></label>
+      <label {...fileButton}>{t('파일 선택', 'Choose files')}<input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) linkLocal(list); }}/></label>
     </div>}
     {!assets.length ? <DropZone t={t} onFiles={linkLocal}/> : <>
       <div className="nle-chips" role="tablist" aria-label={t('미디어 종류', 'Media type')}>
@@ -85,7 +104,7 @@ export function EditorMedia({t, project, assets, selected, select, add, linkLoca
           return <div className="m-source nle-tile" key={f.path} data-selected={isSelected || undefined}>
             <button type="button" draggable aria-pressed={isSelected} title={f.name + (sound ? '' : ' · ' + t('더블클릭하면 추가', 'double-click to add'))}
               onDragStart={e => e.dataTransfer.setData('media', f.path)}
-              onClick={() => select(isSelected ? undefined : {project, path: f.path})}
+              onClick={() => select({project, path: f.path})}
               onDoubleClick={() => { if (!sound) add(f); }}>
               <span className="nle-thumb">
                 {f.kind === 'image' ? <img src={f.url} alt="" draggable={false} loading="lazy"/>
@@ -102,6 +121,13 @@ export function EditorMedia({t, project, assets, selected, select, add, linkLoca
           </div>;
         })}
       </div>
+      {source&&<section className="nle-preview" key={source.url}>
+        <div><strong>{t('원본 미리보기','Source preview')}</strong><button type="button" aria-label={t('미리보기 닫기','Close preview')} onClick={()=>select(undefined)}>×</button></div>
+        {source.kind==='video'?<video controls playsInline src={source.url} preload="metadata"/>:
+          source.kind==='image'?<img src={source.url} alt={source.name}/>:<audio controls src={source.url} preload="metadata"/>}
+        <small>{source.name}</small>
+        {!isSound(source.path)&&<button type="button" onClick={()=>add(source)}><Plus size={14}/>{t('타임라인에 추가','Add to timeline')}</button>}
+      </section>}
       <small className="nle-hint">{t('＋ 또는 더블클릭으로 끝에 추가하고, 원하는 트랙으로 끌어 놓을 수도 있어요.', 'Use + or double-click to add at the end, or drag onto a track.')}</small>
       <DropZone t={t} onFiles={linkLocal} compact/>
     </>}

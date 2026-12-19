@@ -2,7 +2,7 @@ import {EditBackup} from './EditBackup';
 import {EditMonitor,type RenderStage} from './EditMonitor';
 import './projectPage.css';
 import type {Artifact} from './types';
-import {useMemo} from 'react';
+import {useMemo,useRef} from 'react';
 import {ChevronDown, RotateCcw, SlidersHorizontal} from 'lucide-react';
 import {ProductionStages} from './ProductionPanel';
 import {useI18n} from './LocaleContext';
@@ -43,6 +43,7 @@ export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRe
 }) {
   const {t} = useI18n();
   const {production} = state;
+  const editVideo=useRef<((shotId:string)=>void)|null>(null);
   const parkedShotIds = useMemo(
     () => new Set(Object.keys(readShotEdits(browserStorage(), state.sessionId))),
     [state.sessionId, production, plannerOpen],
@@ -61,7 +62,7 @@ export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRe
         <StoryboardControl key={state.sessionId} sessionId={state.sessionId} production={production}
           onOpen={onOpenBoard} onBuilt={onBoardBuilt} />
       )}
-      {production&&<EditMonitor key={state.sessionId} projectId={state.sessionId} title={title} files={files} production={production} stage={stage} refresh={refresh}/>}
+      {production&&<EditMonitor editVideo={editVideo} key={state.sessionId} projectId={state.sessionId} title={title} files={files} production={production} stage={stage} refresh={refresh}/>}
       {state.status === 'error' && (
         <div className="inline-error project-plan-error" role="alert">
           <span>{t('projectPlan.loadFailed', {reason: state.error ?? ''})}</span>
@@ -70,7 +71,7 @@ export function ProjectPlan({files,stage,refresh,state, title, plannerOpen, onRe
       )}
       {production && (
         <ProductionStages key={productionIdentity(production)} projectId={state.sessionId} production={production}
-          parkedShotIds={parkedShotIds} onEditShot={onEditShot} />
+          parkedShotIds={parkedShotIds} onEditShot={onEditShot} onEditVideo={shot=>editVideo.current?.(shot)} />
       )}
       {/* Advanced and backup tools stay collapsed at the bottom of the page. */}
       {production && state.sessionId && (

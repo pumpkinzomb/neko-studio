@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {checkTimeline} from '../timeline.mjs';
-import {planCutSeed, reviewExport, seedFromExport, seedFromShots, type SeedShot} from './cutSeed';
+import {reviewPosition,planCutSeed, reviewExport, seedFromExport, seedFromShots, type SeedShot} from './cutSeed';
 import {arrangement} from './manualModel';
 import type {Artifact} from './types';
 
@@ -67,4 +67,20 @@ describe('seedFromExport', () => {
   it('refuses an export without length', () => {
     expect(() => seedFromExport('uploads/cut-1.mp4', 0, shots)).toThrow();
   });
+});
+
+
+it('keeps the reviewed cut even with newer exports or separate shot videos',()=>{
+  const path='exports/cut-old.mp4';
+  const files=[file(path),file('exports/cut-new.mp4','video','2026-12-03'),...shots.map(s=>file(s.boardDir+'/video.mp4'))];
+  expect(planCutSeed(shots,files,path)).toMatchObject({kind:'export',source:{path}});
+  expect(planCutSeed(shots,files,'exports/cut-missing.mp4')).toBeNull();
+  const draft=seedFromExport(path,15000,shots);
+  expect(()=>checkTimeline(draft)).not.toThrow();
+  for(const bad of ['exports/notes.mp4','exports/cut-x.json','exports/../cut-x.mp4','exports/cut-x.mp4/other'])
+    expect(()=>checkTimeline({...draft,clips:[{...draft.clips[0],path:bad}]})).toThrow();
+  const {starts,total}=arrangement(draft.clips);
+  expect(reviewPosition(draft.clips,starts,'c',9400,total)).toBe(9400);
+  expect(reviewPosition(draft.clips,starts,draft.clips[2].id,0,total)).toBe(9000);
+  expect(reviewPosition(draft.clips,starts,undefined,16000,total)).toBe(14999);
 });

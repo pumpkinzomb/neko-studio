@@ -3,7 +3,7 @@ import {canPull} from './timelinePull';
 import type {Draft} from './manualModel';
 import {checkTimeline} from '../timeline.mjs';
 
-export function TimelineSync({id,ko,draft,restore,active,saveRequest=0,onState}:{active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
+export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveRequest=0,onState}:{provisional?:boolean;active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
  const [rev,setRev]=useState<number>();
  const [busy,setBusy]=useState(false),[msg,note]=useState('');
  const [conflict,block]=useState(false);
@@ -37,7 +37,9 @@ export function TimelineSync({id,ko,draft,restore,active,saveRequest=0,onState}:
       const data=checkTimeline(next.data),json=JSON.stringify(data),current=JSON.stringify(live.current);
       if(rev!==undefined&&next.revision<=rev)return;
       if(current!==json){
-        if(!canPull(rev,next.revision,baseline.current,current,localStorage.getItem('neko.manual.v1.'+id))||!apply.current(data)){
+        const stored=localStorage.getItem('neko.manual.v1.'+id);
+        const fresh=rev===undefined&&stored===null&&current===JSON.stringify({version:1,heading:'',clips:[],overlays:[]});
+        if((!fresh&&!canPull(rev,next.revision,baseline.current,current,stored))||!apply.current(data)){
           if(rev===undefined)setRev(next.revision);
           block(true);return;
         }
@@ -105,7 +107,7 @@ export function TimelineSync({id,ko,draft,restore,active,saveRequest=0,onState}:
  return <div className="nle-sync" data-state={state} ref={box}>
   <button type="button" className="nle-sync-status" aria-expanded={open} onClick={()=>setOpen(v=>!v)}
     title={t('편집은 이 브라우저에 바로 저장돼요. 서버에 저장하면 다른 기기와 AI PD가 같은 편집을 봐요.','Edits save in this browser right away. Save to server so other devices and the AI PD see them.')}>
-   <i aria-hidden="true"/>{label}
+   <i aria-hidden="true"/>{provisional&&state==='local'?t('원본 유지 · 저장 전','Unsaved preview'):label} ▾
   </button>
   {state==='local'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>}
   {state==='conflict'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>}

@@ -29,7 +29,15 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
    window.addEventListener('keydown',clear);
    return ()=>window.removeEventListener('keydown',clear);
  },[selection,items]);
- const list=tracks(draft),enabled=list.map(t=>t.id);
+ // Compact unused overlay lanes on phones without changing saved track state.
+ const [narrow,setNarrow]=useState(()=>window.innerWidth<=760);
+ useEffect(()=>{
+   const mq=window.matchMedia('(max-width:760px)');
+   const update=()=>setNarrow(mq.matches);
+   mq.addEventListener('change',update);return()=>mq.removeEventListener('change',update);
+ },[]);
+ const list=tracks(draft).map(t=>narrow&&t.collapsed===undefined&&!items?.some(x=>x.lane===t.id)?{...t,collapsed:true}:t);
+ const enabled=list.map(t=>t.id);
  const [editing,rename]=useState<number>();
  function finish(row:Track,name:string){
    rename(undefined);if(name.trim()&&name.trim()!==row.name)commit(patchRow(draft,row.id,{name:name.trim().slice(0,32)}));

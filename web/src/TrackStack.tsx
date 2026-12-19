@@ -1,3 +1,4 @@
+import {useClipPosters} from './useClipPosters';
 import {SplitPreview} from './SplitPreview';
 import {type EffectProps,EffectButtons,captionStyle,pasteCaption} from './EffectClipboard';
 import {useMarkers} from './MarkerBar';
@@ -21,7 +22,8 @@ import {useEffect,useMemo,useState,useRef} from 'react';
 import {analyze,type MusicMap} from './musicMap';
 import {arrangement,type Clip,type Fx} from './manualModel';
 import type {Artifact} from './types';
-export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project,fps,pause,draft,commit,busy,clips,assets,at,selected,jump,move,ko}:LaneProps & {energyByUrl:{current:Record<string,MusicMap|null>};ripple:boolean;toggleRipple:()=>void;importSource:ImportSource;project:string;fps:number;pause:()=>void;clips:Clip[];assets:Artifact[];at:number;selected:number;jump:(n:number)=>void;move:(i:number,j:number)=>void;ko:boolean}){
+export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project,fps,pause,draft,commit,busy,clips,assets,at,selected,jump,move,ko,openCaptions}:LaneProps & {energyByUrl:{current:Record<string,MusicMap|null>};ripple:boolean;toggleRipple:()=>void;importSource:ImportSource;project:string;fps:number;pause:()=>void;clips:Clip[];assets:Artifact[];at:number;selected:number;openCaptions?:()=>void;jump:(n:number)=>void;move:(i:number,j:number)=>void;ko:boolean}){
+ const posters=useClipPosters(clips,assets,selected);
  const layers=useMemo(()=>trackView(draft),[draft]);
  const saveLayers:LaneProps['commit']=(view,ms)=>commit(applyTrackView(draft,view),ms);
  const trim=useTrim({fps,draft,commit,busy,ko,at,pause,layers,saveLayers});
@@ -106,10 +108,17 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
  <div className="mx-ruler tl-touch" {...scrubbers}>
  {ticks.ticks.map(ms=><small key={ms} style={{left:pct(ms)}}>{ms/1000}s</small>)}{marks.pins}</div>
  {lane.rows}
- <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{if(!e.detail){e.stopPropagation();jump(starts[i])}}} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),false,c.rate)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
+ <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} title={c.name+' · '+(c.durationMs/1000).toFixed(2)+'s'} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{
+   e.stopPropagation();
+   const rect=e.currentTarget.getBoundingClientRect();
+   const span=c.durationMs-(transitions[i]?.durationMs||0);
+   const ratio=e.detail&&rect.width?(e.clientX-rect.left)/rect.width:0;
+   const at=ratio>0&&ratio<1?frameStep(starts[i]+span*ratio,0,total,fps):starts[i];
+   jump(Math.max(starts[i],Math.min(at,starts[i]+span-1)));
+ }} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{posters[c.id]&&<img className="clip-poster" draggable={false} src={posters[c.id]} alt=""/>}<b className="clip-name">{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}</b>{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),!!c.muted,c.rate)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
  {fxRows.map(row=><div key={row} className={"lane-"+row}>{clips.flatMap((c,i)=>{
  const blocks=row==='text'?c.cues.map(q=>({start:q.startMs,end:q.endMs,label:q.text})):(c.fx||[]).filter(f=>(f.kind==='image'||f.kind==='badge')===(row==='image')).map(f=>({start:f.at,end:f.at+f.duration,label:f.label|| (f.kind==='image'?f.path?.split('/').pop():f.kind)}));
- return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start)}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}
+ return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start);if(row==='text')openCaptions?.()}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}
  <div title={ko?'원본 파형 · 금색은 강세 추정':'Source waveform · gold = estimated accents'}>{clips.map((c,i)=><span key={c.id} style={{left:pct(starts[i]),width:pct(c.durationMs)}}>{waves[i]}</span>)}</div>
  <i style={{left:pct(playhead)}}/><span className="tl-grip" role="slider" tabIndex={0} data-snapped={!!scrub?.snapped} style={{left:pct(playhead)}}
    aria-label={ko?'재생 위치':'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(playhead)}

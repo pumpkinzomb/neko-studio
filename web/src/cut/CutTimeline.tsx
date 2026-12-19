@@ -81,7 +81,7 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps:fpsOverride,s
   nodeForShot: Map<string, string>;
   selectedShotId?: string;
   onSelectShot: (shotId: string) => void;
-  /** Shown for a selected shot the graph has no node for, so it stays editable. */
+  /** Open the selected shot in the timeline even if the graph also has a node for it. */
   onEditShot?: (shotId: string) => void;
 }) {
   const {locale} = useI18n();
@@ -214,7 +214,7 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps:fpsOverride,s
 
   const savedMs = layout.rawMs - layout.totalMs;
   const selectedShot = shots[selectedIndex];
-  const editShot = selectedShot && onEditShot && !nodeForShot.has(selectedShot.id) ? selectedShot : undefined;
+  const editShot = selectedShot && onEditShot ? selectedShot : undefined;
   const active = editing !== null ? transitions[editing] : undefined;
   const activeCap = editing !== null && shots[editing + 1] ? transitionCap(shots[editing].durationMs, shots[editing + 1].durationMs) : 0;
 
@@ -231,7 +231,7 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps:fpsOverride,s
       <div className="cut-actions">
         <Zoom ko={locale==="ko"} zoom={zoom} set={set}/>
         <ShortcutHelp ko={locale === 'ko'} open={help} setOpen={setHelp} actions={helpActions}/>
-        {editShot && <button type="button" className="cut-edit" onClick={() => onEditShot?.(editShot.id)}><Pencil size={13} aria-hidden="true"/>{text.edit}</button>}
+        {editShot && <button type="button" className="cut-edit" onClick={() => onEditShot?.(editShot.id)}><Pencil size={13} aria-hidden="true"/>{locale==='ko'?editShot.number+'번 샷 편집':'Edit shot '+editShot.number}</button>}
         <CutOutput sources={sources} production={production} projectId={projectId} files={files} transitions={transitions} selectedIndex={Math.max(0, selectedIndex)}/>
       </div>
     </header>
@@ -269,7 +269,10 @@ export default function CutTimeline({exportUrl,at=0,seek,video,fps:fpsOverride,s
                 onSelectShot(shot.id);
                 // A pointer click also moves the playhead to the clicked point, like an NLE.
                 const r = track.current?.getBoundingClientRect();
-                if (seek && e.detail && r) go(Math.max(0, Math.min(layout.totalMs, (e.clientX - r.left) / pxPerMs)));
+                if (seek && e.detail && r && pxPerMs>0) {
+                  const clicked=(e.clientX-r.left)/pxPerMs;
+                  if(clicked>=startMs && clicked<endMs) go(clicked);
+                }
               }}>
               {thumb ? <img src={mediaUrl(thumb, true)} alt="" loading="lazy" decoding="async" draggable={false}/>
                 : source?.file ? source.file.kind==='video'?<video muted playsInline preload="metadata" src={source.file.url+'#t='+(source.clip.startMs+40)/1000}/>:<img alt="" src={source.file.url}/>
