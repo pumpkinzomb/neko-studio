@@ -7,7 +7,8 @@
 ## 배포 직후 확인
 
 - [ ] `https://nekostudio.app/robots.txt`에 `Sitemap:` 줄과 `Disallow: /mcp$`, `Disallow: /mcp/`, `Allow: /mcp-video-editing`이 보이는지 확인. 예전의 `Disallow: /mcp`는 `/mcp-video-editing`까지 막았습니다.
-- [ ] `https://nekostudio.app/sitemap.xml`이 22개 URL을 반환하는지 확인(홈, 랜딩 6, 가이드 10, 소개·약관류 5)
+- [ ] `https://nekostudio.app/sitemap.xml`이 23개 URL을 반환하는지 확인(홈 `/`·`/en/`, 랜딩 6, 가이드 10, 소개·약관류 5)
+- [ ] `curl -sI https://nekostudio.app/en`이 `301`로 `/en/`을 가리키고, `/en/`이 영어 홈(`<html lang="en"`)을 반환하는지 확인
 - [ ] `curl -sI https://nekostudio.app/guides/claude-video-editing`에 `X-Robots-Tag`가 **없고**, `curl -sI https://nekostudio.app/api/account`에는 `X-Robots-Tag: noindex, nofollow`가 **있는지** 확인
 - [ ] `https://nekostudio.app/llms.txt`와 `/llms-full.txt`가 `text/plain`으로 열리는지 확인
 - [ ] `curl -sI https://studio.nekochat.xyz/shorts-editor`가 `301`로 `https://nekostudio.app/shorts-editor`를 가리키는지 확인
@@ -46,6 +47,11 @@ HTML 태그 방식이 필요해지면 `NEKO_GOOGLE_SITE_VERIFICATION` 환경변�
 4. 체크아웃에서 먼저 미리 보기로 보낼 URL을 확인합니다. `NEKO_INDEXNOW_KEY=<키> NEKO_DOMAIN=nekostudio.app node web/scripts/indexnow.mjs`
 5. 이상이 없으면 `--submit`을 붙여 보냅니다. 스크립트는 키 파일이 살아 있는지 확인한 뒤 `https://api.indexnow.org/indexnow`로 보내고, 200·202면 성공입니다. 일부만 보내려면 `--path /guides,/guides/claude-video-editing`처럼 넘깁니다.
 6. 페이지를 고치거나 추가해 배포할 때마다 5번을 다시 실행합니다. Google은 IndexNow를 쓰지 않으니 Search Console sitemap으로 충분합니다.
+
+## 언어별 URL
+
+- 홈, 랜딩, 가이드는 언어마다 URL이 따로 있습니다(`/`↔`/en/`, `/x`↔`/en/x`). 서버가 한 언어만 렌더하고, 각 페이지는 자기 canonical과 `hreflang` ko·en·x-default(한국어)를 가집니다. 언어 선택기는 짝 페이지로 이동합니다.
+- `/site/` 아래 소개·개인정보처리방침·이용약관·문의·데이터 삭제는 URL 하나에 한국어와 영어 본문이 함께 들어 있고, 화면에서만 언어를 바꿉니다. 한국어가 기본(`<html lang="ko">`)이고 `hreflang`은 두지 않습니다. 같은 법적 문서를 두 URL로 나누면 관리할 사본만 늘고, 검색 유입을 노리는 페이지도 아니기 때문입니다. 영어 법적 문서를 따로 운영하게 되면 그때 `/en/` 짝을 만듭니다.
 
 ## AI 검색·크롤러
 
