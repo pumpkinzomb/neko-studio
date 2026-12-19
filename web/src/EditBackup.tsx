@@ -40,7 +40,7 @@ export function EditBackup({session,work}:{session:string;work:string}){
     const before=read();
     try{write(saved.data.fields);location.reload()}catch{setMsg(ko?'복원 실패':'Restore failed');write(before)}
   }
-  return <details><summary>{ko?'편집 설정 백업':'Edit backup'} · SQLite {saved?.revision?'v'+saved.revision:''}</summary>
+  return <details><summary>{ko?'편집 설정 백업 · 서버 저장':'Edit backup · Server'} {saved?.revision?'v'+saved.revision:''}</summary>
     <div className="edit-head">
       <small>{ko?'자막·전환·소스 연결·음악·안전영역 설정만 저장합니다. 영상 파일 제외.':'Captions, cuts, source links, music and layout only. No media files.'}</small>
       <button disabled={busy} type="button" onClick={()=>void sync(!!saved)}>{saved?(ko?'새 버전 저장':'Save version'):(ko?'다시 확인':'Refresh')}</button>
