@@ -21,7 +21,7 @@ function unseal(text){
 import {readFile, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {parse, stringify} from 'yaml';
-import {appRoot} from './server-lib.mjs';
+import {appRoot, frameFormats as formats} from './server-lib.mjs';
 
 const SECTION_FIELDS = {
   llm: ['model_provider', 'model', 'base_url'],
@@ -30,8 +30,6 @@ const SECTION_FIELDS = {
   embedding: ['model_provider', 'model', 'base_url'],
   reranker: ['model', 'base_url'],
 };
-
-const formats = JSON.parse(await readFile(path.join(appRoot, 'agent_runtime/frame_formats.json'), 'utf8'));
 
 export async function readAgentConfig(repoRoot) {
   const {payload} = await loadConfig(repoRoot);

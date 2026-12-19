@@ -56,6 +56,7 @@ import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
 
 const CONTEXT_TARGET = 160_000;
+const EMPTY_ARTIFACTS = {artifacts: [] as Artifact[], ratioLocked: false};
 
 type WorkspaceView = 'workspace' | 'settings';
 
@@ -68,7 +69,7 @@ export default function App() {
   const pd = usePdChat(accountChat ? selectedSessionId : '');
   const [chat, setChat] = useState<ChatState>(() => createChatState());
   const [renderStage,setRenderStage]=useState<{id:string;value:import('./types').AgentEvent['stage']}>();
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [{artifacts, ratioLocked}, setArtifacts] = useState(EMPTY_ARTIFACTS);
   const [shotAction, setShotAction] = useState<{shot: string; action: string} | null>(null);
   const [providerFocus,focusProvider]=useState<string>();
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
@@ -87,7 +88,6 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [draftRatio, setDraftRatio] = useState<string>();
   const storedRatio = sessions.find((s) => s.sessionId === selectedSessionId)?.aspectRatio || '16:9';
-  const ratioLocked = artifacts.some((a) => /^(idea2video|script2video|novel2video)\//.test(a.path) && a.kind !== 'document');
   const [workspaceUploads, setWorkspaceUploads] = useState<WorkspaceUpload[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -169,7 +169,7 @@ export default function App() {
     const request = ++artifactRequest.current;
     try {
       const payload = await getArtifacts(sessionId);
-      if (request === artifactRequest.current && selectedRef.current === sessionId) setArtifacts(payload.artifacts);
+      if (request === artifactRequest.current && selectedRef.current === sessionId) setArtifacts(payload);
     } catch (error) {
       if (request === artifactRequest.current && selectedRef.current === sessionId) setLoadError(String(error));
     }
@@ -185,11 +185,18 @@ export default function App() {
     try { setMode(window.localStorage.getItem('vimax.mode.' + id) === 'experimental' ? 'experimental' : 'chat'); }
     catch { setMode('chat'); }
     setDraftRatio(undefined);
-    setArtifacts([]);
+    setArtifacts(EMPTY_ARTIFACTS);
     setShotAction(null);
     setChat(createChatState());
     setLoadError('');
   }, []);
+
+  useEffect(() => {
+    if (!ratioLocked || !draftRatio || chat.busy) return;
+    // Media may arrive after a draft choice, or a stopped turn may have saved it without a session event.
+    setDraftRatio(undefined);
+    if (draftRatio !== storedRatio) void refreshSessions().catch((error) => setLoadError(String(error)));
+  }, [ratioLocked, draftRatio, storedRatio, chat.busy, refreshSessions]);
 
   useEffect(() => {
     // On a new browser, reopen a code-only project in the viewer that produced it.
@@ -337,7 +344,7 @@ export default function App() {
         await refreshSessions();
       }
       const outbound = composeAgentPrompt(text, workspaceUploads.map((file) => file.path));
-      await sendMessage(sessionId, outbound, text, chat.busy ? chat.turnId : undefined, chat.busy ? undefined : draftRatio, mode);
+      await sendMessage(sessionId, outbound, text, chat.busy ? chat.turnId : undefined, chat.busy || ratioLocked ? undefined : draftRatio, mode);
       if (!before && selectedRef.current === target) setDraftRatio(draftRatio);
       if (selectedRef.current === target) {
         setDraft((current) => current.trim() === text ? '' : current);
