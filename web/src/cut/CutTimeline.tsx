@@ -89,7 +89,8 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
   const transitions = useMemo(() => resolveTransitions(shots, saved), [shots, saved]);
   const layout = useMemo(() => cutLayout(shots, transitions), [shots, transitions]);
   const missing=layout.clips.some(({shot})=>!sources?.get(shot.id)?.file&&!shotThumbnail(media.get(nodeForShot.get(shot.id)??shot.boardDir)??media.get(shot.boardDir)));
-  const frames=useExportFrames(missing&&layout.rawMs===layout.totalMs?exportUrl:undefined,previewTimes(layout.clips));
+  const selectedExport=files.find(f=>f.url===exportUrl);
+  const {images:frames,pending}=useExportFrames(missing&&layout.rawMs===layout.totalMs?exportUrl:undefined,previewTimes(layout.clips),selectedExport?selectedExport.updatedAt+':'+selectedExport.size:'');
   const [editing, setEditing] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const clipRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -201,7 +202,7 @@ export default function CutTimeline({exportUrl,at=0,seek,sources,production, pro
                 : source?.file ? source.file.kind==='video'?<video muted playsInline preload="metadata" src={source.file.url+'#t='+(source.clip.startMs+40)/1000}/>:<img alt="" src={source.file.url}/>
                 : m?.clip ? <video muted playsInline preload="metadata" src={m.clip.url+'#t=0.04'}/>
                 : preview ? <><img src={preview} alt="" draggable={false}/><span className="cut-export-marker" aria-hidden="true"><Film size={12}/></span></>
-                : <span className="cut-clip-empty"   aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}<small>{text.noMedia}</small></span>}
+                : <span className="cut-clip-empty"   aria-hidden="true">{m?.clip ? <Film size={14}/> : <ImageIcon size={14}/>}<small>{pending?(locale==='ko'?'불러오는 중…':'Loading…'):text.noMedia}</small></span>}
               <span className="cut-clip-meta" aria-hidden="true">
                 <b>{String(shot.number).padStart(2, '0')}</b>{m?.clip && <Play size={10}/>}<span>{(shot.durationMs / 1000).toFixed(1)}s</span>
               </span>
