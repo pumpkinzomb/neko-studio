@@ -107,10 +107,22 @@ export function checkCues(cues:Cue[]){
  return open?'open':'ok'
 }
 
-// Keep headroom above and below the nominal waveform. Compression is visual
-// only: the red segments use linear sample levels after the clip gain.
+// Same 10 ms bins and source window as the timeline (sample peaks, not true peaks).
+export function sourcePeak(wave:Float32Array,from:number,span:number){
+ const end=Math.min(wave.length/2,Math.ceil((from+span)*100));
+ let peak=0;
+ for(let i=Math.max(0,Math.floor(from*100));i<end;i++)peak=Math.max(peak,-wave[2*i],wave[2*i+1]);
+ return peak;
+}
+export function peakGain(peak:number,target:number){
+ if(!Number.isFinite(peak)||peak<=0||!Number.isFinite(target))return null;
+ // Insert gain is stored as an integer percent. Never round above the target.
+ return Math.max(0,Math.min(100,Math.floor(100*10**(target/20)/peak)));
+}
+export const dbLabel=(peak:number)=>peak>0?(peak>1?'+':'')+(20*Math.log10(peak)).toFixed(1)+' dBFS':'−∞ dBFS';
+const amber=10**(-3/20);
 export function peakWave(wave:Float32Array,from:number,span:number,columns:number,gain:number,muted:boolean){
- let body='',tips='';
+ let body='',tips='',near='';
  const scale=muted?1:gain/100;
  for(let x=0;x<columns;x++){
   const a=Math.max(0,Math.floor(100*(from+x*span/columns)));
@@ -119,11 +131,13 @@ export function peakWave(wave:Float32Array,from:number,span:number,columns:numbe
   let neg=0,pos=0;
   for(let j=a;j<b;j++){neg=Math.max(neg,-wave[2*j]);pos=Math.max(pos,wave[2*j+1])}
   neg*=scale;pos*=scale;
-  const height=(v:number)=>23*Math.sqrt(Math.min(1,v));
-  const excess=(v:number)=>Math.min(9,4+25*(v-1));
+  const height=(v:number)=>23*Math.min(muted?1:amber,v);
+  const excess=(v:number)=>Math.min(9,1+45*(v-1));
+  if(!muted&&pos>amber)near+='M'+x+' '+(33-23*amber).toFixed(1)+'V'+(33-23*Math.min(pos,1)).toFixed(1);
+  if(!muted&&neg>amber)near+='M'+x+' '+(33+23*amber).toFixed(1)+'V'+(33+23*Math.min(neg,1)).toFixed(1);
   body+='M'+x+' '+(33-height(pos)).toFixed(1)+'V'+(33+height(neg)).toFixed(1);
   if(!muted&&pos>1)tips+='M'+x+' 10V'+(10-excess(pos)).toFixed(1);
   if(!muted&&neg>1)tips+='M'+x+' 56V'+(56+excess(neg)).toFixed(1);
  }
- return {body,tips};
+ return {body,tips,near};
 }

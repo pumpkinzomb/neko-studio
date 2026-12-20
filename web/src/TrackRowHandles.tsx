@@ -15,7 +15,7 @@ export function useTrackSize(project:string,enabled:Track[],ko:boolean,fxRows:st
  const names:Record<string,string>=ko?{v1:'V1',v2:'V2',v3:'V3',audio:'음성',text:'자막',image:'이미지',sound:'효과음'}:
    {v1:'V1',v2:'V2',v3:'V3',audio:'Audio',text:'Text',image:'Image',sound:'SFX'};
  const collapsed=new Set(enabled.filter(t=>t.collapsed).map(t=>'v'+t.id));
- const initial=(r:Row)=>(defaultSizes as Record<string,number>)[r]??38;
+ const initial=(r:Row)=>enabled.some(t=>t.type==='audio'&&r==='v'+t.id)?76:(defaultSizes as Record<string,number>)[r]??38;
  const height=(r:Row)=>collapsed.has(r)?22:sizes[r]??initial(r);
  enabled.forEach(t=>names['v'+t.id]=t.name);
  function apply(row:Row,n:number,save=true){

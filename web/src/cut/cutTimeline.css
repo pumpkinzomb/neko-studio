@@ -122,7 +122,8 @@
   .cut-clip-meta span { display: none; }
 }
 .cut-clip video{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
-.cut-timeline button.cut-launch{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
+.cut-timeline .cut-actions button.cut-launch{background:var(--ink);color:var(--canvas);border:1px solid var(--line-strong);background-clip:padding-box;box-shadow:none}
+.cut-timeline .cut-actions button{box-sizing:border-box;line-height:16px;align-items:center;align-self:center;vertical-align:middle}
 /* Contain the selected clip (900) and join buttons (1000) below the cursor. */
 .cut-track,.cut-clips{isolation:isolate}
 .cut-track>.cut-playhead{z-index:1100;pointer-events:none;box-shadow:0 0 0 1px #26000040}

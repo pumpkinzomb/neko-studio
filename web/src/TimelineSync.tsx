@@ -90,7 +90,7 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
  try{normal=JSON.stringify(checkTimeline(draft))}catch{/* invalid drafts are refused on save */}
  const dirty=baseline.current?raw!==baseline.current&&normal!==baseline.current:draft.clips.length>0||!!draft.heading;
  const state=rev===undefined?'connecting':conflict?'conflict':busy?'busy':dirty?'local':'synced';
- const label={connecting:t('연결 중 · 브라우저에 저장됨','Connecting · saved in browser'),conflict:t('서버에 새 버전이 있어요','Newer version on server'),
+ const label={connecting:t('연결 중 · 브라우저에 저장됨','Connecting · saved in browser'),conflict:t('서버와 편집본이 달라요','Edits differ from server'),
    busy:t('동기화 중…','Syncing…'),local:t('이 브라우저에 저장됨','Saved in this browser'),synced:t('저장됨 · 서버 동기화','Saved · synced')}[state];
  const [open,setOpen]=useState(false);
  const box=useRef<HTMLDivElement>(null);
@@ -110,11 +110,11 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
    <i aria-hidden="true"/>{provisional&&state==='local'?t('원본 유지 · 저장 전','Unsaved preview'):label} ▾
   </button>
   {state==='local'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>}
-  {state==='conflict'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>}
+  {state==='conflict'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(false)}>{t('서버 편집본 불러오기','Load server edit')}</button>}
   {open&&<div className="nle-sync-pop">
    <strong>{t('타임라인 동기화','Timeline sync')}{rev?' · v'+rev:''}</strong>
    <small>{t('컷·자막·레이어·파일 식별자와 이름만 저장합니다. 원본은 제외됩니다.','Save edits, file names and IDs, not media.')}</small>
-   {conflict&&<small role="alert">{t('다른 버전이 있어요. 덮어쓰지 않았습니다.','Version changed. Not overwritten.')}</small>}
+   {conflict&&<small role="alert">{t('브라우저 편집본을 유지 중이에요. 서버 편집본과 달라 저장을 보류했어요.','Your browser edit is intact. Saving is paused because the server edit differs.')}</small>}
    <div>
     <button type="button" disabled={busy||rev===undefined||conflict} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>
     <button type="button" disabled={busy||(!rev&&!conflict)} onClick={()=>void sync(false)}>{t('최신본 불러오기','Load latest')}</button>

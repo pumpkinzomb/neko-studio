@@ -18,7 +18,10 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .nle-back:hover{background:var(--sidebar);border-color:var(--line)}
 .manual.nle .nle-title{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
 .manual.nle .nle-title>strong{font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:34vw}
-.manual.nle .nle-top-tools{display:flex;align-items:center;gap:6px;flex:none}
+.manual.nle .nle-top-tools{display:flex;align-items:center;gap:6px;flex:none;--control-h:32px}
+.manual.nle .nle-top .nle-top-tools :is(.nle-icon,.nle-ai-toggle,.nle-primary,.tl-keys-button),.manual.nle .nle-top .nle-top-tools>span>button{box-sizing:border-box;height:var(--control-h);min-height:var(--control-h);max-height:var(--control-h);padding-block:0;line-height:16px;border-radius:8px;align-self:center}
+.manual.nle .nle-top .nle-top-tools>.nle-primary{border-color:var(--line-strong);background-clip:padding-box;padding-inline:12px;font-weight:600}
+.manual.nle .nle-top .nle-top-tools>span:has(>.tl-keys-button){display:inline-flex;align-items:center}
 .manual.nle .nle-sep{width:1px;height:22px;background:var(--line);margin:0 4px}
 .manual.nle .nle-icon{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ink)}
 .manual.nle .nle-icon:hover:not(:disabled){background:var(--sidebar);border-color:var(--line)}
@@ -113,7 +116,9 @@ html.nle-open,html.nle-open body{overflow:hidden}
 /* Player */
 .manual.nle .nle-player{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--canvas)}
 .manual.nle .nle-player-bar{display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px;flex-wrap:wrap}
-.manual.nle .nle-player-bar>button{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:12px}
+.manual.nle .nle-player-bar :is(select,button),.manual.nle .nle-timeline .mx-tools button.trim-toggle{box-sizing:border-box;min-height:28px;height:28px;max-height:28px;padding-block:0}
+.manual.nle .nle-timeline .mx-tools button.trim-toggle[aria-pressed=true],.manual.nle .nle-player-bar>button[aria-pressed=true]:not(:hover){background:color-mix(in srgb,var(--blue) 14%,var(--surface));border-color:color-mix(in srgb,var(--blue) 50%,var(--line));color:var(--ink);box-shadow:none}
+.manual.nle .nle-player-bar>button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:12px}
 .manual.nle .nle-player-bar>button[aria-pressed=true]{color:var(--ink);border-color:var(--line-strong);background:var(--sidebar)}
 .manual.nle .nle-view{display:inline-flex;flex-direction:row;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .manual.nle .nle-view select,.manual.nle .nle-inspector select{padding:5px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
@@ -402,7 +407,12 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .nle-inspector .insert-controls details[open]{padding:10px 12px 14px;gap:12px;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:10px;background:var(--sidebar)}
 .manual.nle .insert-controls .music-layer summary{font-weight:600;padding:2px 0}
 .manual.nle .music-layer small{color:var(--muted);font-size:11px}
-.manual.nle .music-strip{position:relative;height:48px;border-radius:6px;background:color-mix(in srgb,#37bca4 14%,var(--canvas));overflow:hidden;color:#32ad98}
+.manual.nle .peak-readout{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:12px;font-variant-numeric:tabular-nums}
+.manual.nle .peak-readout strong[data-over=true]{color:var(--red)}
+.manual.nle .peak-target{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.manual.nle .peak-target :is(button,select){flex:1 1 auto;min-width:0;box-sizing:border-box;height:30px;font-size:12px;padding:0 6px}
+.manual.nle .music-layer .peak-hint{line-height:1.5;display:block}
+.manual.nle .music-strip{position:relative;height:86px;border-radius:6px;background:color-mix(in srgb,#37bca4 14%,var(--canvas));overflow:hidden;color:#32ad98}
 .manual.nle .music-strip svg,.manual.nle .music-strip input{position:absolute;inset:0;width:100%;height:100%;margin:0}
 .manual.nle .music-strip input{opacity:0;cursor:crosshair}
 .manual.nle .music-strip:focus-within{outline:2px solid var(--blue)}

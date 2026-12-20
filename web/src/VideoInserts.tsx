@@ -1,5 +1,6 @@
-import {wavePath,type MusicMap} from './musicMap';
-import {useMemo} from 'react';
+import {peakWave,sourcePeak,peakGain,dbLabel,type MusicMap} from './musicMap';
+import {WaveBands} from './VisibleWave';
+import {useMemo,useState} from 'react';
 import {type EffectProps,EffectButtons,capture,pasteInsert} from './EffectClipboard';
 import {MotionTools,MaskPad} from './MotionTools';
 import {maskStyle,type LayerMask} from './layerMask';
@@ -48,13 +49,30 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put}:{
  </StageItem>
 }
 
-function AudioStrip({map,item,now,jump,ko}:{map:MusicMap;item:Insert;now:number;jump:(ms:number)=>void;ko:boolean}){
- const path=useMemo(()=>wavePath(map.wave,item.sourceMs/1000,item.duration*(item.rate??1)/1000,360,false),[map,item.sourceMs,item.duration,item.rate]);
- return <div className="music-strip">
-   <svg viewBox="0 0 360 64" preserveAspectRatio="none" aria-hidden="true"><path d={path} stroke="currentColor" strokeWidth={1.2} fill="none"/></svg>
+function AudioStrip({map,item,now,jump,ko,locked,adjust}:{map:MusicMap;item:Insert;now:number;jump:(ms:number)=>void;ko:boolean;locked:boolean;adjust:(gain:number)=>void}){
+ const [target,setTarget]=useState(-1);
+ const start=item.sourceMs/1000,span=item.duration*(item.rate??1)/1000,gain=item.gain??100;
+ const peak=useMemo(()=>sourcePeak(map.wave,start,span),[map,start,span]);
+ const graph=useMemo(()=>peakWave(map.wave,start,span,360,gain,false),[map,start,span,gain]);
+ const next=peakGain(peak,target),current=peak*gain/100;
+ const limited=peak<10**(target/20);
+ return <>
+  <div className="peak-readout"><span>{ko?'클립 피크':'Clip peak'}</span><strong data-over={current>1}>{dbLabel(current)}</strong></div>
+  <div className="music-strip">
+   <svg viewBox="0 0 360 66" preserveAspectRatio="none" aria-hidden="true"><WaveBands {...graph} width={360} muted={false}/></svg>
    <i style={{left:Math.max(0,Math.min(100,now*100/item.duration))+'%'}}/>
    <input aria-label={ko?'음악 재생 위치':'Seek music'} type="range" min={0} max={item.duration} step={1} value={Math.min(item.duration,Math.max(0,now))} onChange={e=>jump(item.at+Number(e.target.value))}/>
- </div>
+  </div>
+  <small className="peak-hint">{ko?'점선 0 dBFS · 노랑 −3 dB부터 · 빨강 0 dB 초과':'Dashed lines: 0 dBFS · Yellow from −3 dB · Red above 0 dB'}</small>
+  <div className="peak-target">
+   <select aria-label={ko?'목표 피크':'Target peak'} value={target} disabled={locked} onChange={e=>setTarget(+e.target.value)}>
+    {[-1,-3,-6].map(db=><option key={db} value={db}>{db} dBFS</option>)}
+   </select>
+   <button type="button" disabled={locked||!next||next===gain} onClick={()=>{if(next)adjust(next)}}>{ko?'피크 맞춤':'Normalize clip'}</button>
+  </div>
+  <small className="peak-hint">{!peak?(ko?'무음':'Silent'):next===gain?(limited?(ko?'원본 볼륨 상한 · 100%':'Source volume limit · 100%'):(ko?'목표 적용됨':'Target applied')):next?
+    (ko?'적용 후 ':'After ') + dbLabel(peak*next/100)+' · '+next+'%'+(limited?(ko?' (상한)':' (max)'):''):(ko?'볼륨을 수동 조절하세요':'Adjust gain manually')}</small>
+ </>
 }
 
 export function InsertControls({maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
@@ -99,7 +117,7 @@ export function InsertControls({maps,effects,jump,pause,importSource,c,assets,ti
        <div className="insert-fields">
        {audio&&<>
         <small>{file?.name??t('원본 연결 필요','Offline')} · {(v.duration/1000).toFixed(2)} s</small>
-        {map&&<AudioStrip map={map} item={v} now={ms} jump={jump} ko={ko}/>}
+        {map&&<AudioStrip map={map} item={v} now={ms} jump={jump} ko={ko} locked={!!row.locked} adjust={gain=>put({gain})}/>}
         <label className="music-level"><span>{t('볼륨','Volume')} <strong>{v.gain??100}%</strong></span>
           <input type="range" disabled={row.locked} min={0} max={100} value={v.gain??100} onChange={e=>put({gain:+e.target.value})}/></label>
        </>}
