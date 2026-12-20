@@ -40,6 +40,8 @@ def http(route, method='GET', data=None, cookie='', site=None, expected=(200,), 
                                           'Content-Type': mime, 'Cookie': cookie})
         res = conn.getresponse()
         payload = res.read()
+        if route == '/healthz' and os.environ.get('NEKO_BUILD_REVISION'):
+            assert res.getheader('X-Studio-Revision') == os.environ['NEKO_BUILD_REVISION']
         assert res.status in expected, (route, res.status, payload[:110])
         if res.status == 302 and res.getheader('Location','').startswith('http://127.0.0.1:'):
             # Media lives on its own origin (a second loopback port here).
@@ -54,7 +56,7 @@ def http(route, method='GET', data=None, cookie='', site=None, expected=(200,), 
 def start(home, domain=''):
     global scheme, host, port
     scheme = 'https://' if domain else 'http://'
-    env = {k:os.environ[k] for k in ['HOME','PATH','VIMAX_PYTHON_CMD','LANG','NEKO_CONTAINER','NEKO_DATABASE_URL'] if k in os.environ}
+    env = {k:os.environ[k] for k in ['HOME','PATH','VIMAX_PYTHON_CMD','LANG','NEKO_CONTAINER','NEKO_DATABASE_URL','NEKO_BUILD_REVISION'] if k in os.environ}
     env.update(NEKO_ACCOUNT_HOME=str(home), NEKO_DOMAIN=domain, NEKO_ACCOUNT_PORT='0' if local else '4174',
                NEKO_MEDIA_PORT='0' if local else '4175')
     if domain:

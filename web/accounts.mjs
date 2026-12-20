@@ -223,7 +223,11 @@ async function handle(req,res){
     const host=req.headers.host, p=server.address().port;
     if(!host||!req.url.startsWith('/')||req.url.startsWith('//'))return send(400);
     const loopback=host==='127.0.0.1:'+p;
-    if(req.method==='GET'&&req.url==='/healthz'&&/^[a-f0-9]{16}$/.test(renderBuild))res.setHeader('X-Studio-Render',renderBuild);
+    if(req.method==='GET'&&req.url==='/healthz'){
+      if(/^[a-f0-9]{16}$/.test(renderBuild))res.setHeader('X-Studio-Render',renderBuild);
+      const revision=process.env.NEKO_BUILD_REVISION;
+      if(/^[a-f0-9]{40}$/.test(revision))res.setHeader('X-Studio-Revision',revision);
+    }
     if(req.method==='GET'&&req.url==='/healthz'&&loopback)return send(200,'ok');
     // Caddy on-demand TLS asks before issuing a certificate for an old host: a legacy domain itself,
     // or an existing account's old per-account host under NEKO_DOMAIN or a legacy domain.

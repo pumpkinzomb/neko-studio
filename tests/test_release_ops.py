@@ -141,3 +141,22 @@ class ReleaseChecks(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 release.main()
             docker.assert_not_called()
+
+
+class LiveChecks(unittest.TestCase):
+    def test_live_requires_two_matching_healthy_responses(self):
+        from ops import verify_live
+        current = 'c'*40
+        healthy = (200, current, b'ok')
+        head = (200, None, current.encode())
+        with patch.object(verify_live, 'fetch', side_effect=[
+                head, (200,'b'*40,b'ok'), healthy, (502,current,b'ok'), head, healthy, healthy]) as query:
+            self.assertIn('Live:', verify_live.check(current, sleep=lambda _:None))
+            self.assertEqual(query.call_count, 7)
+
+    def test_new_main_and_timeout_do_not_confirm_release(self):
+        from ops import verify_live
+        with patch.object(verify_live, 'fetch', return_value=(200,None,b'a'*40)):
+            self.assertIn('Superseded', verify_live.check('b'*40))
+        with self.assertRaises(SystemExit):
+            verify_live.check('b'*40, timeout=0)

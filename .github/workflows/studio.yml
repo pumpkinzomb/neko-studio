@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - name: Build native image
         run: |
-          docker build --platform linux/${{ matrix.arch }} --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t studio:check .
+          docker build --build-arg "STUDIO_REVISION=$GITHUB_SHA" --platform linux/${{ matrix.arch }} --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t studio:check .
       - name: Test private storage, rendering, restart and cold restore
         run: |
           # Internal-only network: the image reaches its PostgreSQL sidecar and nothing else.
@@ -143,3 +143,16 @@ jobs:
             docker buildx imagetools create -t "$IMAGE:stable" "$ref"
             docker buildx imagetools inspect "$IMAGE:stable" >> "$GITHUB_STEP_SUMMARY"
           fi
+  verify-live:
+    needs: [test, release]
+    if: needs.release.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Confirm live Studio revision after VM sync
+        run: python3 ops/verify_live.py "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -30,5 +30,7 @@ USER 10001:10001
 RUN node --check web/accounts.mjs
 RUN cd web && node --input-type=module -e "import 'node:sqlite'; import 'yaml'; import 'pg'"
 RUN .venv/bin/python -c "import cv2; from agent_runtime.cut_render import _font; _font(32); from agent_runtime import studio_board, export_review" && ffmpeg -version >/dev/null
+ARG STUDIO_REVISION=""
+ENV NEKO_BUILD_REVISION=${STUDIO_REVISION}
 EXPOSE 4174
 CMD ["node","web/accounts.mjs"]

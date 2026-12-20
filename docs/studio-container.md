@@ -147,3 +147,17 @@ makes the old domain and its id-* hosts answer 301 to the new origin; on-demand 
 for those old hosts checks the private loopback /internal/cert allowlist, which accepts
 only the legacy domain and hosts of existing accounts. Never expose that endpoint or
 port 4174. The owner steps for the move are in docs/single-domain-checklist.md.
+
+### Remote release verification
+
+For an already provisioned VM with automatic sync enabled, publish through the
+existing Studio CI main push or its manual dispatch on main. No interactive
+Google Cloud session, SSH key or webhook on the VM is required for this path.
+Image publication alone is not deployment: the existing VM timer checks stable
+every 15 minutes, verifies the main SHA and registry digest, snapshots and rolls
+back an unhealthy candidate. The verify-live job waits up to 24 minutes for two
+HTTPS 200 responses from the public /healthz with body ok and the exact
+X-Studio-Revision. Run python3 ops/verify_live.py FULL_PUBLIC_MAIN_SHA to repeat
+the read-only check. A superseded revision is not a verified deployment.
+An expired local gcloud session still requires reauthentication for manual VM
+administration. Do not disable reauthentication or add permanent cloud keys.
