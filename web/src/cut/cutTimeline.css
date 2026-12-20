@@ -31,6 +31,12 @@
 .cut-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .cut-edit { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong);
   border-radius: 6px; background: var(--surface); cursor: pointer; }
+/* Scope to the review toolbar: the export dialog retains its own CTA size. */
+.cut-timeline .cut-actions > button,
+.cut-timeline .cut-actions > :is(.timeline-zoom,.tl-keys) > button {
+  box-sizing: border-box; height: 28px; min-height: 28px; padding-block: 0;
+  font-size: 12px; line-height: 1.2; white-space: nowrap;
+}
 .cut-edit:hover { border-color: var(--blue); }
 
 .cut-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
