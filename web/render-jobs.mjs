@@ -129,7 +129,7 @@ export async function prepareJob(body, {home, hashes = new Map()}) {
   }
   if (missing.length) throw invalid('missing_media', {missing});
   const rewritten = rewritePaths(job, ids);
-  return {projectId, label, recipe: {version: rewritten.look?.renderRange ? 2 : 1, job: rewritten}, media};
+  return {projectId, label, recipe: {version: rewritten.look?.peakNormalize ? 3 : rewritten.look?.renderRange ? 2 : 1, job: rewritten}, media};
 }
 
 function reply(res, status, value, headers = {}) {

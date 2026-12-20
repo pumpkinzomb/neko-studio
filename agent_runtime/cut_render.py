@@ -817,7 +817,7 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
                   f"{top}[cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
     else:
         graph += f";{top}null[v]"
-    if music and not normalize and not layers and not end_fade[0] and not bounds:
+    if music and out.suffix != ".mov" and not normalize and not layers and not end_fade[0] and not bounds:
         probe = _binary(FFPROBE, "ffprobe")
         info = json.loads(_run([probe,"-v","error","-protocol_whitelist","file","-format_whitelist","mov",
                                 "-select_streams","a:0","-show_entries","stream=codec_name,duration","-of","json",music["path"]],timeout=30))
@@ -856,15 +856,18 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
         script.write_text(graph, encoding='utf-8')
         filters = ['-filter_complex_script', str(script)]
 
+    pcm = out.suffix == ".mov"
+    audio_codec = ["-c:a", "pcm_f32le"] if pcm else ["-c:a", "aac", "-b:a", "192k" if plan.preview else "320k"]
+
     def finish(codec, target):
         _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, *filters,
               "-map", video_label, "-map", audio_label, "-frames:v", str(frames), *codec,
-              "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k",
+              "-r", str(plan.fps), *audio_codec,
               "-ar", str(SAMPLE_RATE), "-ac", "2", "-movflags", "+faststart", str(target)], timeout=timeout)
 
     if (plan.preview and isinstance(project, dict) and sys.platform == "darwin"
             and os.environ.get("NEKO_PREVIEW_ENCODER") == "videotoolbox"):
-        candidate = out.with_name("hardware-preview.mp4")
+        candidate = out.with_name("hardware-preview" + out.suffix)
         try:
             finish(["-c:v", "h264_videotoolbox", "-allow_sw", "0", "-b:v", "4M",
                     "-pix_fmt", "yuv420p", "-tag:v", "avc1"], candidate)
@@ -944,6 +947,9 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         if not (_is_int(first) and _is_int(stop) and 0 <= first < stop <= plan.total_frames):
             raise ValueError("Invalid render range")
         bounds = first, stop
+    peak = look.get("peakNormalize", False) if isinstance(look, dict) else False
+    if type(peak) is not bool:
+        raise ValueError("Invalid peak normalization")
     end_fade = fade_out(look)
     probed: dict[str, dict] = {}  # long edits reuse a few sources many times
     media = [probed.get(shot.path) or probed.setdefault(shot.path, _probe(ffprobe, shot.path)) for shot in plan.shots]
@@ -1034,12 +1040,17 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         result = work / "out.mp4"
         if progress:
             progress(0)
-        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade, bounds)
+        mix = work / "mix.mov" if peak else result
+        _final_pass(ffmpeg, plan, pieces, captions, mix, final_timeout, music, normalize and not peak, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade, bounds)
+        if peak:
+            from .peak_mix import normalize_mix
+            levels = normalize_mix(ffmpeg, mix, result, "192k" if preview else "320k", _run, final_timeout)
         _publish(result, output)
 
     offset, end = (_frames_to_ms(n, plan.fps) for n in bounds) if bounds else (0, plan.duration_ms)
     duration = _frames_to_ms(bounds[1] - bounds[0], plan.fps) if bounds else plan.duration_ms
     return {
+        **({"peak": levels} if peak else {}),
         "output": str(output),
         "width": plan.width,
         "height": plan.height,

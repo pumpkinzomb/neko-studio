@@ -106,3 +106,24 @@ export function checkCues(cues:Cue[]){
  }
  return open?'open':'ok'
 }
+
+// Keep headroom above and below the nominal waveform. Compression is visual
+// only: the red segments use linear sample levels after the clip gain.
+export function peakWave(wave:Float32Array,from:number,span:number,columns:number,gain:number,muted:boolean){
+ let body='',tips='';
+ const scale=muted?1:gain/100;
+ for(let x=0;x<columns;x++){
+  const a=Math.max(0,Math.floor(100*(from+x*span/columns)));
+  const b=Math.min(wave.length/2,Math.ceil(100*(from+(x+1)*span/columns)));
+  if(a>=b)continue;
+  let neg=0,pos=0;
+  for(let j=a;j<b;j++){neg=Math.max(neg,-wave[2*j]);pos=Math.max(pos,wave[2*j+1])}
+  neg*=scale;pos*=scale;
+  const height=(v:number)=>23*Math.sqrt(Math.min(1,v));
+  const excess=(v:number)=>Math.min(9,4+25*(v-1));
+  body+='M'+x+' '+(33-height(pos)).toFixed(1)+'V'+(33+height(neg)).toFixed(1);
+  if(!muted&&pos>1)tips+='M'+x+' 10V'+(10-excess(pos)).toFixed(1);
+  if(!muted&&neg>1)tips+='M'+x+' 56V'+(56+excess(neg)).toFixed(1);
+ }
+ return {body,tips};
+}

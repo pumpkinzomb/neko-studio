@@ -223,6 +223,7 @@ export function clipLookIssue(c){
 /** Why the end fade is invalid, or ''. */
 export function draftLookIssue(d){
   if(d.fadeOutMs!==undefined&&(!int(d.fadeOutMs)||d.fadeOutMs<100||d.fadeOutMs>MAX_FADE_MS))return 'fadeOutMs must be an integer 100..'+MAX_FADE_MS;
+  if(!bool(d.peakNormalize))return 'peakNormalize must be true or false';
   if(!bool(d.fadeOutAudio))return 'fadeOutAudio must be true or false';
   return '';
 }

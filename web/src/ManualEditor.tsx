@@ -51,6 +51,7 @@ import type {Artifact} from './types';
 import {useI18n} from './LocaleContext';
 import {initPreviewVolume} from './previewVolume';
 import {safeInsets} from './safeArea/safeModel';
+import {AudioPeaks} from './AudioPeaks';
 import {splitClip,makeJob,platforms,SERVER_CLIPS,type Clip,type Draft,type Target} from './manualModel';
 import {ShortcutHelp} from './ShortcutHelp';
 import {boundaryMs,stepMs,type ActionType} from './timelineKeys';
@@ -451,7 +452,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      if(job.shots.some(s=>!s.path.startsWith('local/'))||job.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/')))
        throw Error(t('기기 파일만 연결된 편집본에서 사용할 수 있어요.','Use local sources only for this recipe.'));
      const a=document.createElement('a');
-     a.href=URL.createObjectURL(new Blob([JSON.stringify({version:region&&!whole?2:1,job})],{type:'application/json'}));
+     a.href=URL.createObjectURL(new Blob([JSON.stringify({version:draft.peakNormalize?3:region&&!whole?2:1,job})],{type:'application/json'}));
      a.download=id+'.neko.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
      fail('');
    }catch(e){fail(String(e))}
@@ -843,6 +844,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      commit={next=>{pauseStage();change(applyTrackView(draft,next))}}/>
    <InsertControls maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}
  </>}
+ {!!clips.length&&(!showClip||clipTab==='audio'||clipTab==='overlays')&&
+  <AudioPeaks ko={ko} enabled={!!draft.peakNormalize} change={peakNormalize=>change({...draft,peakNormalize})}/>}
  </aside></fieldset>
  <Splitter axis="y" invert value={sizes.timeline} set={v=>resize('timeline',v)} label={t('타임라인 높이','Timeline height')} className="nle-split-timeline"/>
  <div className="m-track nle-timeline" onDragOver={e=>dragVideo(e)} onDragLeave={leaveDrop} onDrop={e=>dragVideo(e)}>
@@ -878,7 +881,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   {chat&&<div className="nle-chat-composer"><PdChatComposer chat={chat} seed={seed}/></div>}
  </aside>}
  {(err||progress)&&!exportOpen&&<div className="nle-toast" role={err?'alert':'status'}>{err||progress}{err&&<button type="button" className="nle-icon" aria-label={t('닫기','Dismiss')} onClick={()=>fail('')}><X size={14}/></button>}</div>}
- <ExportDialog rangeLabel={region?rangeText(region,output.fps):undefined} whole={whole} setWhole={v=>{setWhole(v);proofUrl('');link([])}} open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
+ <ExportDialog peakNormalize={!!draft.peakNormalize} setPeakNormalize={peakNormalize=>change({...draft,peakNormalize})} rangeLabel={region?rangeText(region,output.fps):undefined} whole={whole} setWhole={v=>{setWhole(v);proofUrl('');link([])}} open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
   output={output} configure={outputChange} portrait={view!=='none'||(ratio>0&&ratio<1)}
   options={destinations.options} destination={destination} choose={pickDestination} device={pc.state.devices.find(d=>d.online)?.name} serverClips={SERVER_CLIPS}
   busy={progress} canExport={!!c&&clips.length>0} start={startExport} preview={()=>void render(true)} canPreview={!!c&&!missingLocal.length&&destinations.options.some(o=>(o.id==='local'||o.id==='server')&&o.available)}

@@ -12,7 +12,7 @@ import './laneMenu.css';
 
 export type LaneProps={draft:Draft;commit:(next:Draft,ms?:number)=>void;busy:boolean};
 type Menu={x:number;y:number;ms:number;lane?:Lane;slot?:number;id?:string};
-type Props=LaneProps & {dropLayer:(e:DragEvent,lane:number,ms:number)=>void;importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number,muted?:boolean,rate?:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
+type Props=LaneProps & {dropLayer:(e:DragEvent,lane:number,ms:number)=>void;importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number,muted?:boolean,rate?:number,gain?:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
 export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,draft,main,commit,busy,ko,assets,at,jump}:Props){
  const [menu,open]=useState<Menu>();
  const [notice,tell]=useState('');
@@ -176,7 +176,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
         select({items,slots:locked?[]:[slot]});jump(start);
       }} style={{left:pct(start),width:pct(v.duration)}}>
       {v.keyframes?.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><b className="motion-diamond" key={k.ms} aria-hidden="true" style={{left:100*k.ms/v.duration+'%'}}>◆</b>)}
-      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,row?.type!=='audio',v.rate)}</button>
+      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,row?.type!=='audio'||!!row.hidden||!!v.hidden,v.rate,v.gain)}</button>
   }))}
   {!locked&&!collapsed&&handles(lane)}
   {hover?.lane===lane&&<span className="drop-marker" data-snapped={hover.snapped} style={{left:pct(hover.ms)}}/>}

@@ -86,3 +86,30 @@ def test_sync_across_cuts(tmp_path, monkeypatch, fps):
     for i, frame in enumerate(flashes):
         pulse = np.flatnonzero(abs(audio[i*48000:(i+1)*48000]) > .1)[0]+i*48000
         assert abs(pulse - frame * 48000 // fps) < 48
+
+
+def test_peak_normalize_preserves_video_and_sync(tmp_path):
+    import numpy as np
+    src = tmp_path / "voice.mov"
+    movie(src)
+    job = dict(shots=[dict(path=local_render.media_id(src), durationMs=2000)],
+               transitions=[], look=dict(output=dict(fps=24)))
+    def render(name, version):
+        out = tmp_path / (name + ".mp4")
+        result = local_render.run_payload(dict(version=version,job=job), [src], out, preview=True)
+        def stream(*args):
+            return subprocess.check_output(["ffmpeg","-v","error","-i",str(out),*args,"-"])
+        return result,stream("-map","0:v","-c","copy","-f","h264"),np.frombuffer(
+            stream("-map","0:a","-f","f32le"),"<f4")
+    _, video, audio = render("regular",1)
+    job["look"]["peakNormalize"] = True
+    with pytest.raises(ValueError):
+        render("bad",1)
+    result, after_video, after = render("peak",3)
+    job["shots"][0]["muted"] = True
+    silent, _, silence = render("silent",3)
+    assert silent["peak"]["gainDb"] == 0 and not np.any(silence)
+    assert result["peak"]["afterDbTP"] <= -1
+    assert result["peak"]["gainDb"] == 12
+    assert video == after_video
+    assert len(audio) == len(after) and np.corrcoef(audio, after)[0,1] > .999

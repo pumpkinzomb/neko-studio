@@ -47,7 +47,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    if(abort.signal.aborted)return;if(url in maps)continue;
    try{
     const r=await fetch(url,{signal:abort.signal});if(!r.ok||Number(r.headers.get('content-length'))>240*1024*1024){await r.body?.cancel();throw Error()}
-    const buf=await new OfflineAudioContext(1,1,16000).decodeAudioData(await r.arrayBuffer());
+    const buf=await new OfflineAudioContext(1,1,48000).decodeAudioData(await r.arrayBuffer());
     if(abort.signal.aborted)return;if(buf.duration>600)throw Error();
     // Detect signals in either stereo channel, without cancelling opposite phases.
     const samples=buf.getChannelData(0);
@@ -64,11 +64,11 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
  const {starts,transitions,total:mainEnd}=useMemo(()=>arrangement(clips),[clips]);
  const total=layers.clips[0].durationMs;
  const {zoom,width,set:scaleZoom}=useZoom(scroll,at,total);
- function clipWave(path:string,sourceMs:number,durationMs:number,muted=true,rate=1){
+ function clipWave(path:string,sourceMs:number,durationMs:number,muted=true,rate=1,gain=100){
    const file=byPath.get(path);
    const url=file?.kind!=='image'?file?.url:undefined;
    const map=url?maps[url]:null;
-   return map?<VisibleWave map={map} sourceMs={sourceMs} span={durationMs*rate} muted={muted} ko={ko}/>:null;
+   return map?<VisibleWave map={map} sourceMs={sourceMs} span={durationMs*rate} gain={gain} muted={muted} ko={ko}/>:null;
  }
  const lane=useLaneMenu({dropLayer,importSource,fps,clipWave,snap:trim.snap,handles:trim.handles,draft:layers,main:draft,commit:saveLayers,busy,ko,assets,at,jump});
  const fxRows=useMemo(()=>['text',...(['image','sound'] as const).filter(r=>clips.some(c=>c.fx?.some(f=>(f.kind==='image'||f.kind==='badge')===(r==='image'))))],[clips]);
@@ -94,7 +94,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    const url=byPath.get(c.path)?.url;
    const map=url?maps[url]:null;
    if(!map)return map===null?'—':'…';
-   return <VisibleWave map={map} sourceMs={c.startMs} span={c.durationMs*(c.rate??1)} muted={false} ko={ko} beats/>;
+   return <VisibleWave map={map} sourceMs={c.startMs} span={c.durationMs*(c.rate??1)} muted={!!c.muted} gain={c.gain} ko={ko} beats/>;
  }),[maps,clips,ko,byPath]);
  return <section className="mx" onContextMenu={e=>lane.show(e)} tabIndex={0} aria-label={ko?'타임라인':'Timeline'} onKeyDown={e=>{
    if(e.defaultPrevented||e.nativeEvent.isComposing||(e.target as Element).closest('input,textarea,select,[contenteditable=true],dialog'))return;
@@ -134,7 +134,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    const ratio=e.detail&&rect.width?(e.clientX-rect.left)/rect.width:0;
    const at=ratio>0&&ratio<1?frameStep(starts[i]+span*ratio,0,total,fps):starts[i];
    jump(Math.max(starts[i],Math.min(at,starts[i]+span-1)));
- }} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{posters[c.id]&&<img className="clip-poster" draggable={false} src={posters[c.id]} alt=""/>}<b className="clip-name">{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}</b>{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),!!c.muted,c.rate)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
+ }} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{posters[c.id]&&<img className="clip-poster" draggable={false} src={posters[c.id]} alt=""/>}<b className="clip-name">{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}</b>{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),!!c.muted,c.rate,c.gain)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
  {fxRows.map(row=><div key={row} className={"lane-"+row}>{clips.flatMap((c,i)=>{
  const blocks=row==='text'?c.cues.map(q=>({start:q.startMs,end:q.endMs,label:q.text})):(c.fx||[]).filter(f=>(f.kind==='image'||f.kind==='badge')===(row==='image')).map(f=>({start:f.at,end:f.at+f.duration,label:f.label|| (f.kind==='image'?f.path?.split('/').pop():f.kind)}));
  return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start);if(row==='text')openCaptions?.()}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}

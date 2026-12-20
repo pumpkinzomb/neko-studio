@@ -123,6 +123,9 @@ describe('outputs and recipes', () => {
     assert.equal(checkRecipe({version: 1, job: {shots: [{path: id}], look: {layers: [{path: '/etc/passwd'}]}}}, ids), false);
     assert.equal(checkRecipe({version: 1, job: {shots: [{path: 'local/' + 'b'.repeat(64) + '.mp4'}]}}, ids), false);
     assert.equal(checkRecipe({version: 2, job: {shots: []}}, ids), false);
+    const peak = {shots:[{path:id}],look:{peakNormalize:true}};
+    assert.equal(checkRecipe({version:3,job:peak},ids),true);
+    assert.equal(checkRecipe({version:1,job:peak},ids),false);
   });
 });
 

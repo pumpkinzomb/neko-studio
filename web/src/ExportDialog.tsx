@@ -1,3 +1,4 @@
+import {AudioPeaks} from './AudioPeaks';
 import {useEffect, useRef, type ReactNode} from 'react';
 import {Download, ExternalLink, X} from 'lucide-react';
 import {ExportSettings} from './ExportSettings';
@@ -34,6 +35,7 @@ export function reasonText(reason: DestinationReason, t: T, serverClips: number)
 }
 
 export function ExportDialog(props: {
+  peakNormalize?:boolean;setPeakNormalize?:(v:boolean)=>void;
   rangeLabel?:string;whole:boolean;setWhole:(v:boolean)=>void;
   open: boolean; onClose: () => void; ko: boolean; t: T;
   view: Target; targets: Target[]; setTargets: (t: Target[]) => void;
@@ -78,6 +80,7 @@ export function ExportDialog(props: {
           <option value="all">{t('전체 영상','Full timeline')}</option>
          </select>
         </label>}
+        {props.setPeakNormalize&&<AudioPeaks ko={ko} enabled={!!props.peakNormalize} change={props.setPeakNormalize} disabled={!!busy}/>}
         <ExportSettings output={props.output} onChange={props.configure} ko={ko} portrait={props.portrait} busy={!!busy}/>
       </section>
       <section>

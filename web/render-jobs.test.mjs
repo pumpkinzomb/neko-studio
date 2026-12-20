@@ -65,6 +65,11 @@ describe('prepareJob', () => {
     expect(serverId.endsWith('.mp4')).toBe(true);
     expect(prepared.projectId).toBe('p1');
     expect(prepared.recipe.version).toBe(1);
+    const peak = job([shot(DEVICE)]);
+    peak.look = {...peak.look, peakNormalize:true};
+    const normalized = await prepareJob({label:'shorts',job:peak},{home});
+    expect(normalized.recipe.version).toBe(3);
+    expect(normalized.recipe.job.look.peakNormalize).toBe(true);
     expect(prepared.recipe.job.shots.map((s) => s.path)).toEqual([serverId, DEVICE]);
     expect(prepared.recipe.job.look.layers[0].path).toMatch(/^local\/[a-f0-9]{64}\.wav$/);
     expect(JSON.stringify(prepared.recipe)).not.toContain('uploads/');

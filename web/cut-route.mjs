@@ -17,6 +17,7 @@ const GRADE_NAMES = new Set(GRADES);
 /** Optional per-shot look (zoom, grade, mute, gain) and the end fade, as read by cut_render.py. */
 function lookValid(shots, look) {
   if (look?.fadeOutMs !== undefined && (!Number.isInteger(look.fadeOutMs) || look.fadeOutMs < 100 || look.fadeOutMs > 10000)) return false;
+  if (look?.peakNormalize !== undefined && typeof look.peakNormalize !== 'boolean') return false;
   if (look?.fadeOutAudio !== undefined && typeof look.fadeOutAudio !== 'boolean') return false;
   return shots.every((s) => (s.zoom === undefined || Number.isFinite(s.zoom) && s.zoom >= 1 && s.zoom <= 4) &&
     (s.grade === undefined || GRADE_NAMES.has(s.grade)) && (s.muted === undefined || typeof s.muted === 'boolean') &&
@@ -138,7 +139,7 @@ export function createLocalRenderer(choose=selectOriginals){
     const reuse=cached?.base===base;
     const files=reuse?cached.files:await choose();
     if(!Array.isArray(files)||!files.length||files.length>500)throw Error('Missing files');
-    const payload={files,output,preview,recipe:{version:rest.look?.renderRange?2:1,job:{...rest,sessionId,preview}}};
+    const payload={files,output,preview,recipe:{version:rest.look?.peakNormalize?3:rest.look?.renderRange?2:1,job:{...rest,sessionId,preview}}};
     await new Promise((resolve,reject)=>{
       const proc=execFile(python.command,[...python.args,'-m','agent_runtime.local_render','--stdio'],
         {cwd:root,env,timeout:900000,maxBuffer:262144},err=>err?reject(err):resolve());

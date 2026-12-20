@@ -3,3 +3,6 @@
 .manual .mx-lanes button[aria-pressed=true] .clip-wave{color:currentColor;opacity:.8}
 .manual .mx-lanes button .clip-wave[data-muted=true]{color:#c1d6d2;opacity:.58}
 .manual .mx-lanes .insert-lane button::before{content:'×';margin-right:3px;opacity:.65}
+.manual .mix-peaks,.nle-export .mix-peaks{display:grid;gap:7px;padding-block:12px}
+.mix-peaks small{line-height:1.5;opacity:.8}
+.mix-peaks .m-check{display:flex;gap:8px;align-items:center}
