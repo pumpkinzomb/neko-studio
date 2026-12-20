@@ -349,6 +349,11 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const clock=(ms:number)=>Math.floor(ms/60000)+':'+(Math.floor(ms/1000)%60).toString().padStart(2,'0')+'.'+String(Math.floor(ms%1000)).padStart(3,'0');
  const pending=useRef(0);
  const wasActive=useRef(false);
+ function compareJump(clipId:string,offset:number){
+   pauseStage();
+   const i=clips.findIndex(v=>v.id===clipId);
+   if(i>=0)jump(layout.starts[i]+offset);
+ }
  function jump(ms:number,play=false,next=clips,limit=total){
    if(!next.length)return;
    selectSource(undefined);setFocus('clip');
@@ -700,7 +705,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <header className="nle-top">
   <button type="button" className="nle-back" onClick={()=>{pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
   <div className="nle-title"><strong title={title}>{title||t('영상 편집','Video editor')}</strong>
-   <TimelineSync key={id} provisional={provisional.current===draft} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{
+   <TimelineSync assets={assets} jump={compareJump} key={id} provisional={provisional.current===draft} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{
      const incoming=independent(next);
      if(!change(incoming,Math.max(0,incoming.clips.findIndex(x=>x.id===c?.id))))return false;
      if(!clips.length&&incoming.clips.length){
@@ -901,7 +906,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {aiOpen&&<aside className="nle-ai" aria-label="AI PD">
   <div className="nle-panel-head"><strong><Sparkles size={15}/> AI PD</strong><button type="button" className="nle-icon" aria-label={t('AI PD 닫기','Close AI PD')} onClick={()=>setAiOpen(false)}><X size={16}/></button></div>
   <div className="nle-ai-scroll">
-   <EditPD projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
+   <EditPD assets={assets} jump={compareJump} projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
    energy={path=>energyByUrl.current[assets.find(f=>f.path===path)?.url??'']?.energy} draft={draft} target={view} ko={ko} apply={next=>{if(!change(next,0))return false;jump(0,false,next.clips,timelineLength(next));return true}}/>
    {chat?<div className="message-stream nle-chat"><PdChatStream chat={chat}/></div>:
     <small className="nle-hint">{t('대화는 프로젝트 화면 아래 입력창에서 이어가요. “이 장면으로 대화”를 누르면 장면 정보가 입력창에 붙어요.','Chat continues in the project page composer. “Discuss scene” quotes the scene there.')}</small>}

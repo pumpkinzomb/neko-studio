@@ -1,8 +1,12 @@
+import {compareEdits} from './editCompare';
+import {EditComparison} from './EditComparison';
+import type {Artifact} from './types';
 import {PDUsage} from "./PDUsage";
 import {useMemo,useState} from 'react';
 import type {Draft,Target} from './manualModel';
 import {pdCandidate,pdRequest,storyBrief,type PDOptions} from './pdEdit';
-export function EditPD({projectId,draft,target,ko,apply,sample,energy}:PDOptions & {projectId:string;draft:Draft;target:Target;ko:boolean;apply:(d:Draft)=>boolean}){
+export function EditPD({projectId,assets,jump,draft,target,ko,apply,sample,energy}:PDOptions & {assets:Artifact[];jump:(id:string,at:number)=>void;projectId:string;draft:Draft;target:Target;ko:boolean;apply:(d:Draft)=>boolean}){
+ const [review,show]=useState(false);
  const [split,setSplit]=useState(true),[chosen,setSample]=useState<PDOptions["sample"]>();
  const [story,chooseStory]=useState(false);
  const [intent,set]=useState(''),[busy,wait]=useState(false),[error,fail]=useState('');
@@ -27,6 +31,7 @@ export function EditPD({projectId,draft,target,ko,apply,sample,energy}:PDOptions
  const c=useMemo(()=>candidate?.base===draft&&candidate.target===target?
    pdCandidate(draft,candidate.plan,story,{split,energy:candidate.energy,sample:chosen===sample?sample:undefined}):null,
    [candidate,draft,target,story,split,chosen,sample]);
+ const changes=useMemo(()=>c?compareEdits(draft,c.next):[],[draft,c]);
  return <details className="type-panel"><summary>AI PD · {t('편집 제안','Edit proposal')}</summary>
    <PDUsage projectId={projectId} ko={ko} busy={busy}/>
    <label><input type="checkbox" checked={story} disabled={busy} onChange={e=>{chooseStory(e.target.checked);offer(undefined)}}/> {t('질문으로 열고 행동으로 답하기','Question → visual answer')}</label>
@@ -48,6 +53,8 @@ export function EditPD({projectId,draft,target,ko,apply,sample,energy}:PDOptions
     {c.accents.map(({id,line,sample},i)=><p key={i}>#{id} · {(line.startMs/1000).toFixed(2)}s · {sample?t('복사한 서식','Copied style'):t('강조','Accent')} · {line.text}</p>)}
     <p>{draft.clips.length} → {c.next.clips.length} · {c.main/1000}s</p>
     <small>{t('메인 컷만 대체합니다. 보조 트랙 시간은 그대로예요.','Replaces the main cut. Overlay timing is fixed.')}{c.overhang&&t(' 메인 뒤에 보조 클립이 남아요.',' Overlays extend past the edit.')}</small>
+    {!!changes.length&&<button type="button" onClick={()=>show(true)}>{t('변경 비교','Compare edits')} · {changes.length}</button>}
+    {review&&!!changes.length&&<EditComparison local={draft} remote={c.next} proposal changes={changes} ko={ko} assets={assets} jump={jump} close={()=>show(false)} apply={next=>{if(apply(next)){show(false);offer(undefined)}}}/>}
     <button type="button" onClick={()=>{if(apply(c.next))offer(undefined)}}>{t('편집안 적용','Apply edit')}</button></div>}
  </details>
 }

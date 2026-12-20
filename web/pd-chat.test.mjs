@@ -107,6 +107,10 @@ it('serves the chat over HTTP with origin, funding and busy checks', async () =>
 
   expect((await fetch(base + '/api/pd-chat?session=nope')).status).toBe(404);
   expect(await (await fetch(base + '/api/pd-chat?session=p1')).json()).toEqual({messages: [], summary: '', revision: 1});
+  const stale=await post('/api/pd-chat', {session:'p1',text:'stale',revision:0});
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).code).toBe('timeline_changed');
+  expect((await (await fetch(base+'/api/pd-chat?session=p1')).json()).messages).toEqual([]);
   expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {origin: 'http://evil.localhost'})).status).toBe(403);
   expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {'x-neko-billing': ''})).status).toBe(409);
   expect((await post('/api/pd-chat', {session: 'p1', text: ''})).status).toBe(400);

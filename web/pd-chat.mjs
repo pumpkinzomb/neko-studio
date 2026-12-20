@@ -83,7 +83,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
   const chatTools = TOOL_DEFINITIONS.filter((t) => !NOT_IN_CHAT.has(t.name) && tools.available(t.name));
   const running = new Set();
 
-  async function runTurn(projectId, text, {signal} = {}) {
+  async function runTurn(projectId, text, {signal, revision:expectedRevision} = {}) {
     const earlier = await tools.conversation(async (db) => ({recent: await db.recent(projectId, RECENT_TURNS), summary: (await db.summary(projectId)).text}));
     // Older than the recent window: found by knowledge_search (and the automatic recall below).
     const ctx = {scopes: ['read', 'edit'], projects: [projectId], author: PD_AUTHOR, source: 'pd', memoryBefore: earlier.recent[0]?.id};
@@ -94,9 +94,11 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
         if (found.results.length) recalled = found.results.map((r) => r.text);
       } catch { /* Memory search is a bonus; the turn still runs with summary and recent turns. */ }
     }
+    const timeline = await tools.call('timeline_read', {project_id: projectId}, ctx);
+    let pinned = timeline.revision;
+    if (expectedRevision !== undefined && expectedRevision !== pinned) return {code:'timeline_changed'};
     const userMessage = await tools.conversation((db) => db.append(projectId, {role: 'user', author: USER_AUTHOR, text}));
     const endpoint = await loadEndpoint();
-    const timeline = await tools.call('timeline_read', {project_id: projectId}, ctx);
     const messages = [
       {role: 'system', content: systemPrompt(chatTools)},
       {role: 'system', content: [data('project memory', earlier.summary || '(none yet)'), ...(recalled ? [data('earlier conversation (retrieved)', recalled.join('\n---\n'))] : []),
@@ -126,9 +128,14 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
         const tool = chatTools.find((t) => t.name === action.tool);
         // The project is fixed: tools without a project argument take none.
         if (tool && !Object.hasOwn(tool.inputSchema.properties, 'project_id')) delete args.project_id;
-        const result = tool ? await tools.call(tool.name, args, ctx) : {status: 'unknown_tool'};
+        // Only our own successful writes may advance the turn's base revision.
+        if(action.tool==='timeline_restore')args.current_revision=pinned;
+        const wrongBase=['timeline_edit','timeline_import'].includes(action.tool)&&args.revision!==pinned;
+        const result = wrongBase ? {status:'conflict',reason:'Restart from the current browser edit.'} :
+          tool ? await tools.call(tool.name, args, ctx) : {status: 'unknown_tool'};
         used.push(action.tool);
         if (['timeline_edit', 'timeline_restore', 'timeline_import'].includes(action.tool) && result.status === 'saved') {
+          pinned=result.revision;
           edits.push({operation: {timeline_restore: 'restore', timeline_import: 'import'}[action.tool] ?? args.operation, revisionBefore: result.revisionBefore, revision: result.revision});
         }
         results.push({tool: action.tool, result});
@@ -150,12 +157,12 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     return {messages: [userMessage, assistant], revision};
   }
 
-  async function restore(projectId, messageId) {
+  async function restore(projectId, messageId, expected) {
     const ctx = {scopes: ['read', 'edit'], projects: [projectId], author: USER_AUTHOR, source: 'pd'};
     const message = await tools.conversation((db) => db.get(projectId, messageId));
     const target = message?.meta?.revisionBefore;
     if (!Number.isSafeInteger(target) || target < 1) return {status: 'not_found'};
-    const result = await tools.restoreTimeline(projectId, target, ctx);
+    const result = await tools.restoreTimeline(projectId, target, ctx, expected);
     if (result.status !== 'saved') return result;
     const note = await tools.conversation((db) => db.append(projectId, {role: 'note', author: USER_AUTHOR,
       text: `이전 버전 복원: v${target} 내용을 v${result.revision}으로 다시 저장했어요.`,
@@ -198,7 +205,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       if (!Number.isSafeInteger(body.messageId)) return send(res, 400, {error: 'message'});
       running.add(id);
       try {
-        const result = await restore(id, body.messageId);
+        const result = await restore(id, body.messageId, body.revision);
         return send(res, result.status === 'saved' ? 200 : result.status === 'conflict' ? 409 : 404, result);
       } finally { running.delete(id); }
     }
@@ -211,7 +218,8 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const onClose = () => { if (!res.writableEnded) disconnected.abort(); };
     res.on('close', onClose);
     try {
-      return send(res, 200, await runTurn(id, text, {signal: disconnected.signal}));
+      const result=await runTurn(id, text, {signal: disconnected.signal,revision:body.revision});
+      return send(res,result.code==='timeline_changed'?409:200,result);
     } catch (error) {
       if (error instanceof DirectorError) return send(res, error.status, {error: error.message, code: error.code});
       return send(res, 500, {error: 'The AI PD failed.', code: 'internal'});

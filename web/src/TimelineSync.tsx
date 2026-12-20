@@ -1,15 +1,34 @@
-import {useEffect,useRef,useState} from 'react';
+import {compareEdits,stable} from './editCompare';
+import {EditComparison} from './EditComparison';
+import type {Artifact} from './types';
+import {useEffect,useRef,useState,useMemo} from 'react';
 import {canPull} from './timelinePull';
 import type {Draft} from './manualModel';
 import {checkTimeline} from '../timeline.mjs';
 
-export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveRequest=0,onState}:{provisional?:boolean;active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
+export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional=false,saveRequest=0,onState}:{assets:Artifact[];jump:(id:string,at:number)=>void;provisional?:boolean;active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
  const [rev,setRev]=useState<number>();
  const [busy,setBusy]=useState(false),[msg,note]=useState('');
  const [conflict,block]=useState(false);
  const t=(k:string,e:string)=>ko?k:e;
  const live=useRef(draft);live.current=draft;
  const baseline=useRef('');
+ const baseKey='neko.compare.base.'+id;
+ const [other,remember]=useState<{revision:number;data:Draft}>();
+ const [show,compare]=useState(false);
+ const prior=useRef<{revision:number;data:Draft}>();
+ function mark(revision:number,data:Draft){
+   const value={revision,data};
+   prior.current=value;baseline.current=JSON.stringify(data);
+   try{localStorage.setItem(baseKey,JSON.stringify(value))}catch{try{localStorage.removeItem(baseKey)}catch{/* no persistent baseline */}}
+ }
+ const changes=useMemo(()=>other?compareEdits(draft,other.data,prior.current?.data):[],[draft,other]);
+ function resolve(next:Draft){
+   if(!other||live.current!==draft)return;
+   if(stable(next)!==stable(draft)&&!restore(next))return;
+   mark(other.revision,other.data);setRev(other.revision);remember(undefined);
+   block(false);compare(false);setOpen(false);note('');
+ }
  const apply=useRef(restore);apply.current=restore;
  const url='/api/studio-timeline?session='+encodeURIComponent(id);
  useEffect(()=>{
@@ -36,16 +55,28 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
       if(!next.revision){if(rev===undefined)setRev(0);return}
       const data=checkTimeline(next.data),json=JSON.stringify(data),current=JSON.stringify(live.current);
       if(rev!==undefined&&next.revision<=rev)return;
-      if(current!==json){
+      if(stable(data)!==stable(live.current)){
+        if(!prior.current){
+          try{
+            const old=JSON.parse(localStorage.getItem(baseKey)||'null');
+            if(old&&Number.isSafeInteger(old.revision)&&old.revision>0&&old.revision<=next.revision){
+              const before=checkTimeline(old.data);
+              if(old.revision===next.revision&&stable(before)===stable(data)){
+                mark(next.revision,data);setRev(next.revision);return;
+              }
+              if(old.revision<next.revision)prior.current={revision:old.revision,data:before};
+            }
+          }catch{/* Unknown ancestor: require an explicit choice. */}
+        }
         const stored=localStorage.getItem('neko.manual.v1.'+id);
         const fresh=rev===undefined&&stored===null&&current===JSON.stringify({version:1,heading:'',clips:[],overlays:[]});
         if((!fresh&&!canPull(rev,next.revision,baseline.current,current,stored))||!apply.current(data)){
-          if(rev===undefined)setRev(next.revision);
+          setRev(next.revision);remember({revision:next.revision,data});
           block(true);return;
         }
         note(t('새 편집을 반영했어요. 실행 취소할 수 있어요.','Edit synced. Undo available.'));
       }else note('');
-      baseline.current=json;setRev(next.revision);
+      mark(next.revision,data);setRev(next.revision);
     }catch{if(!abort.signal.aborted)note(t('서버 연결 대기 · 초안 유지','Offline · draft retained'))}
     finally{pending=false}
   }
@@ -64,7 +95,7 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
   try{
    const r=await fetch(url,save?{method:'PUT',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({session:id,revision:rev,data:checkTimeline(draft)})}:{cache:'no-store'});
-   if(r.status===409){block(true);return}
+   if(r.status===409){setRev(undefined);remember(undefined);block(false);note(t('서버 변경 확인 중','Checking for changes'));return}
    if(!r.ok)throw Error();
    const result=await r.json();
    if(!save){
@@ -74,7 +105,7 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
     if(!restore(checkTimeline(result.data)))throw Error();
    }
    if(!Number.isSafeInteger(result.revision)||result.revision<=0)throw Error();
-   baseline.current=JSON.stringify(checkTimeline(result.data));setRev(result.revision);block(false);
+   mark(result.revision,checkTimeline(result.data));setRev(result.revision);block(false);remember(undefined);
    note(save?(live.current===draft?t('저장됨','Saved'):t('이후 변경은 미저장','More edits pending')):t('불러옴','Loaded'));
   }catch{note(t('동기화 실패 · 브라우저 초안 유지','Sync failed · browser draft retained'))}finally{setBusy(false)}
  }
@@ -110,7 +141,8 @@ export function TimelineSync({id,ko,draft,restore,active,provisional=false,saveR
    <i aria-hidden="true"/>{provisional&&state==='local'?t('원본 유지 · 저장 전','Unsaved preview'):label} ▾
   </button>
   {state==='local'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(true)}>{t('서버에 저장','Save to server')}</button>}
-  {state==='conflict'&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>void sync(false)}>{t('서버 편집본 불러오기','Load server edit')}</button>}
+  {state==='conflict'&&other&&<button type="button" className="nle-sync-action" disabled={busy} onClick={()=>{setOpen(false);if(changes.length)compare(true);else resolve(draft)}}>{t('변경 비교','Compare edits')} · {changes.length}</button>}
+  {show&&other&&changes.length>0&&<EditComparison local={draft} remote={other.data} changes={changes} ko={ko} assets={assets} jump={jump} close={()=>compare(false)} apply={resolve}/>}
   {open&&<div className="nle-sync-pop">
    <strong>{t('타임라인 동기화','Timeline sync')}{rev?' · v'+rev:''}</strong>
    <small>{t('컷·자막·레이어·파일 식별자와 이름만 저장합니다. 원본은 제외됩니다.','Save edits, file names and IDs, not media.')}</small>

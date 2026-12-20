@@ -1,3 +1,5 @@
+import {stable} from './editCompare';
+import {checkTimeline} from '../timeline.mjs';
 import {createContext, useEffect, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -15,7 +17,21 @@ const errorKey = (status: number, code: string | undefined): MessageKey =>
 
 /** Account-mode AI PD conversation for one project. History lives on the server. */
 export function usePdChat(projectId: string) {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
+  const mismatch=locale==='ko'?'AI PD는 서버 편집본을 사용해요. 편집기에서 변경 비교 또는 서버 저장 후 다시 보내세요.':'AI PD uses the server edit. Compare edits or save to server in the editor, then send again.';
+  async function baseRevision(){
+    const key='neko.manual.v1.'+projectId;
+    const r=await fetch('/api/studio-timeline?session='+encodeURIComponent(projectId),{cache:'no-store'});
+    if(!r.ok)throw Error('offline');
+    const {revision,data}=await r.json();
+    const local=localStorage.getItem(key);
+    if(!Number.isSafeInteger(revision)||revision<0)return null;
+    if(local){
+      const draft=checkTimeline(JSON.parse(local));
+      if(revision?stable(draft)!==stable(checkTimeline(data)):draft.clips.length||draft.heading||draft.overlays?.length||draft.markers?.length)return null;
+    }
+    return revision as number;
+  }
   const [messages, setMessages] = useState<PdMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [pendingText, setPendingText] = useState('');
@@ -37,10 +53,13 @@ export function usePdChat(projectId: string) {
     if (!text || busy || !projectId) return false;
     setBusy(true); setError(''); setPendingText(text);
     try {
+      const revision=await baseRevision();
+      if(revision===null){setError(mismatch);return false}
       const r = await fetch('/api/pd-chat', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
-        body: JSON.stringify({session: projectId, text})});
+        body: JSON.stringify({session: projectId, text, revision})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
+        if(data.code==='timeline_changed'){setError(mismatch);return false}
         setError(t(errorKey(r.status, data.code)));
         // The user message is stored even when the model failed.
         const fresh = await history(projectId).catch(() => null);
@@ -58,7 +77,9 @@ export function usePdChat(projectId: string) {
     if (busy || !confirm(t('pdChat.restore.confirm', {revision: message.meta?.revisionBefore ?? ''}))) return;
     setBusy(true); setError('');
     try {
-      const r = await fetch('/api/pd-chat/restore', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session: projectId, messageId: message.id})});
+      const revision=await baseRevision();
+      if(revision===null){setError(mismatch);return}
+      const r = await fetch('/api/pd-chat/restore', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session: projectId, messageId: message.id, revision})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw Error();
       setMessages(cur => [...cur, data.message]);
