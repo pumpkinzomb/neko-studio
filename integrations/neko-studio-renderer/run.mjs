@@ -140,7 +140,10 @@ export async function runJob(job, api, ctx) {
     let result = null, stderr = '';
     const code = await new Promise((resolve, reject) => {
       child = spawn(ctx.python, ['-B', '-m', 'agent_runtime.local_render', '--stdio'], {cwd: ctx.studioRoot,
-        env: {PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG || 'en_US.UTF-8', PYTHONNOUSERSITE: '1', SYSTEMROOT: process.env.SYSTEMROOT},
+        env: {NEKO_FRAME_ENGINE: process.env.NEKO_FRAME_ENGINE, NEKO_RENDER_WORKERS: process.env.NEKO_RENDER_WORKERS,
+          NEKO_PIECE_CACHE: process.env.NEKO_RENDER_CACHE === '0' ? undefined : ctx.cacheDir,
+          NEKO_RENDER_BATCH: process.env.NEKO_RENDER_BATCH, NEKO_PREVIEW_ENCODER: process.env.NEKO_PREVIEW_ENCODER,
+          PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG || 'en_US.UTF-8', PYTHONNOUSERSITE: '1', SYSTEMROOT: process.env.SYSTEMROOT},
         stdio: ['pipe', 'pipe', 'pipe'], detached: group});
       child.once('error', reject);
       child.stderr.on('data', (c) => { stderr = (stderr + c).slice(-STDERR_TAIL); });

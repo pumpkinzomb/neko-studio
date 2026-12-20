@@ -6,6 +6,11 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 RUN ./node_modules/.bin/tsc --noEmit && npm run build && npm prune --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
 
+FROM rust:1.85-slim-bookworm AS rendercore
+WORKDIR /build/render-core
+COPY render-core/ ./
+RUN cargo test --offline --locked && cargo build --release --offline --locked
+
 FROM python:3.12-slim-bookworm AS runtime
 COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 COPY --from=ghcr.io/astral-sh/uv:0.9.18 /uv /usr/local/bin/uv
@@ -15,6 +20,9 @@ ENV VIMAX_PYTHON_CMD=/app/.venv/bin/python3 NEKO_ACCOUNT_HOME=/data NEKO_ACCOUNT
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --no-cache --python /usr/local/bin/python3
 COPY . .
+COPY --from=rendercore /build/render-core/target/release/libneko_render_core.so ./render-core/target/release/
+RUN .venv/bin/python -B -c "from agent_runtime.frame_engine import _native; assert all(_native())" && \
+    sha256sum agent_runtime/cut_render.py agent_runtime/piece_cache.py agent_runtime/frame_engine.py | sha256sum | cut -c1-16 > /app/web/render-build.txt
 COPY --from=frontend /build/web/dist ./web/dist
 COPY --from=frontend /build/web/node_modules ./web/node_modules
 RUN groupadd -g 10001 studio && useradd -u 10001 -g studio -m studio && install -d -m 0700 -o studio -g studio /data

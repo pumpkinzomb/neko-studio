@@ -75,6 +75,8 @@ if(loginFile){
   if(!info.isFile() || (info.mode & 0o077)!==0)throw Error('Login configuration must be private');
   Object.assign(loginEnv,parseEnv(await readFile(loginFile,'utf8')));
 }
+// Public build fingerprint, not a machine identifier or any account data.
+const renderBuild=(await readFile(new URL('./render-build.txt',import.meta.url),'utf8').catch(()=>'')).trim();
 const loginSettings={...loginEnv,...process.env};
 const loginMode=loginSettings.NEKO_LOGIN_MODE||'';
 // Local default is the production Google landing; the legacy name/password page needs NEKO_LOGIN_MODE=password.
@@ -221,6 +223,7 @@ async function handle(req,res){
     const host=req.headers.host, p=server.address().port;
     if(!host||!req.url.startsWith('/')||req.url.startsWith('//'))return send(400);
     const loopback=host==='127.0.0.1:'+p;
+    if(req.method==='GET'&&req.url==='/healthz'&&/^[a-f0-9]{16}$/.test(renderBuild))res.setHeader('X-Studio-Render',renderBuild);
     if(req.method==='GET'&&req.url==='/healthz'&&loopback)return send(200,'ok');
     // Caddy on-demand TLS asks before issuing a certificate for an old host: a legacy domain itself,
     // or an existing account's old per-account host under NEKO_DOMAIN or a legacy domain.

@@ -83,9 +83,9 @@ function ImportMenu({t, onLink, onUpload, onTimeline}: {t: T; onTimeline:(file:F
   </div>;
 }
 
-export function EditorMedia({t, onTimeline, project, outputs, active: visible, assets, selected, select, add, linkLocal, upload, missing, clips, starts, jump, clock}: {
+export function EditorMedia({t, onTimeline, project, outputs, active: visible, assets, selected, select, add, linkLocal, relink, upload, missing, clips, starts, jump, clock}: {
   t: T; onTimeline:(file:File)=>void; project: string; outputs: Artifact[]; active: boolean; assets: Artifact[]; selected?: {project: string; path: string}; select: (v?: {project: string; path: string}) => void;
-  add: (f: Artifact) => void; linkLocal: (f: File[]) => void; upload: (f: File[]) => void;
+  add: (f: Artifact) => void; linkLocal: (f: File[]) => void; relink: (f: File[]) => void; upload: (f: File[]) => void;
   missing: string[]; clips: Clip[]; starts: number[]; jump: (ms: number) => void; clock: (ms: number) => string;
 }) {
   const [filter, setFilter] = useState<MediaFilter>('all');
@@ -130,7 +130,7 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
           <small>{count?count+t('컷',' clips'):isSound(path)?t('음악','Audio'):t('레이어','Layer')}</small>
         </div>)}
       </details>
-      <label {...fileButton} onClick={localPicker(linkLocal)}>{t('원본 다시 연결', 'Relink files')}<input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) linkLocal(list); }}/></label>
+      <label {...fileButton} onClick={localPicker(relink)}>{t('원본 다시 연결', 'Relink files')}<input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) relink(list); }}/></label>
     </div>}
     {!originals.length ? !missing.length&&<DropZone t={t} onFiles={linkLocal}/> : <>
       <div className="nle-chips" role="tablist" aria-label={t('미디어 종류', 'Media type')}>

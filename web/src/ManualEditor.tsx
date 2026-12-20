@@ -98,18 +98,26 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    void reconnect();
    return()=>{stopped=true};
  },[active,ready,grantKey]);
- async function linkLocal(files:File[]){
+ async function linkLocal(files:File[],expected?:Set<string>){
+   let skipped=0;
    const result:Artifact[]=[];
    status(t('기기에서 파일 확인 중','Checking files on device'));fail('');
    try{
      for(const file of files){
-       const item=await connectFile(file);
+       let item:Artifact|undefined;
+       try{item=expected?await connectFile(file,expected):await connectFile(file)}
+       catch{skipped++;continue}
+       if(!item){skipped++;continue}
+       expected?.delete(item.path);
        if(!mounted.current||urls.current.has(item.path))URL.revokeObjectURL(item.url);
        else urls.current.set(item.path,item);
        if(!mounted.current)break;
        result.push(urls.current.get(item.path)!);
        try{await rememberFile(id,item.path,file)}catch{fail(t('이번에만 연결됐어요. 파일 권한을 저장하지 못했어요.','Linked for this session. File access could not be saved.'))}
      }
+     if(skipped&&mounted.current)fail(expected
+       ?t(`원본과 일치하지 않거나 중복된 파일 ${skipped}개를 건너뛰었어요.`,`Skipped ${skipped} unmatched or duplicate files.`)
+       :t(`파일 ${skipped}개를 읽지 못했어요.`,`Could not read ${skipped} files.`))
    }catch{fail(t('파일 형식 또는 보안 연결을 확인하세요.','Check the file format and secure context.'))}
    finally{if(mounted.current){setLocal([...urls.current.values()]);status('')}}
    return result;
@@ -155,8 +163,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [playAll,run]=useState(false);
  const clips=draft.clips,c=clips[index],safe=view==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(view);
  const assets=useMemo(()=>media.filter(f=>isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path)),[media]);
- const outputs=media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
- const rows=tracks(draft);
+ const outputs=useMemo(()=>media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),[media]);
+ const rows=useMemo(()=>tracks(draft),[draft]);
  const [chosenLayer,selectLayer]=useState<number>();
  const activeRow=rows.find(row=>row.id===chosenLayer)??rows[0];
  const [audioMaps,setAudioMaps]=useState<Record<string,import('./musicMap').MusicMap|null>>({});
@@ -287,8 +295,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    finally{reading.current=false;status('')}
  }
  function move(a:number,b:number){if(!clips[a]||!clips[b])return;const x=clips.slice();x.splice(b,0,...x.splice(a,1));change({...draft,clips:x},b)}
- const {total:mainEnd,starts,transitions}=arrangement(clips);
- const total=timelineLength(draft);
+ const layout=useMemo(()=>arrangement(clips),[clips]);
+ const {total:mainEnd,starts,transitions}=layout;
+ const layerView=useMemo(()=>trackView(draft),[draft]);
+ const total=layerView.clips[0].durationMs;
  const [selection,setSelection]=useState<{project:string;fps:number;region:Region}>();
  const [whole,setWhole]=useState(false);
  const frameCount=Math.max(1,Math.round(total*output.fps/1000));
@@ -304,7 +314,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    return job;
  }
  const before=starts[index]||0;
- const layer=trackView(draft).clips[0],absolute=before+time;
+ const layer=layerView.clips[0],absolute=before+time;
  const tail=absolute>=mainEnd&&total>mainEnd;
  function updateLayer(p:Partial<Clip>){change({...draft,overlays:p.inserts??[]})}
  const clock=(ms:number)=>Math.floor(ms/60000)+':'+(Math.floor(ms/1000)%60).toString().padStart(2,'0')+'.'+String(Math.floor(ms%1000)).padStart(3,'0');
@@ -691,7 +701,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <nav className="nle-tabs" aria-label={t('편집 화면','Editor panes')}>{(['media','monitor','clip'] as const).map((x,i)=><button key={x} type="button" aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
  <fieldset className="nle-body" disabled={!ready||!!progress} data-pane={tab}>
  <EditorMedia onTimeline={openTimeline} outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v)}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
-   missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
+   relink={files=>void linkLocal(files,new Set(missingLocal))} missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
  <Splitter axis="x" value={sizes.media} set={v=>resize('media',v)} label={t('미디어 패널 너비','Media panel width')} className="nle-split-media"/>
  <div className="nle-player">
  <div className="nle-player-bar">
@@ -800,7 +810,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      try{pauseStage();timelineCommit(applyTimeline(draft,{type:'speed',clipId:c.id,rate:+e.target.value}),before)}
      catch{fail(t('클립 길이와 연결된 레이어를 확인하세요.','Check clip length and linked layers.'))}
    }}>{[...new Set([.25,.5,.75,1,1.25,1.5,1.75,2,c.rate??1])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n}×</option>)}</select></label>}
-   <Join clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
+   <Join layout={layout} clips={clips} i={index} ko={ko} onChange={v=>join(index,v)}/>
    {story&&<label>{t('이 장면의 출처','Scene credit')}<input maxLength={52} value={c.credit??''} onChange={e=>update({credit:e.target.value})}/></label>}
    <small className="nle-hint">{t('플레이헤드에서 I/O로 자르고 S로 나눠요.','Trim with I/O and split with S at the playhead.')}</small>
   </section>}
@@ -829,7 +839,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    <Layers effects={effects} {...{c,update,time,ko,assets}}/>
   </>}
   {clipTab==='overlays'&&<>
-   <LayerPanel view={trackView(draft)} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
+   <LayerPanel view={layerView} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
      commit={next=>{pauseStage();change(applyTrackView(draft,next))}}/>
    <InsertControls maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}
  </>}

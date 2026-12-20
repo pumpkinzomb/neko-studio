@@ -8,6 +8,51 @@ export function visibleRange(left:number,width:number,viewport:number):[number,n
  return b>a?[a,b,width]:[0,0,0];
 }
 
+// A timeline has many waveform tiles but only one viewport. Batch all reads
+// before scheduling state updates; never attach one scroll listener per clip.
+type Range = ReturnType<typeof visibleRange>;
+type Subscriber = (range:Range)=>void;
+function viewport(root:Element){
+ const tiles=new Map<SVGSVGElement,Subscriber>();
+ let frame:number|undefined;
+ function schedule(){
+   if(frame!==undefined)return;
+   frame=requestAnimationFrame(()=>{
+     frame=undefined;
+     const view=root.getBoundingClientRect();
+     const updates=Array.from(tiles,([el,put])=>{
+       const box=el.getBoundingClientRect();
+       return {put,range:visibleRange(box.left-view.left,box.width,view.width)};
+     });
+     for(const {put,range} of updates)put(range);
+   });
+ }
+ const observer=new ResizeObserver(schedule);
+ observer.observe(root);
+ root.addEventListener('scroll',schedule,{passive:true});
+ return (el:SVGSVGElement,put:Subscriber)=>{
+   tiles.set(el,put);
+   observer.observe(el);
+   schedule();
+   return ()=>{
+     observer.unobserve(el);
+     tiles.delete(el);
+     if(tiles.size)return;
+     if(frame!==undefined)cancelAnimationFrame(frame);
+     observer.disconnect();
+     root.removeEventListener('scroll',schedule);
+     viewports.delete(root);
+   };
+ };
+}
+const viewports=new WeakMap<Element,ReturnType<typeof viewport>>();
+
+export function observeWave(root:Element,el:SVGSVGElement,put:Subscriber){
+ const subscribe=viewports.get(root)??viewport(root);
+ viewports.set(root,subscribe);
+ return subscribe(el,put);
+}
+
 export const VisibleWave=memo(function VisibleWave({map,sourceMs,span,muted,ko,beats=false}:{
  map:MusicMap;sourceMs:number;span:number;muted:boolean;ko:boolean;beats?:boolean
 }){
@@ -16,20 +61,8 @@ export const VisibleWave=memo(function VisibleWave({map,sourceMs,span,muted,ko,b
  useEffect(()=>{
   const el=ref.current!,root=el.closest('.mx-scroll');
   if(!root)return;
-  let frame=0;
-  const update=()=>{
-   cancelAnimationFrame(frame);
-   frame=requestAnimationFrame(()=>{
-    const box=el.getBoundingClientRect(),r=root.getBoundingClientRect();
-    const next=visibleRange(box.left-r.left,box.width,r.width);
-    set(prev=>prev.every((x,i)=>x===next[i])?prev:next);
-   });
-  };
-  const observer=new ResizeObserver(update);
-  observer.observe(el);observer.observe(root);
-  root.addEventListener('scroll',update,{passive:true});update();
-  return ()=>{observer.disconnect();root.removeEventListener('scroll',update);cancelAnimationFrame(frame)};
- });
+  return observeWave(root,el,next=>set(prev=>prev.every((x,i)=>x===next[i])?prev:next));
+ },[]);
  const columns=Math.max(1,Math.min(3200,Math.ceil(b-a)));
  const path=useMemo(()=>w?wavePath(map.wave,(sourceMs+a*span/w)/1000,(b-a)*span/w/1000,columns,true):'',[map,sourceMs,span,a,b,w,columns]);
  const hits=useMemo(()=>beats?mainAccents(map):[],[beats,map]);

@@ -1,0 +1,89 @@
+"""Bounded, device-only cache of completed, transition-free intermediates."""
+from dataclasses import replace
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+
+_LIMIT = 2 * 1024**3
+_ENTRY = re.compile(r'[0-9a-f]{64}-[0-9a-f]{64}\.mov')
+
+
+def _digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+class PieceCache:
+    def __init__(self, directory, media, plan, binary, social, story):
+        self.root = Path(directory) / 'pieces-v1'
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.root.is_symlink():
+            raise OSError('Unsafe cache')
+        self.media = {str(path): key for key, path in media.items()}
+        info = Path(binary).stat()
+        self.profile = (binary, info.st_size, info.st_mtime_ns, plan.width, plan.height,
+                        plan.preview, plan.fps, plan.quality, social, bool(story),
+                        bool(story and story.get('comic') is True))
+        self.entries = {p.name[:64]: p for p in self.root.iterdir()
+                        if _ENTRY.fullmatch(p.name) and not p.is_symlink() and p.is_file()}
+
+    def key(self, shot, pan):
+        source = self.media.get(shot.path)
+        if not source or shot.head_frames or shot.tail_frames:
+            return None
+        body = replace(shot, path=source, index=0, start_frame=0, cues=())
+        data = json.dumps([self.profile, vars(body), pan], sort_keys=True)
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    def restore(self, key, dest):
+        entry = self.entries.get(key)
+        if not entry:
+            return False
+        try:
+            if entry.is_symlink():
+                return False
+            try:
+                os.link(entry, dest)
+            except OSError:
+                shutil.copyfile(entry, dest)
+            if _digest(dest) == entry.name[65:-4]:
+                entry.touch(exist_ok=True)
+                return True
+        except OSError:
+            pass
+        dest.unlink(missing_ok=True)
+        return False
+
+    def save(self, key, src):
+        if not key:
+            return
+        try:
+            if src.stat().st_size > _LIMIT:
+                return
+            dest = self.root / (key + '-' + _digest(src) + '.mov')
+            with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                stage = Path(tmp) / 'part'
+                try:
+                    os.link(src, stage)
+                except OSError:
+                    shutil.copyfile(src, stage)
+                os.replace(stage, dest)
+        except OSError:
+            pass  # A full or unavailable cache must not break a render.
+
+    def prune(self):
+        try:
+            entries = [(p.stat().st_mtime_ns, p.stat().st_size, p) for p in self.root.iterdir()
+                       if _ENTRY.fullmatch(p.name) and not p.is_symlink() and p.is_file()]
+            total = 0
+            for _, size, path in sorted(entries, reverse=True):
+                total += size
+                if total > _LIMIT:
+                    path.unlink(missing_ok=True)
+        except OSError:
+            pass

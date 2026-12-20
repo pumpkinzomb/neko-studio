@@ -16,8 +16,11 @@ export async function localId(file:Blob & {name:string}){
   const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',leaves));
   return 'local/'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')+'.'+ext;
 }
-export async function connectFile(file:File):Promise<Artifact>{
+export async function connectFile(file:File):Promise<Artifact>;
+export async function connectFile(file:File,expected:ReadonlySet<string>):Promise<Artifact|undefined>;
+export async function connectFile(file:File,expected?:ReadonlySet<string>){
   const path=await localId(file);
+  if(expected&&!expected.has(path))return;
   return {path,name:file.name,size:file.size,kind:isSound(path)?'audio':isStill(path)?'image':'video',
     url:URL.createObjectURL(file),updatedAt:new Date(file.lastModified).toISOString()};
 }

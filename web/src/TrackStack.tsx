@@ -33,7 +33,14 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
  const [maps,set]=useState<Record<string,MusicMap|null>>({});
  useEffect(()=>{energyByUrl.current=maps;onMaps(maps);return()=>{energyByUrl.current={}}},[maps,energyByUrl,onMaps]);
  const scroll=useRef<HTMLDivElement>(null);
- const sources=JSON.stringify([...new Set([...(draft.overlays??[]).map(v=>v.path),...clips.map(c=>c.path)].map(path=>assets.find(f=>f.path===path&&f.kind!=='image')?.url).filter(Boolean))]);
+ const byPath=useMemo(()=>new Map(assets.map(f=>[f.path,f])),[assets]);
+ const sources=useMemo(()=>{
+   const paths=new Set([...(draft.overlays??[]).map(v=>v.path),...clips.map(c=>c.path)]);
+   return JSON.stringify([...new Set(Array.from(paths,path=>{
+     const file=byPath.get(path);
+     return file?.kind!=='image'?file?.url:undefined;
+   }).filter(Boolean))]);
+ },[draft.overlays,clips,byPath]);
  useEffect(()=>{
   const abort=new AbortController();
   (async()=>{for(const url of JSON.parse(sources) as string[]){
@@ -54,19 +61,20 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
   }})();
   return()=>abort.abort()
  },[sources]);
- const {starts,transitions,total:mainEnd}=arrangement(clips);
+ const {starts,transitions,total:mainEnd}=useMemo(()=>arrangement(clips),[clips]);
  const total=layers.clips[0].durationMs;
  const {zoom,width,set:scaleZoom}=useZoom(scroll,at,total);
  function clipWave(path:string,sourceMs:number,durationMs:number,muted=true,rate=1){
-   const url=assets.find(f=>f.path===path&&f.kind!=='image')?.url;
+   const file=byPath.get(path);
+   const url=file?.kind!=='image'?file?.url:undefined;
    const map=url?maps[url]:null;
    return map?<VisibleWave map={map} sourceMs={sourceMs} span={durationMs*rate} muted={muted} ko={ko}/>:null;
  }
  const lane=useLaneMenu({dropLayer,importSource,fps,clipWave,snap:trim.snap,handles:trim.handles,draft:layers,main:draft,commit:saveLayers,busy,ko,assets,at,jump});
- const fxRows=['text',...(['image','sound'] as const).filter(r=>clips.some(c=>c.fx?.some(f=>(f.kind==='image'||f.kind==='badge')===(r==='image'))))];
+ const fxRows=useMemo(()=>['text',...(['image','sound'] as const).filter(r=>clips.some(c=>c.fx?.some(f=>(f.kind==='image'||f.kind==='badge')===(r==='image'))))],[clips]);
  const {gridTemplateRows,handles}=useTrackSize(project,lane.list,ko,fxRows);
  const marks=useMarkers({draft,at,total,ko,commit,jump,pause,busy,fps});
- const ticks=rulerTicks(total,Math.max(1,width)*zoom/Math.max(1,total),58);
+ const ticks=useMemo(()=>rulerTicks(total,Math.max(1,width)*zoom/Math.max(1,total),58),[total,width,zoom]);
  // Shared playhead scrub (snaps to cuts and markers; Alt bypasses) and +/- zoom keys.
  const lanesRef=useRef<HTMLDivElement>(null);
  const scrubPoints=useMemo(()=>[...cutBoundaries(draft,total),...(draft.markers??[]).map(m=>m.at)],[draft,total]);
@@ -83,11 +91,11 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
  }
  const pct=(n:number)=>100*n/Math.max(1,total)+'%';
  const waves=useMemo(()=>clips.map(c=>{
-   const url=assets.find(f=>f.path===c.path)?.url;
+   const url=byPath.get(c.path)?.url;
    const map=url?maps[url]:null;
    if(!map)return map===null?'—':'…';
    return <VisibleWave map={map} sourceMs={c.startMs} span={c.durationMs*(c.rate??1)} muted={false} ko={ko} beats/>;
- }),[maps,clips,ko,assets.map(f=>f.url).join('|')]);
+ }),[maps,clips,ko,byPath]);
  return <section className="mx" onContextMenu={e=>lane.show(e)} tabIndex={0} aria-label={ko?'타임라인':'Timeline'} onKeyDown={e=>{
    if(e.defaultPrevented||e.nativeEvent.isComposing||(e.target as Element).closest('input,textarea,select,[contenteditable=true],dialog'))return;
    if(e.code==='KeyM'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){e.preventDefault();marks.add();return}

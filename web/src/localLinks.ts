@@ -14,11 +14,16 @@ export async function pickLocalFiles(){
 }
 export function droppedHandles(data:DataTransfer){
   // The drag data store is protected after the drop handler returns.
-  return Array.from(data.items).map(item=>{
+  const dropped=Array.from(data.items??[]).map(item=>{
     const source=item as DataTransferItem & {getAsFileSystemHandle?:()=>Promise<Handle|null>};
     const file=item.getAsFile();
-    return {file,handle:source.getAsFileSystemHandle?.().catch(()=>null)};
+    let handle:Promise<Handle|null>|undefined;
+    try{handle=source.getAsFileSystemHandle?.().catch(()=>null)}catch{/* file-only browser */}
+    return {file,handle};
   });
+  // Some embedded browsers provide FileList but no usable DataTransferItems.
+  return dropped.filter(item=>item.file).length<data.files.length
+    ?Array.from(data.files,file=>({file,handle:undefined})):dropped;
 }
 export async function filesWithHandles(items:ReturnType<typeof droppedHandles>){
   const files:File[]=[];

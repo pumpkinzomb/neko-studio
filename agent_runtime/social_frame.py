@@ -1,5 +1,7 @@
 """Platform-aware portrait titles and editorial captions. No platform UI baked in."""
-from PIL import Image, ImageDraw
+from PIL import Image
+from functools import lru_cache
+from .frame_engine import caption_pen
 from .portrait_layout import balanced_lines, centered_width
 
 def social_layer(size, look, text, font, direction=("dialogue","lower"),point=None,typography=None):
@@ -13,7 +15,7 @@ def social_layer(size, look, text, font, direction=("dialogue","lower"),point=No
     comic=bool(story and story.get('comic'))
     if story: limit=w*.82
     img=Image.new("RGBA",size)
-    pen=ImageDraw.Draw(img)
+    pen=caption_pen(img)
     def font_scale(p,default):
         if not isinstance(p,dict) or "size" not in p: return default
         if type(p["size"])!=int or not 30<=p["size"]<=100: raise ValueError("Invalid text size")
@@ -111,20 +113,34 @@ def style_options(value):
     return value
 
 
-def styled_font(default,size,style):
+@lru_cache(maxsize=24)
+def _style_face(path, size, face):
     from PIL import ImageFont
-    from .cut_render import FONT_PATH
-    face=style.get('face','bold')
-    if face=='serif':
-        for path in ('/System/Library/Fonts/Supplemental/AppleMyungjo.ttf','/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc'):
-            try: return ImageFont.truetype(path,size,index=0 if path.endswith('.ttf') else 1)
-            except OSError: pass
+    if face == 'serif':
+        for family in ('/System/Library/Fonts/Supplemental/AppleMyungjo.ttf',
+                       '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc'):
+            try:
+                return ImageFont.truetype(family, size, index=0 if family.endswith('.ttf') else 1)
+            except OSError:
+                continue
         raise ValueError('Serif font unavailable')
-    if face=='regular':
-        for i in range(32):
-            try: f=ImageFont.truetype(FONT_PATH,size,index=i)
-            except OSError: break
-            if f.getname()[1].lower() in ('regular','normal'): return f
+    for index in range(32):
+        try:
+            font = ImageFont.truetype(path, size, index=index)
+        except OSError:
+            break
+        if font.getname()[1].lower() in ('regular', 'normal'):
+            return font
+    return None
+
+
+def styled_font(default, size, style):
+    from .cut_render import FONT_PATH
+    face = style.get('face', 'bold')
+    if face in ('regular', 'serif'):
+        font = _style_face(FONT_PATH, size, face)
+        if font is not None:
+            return font
     return default(size)
 
 

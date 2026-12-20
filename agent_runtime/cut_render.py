@@ -1,6 +1,6 @@
 """Offline FFmpeg cut renderer: shots + transitions + burned Korean captions -> H.264/AAC MP4.
 
-The work is split so no FFmpeg process holds more than two short clips at once:
+The work is split so short preview shots can share one bounded FFmpeg invocation:
 
 1. Each shot is normalized (fps, size, crop, audio) and split into head / body / tail pieces,
    where head and tail are the frames that take part in the neighbouring transitions.
@@ -14,12 +14,14 @@ temporary directory next to the output and the result is linked into place witho
 
 from __future__ import annotations
 
+from .frame_engine import frame_rows, native_cues, run_encoder, filter_graph, caption_pen, native_enabled, parallel_enabled
 from .portrait_layout import balanced_lines, centered_width, dialogue_size
 
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import json
 import math
+import sys
 import os
 from pathlib import Path
 import shutil
@@ -184,8 +186,7 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
             raise ValueError(f"Shot {i}: focusX must be between 0 and 1")
         parsed.append((path, start_ms, duration_ms, frames, float(focus_x), _parse_cues(i, shot.get("cues", []), duration_ms)))
 
-    plans_t = []
-    scene_ms = [0]
+    overlaps = []
     for i, transition in enumerate(transitions):
         if not isinstance(transition, dict):
             raise ValueError(f"Transition {i} must be an object")
@@ -195,21 +196,23 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
         duration_ms = transition.get("durationMs", 0)
         if not _is_int(duration_ms):
             raise ValueError(f"Transition {i}: durationMs must be an integer")
-        end_ms = scene_ms[i] + parsed[i][2]
-        scene_ms.append(end_ms - duration_ms)
+        overlaps.append(duration_ms)
         if kind == "cut":
             if duration_ms != 0:
                 raise ValueError(f"Transition {i}: a cut must have durationMs 0")
-            plans_t.append(TransitionPlan(kind, None, 0))
             continue
         if not MIN_TRANSITION_MS <= duration_ms <= MAX_TRANSITION_MS:
             raise ValueError(f"Transition {i}: durationMs must be {MIN_TRANSITION_MS}..{MAX_TRANSITION_MS}")
         shorter = min(parsed[i][2], parsed[i + 1][2])
         if duration_ms * 2 > shorter:
             raise ValueError(f"Transition {i}: durationMs must be at most half of the shorter adjacent shot ({shorter} ms)")
-        # Quantize absolute boundaries, not individual lengths: no accumulated drift.
-        frames = _ms_to_frames(end_ms, fps) - _ms_to_frames(scene_ms[-1], fps)
-        if frames < 1:
+
+    timing = frame_rows([row[2] for row in parsed], overlaps, fps)
+    plans_t = []
+    for i, transition in enumerate(transitions):
+        kind = transition["type"]
+        frames = timing[i][2]
+        if kind != "cut" and frames < 1:
             raise ValueError(f"Transition {i}: adjacent shots are too short for a transition")
         plans_t.append(TransitionPlan(kind, TRANSITIONS[kind], frames))
 
@@ -217,9 +220,7 @@ def plan_cut(shots: list[dict], transitions: list[dict], *, portrait: bool = Tru
     cursor = 0
     for i, (path, start_ms, _duration_ms, frames, focus_x, cues) in enumerate(parsed):
         head = plans_t[i - 1].frames if i > 0 else 0
-        tail = plans_t[i].frames if i < len(plans_t) else 0
-        start_frame = _ms_to_frames(scene_ms[i], fps)
-        frames = _ms_to_frames(scene_ms[i]+_duration_ms, fps) - start_frame
+        start_frame, frames, tail = timing[i]
         if frames < max(1, head+tail):
             raise ValueError("Shot is too short for its transitions")
         rate = shots[i].get("rate", 1)
@@ -275,6 +276,9 @@ def _fade_filters(plan, fade) -> tuple[str, str]:
 
 def _framing(shot: ShotPlan, w: int, h: int, x: float, y: float) -> str:
     """Fill the frame (times the shot's zoom), crop at the pan point, then grade."""
+    native = filter_graph(0, w, h, (None, 'warm', 'lift').index(shot.grade), x, y, shot.zoom)
+    if native:
+        return native
     zw, zh = (w, h) if shot.zoom == 1 else (round(w * shot.zoom / 2) * 2, round(h * shot.zoom / 2) * 2)
     chain = (f"scale={zw}:{zh}:force_original_aspect_ratio=increase:flags=lanczos,"
              f"crop={w}:{h}:x=(iw-ow)*{x:.6f}:y=(ih-oh)*{y:.6f}")
@@ -319,6 +323,9 @@ def _absolute_cues(shots: list[ShotPlan], fps: int = FPS) -> tuple[Cue, ...]:
 
     When two cues overlap (typically across a transition) the earlier one ends where the next begins.
     """
+    rows = native_cues(shots, fps)
+    if rows is not None:
+        return tuple(replace(cue, start_ms=start, end_ms=end) for start, end, cue in rows)
     timed = []
     for shot in shots:
         offset_ms = shot.start_frame * 1000 / fps
@@ -395,7 +402,7 @@ def _caption_layout(width: int, height: int, portrait: bool) -> tuple[int, float
 
 def render_caption_image(text: str, width: int, height: int, *, portrait: bool, style="classic", safe=None):
     """Full-frame transparent RGBA image with the caption block drawn in the safe area."""
-    from PIL import Image, ImageDraw, ImageFilter
+    from PIL import Image, ImageFilter
 
     base_size, max_width, bottom = _caption_layout(width, height, portrait)
     if style == "lyric":
@@ -438,7 +445,7 @@ def render_caption_image(text: str, width: int, height: int, *, portrait: bool, 
     layer_h = block_height + 2 * pad
     shadow = Image.new("RGBA", (layer_w, layer_h), (0, 0, 0, 0))
     text_layer = Image.new("RGBA", (layer_w, layer_h), (0, 0, 0, 0))
-    shadow_draw, text_draw = ImageDraw.Draw(shadow), ImageDraw.Draw(text_layer)
+    shadow_draw, text_draw = caption_pen(shadow), caption_pen(text_layer)
     for n, line in enumerate(lines):
         position = (layer_w / 2, pad + stroke + n * line_height)
         shadow_draw.text(position, line, font=font, anchor="ma", fill=(0, 0, 0, 150),
@@ -512,13 +519,21 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
         effect = None
     entries: list[tuple[str, int]] = []  # (file, frames)
     cursor = 0
+    rendered = {}
     for n, cue in enumerate(plan.cues):
         start, end = _ms_to_frames(cue.start_ms, plan.fps), _ms_to_frames(cue.end_ms, plan.fps)
         if start > cursor:
             entries.append((blank.name, start - cursor))
         name = f"cap_{n:04d}.png"
-        frame = social_layer(size, look, cue.text, _font, cue.direction, cue.point, cue.typography) if social else render_caption_image(cue.text, plan.width, plan.height, portrait=plan.portrait, style=style, safe=look.get("safe"))
-        frame.save(work / name, compress_level=2)
+        # Reuse identical static images across cuts, never just by caption text.
+        key = json.dumps((cue.text, cue.direction, cue.point, cue.typography), sort_keys=True)
+        reused = rendered.get(key) if not story else None
+        if reused:
+            name = reused
+        else:
+            frame = social_layer(size, look, cue.text, _font, cue.direction, cue.point, cue.typography) if social else render_caption_image(cue.text, plan.width, plan.height, portrait=plan.portrait, style=style, safe=look.get("safe"))
+            frame.save(work / name, compress_level=2)
+            rendered[key] = name
         typography=cue.typography or {}
         motion=typography.get('intro') if social else effect
         animate=end-start>=round(.30*plan.fps)
@@ -526,6 +541,9 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
         intro=3*step_frames if motion in ('pop','rise') and animate else 0
         outro=min(max(0,end-start-intro-1),round(.12*plan.fps)) if animate and typography.get('exit') else 0
         if intro or outro:
+            if reused and not social:
+                with Image.open(work / name) as saved:
+                    frame = saved.copy()
             fg=social_layer(size,{**look,'heading':''},cue.text,_font,cue.direction,cue.point,cue.typography) if social else frame
             bounds=fg.getbbox()
             if not bounds:
@@ -580,16 +598,22 @@ def _binary(path: str, name: str) -> str:
     return found
 
 
-def _run(args: list[str], *, timeout: float) -> bytes:
+def _run(args: list[str], *, timeout: float, meter: bool = False) -> bytes:
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        try:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"{Path(args[0]).name} timed out after {int(timeout)} s") from exc
-        if result.returncode:
+        code = run_encoder(args, stdout, stderr, timeout)
+        if code is None:
+            try:
+                code = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=timeout).returncode
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"{Path(args[0]).name} timed out after {int(timeout)} s") from exc
+        if code:
             stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _LOG_TAIL))
             tail = stderr.read().decode(errors="replace").strip()
-            raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode}): {tail}")
+            raise RuntimeError(f"{Path(args[0]).name} failed ({code}): {tail}")
+        if meter:
+            # loudnorm writes its final JSON to stderr. Skip the input stream listing.
+            stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - 16384))
+            return stderr.read()
         stdout.seek(0)
         return stdout.read(4 << 20)
 
@@ -635,7 +659,7 @@ def _x264(plan: CutPlan, final: bool) -> list[str]:
 _PCM = ["-c:a", "pcm_f32le", "-ar", str(SAMPLE_RATE), "-ac", "2"]
 
 
-def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: Path, timeout: float, social=False, pan=None, story=None) -> dict[str, Path]:
+def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: Path, timeout: float, social=False, pan=None, story=None, batch=None) -> dict[str, Path]:
     """Normalize one shot and split it into head/body/tail pieces in a single decode."""
     frames, seconds = shot.frames, _seconds(shot.frames, plan.fps)
     if media["still"]:
@@ -650,7 +674,8 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
         if not isinstance(pan,dict) or any(type(pan.get(k)) not in (float,int) or not 0<=pan[k]<=1 for k in ('x','y')):
             raise ValueError("Invalid pan")
         x,y=pan['x'],pan['y']
-    framing = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+    framing = (filter_graph(1, w, h, (None, 'warm', 'lift').index(shot.grade), x, y, shot.zoom) or
+               f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
                f"pad={w}:{h}:trunc((ow-iw)*{x:.6f}/2)*2:trunc((oh-ih)*{y:.6f}/2)*2:color=0x101017{_grade(shot)}" if shot.fit else
                _framing(shot, w, h, x, y))
     if story:
@@ -685,9 +710,46 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
         paths[name] = work / f"s{shot.index:04d}_{name}.mov"
         outputs += ["-map", f"[vo{k}]", "-map", f"[ao{k}]", *_x264(plan, False), *_PCM,
                     "-r", str(plan.fps), str(paths[name])]
-    _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs,
-          "-filter_complex", ";".join(graph), *outputs], timeout=timeout)
+    spec = (inputs, ";".join(graph), outputs)
+    if batch is None:
+        _encode_group(ffmpeg, [spec], timeout)
+    else:
+        batch.append(spec)
     return paths
+
+
+def _encode_group(ffmpeg, specs, timeout):
+    """Group independent filter graphs without changing per-shot encoder settings."""
+    inputs, filters, outputs = [], [], []
+    for i, (args, graph, maps) in enumerate(specs):
+        inputs.extend(args)
+        # Only generated labels are rewritten, never file paths or user text.
+        graph = graph.replace("[0:", f"[{i}:")
+        labels = {"[vo0]": f"[video{i}]", "[ao0]": f"[audio{i}]"} if len(specs) > 1 else {}
+        for label, name in labels.items():
+            graph = graph.replace(label, name)
+        filters.extend(["-filter_complex", graph])
+        outputs.extend(labels.get(arg, arg) for arg in maps)
+    _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n",
+          *inputs, *filters, *outputs], timeout=timeout)
+
+
+def _groups(plan, sources, batch):
+    group = []
+    for shot in plan.shots:
+        if sources[shot.index] != shot.index:
+            continue
+        short = batch and not (shot.head_frames or shot.tail_frames) and shot.frames * 3 <= plan.fps
+        if not short or len(group) == 4:
+            if group:
+                yield group
+                group = []
+        if short:
+            group.append(shot)
+        else:
+            yield [shot]
+    if group:
+        yield group
 
 
 def _transition_piece(ffmpeg: str, plan: CutPlan, index: int, tail: Path, head: Path, work: Path,
@@ -695,7 +757,8 @@ def _transition_piece(ffmpeg: str, plan: CutPlan, index: int, tail: Path, head: 
     transition = plan.transitions[index]
     frames, seconds = transition.frames, _seconds(transition.frames, plan.fps)
     out = work / f"t{index:04d}.mov"
-    graph = (f"[0:v]fps={plan.fps},settb=1/{plan.fps}[x];[1:v]fps={plan.fps},settb=1/{plan.fps}[y];"
+    mode = ("fade", "fadeblack", "wipeleft", "slideright").index(transition.xfade)
+    graph = filter_graph(2, plan.fps, frames, mode) or (f"[0:v]fps={plan.fps},settb=1/{plan.fps}[x];[1:v]fps={plan.fps},settb=1/{plan.fps}[y];"
              f"[x][y]xfade=transition={transition.xfade}:duration={seconds}:offset=0,"
              f"trim=end_frame={frames},format=yuv420p[v];"
              f"[0:a][1:a]acrossfade=d={seconds}:c1=tri:c2=tri,apad,"
@@ -708,11 +771,10 @@ def _transition_piece(ffmpeg: str, plan: CutPlan, index: int, tail: Path, head: 
 
 def _gain_for_mix(ffmpeg: str, inputs: list[str], audio: str, timeout: float) -> float:
     """Measure the actual cut before AAC encoding. Use one static gain, no pumping."""
-    scan = subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-nostats", *inputs,
-                           "-filter_complex", audio + ",loudnorm=I=-15:TP=-2:LRA=11:print_format=json[meter]",
-                           "-map", "[meter]", "-f", "null", "-"], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, check=True)
-    log = scan.stderr.decode(errors="replace")
+    scan = _run([ffmpeg, "-nostdin", "-hide_banner", "-nostats", *inputs,
+                 "-filter_complex", audio + ",loudnorm=I=-15:TP=-2:LRA=11:print_format=json[meter]",
+                 "-map", "[meter]", "-f", "null", "-"], timeout=timeout, meter=True)
+    log = scan.decode(errors="replace")
     values = json.loads(log[log.rindex("{"):log.rindex("}") + 1])
     loudness, peak = float(values["input_i"]), float(values["input_tp"])
     if not math.isfinite(loudness) or not math.isfinite(peak):
@@ -793,10 +855,27 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
         script = out.parent / 'animated-filter-graph.txt'
         script.write_text(graph, encoding='utf-8')
         filters = ['-filter_complex_script', str(script)]
-    _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, *filters,
-          "-map", video_label, "-map", audio_label, "-frames:v", str(frames), *_x264(plan, True),
-          "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k", "-ar", str(SAMPLE_RATE),
-          "-ac", "2", "-movflags", "+faststart", str(out)], timeout=timeout)
+
+    def finish(codec, target):
+        _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, *filters,
+              "-map", video_label, "-map", audio_label, "-frames:v", str(frames), *codec,
+              "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k",
+              "-ar", str(SAMPLE_RATE), "-ac", "2", "-movflags", "+faststart", str(target)], timeout=timeout)
+
+    if (plan.preview and isinstance(project, dict) and sys.platform == "darwin"
+            and os.environ.get("NEKO_PREVIEW_ENCODER") == "videotoolbox"):
+        candidate = out.with_name("hardware-preview.mp4")
+        try:
+            finish(["-c:v", "h264_videotoolbox", "-allow_sw", "0", "-b:v", "4M",
+                    "-pix_fmt", "yuv420p", "-tag:v", "avc1"], candidate)
+        except RuntimeError as error:
+            if "videotoolbox" not in str(error).lower():
+                raise
+        else:
+            candidate.replace(out)
+            return
+    finish(_x264(plan, True), out)
+
 
 
 def _publish(source: Path, output: Path) -> None:
@@ -808,6 +887,23 @@ def _publish(source: Path, output: Path) -> None:
     except OSError:  # filesystems without hard links
         with open(source, "rb") as src, open(output, "xb") as dst:
             shutil.copyfileobj(src, dst, 1 << 20)
+
+
+def _piece_sources(shots, framing):
+    """Map identical complete bodies to their first encode within this render only.
+
+    Head and tail files are consumed by transitions, so never share those.
+    Captions, layers and output position are applied after concatenation.
+    """
+    seen = {}
+    for shot in shots:
+        if shot.head_frames or shot.tail_frames:
+            yield shot.index
+            continue
+        pan = framing[shot.index] if framing else None
+        key = (replace(shot, index=0, start_frame=0, cues=()),
+               json.dumps(pan, sort_keys=True) if pan is not None else None)
+        yield seen.setdefault(key, shot.index)
 
 
 def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, portrait: bool = True,
@@ -863,18 +959,78 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         captions = _write_caption_track(plan, work, look)
         pieces: list[Path] = []
         previous_tail: Path | None = None
-        for shot, info in zip(plan.shots, media):
-            if progress:
-                progress(shot.index + 1)
-            parts = _shot_pieces(ffmpeg, plan, shot, info, work, step_timeout, story=look.get("story") if portrait and isinstance(look,dict) and look.get("style")=="social" else None, pan=framing[shot.index] if framing else None, social=portrait and isinstance(look, dict) and look.get("style") == "social")
-            if shot.index > 0 and plan.transitions[shot.index - 1].frames:
-                pieces.append(_transition_piece(ffmpeg, plan, shot.index - 1, previous_tail, parts["head"],
-                                                work, step_timeout))
-                previous_tail.unlink()
-                parts["head"].unlink()
-            if "body" in parts:
-                pieces.append(parts["body"])
-            previous_tail = parts.get("tail")
+        social = portrait and isinstance(look, dict) and look.get("style") == "social"
+        local = local_media is not None and native_enabled()
+        sources = list(_piece_sources(plan.shots, framing)) if local else range(len(plan.shots))
+        batch = (local and preview and plan.width * plan.height <= 1280 * 720
+                 and os.environ.get("NEKO_RENDER_BATCH") != "0")
+        groups = iter(_groups(plan, sources, batch))
+
+        cache = None
+        directory = os.environ.get("NEKO_PIECE_CACHE")
+        if local and directory and local_media:
+            from .piece_cache import PieceCache
+            try:
+                cache = PieceCache(directory, local_media, plan, ffmpeg, social,
+                                   look.get("story") if social else None)
+            except OSError:
+                pass
+
+        def encode(group):
+            specs, results, writes = [], {}, {}
+            for shot in group:
+                pan = framing[shot.index] if framing else None
+                if cache:
+                    key = cache.key(shot, pan)
+                    dest = work / f"s{shot.index:04d}_body.mov"
+                    if cache.restore(key, dest):
+                        results[shot.index] = {"body": dest}
+                        continue
+                    if key:
+                        writes[key] = dest
+                results[shot.index] = _shot_pieces(
+                    ffmpeg, plan, shot, media[shot.index], work, step_timeout,
+                    story=look.get("story") if social else None,
+                    pan=pan, social=social,
+                    batch=specs if len(group) > 1 else None)
+            if specs:
+                _encode_group(ffmpeg, specs, step_timeout)
+            for key, dest in writes.items():
+                cache.save(key, dest)
+            return results
+
+        parallel = (local_media is not None and len(plan.shots) > 1
+                    and plan.width * plan.height <= 1920 * 1080 and parallel_enabled())
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import nullcontext
+        with ThreadPoolExecutor(max_workers=2) if parallel else nullcontext() as pool:
+            pending, ready, bodies = [], {}, {}
+            for shot in plan.shots:
+                if progress:
+                    progress(shot.index + 1)
+                source = sources[shot.index]
+                if source != shot.index:
+                    parts = {"body": bodies[source]}
+                else:
+                    if not ready:
+                        if pool:
+                            while len(pending) < 2 and (group := next(groups, None)):
+                                pending.append(pool.submit(encode, group))
+                            ready = pending.pop(0).result()
+                        else:
+                            ready = encode(next(groups))
+                    parts = ready.pop(shot.index)
+                if shot.index > 0 and plan.transitions[shot.index - 1].frames:
+                    pieces.append(_transition_piece(ffmpeg, plan, shot.index - 1, previous_tail, parts["head"],
+                                                    work, step_timeout))
+                    previous_tail.unlink()
+                    parts["head"].unlink()
+                if "body" in parts:
+                    bodies[shot.index] = parts["body"]
+                    pieces.append(parts["body"])
+                previous_tail = parts.get("tail")
+        if cache:
+            cache.prune()
         result = work / "out.mp4"
         if progress:
             progress(0)

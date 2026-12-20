@@ -1,11 +1,13 @@
 """Render shot-relative graphics and short generated audio accents."""
 from pathlib import Path
 import re
+from .frame_engine import caption_pen, layer_filter
 
 def compose(graph, inputs, plan, layers, project, work, fps):
     if not isinstance(layers, list) or len(layers)>40:
         raise ValueError('Invalid layers')
     v,a='v','a'
+    previous_audio = 0
     for i,item in enumerate(layers):
         if not isinstance(item,dict) or any(type(item.get(k)) is not int for k in ('shot','at','duration')):
             raise ValueError('Invalid layer timing')
@@ -21,7 +23,7 @@ def compose(graph, inputs, plan, layers, project, work, fps):
         if end<=start: continue
         kind=item.get('kind')
         if kind in ('image','badge'):
-            from PIL import Image,ImageDraw,ImageOps
+            from PIL import Image,ImageOps
             center={'top':.26,'center':.47,'bottom':.61}.get(item.get('position'))
             if center is None: raise ValueError('Invalid layer position')
             temp=work/f'graphic{i}.png'
@@ -34,7 +36,7 @@ def compose(graph, inputs, plan, layers, project, work, fps):
                 l,t,r,b=font.getbbox(label)
                 pad=round(plan.width*.021)
                 image=Image.new('RGBA',(r-l+pad*2,b-t+pad*2))
-                pen=ImageDraw.Draw(image)
+                pen=caption_pen(image)
                 pen.rounded_rectangle((0,0,image.width-1,image.height-1),radius=pad,fill='#ffdb70')
                 pen.text((pad-l,pad-t),label,font=font,fill='#17191d')
                 image.save(temp)
@@ -60,15 +62,21 @@ def compose(graph, inputs, plan, layers, project, work, fps):
             idx=inputs.count('-i')
             inputs.extend(['-ss',str(offset/1000),'-t',str((end-start)*rate),'-protocol_whitelist','file',
                            '-format_whitelist','mov,matroska,webm,matroska_webm,mp3,wav,aac,ogg,flac','-i',str(source)])
-            graph+=(f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={end-start:.6f},volume={gain/100},'
+            native = layer_filter(3, i, idx, previous_audio, round(start*1000), fps,
+                                  level=gain, duration=end-start) if rate == 1 else None
+            graph+=native or (f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={end-start:.6f},volume={gain/100},'
                     f'adelay={round(start*1000)}:all=1[fx{i}];[{a}][fx{i}]amix=inputs=2:duration=first:normalize=0,'
                     f'alimiter=limit=0.97:level=0:latency=1[mix{i}]')
             a=f'mix{i}'
+            previous_audio=i+1
         elif kind in ('bell','pop'):
             freq=1318 if kind=='bell' else 480
             length=min(.35 if kind=='bell' else .105,end-start)
-            graph+=f';sine=frequency={freq}:sample_rate=48000:duration={length:.6f},afade=t=out:st=0:d={length:.6f},adelay={round(start*1000)}:all=1[fx{i}];[{a}][fx{i}]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97:level=0:latency=1[mix{i}]'
+            native = layer_filter(4 if kind=='bell' else 5, i, 0, previous_audio,
+                                  round(start*1000), fps, duration=end-start)
+            graph+=native or f';sine=frequency={freq}:sample_rate=48000:duration={length:.6f},afade=t=out:st=0:d={length:.6f},adelay={round(start*1000)}:all=1[fx{i}];[{a}][fx{i}]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97:level=0:latency=1[mix{i}]'
             a=f'mix{i}'
+            previous_audio=i+1
         else: raise ValueError('Unknown layer')
     return graph,f'[{v}]',f'[{a}]'
 
@@ -223,6 +231,7 @@ def video_stack(inputs, plan, layers, project, fps, probe):
 
     graph=''
     label='[maincut]'
+    previous_video = 0
     for i,v in enumerate(sorted(inserts,key=lambda x:(x.get('z',x['lane']),x['shot']))):
         clip=plan.shots[v['shot']]
         frames=plan.total_frames if v.get('timeline') is True else clip.frames
@@ -236,7 +245,7 @@ def video_stack(inputs, plan, layers, project, fps, probe):
         w,h=(max(2,round(n*v['size']/200)*2) for n in (plan.width,plan.height))
         ox,oy=f"(W-w)*{v['x']}/100",f"(H-h)*{v['y']}/100"
         if v['kind']=='title':
-            from PIL import Image,ImageDraw
+            from PIL import Image
             from .cut_render import _font
             from .portrait_layout import balanced_lines
             text=v.get('label')
@@ -248,7 +257,7 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             font=styled_font(_font,round(plan.width*v['size']/1000),style)
             lines=balanced_lines(text,font.getlength,plan.width*.66)
             img=Image.new('RGBA',(plan.width,plan.height))
-            pen=ImageDraw.Draw(img)
+            pen=caption_pen(img)
             offset_text=0
             for j,line in enumerate(lines):
                 y=plan.height*v['y']/100+(j-(len(lines)-1)/2)*font.size*style.get('leading',123)/100
@@ -282,8 +291,14 @@ def video_stack(inputs, plan, layers, project, fps, probe):
         if v.get('keyframes') or 'mask' in v:
             graph+=_animated_layer(i,idx,v,label,plan,start,end,fps)
             label=f'[stack{i}]'
+            previous_video=i+1
             continue
-        graph+=(f";[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+        rate = _rate(v)
+        native = layer_filter(int('z' in v and v['kind'] != 'title'), i, idx, previous_video,
+                              start, fps, stop=end, width=w, height=h, x=v['x'], y=v['y'],
+                              level=v['opacity'], rate=rate)
+        previous_video=i+1
+        graph+=native or (f";[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:"
                 f"force_divisible_by=2,setsar=1,format=yuva420p,colorchannelmixer=aa={v['opacity']/100},"
                 f"setpts=PTS+{start}/{fps}/TB[ins{i}];{label}[ins{i}]overlay="
                 f"x={ox}:y={oy}:repeatlast=1:"

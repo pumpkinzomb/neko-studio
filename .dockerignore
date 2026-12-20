@@ -94,3 +94,10 @@ ops/**
 !web/public/site/space-grotesk-OFL.txt
 
 !web/public/OpenCut-LICENSE.txt
+
+!render-core/
+render-core/**
+!render-core/Cargo.toml
+!render-core/Cargo.lock
+!render-core/src/
+!render-core/src/*.rs
