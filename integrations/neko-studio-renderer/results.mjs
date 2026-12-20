@@ -13,6 +13,7 @@
 //   Access answer `Access-Control-Allow-Private-Network: true`.
 // - Tokens and the last port are kept in a 0600 file, so a restart (LaunchAgent
 //   KeepAlive) keeps unexpired links working when the port is still free.
+import {originals} from './originals.mjs';
 import {randomBytes} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {lstat, readFile, realpath} from 'node:fs/promises';
@@ -48,6 +49,7 @@ export function parseRange(header, size) {
  */
 export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, now = Date.now, log = () => {}} = {}) {
   const entries = new Map(); // token -> {file, expiresAt}
+  const sources = originals(now);
   let server = null, port = 0;
   const save = () => file ? writePrivateJson(file, {version: 1, port, entries: [...entries].map(([token, e]) => ({token, ...e}))}).catch((e) => log('could not save play links: ' + e.message)) : Promise.resolve();
   const prune = () => {
@@ -68,9 +70,10 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
     if (req.headers.host !== `127.0.0.1:${port}`) return deny(421);
     if (req.headers.origin !== origin) return deny(403);
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    const source = /^\/source\/([a-f0-9]{64})\/([a-f0-9]{64}\.[a-z0-9]+)$/.exec(url.pathname);
     const match = TOKEN.exec(url.pathname);
     if (req.method === 'OPTIONS') {
-      if (!match) return deny(403);
+      if (!match && !source) return deny(403);
       const headers = cors(req, {...base, 'Access-Control-Allow-Methods': 'GET, HEAD', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Max-Age': '600'});
       // Chrome Private Network Access / Local Network Access preflight.
       if (req.headers['access-control-request-private-network'] === 'true' || req.headers['access-control-request-local-network'] === 'true') {
@@ -81,6 +84,16 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
       return res.end();
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, cors(req, {...base, Allow: 'GET, HEAD, OPTIONS'})); return res.end(); }
+    if (source && req.method === 'GET') {
+      const item = await sources.get(source[1], 'local/' + source[2]);
+      if (!item) return deny(404);
+      if (item.status) return deny(item.status);
+      const headers = cors(req, {...base, 'Content-Length':item.bytes.length, 'Content-Type':'application/octet-stream'});
+      headers['Access-Control-Expose-Headers'] = 'X-Source-Name, Content-Length';
+      headers['X-Source-Name'] = encodeURIComponent(item.name);
+      res.writeHead(200, headers);
+      return res.end(item.bytes);
+    }
     const entry = match && entries.get(match[1]);
     if (!entry || entry.expiresAt <= now()) return deny(404);
     let info;
@@ -104,6 +117,7 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
   }
 
   return {
+    grantSources: sources.grant,
     get port() { return port; },
     /** Listens on 127.0.0.1, on the saved port when it is free, otherwise a random one. */
     async start() {

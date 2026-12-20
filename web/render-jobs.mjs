@@ -9,6 +9,7 @@
 // content id here, so the device never receives a server path, and the device
 // resolves every file by content id only.
 import {open, realpath, stat} from 'node:fs/promises';
+import {sourceBridge} from './source-bridge.mjs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {validateCut} from './cut-route.mjs';
@@ -180,7 +181,7 @@ export function checkResult(value, now = Date.now()) {
  * workHome  -> account work folder
  * signMedia -> (account, project, path) => short-lived URL on the media origin
  */
-export function createRenderJobs({renders, auth, workHome, signMedia, now = Date.now, claimPollMs = 5000}) {
+export function createRenderJobs({readDraft, renders, auth, workHome, signMedia, now = Date.now, claimPollMs = 5000}) {
   const deviceLimit = limiter(240, 60_000, now);
   const createLimit = limiter(30, 10 * 60_000, now);
   const hashes = new Map();
@@ -194,6 +195,8 @@ export function createRenderJobs({renders, auth, workHome, signMedia, now = Date
       set.add(done);
     });
   }
+  const sourceLimit = limiter(20, 60_000, now);
+  const bridge = sourceBridge(wake);
   const projectName = async (account, projectId) =>
     (await readSessionState(workHome(account))).sessions.find((s) => s.sessionId === projectId)?.projectName || projectId;
   const signedMedia = (job) => job.media.map((m) => m.source === 'server'
@@ -239,6 +242,8 @@ export function createRenderJobs({renders, auth, workHome, signMedia, now = Date
           return reply(res, 200, {job: {id: job.id, projectId: job.projectId, projectName: await projectName(account, job.projectId), label: job.label,
             recipe: job.recipe, media: signedMedia(job), leaseMs: RENDER_LEASE_MS}});
         }
+        const sources = bridge.claim(account, value.sourcePort);
+        if (sources) return reply(res, 200, {sources});
         const left = deadline - now();
         if (left <= 0) return reply(res, 204);
         await nextWake(account, Math.min(left, claimPollMs));
@@ -276,6 +281,21 @@ export function createRenderJobs({renders, auth, workHome, signMedia, now = Date
 
   /** /api/render-jobs* — signed-in browser session for `account`, same-origin already checked by the caller. */
   async function browser(req, res, url, account) {
+    if (url.pathname === '/api/render-jobs/sources' && req.method === 'POST') {
+      if (req.headers.origin !== url.origin) return reply(res, 403);
+      if (sourceLimit(account)) return reply(res, 429);
+      res.setHeader('Cache-Control', 'no-store');
+      const {value, error} = await readJson(req, DEVICE_BODY_LIMIT);
+      if (error) return reply(res, error);
+      const id = value?.project;
+      if (!readDraft || typeof id !== 'string' || !PROJECT.test(id) || !Array.isArray(value.ids)) return reply(res, 400);
+      if (!(await readSessionState(workHome(account))).sessions.some(s => s.sessionId === id)) return reply(res, 404);
+      const {data} = await readDraft(account, id);
+      const saved = new Set(mediaPaths(data));
+      const ids = [...new Set(value.ids)].filter(x => typeof x === 'string' && DEVICE_MEDIA.test(x) && saved.has(x)).slice(0, MAX_MEDIA);
+      const result = await bridge.request(account, ids);
+      return result ? reply(res, 200, result) : reply(res, 204);
+    }
     if (url.pathname === '/api/render-jobs' && req.method === 'GET') {
       const project = url.searchParams.get('project');
       if (project !== null && !PROJECT.test(project)) return reply(res, 400);

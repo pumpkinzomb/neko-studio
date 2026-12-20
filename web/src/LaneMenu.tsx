@@ -176,7 +176,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
         select({items,slots:locked?[]:[slot]});jump(start);
       }} style={{left:pct(start),width:pct(v.duration)}}>
       {v.keyframes?.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><b className="motion-diamond" key={k.ms} aria-hidden="true" style={{left:100*k.ms/v.duration+'%'}}>◆</b>)}
-      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,row?.type!=='audio'||!!row.hidden||!!v.hidden,v.rate,v.gain)}</button>
+      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,type!=='audio'||!!hidden||!!v.hidden,v.rate,v.gain)}</button>
   }))}
   {!locked&&!collapsed&&handles(lane)}
   {hover?.lane===lane&&<span className="drop-marker" data-snapped={hover.snapped} style={{left:pct(hover.ms)}}/>}

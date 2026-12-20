@@ -118,9 +118,10 @@ export function createApi(file) {
   };
   return {
     call,
-    async claim(wait = CLAIM_WAIT_S) {
-      const r = await call('POST', '/api/render-device/claim', {wait, ...info}, {timeout: (wait + 20) * 1000});
+    async claim(wait = CLAIM_WAIT_S, sourcePort) {
+      const r = await call('POST', '/api/render-device/claim', {wait, ...info, sourcePort}, {timeout: (wait + 20) * 1000});
       if (r.status === 204) return null;
+      if (sourcePort && r.status === 200 && r.json?.sources) return {sources:r.json.sources};
       if (r.status !== 200 || !r.json?.job) throw new Error(`Claim failed (HTTP ${r.status})`);
       return r.json.job;
     },
@@ -184,7 +185,11 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
     while (!signal?.aborted) {
       let job;
       try {
-        job = await api.claim(wait);
+        job = await api.claim(wait, !once && results ? results.port : undefined);
+        if (job?.sources) {
+          results.grantSources(job.sources, (await readConfig(p)).folders, p.index);
+          continue;
+        }
         backoff = 1000;
       } catch (e) {
         if (e instanceof ReauthError) { print(e.message); await agentPause(signal); return 1; }

@@ -20,12 +20,13 @@ import {place} from './laneEdit';
 import {independent,trackView,applyTrackView,timelineLength} from './independentTracks';
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
+import {fromRenderer,sourceName,type LinkState} from './rendererLinks';
 import {rememberFile,reopenFile,droppedHandles,filesWithHandles} from './localLinks';
 import {insertionPoint} from './mediaPlacement';
 import {ExportSettings,useOutput} from './ExportSettings';
 import {createError,useRenderJobs} from './PcRender';
 import {renderLookProblem} from '../render-look.mjs';
-import {tracks,activeItems,lockedChange,isSound} from './tracks';
+import {tracks,activeItems,lockedChange,isSound,isStill} from './tracks';
 import {InsertControls,InsertPreview} from './VideoInserts';
 import {visibleInserts,sliceInserts} from './videoLayers';
 import {captionStyle} from './captionDirection';
@@ -79,10 +80,18 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const grant=useRef({key:'',handle:''});
  const linked=useMemo(()=>localPaths(draft),[draft]);
  const grantKey=JSON.stringify([id,...linked.slice().sort()]);
+ const [issues,setIssues]=useState<Record<string,LinkState>>({});
+ const [linkRetry,recheckLinks]=useState(0);
+ useEffect(()=>{for(const f of local)sourceName(id,f.path,f.name)},[local,id]);
  const missingLocal=linked.filter(path=>!urls.current.has(path));
  useEffect(()=>{
    if(!active||!ready||!missingLocal.length)return;
    let stopped=false;
+   const controller=new AbortController();
+   const report=(path:string,state:LinkState)=>{
+     if(!stopped)setIssues(prev=>({...prev,[path]:state}));
+   };
+   setIssues(Object.fromEntries(missingLocal.map(path=>[path,'checking' as const])));
    async function reconnect(){
      for(const path of missingLocal){
        if(stopped)return;
@@ -90,15 +99,34 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
          const file=await reopenFile(id,path);
          if(!file||stopped)continue;
          const item=await connectFile(file);
+         if(item.path!==path)report(path,'changed');
          if(stopped||item.path!==path||urls.current.has(path))URL.revokeObjectURL(item.url);
          else {urls.current.set(path,item);setLocal([...urls.current.values()])}
-       }catch{/* Revoked, moved or unsupported files stay available for manual relinking. */}
+       }catch(e){if(e instanceof DOMException&&e.name==='NotFoundError')report(path,'missing')}
      }
-
+     const missing=missingLocal.filter(path=>!urls.current.has(path));
+     await fromRenderer(id,missing,controller.signal,async(file,path)=>{
+       const item=await connectFile(file,new Set([path]));
+       if(!item)return;
+       if(stopped||urls.current.has(path))URL.revokeObjectURL(item.url);
+       else {urls.current.set(path,item);setLocal([...urls.current.values()])}
+     },report).catch(()=>{/* Keep manual relinking available. */});
+     if(!stopped)setIssues(prev=>Object.fromEntries(Object.entries(prev).map(([k,v])=>[k,v==='checking'?'unknown':v])));
    }
    void reconnect();
-   return()=>{stopped=true};
- },[active,ready,grantKey]);
+   return()=>{stopped=true;controller.abort()};
+ },[active,ready,grantKey,linkRetry]);
+ async function replaceOriginal(path:string,file:File){
+   if(progress||reading.current||!missingLocal.includes(path))return;
+   const [item]=await linkLocal([file]);
+   if(!item||item.path===path||!mounted.current||liveDraft.current!==draft||urls.current.has(path))return;
+   if(isSound(path)!==isSound(item.path)||isStill(path)!==isStill(item.path)){
+     fail(t('같은 종류의 파일을 선택하세요.','Choose the same media type.'));return;
+   }
+   const old=sourceName(id,path)||path.slice(6,14);
+   if(!confirm(t(old+' → '+file.name+'\n이 원본을 쓰는 모든 구간을 교체할까요? 컷과 자막은 유지돼요. 길이와 싱크를 확인하세요.',old+' → '+file.name+'\nReplace all uses? Cuts and captions stay intact. Check duration and sync.')))return;
+   change(JSON.parse(JSON.stringify(draft,(k,v)=>k==='path'&&v===path?item.path:v)));
+ }
  async function linkLocal(files:File[],expected?:Set<string>){
    let skipped=0;
    const result:Artifact[]=[];
@@ -702,7 +730,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <nav className="nle-tabs" aria-label={t('편집 화면','Editor panes')}>{(['media','monitor','clip'] as const).map((x,i)=><button key={x} type="button" aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
  <fieldset className="nle-body" disabled={!ready||!!progress} data-pane={tab}>
  <EditorMedia onTimeline={openTimeline} outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v)}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
-   relink={files=>void linkLocal(files,new Set(missingLocal))} missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
+   issues={issues} retry={()=>recheckLinks(x=>x+1)} replace={(path,file)=>void replaceOriginal(path,file)} relink={files=>void linkLocal(files,new Set(missingLocal))} missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
  <Splitter axis="x" value={sizes.media} set={v=>resize('media',v)} label={t('미디어 패널 너비','Media panel width')} className="nle-split-media"/>
  <div className="nle-player">
  <div className="nle-player-bar">

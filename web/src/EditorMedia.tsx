@@ -1,4 +1,5 @@
 import {isReviewCut} from '../timeline.mjs';
+import {sourceName,type LinkState} from './rendererLinks';
 import {offlineSources} from './mediaPlacement';
 import {canRemember,pickLocalFiles} from './localLinks';
 import {useEffect, useRef, useState, type ChangeEvent, type ReactNode} from 'react';
@@ -83,8 +84,9 @@ function ImportMenu({t, onLink, onUpload, onTimeline}: {t: T; onTimeline:(file:F
   </div>;
 }
 
-export function EditorMedia({t, onTimeline, project, outputs, active: visible, assets, selected, select, add, linkLocal, relink, upload, missing, clips, starts, jump, clock}: {
+export function EditorMedia({t, onTimeline, project, outputs, active: visible, assets, selected, select, add, linkLocal, relink, upload, issues, retry, replace, missing, clips, starts, jump, clock}: {
   t: T; onTimeline:(file:File)=>void; project: string; outputs: Artifact[]; active: boolean; assets: Artifact[]; selected?: {project: string; path: string}; select: (v?: {project: string; path: string}) => void;
+  issues:Record<string,LinkState>; retry:()=>void; replace:(path:string,file:File)=>void;
   add: (f: Artifact) => void; linkLocal: (f: File[]) => void; relink: (f: File[]) => void; upload: (f: File[]) => void;
   missing: string[]; clips: Clip[]; starts: number[]; jump: (ms: number) => void; clock: (ms: number) => string;
 }) {
@@ -124,12 +126,15 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
       </li>)}</ol>
     </section>:<>
     {missing.length > 0 && <div className="nle-relink" role="alert">
-      <details><summary>{t('연결이 필요한 원본','Offline media')} · {offline.length}</summary>
+      <details open><summary>{t('원본 연결','Source links')} · {offline.length}</summary>
         {offline.map(({path,label,count})=><div className="nle-offline" key={path}>
-          {isSound(path)?<Music size={13}/>:<Film size={13}/>}<span>{label}</span>
+          {isSound(path)?<Music size={13}/>:<Film size={13}/>}<span title={sourceName(project,path)||label}>{sourceName(project,path)||label}</span>
           <small>{count?count+t('컷',' clips'):isSound(path)?t('음악','Audio'):t('레이어','Layer')}</small>
+          <strong data-reason={issues[path]}>{issues[path]==='changed'?t('파일 변경됨','File changed'):issues[path]==='missing'?t('파일을 찾을 수 없음','File not found'):issues[path]==='checking'?t('확인 중…','Checking…'):t('연결 확인 필요','Check connection')}</strong>
+          {issues[path]!=='checking'&&<label {...fileButton} onClick={localPicker(files=>replace(path,files[0]))}>{t('파일 선택','Choose file')}<input type="file" hidden accept={MEDIA_ACCEPT} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)replace(path,f)}}/></label>}
         </div>)}
       </details>
+      <button type="button" onClick={retry} disabled={missing.some(p=>issues[p]==='checking')}>{t('다시 확인','Check again')}</button>
       <label {...fileButton} onClick={localPicker(relink)}>{t('원본 다시 연결', 'Relink files')}<input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) relink(list); }}/></label>
     </div>}
     {!originals.length ? !missing.length&&<DropZone t={t} onFiles={linkLocal}/> : <>

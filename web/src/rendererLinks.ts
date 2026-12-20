@@ -1,0 +1,45 @@
+// No persistent copy. Ask the account server only for a short-lived grant;
+// original bytes travel solely over loopback. Manual relinking always remains.
+export type LinkState='checking'|'changed'|'missing'|'unknown';
+export function sourceName(project:string,id:string,name?:string){
+  try{
+    const key='neko.source.'+project+':'+id;
+    if(name)localStorage.setItem(key,name);
+    return localStorage.getItem(key);
+  }catch{return null}
+}
+export async function fromRenderer(project:string, ids:string[], signal:AbortSignal, attach:(file:File,id:string)=>Promise<void>,report?:(id:string,state:LinkState)=>void){
+  if(!ids.length || signal.aborted)return;
+  const response=await fetch('/api/render-jobs/sources',{method:'POST',signal,cache:'no-store',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({project,ids:ids.slice(0,100)})});
+  if(response.status!==200)return;
+  const grant=await response.json();
+  const {port,token}=grant;
+  if(!Number.isInteger(port)||port<1024||port>65535||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!Array.isArray(grant.ids))return;
+  const allowed=new Set(grant.ids);
+  let first=true, budget=512*1024**2;
+  for(const id of ids.slice(0,100)){
+    if(signal.aborted||budget<=0)return;
+    if(!allowed.has(id)||!/^local\/[a-f0-9]{64}\.[a-z0-9]+$/.test(id))continue;
+    const url='http://127.0.0.1:'+port+'/source/'+token+'/'+id.slice(6);
+    const read=()=>fetch(url,{signal,cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
+    let r=await read();
+    // The two long-poll replies can arrive in either order.
+    for(let i=0;first&&r.status===404&&i<3&&!signal.aborted;i++){
+      await new Promise(resolve=>setTimeout(resolve,200*(i+1)));
+      r=await read();
+    }
+    first=false;
+    if(r.status===409||r.status===410)report?.(id,r.status===409?'changed':'missing');
+    const size=Number(r.headers.get('Content-Length'));
+    if(!r.ok||!Number.isSafeInteger(size)||size<=0||size>budget){
+      await r.body?.cancel();continue;
+    }
+    budget-=size;
+    const name=decodeURIComponent(r.headers.get('X-Source-Name')||id.slice(6));
+    const ext=id.split('.').pop()!;
+    const type:Record<string,string>={m4a:'audio/mp4',mp3:'audio/mpeg',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
+    const data=await r.blob();
+    if(!signal.aborted&&data.size===size)await attach(new File([data],name,{type:type[ext]||''}),id);
+  }
+}

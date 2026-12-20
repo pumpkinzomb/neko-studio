@@ -272,6 +272,38 @@ describe('serve', () => {
 });
 
 describe('play links (results.mjs)', () => {
+  it('limits local originals to the Studio origin, a single read, exact bytes and expiry',async()=>{
+    const d=await sub('originals'), origin='https://studio.test';
+    let time=0;
+    const server=createResultServer({origin,now:()=>time});
+    const file=path.join(d,'song.m4a'), token='a'.repeat(64);
+    const bytes=randomBytes((4<<20)+19);
+    await writeFile(file,bytes);
+    const id=await mediaId(file);
+    try{
+      await server.start();
+      const get=(site=origin)=>fetch('http://127.0.0.1:'+server.port+'/source/'+token+'/'+id.slice(6),{headers:{origin:site}});
+      assert.equal((await get()).status,404);
+      server.grantSources({token,ids:[id]},[d]);
+      assert.equal((await get('https://other.test')).status,403);
+      const r=await get();
+      assert.equal(r.headers.get('x-source-name'),'song.m4a');
+      assert.ok(bytes.equals(Buffer.from(await r.arrayBuffer())));
+      assert.equal((await get()).status,404);
+      server.grantSources({token,ids:[id]},[d]);
+      time+=120001;
+      assert.equal((await get()).status,404);
+      const index=path.join(d,'.index');
+      server.grantSources({token,ids:[id]},[d],index);
+      assert.equal((await get()).status,200);
+      await writeFile(file,'changed');
+      server.grantSources({token,ids:[id]},[d],index);
+      assert.equal((await get()).status,409);
+      await rm(file);
+      server.grantSources({token,ids:[id]},[d],index);
+      assert.equal((await get()).status,410);
+    } finally {await server.close()}
+  });
   const ORIGIN = 'https://studio.example';
   const raw = (port, route, {method = 'GET', headers = {}} = {}) => new Promise((resolve, reject) => {
     // node:http so Host and Origin can be set freely.

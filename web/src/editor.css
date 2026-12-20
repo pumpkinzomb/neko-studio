@@ -330,8 +330,13 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .nle-tile .nle-name{display:block;line-height:22px;min-height:22px;padding-right:25px;width:100%;box-sizing:border-box}
 .manual.nle .nle-tile .m-append:hover{color:var(--canvas);background:var(--ink)}
 .manual.nle .nle-tile:not(:hover,:focus-within) .m-append{pointer-events:none}
-.manual.nle .nle-offline{display:flex;align-items:center;gap:6px;margin-top:7px;font-size:12px}
-.manual.nle .nle-offline span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1}
+.manual.nle .nle-offline{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line);font-size:12px}
+.manual.nle .nle-offline strong{flex:1 0 52%;font-weight:500;color:var(--muted)}
+.manual.nle .nle-offline strong:is([data-reason=changed],[data-reason=missing]){color:var(--red)}
+.manual.nle .nle-offline small{margin-right:auto}
+.manual.nle .nle-relink .nle-offline label{font-size:11px;padding:3px 6px;box-sizing:border-box}
+.manual.nle .nle-relink details{min-width:0;max-height:clamp(150px,32vh,350px);overflow:auto}
+.manual.nle .nle-offline span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1 1 58%;min-width:0}
 .manual.nle .nle-relink summary{cursor:pointer}
 .manual.nle .nle-relink label{min-height:28px;align-items:center}
 .manual.nle .m-monitor{position:relative}

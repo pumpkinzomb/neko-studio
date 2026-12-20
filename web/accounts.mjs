@@ -118,7 +118,7 @@ const mcpPython=()=>({command:process.env.VIMAX_PYTHON_CMD||path.resolve(root,'.
 const mcp=createStudioMcp({...accountPaths(base),auth:stores.auth,storesFor:id=>stores.forAccount(id),secretKey:await secretFile('.vimax/mcp-client.key'),
   signMedia:(account,project,file)=>media.seal(account,project,file),renders:stores.renders,publishStatus:account=>publishingGateway.overview(account),python:mcpPython});
 // Render jobs for the user's own PC (integrations/neko-studio-renderer). The PC gets signed media URLs for its job's files only.
-const renderJobs=createRenderJobs({renders:stores.renders,auth:stores.auth,workHome:accountPaths(base).workHome,signMedia:(account,project,file)=>media.sign(account,project,file)});
+const renderJobs=createRenderJobs({readDraft:(account,id)=>stores.forAccount(account).edits('timeline').read(id),renders:stores.renders,auth:stores.auth,workHome:accountPaths(base).workHome,signMedia:(account,project,file)=>media.sign(account,project,file)});
 const terms='<a href="/site/privacy.html" target="_blank" rel="noreferrer">개인정보처리방침</a> · <a href="/site/terms.html" target="_blank" rel="noreferrer">이용약관</a>';
 /** Production social buttons, or the legacy local name/password page (NEKO_LOGIN_MODE=password). */
 function page(note='',signup=false){

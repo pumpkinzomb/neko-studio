@@ -188,7 +188,7 @@ async function setup() {
   const auth = createPgAuthStore(pg.db, {now});
   const renders = createPgRenderStore(pg.db, {now});
   const signed = [];
-  const routes = createRenderJobs({renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
+  const routes = createRenderJobs({readDraft:async (account,id)=>({data:account==='alice'&&id==='p1'?{clips:[{path:DEVICE}]}:null}), renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
     signMedia: (account, project, file) => { signed.push([account, project, file]); return `http://127.0.0.1:9/media/${account}?session=${project}&path=${encodeURIComponent(file)}`; }});
   const server = createServer((req, res) => {
     const url = new URL(req.url, ORIGIN);
@@ -213,6 +213,23 @@ async function setup() {
 }
 
 describe('render job API', () => {
+  it('rendezvous requires same origin, saved IDs and the matching render account', async () => {
+    const {call,grant}=await setup();
+    const pc=await grant('alice',['render']), other=await grant('bobby',['render']);
+    const route='/api/render-jobs/sources', method='POST';
+    const ids=[DEVICE,'local/'+'b'.repeat(64)+'.mp4','../x'];
+    const body={project:'p1',ids};
+    expect((await call(route,{method,body,origin:'https://other.test'})).status).toBe(403);
+    expect((await call(route,{method,body:{...body,project:'unknown'}})).status).toBe(404);
+    expect((await call(route,{method,body:{...body,ids:ids.slice(1)}})).status).toBe(204);
+    const claim=(device,wait)=>call('/api/render-device/claim',{method,body:{wait,sourcePort:53210},token:device.tokens.access_token});
+    const pending=call(route,{method,body});
+    expect((await claim(other,0)).status).toBe(204);
+    const result=await claim(pc,2);
+    expect(result.json.sources.ids).toEqual([DEVICE]);
+    expect((await pending).json).toEqual({port:53210,token:result.json.sources.token,ids:[DEVICE]});
+    expect((await claim(pc,0)).status).toBe(204);
+  });
   it('queues a job, hands it to the render PC of the same account only, and records the result', async () => {
     const {call, grant, signed, upload} = await setup();
     await upload('alice', 'a.mp4', 'server-video');

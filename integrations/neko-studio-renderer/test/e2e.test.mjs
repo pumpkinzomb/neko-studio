@@ -115,7 +115,10 @@ it('renders a server upload plus a device-linked file on this PC', {timeout: 300
   assert.equal(video.height, done.result.height);
   assert.ok(Math.abs(Number(probe.format.duration) - 2) < 0.3, 'duration ' + probe.format.duration);
   // The server upload was verified into the content-addressed cache.
-  assert.equal((await readdir(path.join(dir, 'cache'))).length, 1);
+  const cached = (await mediaId(path.join(uploads,'clip.mp4'))).slice(6);
+  const cache = path.join(dir,'cache');
+  assert.deepEqual((await readdir(cache)).filter(name => name !== 'pieces-v1'), [cached]);
+  assert.deepEqual(await readFile(path.join(cache,cached)), await readFile(path.join(uploads,'clip.mp4')));
 });
 
 it('renders music (device soundtrack + server timeline audio), 0.34x slow motion, and serves a play link', {timeout: 300_000}, async (t) => {
