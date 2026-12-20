@@ -36,6 +36,11 @@ export function validMusic(music, local=false) {
 }
 export function validateCut({shots, transitions, sessionId, portrait, preview, look, music}, local=false) {
   if (!validMusic(music, local)) return false;
+  if (look?.renderRange !== undefined) {
+    const {startFrame, endFrame} = look.renderRange ?? {};
+    if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) ||
+        startFrame < 0 || endFrame <= startFrame || endFrame > 3600 * 60) return false;
+  }
   const settings = look?.output;
   if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings))) return false;
   const {resolution=1080,fps=30,quality='standard'} = settings ?? {};
@@ -133,7 +138,7 @@ export function createLocalRenderer(choose=selectOriginals){
     const reuse=cached?.base===base;
     const files=reuse?cached.files:await choose();
     if(!Array.isArray(files)||!files.length||files.length>500)throw Error('Missing files');
-    const payload={files,output,preview,recipe:{version:1,job:{...rest,sessionId,preview}}};
+    const payload={files,output,preview,recipe:{version:rest.look?.renderRange?2:1,job:{...rest,sessionId,preview}}};
     await new Promise((resolve,reject)=>{
       const proc=execFile(python.command,[...python.args,'-m','agent_runtime.local_render','--stdio'],
         {cwd:root,env,timeout:900000,maxBuffer:262144},err=>err?reject(err):resolve());

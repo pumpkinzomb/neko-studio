@@ -1,3 +1,5 @@
+import {wavePath,type MusicMap} from './musicMap';
+import {useMemo} from 'react';
 import {type EffectProps,EffectButtons,capture,pasteInsert} from './EffectClipboard';
 import {MotionTools,MaskPad} from './MotionTools';
 import {maskStyle,type LayerMask} from './layerMask';
@@ -46,8 +48,17 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put}:{
  </StageItem>
 }
 
-export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
- jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
+function AudioStrip({map,item,now,jump,ko}:{map:MusicMap;item:Insert;now:number;jump:(ms:number)=>void;ko:boolean}){
+ const path=useMemo(()=>wavePath(map.wave,item.sourceMs/1000,item.duration*(item.rate??1)/1000,360,false),[map,item.sourceMs,item.duration,item.rate]);
+ return <div className="music-strip">
+   <svg viewBox="0 0 360 64" preserveAspectRatio="none" aria-hidden="true"><path d={path} stroke="currentColor" strokeWidth={1.2} fill="none"/></svg>
+   <i style={{left:Math.max(0,Math.min(100,now*100/item.duration))+'%'}}/>
+   <input aria-label={ko?'음악 재생 위치':'Seek music'} type="range" min={0} max={item.duration} step={1} value={Math.min(item.duration,Math.max(0,now))} onChange={e=>jump(item.at+Number(e.target.value))}/>
+ </div>
+}
+
+export function InsertControls({maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
+ maps:Record<string,MusicMap|null>;jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
 }){
  const items=c.inserts??[];
  const t=(k:string,e:string)=>ko?k:e;
@@ -63,7 +74,7 @@ export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko
     if(blocked)return;
     update({inserts:[...items,{lane,path,at,duration:Math.min(3000,gap),sourceMs:0,x:text?50:10,y:text?50:30,size:text?60:40,opacity:100,label:text?t('새 텍스트','New text'):undefined}]});
    }
-   return <section key={lane}><b>{row.name}{row.locked?' 🔒':''}</b>
+   return <section key={lane} className={audio?'music-layer':''}><b>{row.name}{row.locked?' 🔒':''}</b>
     {text?<button disabled={blocked} onClick={()=>add('')}>＋ {t('텍스트','Text')}</button>:
     <select disabled={blocked} aria-label={row.name} value="" onChange={e=>{const file=sources.find(f=>f.path===e.target.value);if(file)importSource(file,lane,Math.round(time))}}>
     <option value="">＋ {audio?t('오디오','Audio'):t('영상 · 이미지','Video / image')}</option>
@@ -81,8 +92,17 @@ export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko
        const next={...v,...patch};
        if(!row.locked&&canPlace(c,next,v))update({inserts:items.map(x=>x===v?next:x)});
       };
-      return <details key={i} open={time>=v.at&&time<v.at+v.duration}>
-       <summary>{(v.at/1000).toFixed(2)} · {v.label??v.path.split('/').pop()}</summary>
+      const file=assets.find(f=>f.path===v.path);
+      const map=file&&maps[file.url];
+      return <details key={i} open={active||list.length===1}>
+       <summary title={file?.name}>{audio?'♫ ':''}{v.label||file?.name||v.path.split('/').pop()}</summary>
+       <div className="insert-fields">
+       {audio&&<>
+        <small>{file?.name??t('원본 연결 필요','Offline')} · {(v.duration/1000).toFixed(2)} s</small>
+        {map&&<AudioStrip map={map} item={v} now={ms} jump={jump} ko={ko}/>}
+        <label className="music-level"><span>{t('볼륨','Volume')} <strong>{v.gain??100}%</strong></span>
+          <input type="range" disabled={row.locked} min={0} max={100} value={v.gain??100} onChange={e=>put({gain:+e.target.value})}/></label>
+       </>}
        <EffectButtons effects={effects} ko={ko} kind={row.type} locked={row.locked} read={()=>capture(row.type,v)} apply={e=>put(pasteInsert(e,row.type,v))}/>
        {!audio&&<div className="motion-keys">
         <button type="button" disabled={row.locked||!active||full} aria-pressed={exact}
@@ -120,15 +140,16 @@ export function InsertControls({effects,jump,pause,importSource,c,assets,time,ko
         </select></label>}
        {text?<RangeInput disabled={row.locked} limit={100} label={row.name} value={v.label??''} style={v.typography} put={(label,typography)=>put({label,typography})}/>:null}
        {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}
-       <button disabled={row.locked} onClick={()=>put({hidden:!v.hidden})}>{v.hidden?t('표시','Show'):t('숨기기','Hide')}</button>
-       <button disabled={row.locked} onClick={()=>update({inserts:items.filter(x=>x!==v)})}>{t('제거','Remove')}</button>
+       <div className="insert-actions"><button disabled={row.locked} onClick={()=>put({hidden:!v.hidden})}>{audio?(v.hidden?t('음소거 해제','Unmute clip'):t('음소거','Mute clip')):v.hidden?t('표시','Show'):t('숨기기','Hide')}</button>
+       <button disabled={row.locked} onClick={()=>update({inserts:items.filter(x=>x!==v)})}>{t('제거','Remove')}</button></div>
        {(['at','sourceMs','duration'] as const).map((k,j)=>k==='sourceMs'&&(text||isStill(v.path))?null:
         <label key={k}>{(ko?['타임라인 시작 (초)','원본 시작 (초)','길이 (초)']:['Timeline start (s)','Source in (s)','Length (s)'])[j]}
         <input disabled={row.locked} type="number" step=".001" min={0} value={v[k]/1000}
          onChange={e=>put({[k]:Math.min(86400000,Math.max(0,Math.round(+e.target.value*1000)))})}/></label>)}
-       {(['size','x','y','opacity','gain'] as const).map((k,j)=>audio!==(k==='gain')?null:
+       {(['size','x','y','opacity','gain'] as const).map((k,j)=>audio||k==='gain'?null:
         <label key={k}>{(ko?['크기','가로','세로','불투명도','음량']:['Size','X','Y','Opacity','Volume'])[j]} {Math.round(pose[k]??100)}%
-        <input disabled={frozen} onPointerDown={pause} type="range" min={k==='size'?(text?30:10):0} max={100} value={Math.round(pose[k]??100)} onChange={e=>put(k==='gain'?{gain:+e.target.value}:setPose(v,ms,{[k]:+e.target.value}))}/></label>)}
+        <input disabled={frozen} onPointerDown={pause} type="range" min={k==='size'?(text?30:10):0} max={100} value={Math.round(pose[k]??100)} onChange={e=>put(setPose(v,ms,{[k]:+e.target.value}))}/></label>)}
+       </div>
       </details>
     })}
    </section>

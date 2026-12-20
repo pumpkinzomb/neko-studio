@@ -37,3 +37,10 @@ it('keeps markers in sync on MCP edits, validates IDs and includes snap targets'
  expect(()=>checkTimeline({...base,markers:[...base.markers!,...base.markers!]})).toThrow();
  expect(()=>checkTimeline({...base,markers:[{...base.markers![0],at:-1}]})).toThrow();
 });
+it('inserts before the selected cut and keeps earlier markers and locked media in place',()=>{
+ const prev={...base,markers:[{at:5999,label:'before',color:2,id:'before'},...base.markers!]};
+ const next=applyTimeline(prev,{type:'clipAdd',index:2,clip:{...base.clips[0],id:'new'}});
+ const result=rippleEdit(prev,next,2)!;
+ expect(result.markers?.map(m=>m.at)).toEqual([5999,9633]);
+ expect(result.overlays?.map(v=>v.at)).toEqual([9500,6500]);
+});

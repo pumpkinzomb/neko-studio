@@ -403,3 +403,20 @@ def test_device_render_combines_clip_audio_music_and_timeline_track_under_the_fa
     assert m[2] > m[0]  # the timeline track mixes on top of the music
     tail = audio_peaks(mixed, 3.0, 30)
     assert tail[-1] < 0.25 * tail[23]  # the end fade also covers the music
+
+
+@needs_ffmpeg
+def test_render_range_frame_boundaries_and_audio(media, tmp_path):
+    out = tmp_path / 'excerpt.mp4'
+    shots = [dict(path=str(media/'talk.mp4'), startMs=0, durationMs=1500,
+                  cues=[dict(startMs=250, endMs=750, text='First'), dict(startMs=1100, endMs=1300, text='Later')])]
+    result = render_cut(shots, [], out, portrait=False, preview=True, fps=24,
+                        look={'renderRange': {'startFrame': 12, 'endFrame': 24}})
+    video, audio = probe(out)
+    assert int(video['nb_read_frames']) == 12
+    assert abs(float(audio['duration']) - .5) < .025
+    assert result['durationMs'] == 500
+    assert result['cues'] == [dict(startMs=0, endMs=250, text='First')]
+    with pytest.raises(ValueError, match='Invalid render range'):
+        render_cut(shots, [], tmp_path/'invalid.mp4', fps=24,
+                   look={'renderRange': {'startFrame': 8, 'endFrame': 8}})

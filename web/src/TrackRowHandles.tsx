@@ -34,13 +34,13 @@ export function useTrackSize(project:string,enabled:Track[],ko:boolean,fxRows:st
     window.addEventListener('blur',cancel);window.addEventListener('keydown',escape);
     return ()=>{window.removeEventListener('blur',cancel);window.removeEventListener('keydown',escape)};
  },[key]);
- const gridTemplateRows=['24px',...rows.map(r=>height(r)+'px')].join(' ');
+ const gridTemplateRows=['21px','24px',...rows.map(r=>height(r)+'px')].join(' ');
  const handles=<div className="row-sizes" style={{gridTemplateRows}}>
   {rows.map((row,i)=>collapsed.has(row)?null:<div key={row} role="separator" aria-orientation="horizontal"
     aria-label={names[row]+(ko?' 트랙 높이':' track height')} tabIndex={0}
     title={ko?'드래그로 높이 조절 · 두 번 클릭하면 기본 높이':'Drag to resize · Double-click to reset'}
     aria-valuemin={minimum(row)} aria-valuemax={maximum(row)} aria-valuenow={height(row)}
-    data-track={row} data-active={active===row} style={{gridRow:i+2}}
+    data-track={row} data-active={active===row} style={{gridRow:i+3}}
     onPointerDown={e=>{
       if(e.button!==0||drag.current)return;
       e.preventDefault();e.stopPropagation();

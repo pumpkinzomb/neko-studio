@@ -57,6 +57,7 @@ web/src/**
 !web/src/**/*.tsx
 !web/src/**/*.ts
 !web/src/**/*.css
+!web/src/tempo.wasm
 !web/public/
 web/public/**
 !web/public/*.svg

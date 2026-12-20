@@ -15,3 +15,13 @@ it('advances one second at every selectable frame rate',()=>{
   expect(ms).toBe(1000);
  }
 });
+import {wheelScale,zoomOffset} from './TimelineZoom';
+it('zooms under the pointer without moving the time under it',()=>{
+ const before=7.5,after=wheelScale(before,-80,false);
+ expect(after).toBeGreaterThan(before);
+ const left=zoomOffset(410,125,after/before);
+ expect((left+125)/after).toBeCloseTo((410+125)/before);
+ expect(wheelScale(after,80,false)).toBeCloseTo(before);
+ expect(wheelScale(64,-100,true)).toBe(64);
+ expect(wheelScale(1,100,false)).toBe(1);
+});

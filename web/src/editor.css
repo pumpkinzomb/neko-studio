@@ -101,7 +101,7 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .nle-badge{position:absolute;top:5px;left:5px;display:inline-flex;align-items:center;gap:2px;padding:1px 5px;border-radius:5px;background:rgb(0 0 0 / 62%);color:#fff;font-size:9.5px;font-style:normal;font-weight:650}
 .manual.nle .nle-badge.is-local{left:auto;right:5px}
 .manual.nle .nle-kind{position:absolute;bottom:5px;left:6px;color:#fff;opacity:.85}
-.manual.nle .nle-tile .m-append{position:absolute;top:calc((100% - 22px) / 2 - 14px);right:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:var(--ink);color:var(--canvas);opacity:0;transition:opacity .15s;flex:none}
+.manual.nle .nle-tile .m-append{position:absolute;bottom:0;right:0;display:grid;place-items:center;width:22px;height:22px;padding:0;border:1px solid var(--line-strong);border-radius:6px;background:var(--sidebar);color:var(--ink);opacity:0;transition:opacity .15s;flex:none}
 .manual.nle .nle-tile:is(:hover,:focus-within) .m-append{opacity:1}
 @media (hover:none){.manual.nle .nle-tile .m-append{opacity:1}}
 .manual.nle .nle-hint{color:var(--muted);font-size:11.5px;line-height:1.45;opacity:1}
@@ -258,12 +258,22 @@ html.nle-open,html.nle-open body{overflow:hidden}
 /* Keep the project card surfaces and controls inside the full-screen workspace. */
 .manual.nle .nle-origin{max-width:150px;font-size:12px;border-radius:8px;background:var(--surface-soft);padding:5px}
 .manual.nle .nle-source{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
-.manual.nle .nle-outputs{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface-soft)}
-.manual.nle .nle-outputs summary{cursor:pointer;font-size:12px;font-weight:600}
-.manual.nle .nle-outputs video{width:100%;max-height:180px;margin-top:8px;border-radius:7px}
-.manual.nle .nle-outputs>div{display:flex;align-items:center;gap:6px;margin-top:6px}
-.manual.nle .nle-outputs button{display:block;min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.manual.nle .nle-outputs a{padding:5px 9px;color:var(--ink)}
+.manual.nle .nle-library{display:grid;grid-template-columns:1fr 1fr;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);padding:3px;gap:3px}
+.manual.nle .nle-library button{display:flex;gap:6px;justify-content:center;align-items:center;min-height:32px;padding:4px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:12px}
+.manual.nle .nle-library small{font-size:11px;font-variant-numeric:tabular-nums}
+.manual.nle .nle-library button[aria-pressed=true]{color:var(--ink);background:var(--canvas);border-color:var(--line);box-shadow:0 1px 3px #0001}
+.manual.nle .nle-versions{display:flex;flex-direction:column;gap:10px;min-width:0}
+.manual.nle .nle-versions video{width:100%;aspect-ratio:16/9;background:#090909;border-radius:8px}
+.manual.nle .nle-versions strong,.manual.nle .nle-versions b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual.nle .nle-versions>div{display:flex;gap:8px}
+.manual.nle .nle-versions>div button{flex:1;justify-content:center;gap:6px}
+.manual.nle .nle-versions a{display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;height:34px;width:36px;color:var(--ink)}
+.manual.nle .nle-versions ol{list-style:none;margin:4px 0 0;padding:10px 0 0;border-top:1px solid var(--line);display:grid;gap:5px;grid-template-columns:minmax(0,1fr)}
+.manual.nle .nle-versions li button{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:9px 10px;text-align:left;background:transparent;border:1px solid transparent;color:var(--ink)}
+.manual.nle .nle-versions li button:hover,.manual.nle .nle-versions a:hover{background:var(--surface-soft)}
+.manual.nle .nle-versions li button[aria-pressed=true]{background:var(--surface-soft);border-color:var(--muted)}
+.manual.nle .nle-versions time{grid-column:1/-1;color:var(--muted);font-size:11px}
+.manual.nle .nle-versions em{font-weight:600;font-style:normal;font-size:10px;padding:2px 6px;border-radius:6px;color:var(--canvas);background:var(--ink)}
 .manual.nle label[tabindex]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .manual.nle .nle-clip-tabs{flex-wrap:wrap}
 .manual.nle .nle-clip-tabs button{white-space:nowrap}
@@ -283,7 +293,7 @@ html.nle-open,html.nle-open body{overflow:hidden}
  .manual.nle .nle-sync-pop{position:fixed;left:8px;right:8px;top:48px;width:auto}
 }
 @media(pointer:coarse){
- .manual.nle .nle-tile .m-append{opacity:1;width:42px;height:42px}
+ .manual.nle .nle-tile .m-append{opacity:1;width:36px;height:36px}
  .manual.nle .nle-tl-bar button{min-height:38px;min-width:38px}
 }
 .manual.nle .nle-preview{display:grid;gap:6px;background:var(--surface-soft);padding:8px;border-radius:10px;border:1px solid var(--line)}
@@ -293,13 +303,14 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .main-lane button{container-type:inline-size}
 .manual.nle .main-lane button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue)}
 .manual.nle .main-lane .clip-poster{float:left;height:100%;width:42%;max-width:76px;margin-right:6px;object-fit:cover;pointer-events:none;border-radius:3px}
-@container(max-width:55px){.manual.nle .main-lane .clip-poster{display:none}}
+
 .manual.nle .main-lane button{justify-content:flex-start;gap:0}
 .manual.nle .main-lane .clip-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left;font-weight:550;pointer-events:none}
 .manual.nle .main-lane .clip-poster{flex:none;height:calc(100% - 3px);width:min(34%,76px)}
 .manual.nle .main-lane button:has(.clip-poster) .clip-wave{left:calc(min(34%,76px) + 12px);width:calc(100% - min(34%,76px) - 16px)}
 @container(max-width:72px){
- .manual.nle .main-lane .clip-poster{display:none}
+ .manual.nle .main-lane .clip-poster{position:absolute;inset:0;width:100%;height:100%;margin:0;border-radius:2px;opacity:.86}
+ .manual.nle .main-lane button:has(.clip-poster) .clip-name{display:none}
  .manual.nle .main-lane button:has(.clip-poster) .clip-wave{left:0;width:100%}
 }
 @media(max-width:760px){
@@ -308,3 +319,109 @@ html.nle-open,html.nle-open body{overflow:hidden}
  .manual.nle .nle-tl-bar{padding-inline:6px;gap:4px}
  .manual.nle .nle-tl-bar button{padding-inline:6px}
 }
+
+/* Scroll the bin as one column. Never compress controls below their contents. */
+.manual.nle .nle-media>*{flex-shrink:0;min-width:0}
+.manual.nle .nle-media .nle-drop.is-compact{flex-wrap:nowrap;justify-content:center;min-height:38px;padding:8px}
+.manual.nle .nle-media .nle-drop.is-compact b{flex:initial}
+.manual.nle .nle-media .nle-drop-icon{width:18px;height:18px;background:none;color:var(--muted)}
+.manual.nle .nle-media .nle-grid{gap:14px 10px}
+.manual.nle .nle-media .nle-tile{display:block;min-width:0}
+.manual.nle .nle-tile .nle-name{display:block;line-height:22px;min-height:22px;padding-right:25px;width:100%;box-sizing:border-box}
+.manual.nle .nle-tile .m-append:hover{color:var(--canvas);background:var(--ink)}
+.manual.nle .nle-tile:not(:hover,:focus-within) .m-append{pointer-events:none}
+.manual.nle .nle-offline{display:flex;align-items:center;gap:6px;margin-top:7px;font-size:12px}
+.manual.nle .nle-offline span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1}
+.manual.nle .nle-relink summary{cursor:pointer}
+.manual.nle .nle-relink label{min-height:28px;align-items:center}
+.manual.nle .m-monitor{position:relative}
+.manual.nle .nle-drop-feedback{position:absolute;inset:8px;z-index:10;pointer-events:none;border:2px dashed var(--blue);border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--surface) 82%,transparent);font-weight:650}
+.manual.nle .mx-lanes .main-lane>.nle-insertion{position:absolute;z-index:9;top:0;bottom:0;width:3px;transform:translateX(-50%);background:var(--blue);pointer-events:none;box-shadow:0 0 0 1px var(--canvas)}
+.manual.nle .mx-lanes .main-lane button:has(.clip-poster){padding-inline:0;isolation:isolate}
+.manual.nle .main-lane button[aria-pressed=true]:has(.clip-poster)::after{content:'';pointer-events:none;position:absolute;inset:0;box-shadow:inset 0 0 0 2px var(--blue);border-radius:3px}
+.manual.nle .mx-tools .nle-fps{margin-left:auto;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;color:var(--muted)}
+.manual.nle .mx-tools .nle-fps select{width:auto;padding:4px 5px;cursor:pointer;color:var(--ink);font-size:12px}
+.manual.nle .nle-inspector .export-settings{display:grid;gap:8px;border:0}
+.manual.nle .nle-inspector .export-settings label{flex-direction:row;justify-content:space-between}
+.manual.nle .nle-inspector .export-settings select{min-width:112px}
+@media (hover:none),(pointer:coarse){
+ .manual.nle .nle-tile:not(:hover,:focus-within) .m-append{pointer-events:auto}
+ .manual.nle .nle-tile .nle-name{line-height:36px;min-height:36px;padding-right:38px}
+}
+
+/* Keep inspector actions together at narrow panel widths. */
+.manual.nle .nle-inspector{container:inspector / inline-size}
+.manual.nle .nle-inspector>*{min-width:0;flex-shrink:0}
+.manual.nle .nle-clip-head{display:flex;align-items:center;gap:10px}
+.manual.nle .nle-clip-head small{white-space:nowrap}
+.manual.nle .nle-clip-tabs{display:flex;flex-wrap:nowrap;justify-content:space-between;gap:0}
+.manual.nle .nle-clip-tabs button{font-size:12px;padding:8px 5px;min-width:max-content}
+@container inspector (max-width:277px){
+ .manual.nle .nle-clip-tabs{display:grid;grid-template-columns:repeat(3,1fr);row-gap:4px}
+}
+.manual.nle .nle-inspector .mx-props{grid-template-columns:minmax(0,1fr);gap:14px;padding-bottom:16px}
+.manual.nle .mx-props .cue-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 12px 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--sidebar)}
+.manual.nle .cue-card[data-current]{border-color:color-mix(in srgb,var(--blue) 55%,var(--line))}
+.manual.nle .cue-card header{display:flex;gap:10px;align-items:center;padding:0;background:transparent;border:0}
+.manual.nle .cue-card header strong{font-weight:600;font-size:13px}
+.manual.nle .cue-card header small{margin:0;font-variant-numeric:tabular-nums;color:var(--muted)}
+.manual.nle .cue-card header button{margin-left:auto;width:26px;height:26px;border:0;background:transparent;color:var(--muted);font-size:18px}
+.manual.nle .cue-card header button:hover{background:var(--surface);color:var(--red)}
+.manual.nle .cue-card textarea{min-height:66px;line-height:1.5;resize:vertical;box-sizing:border-box}
+.manual.nle .mx-props .cue-card :is(.cue-times,.caption-direction,.motion-keys){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.manual.nle .cue-card .cue-times label{display:grid;gap:5px;min-width:0;font-size:11px}
+.manual.nle .cue-card .cue-times input{box-sizing:border-box;min-width:0;font-variant-numeric:tabular-nums}
+.manual.nle .mx-props .cue-card .caption-direction select{width:100%;font-size:12px;padding:6px}
+.manual.nle .cue-card>label{display:flex;align-items:center;gap:7px;flex-direction:row}
+.manual.nle .cue-card .motion-keys button{font-size:12px;white-space:normal;min-height:30px}
+.manual.nle .cue-card .type-panel,.manual.nle .cue-extras{border-top:1px solid var(--line);padding-top:10px}
+.manual.nle .cue-card summary,.manual.nle .cue-extras summary{cursor:pointer;line-height:1.6;font-size:12px}
+.manual.nle .cue-extras>*+*{margin-top:10px}
+.manual.nle .cue-extras div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.manual.nle .nle-inspector .layer-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0;padding:0;border:0;min-width:0}
+.manual.nle .layer-create,.manual.nle .layer-actions,.manual.nle .insert-actions{display:flex;gap:5px;align-items:center}
+.manual.nle .layer-create button,.manual.nle .insert-actions button{flex:1;padding:7px 3px;font-size:12px}
+.manual.nle .layer-stack{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.manual.nle .layer-row,.manual.nle .layer-base{display:flex;gap:4px;align-items:center;padding:5px 6px;min-height:36px;border-bottom:1px solid var(--line)}
+.manual.nle .layer-row[data-active]{background:color-mix(in srgb,var(--blue) 11%,var(--sidebar))}
+.manual.nle .layer-row[data-over]{box-shadow:inset 0 0 0 2px var(--blue)}
+.manual.nle .layer-row button,.manual.nle .layer-actions button{background:transparent;border:0;padding:5px;min-width:26px;min-height:28px}
+.manual.nle .layer-row button:hover,.manual.nle .layer-actions button:hover{background:var(--canvas)}
+.manual.nle .layer-row .layer-title{justify-content:flex-start;flex:1;min-width:0;background:none;color:var(--ink);font-weight:550}
+.manual.nle .layer-title span,.manual.nle .music-layer small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual.nle .layer-base{border:0;gap:8px;padding-left:61px;font-size:12px;color:var(--muted)}
+.manual.nle .layer-grip{display:flex;cursor:grab;color:var(--muted)}
+.manual.nle .layer-actions input{flex:1;min-width:0}
+.manual.nle .nle-inspector .insert-controls section{border:0;gap:10px;padding:4px 0;grid-template-columns:minmax(0,1fr)}
+.manual.nle .nle-inspector .insert-controls details[open]{padding:10px 12px 14px;gap:12px;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:10px;background:var(--sidebar)}
+.manual.nle .insert-controls .music-layer summary{font-weight:600;padding:2px 0}
+.manual.nle .music-layer small{color:var(--muted);font-size:11px}
+.manual.nle .music-strip{position:relative;height:48px;border-radius:6px;background:color-mix(in srgb,#37bca4 14%,var(--canvas));overflow:hidden;color:#32ad98}
+.manual.nle .music-strip svg,.manual.nle .music-strip input{position:absolute;inset:0;width:100%;height:100%;margin:0}
+.manual.nle .music-strip input{opacity:0;cursor:crosshair}
+.manual.nle .music-strip:focus-within{outline:2px solid var(--blue)}
+.manual.nle .music-strip i{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.manual.nle .music-level span{display:flex;justify-content:space-between}
+.manual.nle .music-level strong{font-variant-numeric:tabular-nums;color:var(--ink)}
+.manual.nle .music-level input{accent-color:#32ad98;margin:5px 0}
+.manual.nle .music-layer details>label:not(.music-level){display:grid;grid-template-columns:1fr minmax(80px,44%);align-items:center;gap:8px}
+.manual.nle .music-layer .motion-keys{display:flex;gap:6px}
+.manual.nle .music-layer .motion-keys button{flex:1;font-size:12px}
+.manual.nle .mx-tools .timeline-zoom{flex:none;flex-wrap:nowrap;gap:4px}
+.manual.nle .mx-tools .timeline-zoom input{width:clamp(62px,7vw,110px);height:24px;margin:0;padding:0;cursor:ew-resize;accent-color:var(--ink)}
+.manual.nle .mx-tools .timeline-zoom button:last-child{min-width:58px;font-variant-numeric:tabular-nums}
+.manual.nle .mx-scroll{overscroll-behavior-x:contain}
+.manual.nle .nle-inspector .insert-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:10px}
+.manual.nle .nle-inspector .music-layer .insert-fields>label:not(.music-level){display:grid;grid-template-columns:1fr minmax(80px,44%);align-items:center;gap:8px}
+.manual.nle .music-layer .insert-fields>label+label{margin-top:-4px}
+.manual.nle .music-layer .insert-actions{padding-block:2px 12px;border-bottom:1px solid var(--line);gap:8px}
+.manual.nle .mx-lanes .render-range{background:color-mix(in srgb,var(--ink) 5%,var(--surface));touch-action:none;cursor:crosshair;user-select:none}
+.manual.nle .render-range .range-label{position:sticky;left:8px;line-height:21px;font-size:11px;color:var(--muted);pointer-events:none}
+.manual.nle .render-range .render-band{background:#e8af423b;border:1px solid #e8af42;border-radius:3px;pointer-events:none;box-sizing:border-box}
+.manual.nle .mx-lanes .render-range button{width:10px;min-width:0;background:#efb94d;cursor:ew-resize;padding:0;z-index:3;border:0;border-radius:3px}
+.manual.nle .render-range button[data-edge=out]{transform:translateX(-100%)}
+.manual.nle .mx-label .range-reset{padding:1px 4px;font-size:11px;height:21px}
+.manual.nle .range-duration{color:#cf9327;font-size:12px;white-space:nowrap}
+.export-region{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0}
+.export-region select{padding:6px 8px;max-width:100%;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:6px}

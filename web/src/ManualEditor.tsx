@@ -1,3 +1,5 @@
+import {regionAt,rangeText,type Region} from './RenderRange';
+import {LayerPanel} from './LayerPanel';
 import {useEffects} from './EffectClipboard';
 import {rippleEdit} from './rippleEdit';
 import {EditHistory,historyShortcut} from './editHistory';
@@ -18,7 +20,9 @@ import {place} from './laneEdit';
 import {independent,trackView,applyTrackView,timelineLength} from './independentTracks';
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
-import {useOutput} from './ExportSettings';
+import {rememberFile,reopenFile,droppedHandles,filesWithHandles} from './localLinks';
+import {insertionPoint} from './mediaPlacement';
+import {ExportSettings,useOutput} from './ExportSettings';
 import {createError,useRenderJobs} from './PcRender';
 import {renderLookProblem} from '../render-look.mjs';
 import {tracks,activeItems,lockedChange,isSound} from './tracks';
@@ -70,21 +74,45 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const urls=useRef(new Map<string,Artifact>());
  const mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;for(const a of urls.current.values())URL.revokeObjectURL(a.url);urls.current.clear()}},[]);
- const media=[...remote,...local];
+ const media=useMemo(()=>[...remote,...local],[remote,local]);
  const grant=useRef({key:'',handle:''});
- const linked=localPaths(draft);
+ const linked=useMemo(()=>localPaths(draft),[draft]);
  const grantKey=JSON.stringify([id,...linked.slice().sort()]);
  const missingLocal=linked.filter(path=>!urls.current.has(path));
+ useEffect(()=>{
+   if(!active||!ready||!missingLocal.length)return;
+   let stopped=false;
+   async function reconnect(){
+     for(const path of missingLocal){
+       if(stopped)return;
+       try{
+         const file=await reopenFile(id,path);
+         if(!file||stopped)continue;
+         const item=await connectFile(file);
+         if(stopped||item.path!==path||urls.current.has(path))URL.revokeObjectURL(item.url);
+         else {urls.current.set(path,item);setLocal([...urls.current.values()])}
+       }catch{/* Revoked, moved or unsupported files stay available for manual relinking. */}
+     }
+
+   }
+   void reconnect();
+   return()=>{stopped=true};
+ },[active,ready,grantKey]);
  async function linkLocal(files:File[]){
+   const result:Artifact[]=[];
    status(t('기기에서 파일 확인 중','Checking files on device'));fail('');
    try{
      for(const file of files){
        const item=await connectFile(file);
        if(!mounted.current||urls.current.has(item.path))URL.revokeObjectURL(item.url);
        else urls.current.set(item.path,item);
+       if(!mounted.current)break;
+       result.push(urls.current.get(item.path)!);
+       try{await rememberFile(id,item.path,file)}catch{fail(t('이번에만 연결됐어요. 파일 권한을 저장하지 못했어요.','Linked for this session. File access could not be saved.'))}
      }
    }catch{fail(t('파일 형식 또는 보안 연결을 확인하세요.','Check the file format and secure context.'))}
    finally{if(mounted.current){setLocal([...urls.current.values()]);status('')}}
+   return result;
  }
  const [targets,check]=useState<Target[]>(['shorts','reels','tiktok']);
  const [progress,status]=useState(''),[err,fail]=useState(''),[links,link]=useState<{label:string;url:string}[]>([]);
@@ -126,9 +154,12 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [binSelection,selectSource]=useState<{project:string;path:string}>();
  const [playAll,run]=useState(false);
  const clips=draft.clips,c=clips[index],safe=view==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(view);
- const assets=media.filter(f=>isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path));
+ const assets=useMemo(()=>media.filter(f=>isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path)),[media]);
  const outputs=media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
  const rows=tracks(draft);
+ const [chosenLayer,selectLayer]=useState<number>();
+ const activeRow=rows.find(row=>row.id===chosenLayer)??rows[0];
+ const [audioMaps,setAudioMaps]=useState<Record<string,import('./musicMap').MusicMap|null>>({});
  const current=assets.find(f=>f.path===c?.path);
  useEffect(()=>{let alive=true;
  (async()=>{const {artifacts}=await getArtifacts(id);
@@ -138,7 +169,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(!alive)return;
  if(data&&(data.version!==1||!Array.isArray(data.clips)))throw Error('Invalid edit');
  const oldView=localStorage.getItem(key+'.template');
- const mode=oldView&&Object.hasOwn(platforms,oldView)?oldView as Target:data?.clips?.length&&!data.clips.some((c:Clip)=>isReviewCut(c.path))?'shorts':'none';
+ const mode=oldView&&Object.hasOwn(platforms,oldView)?oldView as Target:data?.clips?.length&&!data.clips.some((c:Clip)=>isReviewCut(c.path)||c.path.startsWith('local/'))?'shorts':'none';
  show(mode);check([mode]);pool(artifacts);if(data)set(independent(data));load(true);
  })().catch(e=>fail(String(e)));return()=>{alive=false}},[id,key]);
  const [ripple,toggleRipple]=useState(false);
@@ -203,29 +234,75 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const liveDraft=useRef(draft);liveDraft.current=draft;
  const reading=useRef(false);
  useEffect(()=>()=>{reading.current=false},[id]);
+ async function insertMedia(items:Artifact[],position:number){
+   if(!ready||progress||reading.current||!items.length)return;
+   const visuals=items.filter(f=>!isSound(f.path));
+   if(!visuals.length){fail(t('음악은 오디오 트랙에 놓아 주세요.','Drop music on an audio track.'));return}
+   pauseStage();reading.current=true;status(t('원본 길이 확인 중','Reading source duration'));
+   try{
+     let next=draft;
+     for(const [offset,f] of visuals.entries()){
+       const durationMs=await sourceLength(f);
+       if(!mounted.current||!reading.current||liveDraft.current!==draft)return;
+       next=applyTimeline(next,{type:'clipAdd',index:position+offset,clip:{name:f.name,id:crypto.randomUUID(),path:f.path,startMs:0,durationMs,fit:true,focusX:.5,pan:{x:.5,y:.5},cues:[]}});
+     }
+     if(ripple&&position<clips.length){
+       const shifted=rippleEdit(draft,next,position);
+       if(!shifted){fail(t('리플 이동 시 클립이 겹쳐요.','Ripple would overlap clips.'));return}
+       next=shifted;
+     }
+     if(change(next,position)){
+       jump(arrangement(next.clips).starts[position],false,next.clips,timelineLength(next));
+       if(visuals.length!==items.length)fail(t('음악은 미디어에서 오디오 트랙으로 끌어 놓으세요.','Drag imported music from Media to an audio track.'));
+     }
+   }catch{fail(t('원본 길이와 영상 트랙 잠금을 확인하세요.','Check source duration and the main track lock.'))}
+   finally{reading.current=false;status('')}
+ }
+ function dropLayer(e:React.DragEvent,lane:number,ms=absolute){
+   if(progress||reading.current)return;
+   const f=assets.find(a=>a.path===e.dataTransfer.getData('media'));
+   if(f){void add(f,lane,ms);return}
+   if(!e.dataTransfer.files.length)return;
+   const handles=droppedHandles(e.dataTransfer);
+   void filesWithHandles(handles).then(files=>linkLocal(droppedFiles(files))).then(items=>{
+     if(!mounted.current||liveDraft.current!==draft)return;
+     if(items.length===1)void add(items[0],lane,ms);
+     else fail(t('미디어에서 한 번에 하나씩 레이어에 놓으세요.','Drop one media item per layer at a time.'));
+   });
+ }
  async function add(f:Artifact,lane?:number,ms=0){
+   if(lane==null)return insertMedia([f],clips.length);
    if(!ready||progress||reading.current)return;
    reading.current=true;fail('');status(t('원본 길이 확인 중','Reading source duration'));
    try{
      const duration=await sourceLength(f);
      if(!reading.current||liveDraft.current!==draft)return;
-     if(lane!=null){
-       const result=place(trackView(draft),{path:f.path,duration},lane,Math.round(ms));
-       if(typeof result==='string'){
-         fail(result==='occupied'?t('다른 클립과 겹쳐요. 빈 트랙에 놓아 주세요.','Overlaps another clip. Use an empty track.'):t('트랙 유형과 잠금을 확인하세요.','Check track type and lock.'));return;
-       }
-       const next=applyTrackView(draft,result.draft);
-       change(next);jump(result.ms,false,next.clips,timelineLength(next));return;
+     const result=place(trackView(draft),{path:f.path,duration},lane,Math.round(ms));
+     if(typeof result==='string'){
+       fail(result==='occupied'?t('다른 클립과 겹쳐요. 빈 트랙에 놓아 주세요.','Overlaps another clip. Use an empty track.'):t('트랙 유형과 잠금을 확인하세요.','Check track type and lock.'));return;
      }
-     if(isSound(f.path))return;
-     change({...draft,clips:[...clips,{name:f.name,id:crypto.randomUUID(),path:f.path,startMs:0,durationMs:duration,fit:true,focusX:.5,pan:{x:.5,y:.5},cues:[]}]},clips.length);
-     switchTab('monitor');
+     const next=applyTrackView(draft,result.draft);
+     if(change(next)){selectLayer(lane);jump(result.ms,false,next.clips,timelineLength(next))}
    }catch{fail(t('원본 길이를 읽지 못해 추가하지 않았어요.','Cannot read duration. Nothing added.'))}
    finally{reading.current=false;status('')}
  }
  function move(a:number,b:number){if(!clips[a]||!clips[b])return;const x=clips.slice();x.splice(b,0,...x.splice(a,1));change({...draft,clips:x},b)}
  const {total:mainEnd,starts,transitions}=arrangement(clips);
  const total=timelineLength(draft);
+ const [selection,setSelection]=useState<{project:string;fps:number;region:Region}>();
+ const [whole,setWhole]=useState(false);
+ const frameCount=Math.max(1,Math.round(total*output.fps/1000));
+ const region=selection?.project===id&&clips.length?regionAt(selection.region.startFrame*output.fps/selection.fps,
+   selection.region.endFrame*output.fps/selection.fps,frameCount):undefined;
+ function setRegion(value?:Region){
+   setSelection(value?{project:id,fps:output.fps,region:value}:undefined);
+   setWhole(false);proofUrl('');link([]);
+ }
+ function jobFor(target:Target){
+   const job=makeJob(id,draft,target,output,ratio);
+   if(region&&!whole)Object.assign(job.look,{renderRange:region});
+   return job;
+ }
  const before=starts[index]||0;
  const layer=trackView(draft).clips[0],absolute=before+time;
  const tail=absolute>=mainEnd&&total>mainEnd;
@@ -351,7 +428,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
      // Device-linked files are found by the PC itself; server files must exist here.
      if(clips.some(x=>!x.path.startsWith('local/')&&!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
-     const body=makeJob(id,draft,p,output,ratio);body.preview=false;
+     const body=jobFor(p);body.preview=false;
      const problem=renderLookProblem(JSON.parse(JSON.stringify(body)));
      if(problem)throw Error(t('PC 렌더러가 읽을 수 없는 편집 설정이에요','The PC renderer cannot read this edit setting')+' · '+problem);
      try{await pc.create(p,body)}catch(e){throw Error(createError(e,t))}
@@ -360,11 +437,11 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  function exportRecipe(){
    try{
      if(view==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Check the source aspect ratio.'));
-     const job=makeJob(id,draft,view,output,ratio);
+     const job=jobFor(view);
      if(job.shots.some(s=>!s.path.startsWith('local/'))||job.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/')))
        throw Error(t('기기 파일만 연결된 편집본에서 사용할 수 있어요.','Use local sources only for this recipe.'));
      const a=document.createElement('a');
-     a.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,job})],{type:'application/json'}));
+     a.href=URL.createObjectURL(new Blob([JSON.stringify({version:region&&!whole?2:1,job})],{type:'application/json'}));
      a.download=id+'.neko.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
      fail('');
    }catch(e){fail(String(e))}
@@ -377,7 +454,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  for(const p of preview?[view]:targets){
  if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
  if(!local&&clips.length>SERVER_CLIPS)throw Error(t('서버 출력은 '+SERVER_CLIPS+'씬까지예요. 내 PC에서 출력하세요.','Server export takes up to '+SERVER_CLIPS+' scenes. Use Render on my PC.'));
- status(platforms[p]);const body=makeJob(id,draft,p,output,ratio);body.preview=preview;
+ status(platforms[p]);const body=jobFor(p);body.preview=preview;
  if(clips.some(x=>!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
  if(local&&(body.shots.some(s=>!s.path.startsWith('local/'))||body.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/'))))
    throw Error(t('로컬 출력은 모든 소스를 기기 파일로 연결하세요.','Link all sources locally to render.'));
@@ -512,6 +589,21 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      .finally(()=>{if(!cancelled){manualSeed.current=false;setOpening(false)}});
    return()=>{cancelled=true;setOpening(false)};
  },[active,ready,serverTimeline,seedPlan,entry,retry,key,startAt,sourceMode]);
+ async function openTimeline(file:File){
+   if(progress||reading.current||!ready||opening)return;
+   try{
+     if(file.size>8*1024*1024)throw Error();
+     const next=independent(checkTimeline(JSON.parse(await file.text())));
+     if(!mounted.current||liveDraft.current!==draft||reading.current)return;
+     if(provisional.current!==draft&&(draft.clips.length||draft.heading||draft.overlays?.length||draft.tracks?.length)&&
+         !confirm(t('현재 편집본을 바꿀까요? 실행 취소로 되돌릴 수 있어요.','Replace the current edit? You can undo this.')))return;
+     pauseStage();
+     if(!change(next,0))return;
+     provisional.current=undefined;setRegion();
+     chooseSource({entry,kind:'blank'});
+     jump(0,false,next.clips,timelineLength(next));
+   }catch{fail(t('Studio 타임라인 JSON을 확인하세요. 최대 8MB까지 열 수 있어요.','Choose a valid Studio timeline JSON up to 8 MB.'))}
+ }
  function blankTimeline(){
    if(provisional.current!==draft||serverTimeline!=='empty'||storedDraft()!==null)return;
    pauseStage();
@@ -534,14 +626,38 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    window.dispatchEvent(new CustomEvent('neko-scene-message',{detail:{id,text}}));
    onClose?.();
  }
+ const [dropAt,showDrop]=useState<number|'player'>();
+ function dragVideo(e:React.DragEvent,player=false){
+   if(progress||!(e.dataTransfer.types.includes('media')||e.dataTransfer.types.includes('Files')))return;
+   const target=e.target as Element;
+   if(!player&&target.closest('.mx-lanes')&&!target.closest('.main-lane')){showDrop(undefined);return}
+   e.preventDefault();e.stopPropagation();
+   const lane=target.closest('.main-lane')?.getBoundingClientRect();
+   const slot=player?(clips.length?index+1:0):lane?insertionPoint(starts,mainEnd,(e.clientX-lane.left)*total/lane.width):clips.length;
+   if(e.type==='dragover'){e.dataTransfer.dropEffect='copy';showDrop(player?'player':slot);return}
+   showDrop(undefined);
+   const item=assets.find(f=>f.path===e.dataTransfer.getData('media'));
+   if(item)void insertMedia([item],slot);
+   else if(e.dataTransfer.files.length){
+     const handles=droppedHandles(e.dataTransfer);
+     void filesWithHandles(handles).then(files=>linkLocal(droppedFiles(files))).then(items=>{
+       if(mounted.current&&liveDraft.current===draft)void insertMedia(items,slot);
+     });
+   }
+ }
+ function leaveDrop(e:React.DragEvent){
+   if(!(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget)))showDrop(undefined);
+ }
+ function outputChange(value:typeof output){pauseStage();configure(value);proofUrl('');link([])}
  const viewSelect=<select value={view} onChange={e=>chooseView(e.target.value as Target)}>{(Object.keys(platforms) as Target[]).map(p=><option key={p} value={p}>{viewLabel(p,ko)}</option>)}</select>;
- const clipTabs:[ClipTab,string][]=[['basic',t('기본','Basic')],['look',t('화면·색감','Framing & color')],['audio',t('오디오','Audio')],['captions',t('자막','Captions')],['overlays',t('레이어','Layers')]];
+ const clipTabs:[ClipTab,string][]=[['basic',t('기본','Basic')],['look',t('화면','Visual')],['audio',t('오디오','Audio')],['captions',t('자막','Captions')],['overlays',t('레이어','Layers')]];
  const showClip=focus==='clip'&&!!c;
  const style={'--nle-media':sizes.media+'px','--nle-inspector':sizes.inspector+'px','--nle-timeline':sizes.timeline+'px'} as CSSProperties;
  return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}
   onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}
+  onDragEnd={()=>showDrop(undefined)} onDropCapture={()=>showDrop(undefined)}
   onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
-  onDrop={e=>{const list=droppedFiles(e.dataTransfer.files);if(list.length){e.preventDefault();if(!progress)void linkLocal(list)}}}>
+  onDrop={e=>{const list=droppedFiles(e.dataTransfer.files);if(list.length){e.preventDefault();if(!progress)void filesWithHandles(droppedHandles(e.dataTransfer)).then(files=>linkLocal(droppedFiles(files)))}}}>
  <header className="nle-top">
   <button type="button" className="nle-back" onClick={()=>{pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
   <div className="nle-title"><strong title={title}>{title||t('영상 편집','Video editor')}</strong>
@@ -574,7 +690,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </header>
  <nav className="nle-tabs" aria-label={t('편집 화면','Editor panes')}>{(['media','monitor','clip'] as const).map((x,i)=><button key={x} type="button" aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
  <fieldset className="nle-body" disabled={!ready||!!progress} data-pane={tab}>
- <EditorMedia outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v)}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
+ <EditorMedia onTimeline={openTimeline} outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v)}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
    missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
  <Splitter axis="x" value={sizes.media} set={v=>resize('media',v)} label={t('미디어 패널 너비','Media panel width')} className="nle-split-media"/>
  <div className="nle-player">
@@ -594,13 +710,14 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   <button type="button" aria-pressed={snapGrid} title={t('화면 스냅 · Option/Alt로 임시 해제','Canvas snap · hold Option/Alt to bypass')} onClick={()=>{gridOn(!snapGrid);try{localStorage.setItem('neko.stage.snap',snapGrid?'off':'on')}catch{}}}><Magnet size={14}/>{t('스냅','Snap')}</button>
   {view!=='none'&&<button type="button" aria-pressed={guide} title={t('플랫폼 UI 예상 위치 · 출력 제외','Approximate platform UI · not exported')} onClick={()=>guideOn(!guide)}><GuideIcon size={13}/>{t('가이드','Guide')}</button>}
  </div>
- <div className="m-monitor" ref={monitor}>
+ <div className="m-monitor" ref={monitor} onDragOver={e=>dragVideo(e,true)} onDragLeave={leaveDrop} onDrop={e=>dragVideo(e,true)}>
+ {dropAt==='player'&&<div className="nle-drop-feedback">{clips.length?t((index+1)+'번 컷 뒤에 삽입','Insert after clip '+(index+1)):t('영상 트랙에 추가','Add to main video')}</div>}
  {!clips.length?<div className="nle-start">
   {seedPlan&&serverTimeline==='empty'&&<div className="nle-seed">
     {!opening?<button type="button" onClick={()=>{manualSeed.current=true;chooseSource(undefined);tryAgain(n=>n+1)}}>{seedPlan.kind==='export'&&!isReviewCut(seedPlan.source.path)?t('서버에 사본을 만들어 편집','Copy on server and edit'):t('이 컷에서 편집 시작','Start editing from this cut')}</button>:
      <strong>{t('선택한 컷 여는 중…','Opening selected cut…')}</strong>}
   </div>}
-  <DropZone t={t} compact={!!seedPlan&&serverTimeline==='empty'} onFiles={f=>void linkLocal(f)}>{assets.length>0&&<em>{t('또는 왼쪽 미디어를 아래 타임라인으로 끌어 놓으세요','Or drag media from the left onto the timeline below')}</em>}</DropZone>
+  <DropZone t={t} compact={!!seedPlan&&serverTimeline==='empty'} onFiles={f=>void linkLocal(f).then(items=>{if(liveDraft.current===draft)void insertMedia(items,0)})}>{assets.length>0&&<em>{t('또는 왼쪽 미디어를 아래 타임라인으로 끌어 놓으세요','Or drag media from the left onto the timeline below')}</em>}</DropZone>
  </div>:
  <div className={comic?"m-frame story-frame comic-frame":story?"m-frame story-frame":"m-frame"} style={{height:'calc(var(--frame-width,180px) / '+aspect+')',aspectRatio:String(aspect)}}>
  <GridSnap enabled={snapGrid}>
@@ -660,6 +777,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
     <label>{t('엔딩 제목 · 마지막 4초 이내','Closing title · last 4s or less')}<textarea rows={2} maxLength={70} value={draft.endingTitle??''} onChange={e=>change({...draft,endingTitle:e.target.value.split('\n').slice(0,2).join('\n')})}/></label>
    </>}
   </section>
+  <section className="nle-group"><h4>{t('출력 설정','Output settings')}</h4>
+   <ExportSettings output={output} onChange={outputChange} ko={ko} busy={!!progress} portrait={view!=='none'||(ratio>0&&ratio<1)}/>
+  </section>
   <section className="nle-group"><h4>{t('상단 제목','Title')}</h4>
    <label>{t('최대 두 줄','Up to 2 lines')}<RangeInput limit={70} label={t('제목','Title')} value={draft.heading} style={draft.headingStyle} put={(heading,headingStyle)=>change(applyTimeline(draft,{type:'title',text:heading,style:headingStyle}))}/></label>
    <TypePanel ko={ko} value={draft.headingStyle} put={headingStyle=>change({...draft,headingStyle})}
@@ -671,7 +791,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   </section>}
  </>:c&&<>
   <div className="nle-clip-head"><b title={c.name}>{c.name}</b><small>{(c.durationMs/1000).toFixed(1)}s{current?.kind?' · '+({video:t('영상','Video'),image:t('사진','Photo'),audio:t('오디오','Audio'),document:''})[current.kind]:''}</small></div>
-  <div className="nle-clip-tabs" role="tablist" aria-label={t('클립 속성','Clip properties')}>{clipTabs.map(([k,label])=><button key={k} type="button" role="tab" aria-selected={clipTab===k} onClick={()=>setClipTab(k)}>{label}</button>)}</div>
+  <div className="nle-clip-tabs" role="tablist" aria-label={t('클립 속성','Clip properties')}>{clipTabs.map(([k,label])=><button key={k} type="button" role="tab" title={k==='look'?t('구도와 색감','Framing & color'):label} aria-selected={clipTab===k} onClick={()=>setClipTab(k)}>{label}</button>)}</div>
   {clipTab==='basic'&&<section className="nle-group">
    <label>{t('클립 이름','Clip name')}<input value={c.name} onChange={e=>update({name:e.target.value})}/></label>
    <div className="nle-pair">{(['startMs','durationMs'] as const).map(k=><label key={k}>{k==='startMs'?t('원본 시작 · 초','Source in (s)'):t('길이 · 초','Length (s)')}<input type="number" min={k==='startMs'?0:.1} step=".1" value={c[k]/1000} onChange={e=>update({[k]:Math.round(+e.target.value*1000),...(k==='durationMs'?{inserts:sliceInserts(c.inserts,0,Math.round(+e.target.value*1000)),cues:c.cues.filter(q=>q.startMs<Math.round(+e.target.value*1000)).map(q=>({...q,endMs:Math.min(q.endMs,Math.round(+e.target.value*1000))}))}:{})})}/></label>)}</div>
@@ -708,11 +828,14 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    </section>}
    <Layers effects={effects} {...{c,update,time,ko,assets}}/>
   </>}
-  {clipTab==='overlays'&&<InsertControls effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={rows} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/>}
+  {clipTab==='overlays'&&<>
+   <LayerPanel view={trackView(draft)} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
+     commit={next=>{pauseStage();change(applyTrackView(draft,next))}}/>
+   <InsertControls maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}
  </>}
  </aside></fieldset>
  <Splitter axis="y" invert value={sizes.timeline} set={v=>resize('timeline',v)} label={t('타임라인 높이','Timeline height')} className="nle-split-timeline"/>
- <div className="m-track nle-timeline" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(progress||e.target instanceof Element&&e.target.closest('.mx-lanes')&&!e.target.closest('.main-lane'))return;const a=assets.find(f=>f.path===e.dataTransfer.getData('media'));if(a)add(a)}}>
+ <div className="m-track nle-timeline" onDragOver={e=>dragVideo(e)} onDragLeave={leaveDrop} onDrop={e=>dragVideo(e)}>
  <div className="nle-tl-bar">
   {c&&!progress&&<>
    <button type="button" disabled={!canSplitAt(draft,index,time)} title={t('분할 (S · ⌘/Ctrl B)','Split (S · ⌘/Ctrl B)')} onClick={()=>{const next=splitAtPlayhead(draft,index,time);if(next)change(next,index+1)}}><Scissors size={14}/>{t('분할','Split')}</button>
@@ -722,11 +845,12 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    <button type="button" disabled={index===clips.length-1} aria-label={t('뒤로 이동','Move later')} title={t('뒤로 이동','Move later')} onClick={()=>move(index,index+1)}><ArrowRight size={14}/></button>
    <button type="button" aria-label={t('클립 삭제','Delete clip')} title={t('클립 삭제 (Delete)','Delete clip (Delete)')} onClick={()=>timelineCommit({...draft,clips:clips.filter(x=>x!==c)},before,index)}><Trash2 size={14}/></button>
   </>}
+  {region&&<output className="range-duration">{rangeText(region,output.fps)}</output>}
   {c&&<button type="button" className="nle-caption-quick" onClick={openCaptions}>{t('자막','Captions')} · {c.cues.length}</button>}
   <b>{c&&isReviewCut(c.path)?t('완성본 구간','Export segments'):t('클립','Clips')} {clips.length} · {(total/1000).toFixed(1)}s</b>
   {c&&<button type="button" className="nle-discuss" onClick={discuss} title={t('지금 장면을 AI PD 대화에 붙여요','Quote this scene in the AI PD chat')}><MessageSquare size={14}/><span>{t('이 장면으로 대화','Discuss scene')}</span></button>}
  </div>
- {clips.length>0&&active?<TrackStack openCaptions={openCaptions} energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>:
+ {clips.length>0&&active?<TrackStack region={region} setRegion={setRegion} onMaps={setAudioMaps} dropLayer={dropLayer} insertion={typeof dropAt==='number'?dropAt:undefined} setFps={fps=>outputChange({...output,fps})} openCaptions={openCaptions} energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>:
  <section className="nle-tl-empty" aria-label={t('빈 타임라인','Empty timeline')}>
   <div className="nle-tl-lane"><span>{t('영상','Video')}</span><i>{t('미디어를 여기로 끌어 놓으면 편집이 시작돼요','Drag media here to start editing')}</i></div>
   <div className="nle-tl-lane"><span>{t('자막','Captions')}</span><i/></div>
@@ -744,8 +868,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   {chat&&<div className="nle-chat-composer"><PdChatComposer chat={chat} seed={seed}/></div>}
  </aside>}
  {(err||progress)&&!exportOpen&&<div className="nle-toast" role={err?'alert':'status'}>{err||progress}{err&&<button type="button" className="nle-icon" aria-label={t('닫기','Dismiss')} onClick={()=>fail('')}><X size={14}/></button>}</div>}
- <ExportDialog open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
-  output={output} configure={v=>{configure(v);proofUrl('');link([])}} portrait={view!=='none'||(ratio>0&&ratio<1)}
+ <ExportDialog rangeLabel={region?rangeText(region,output.fps):undefined} whole={whole} setWhole={v=>{setWhole(v);proofUrl('');link([])}} open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
+  output={output} configure={outputChange} portrait={view!=='none'||(ratio>0&&ratio<1)}
   options={destinations.options} destination={destination} choose={pickDestination} device={pc.state.devices.find(d=>d.online)?.name} serverClips={SERVER_CLIPS}
   busy={progress} canExport={!!c&&clips.length>0} start={startExport} preview={()=>void render(true)} canPreview={!!c&&!missingLocal.length&&destinations.options.some(o=>(o.id==='local'||o.id==='server')&&o.available)}
   recipe={linked.length>0&&!missingLocal.length?exportRecipe:undefined}

@@ -9,12 +9,14 @@ export function useClipPosters(clips:Clip[],assets:Artifact[],selected:number){
   const [frames,setFrames]=useState<Record<string,string>>({});
   const group=Math.floor(selected/48);
   const sources=useMemo(()=>new Map(assets.map(a=>[a.path,a])),[assets]);
+  const key=useMemo(()=>{
   const subset=clips.slice(Math.max(0,group*48-24),group*48+72);
-  const key=JSON.stringify(subset.map(c=>{
+  return JSON.stringify(subset.map(c=>{
     const a=sources.get(c.path);
     const t=(c.startMs+Math.min(500,c.durationMs*(c.rate??1)*.4))/1000;
     return [c.id,a?.url,a?.kind,t,a?.updatedAt];
   }));
+  },[clips,sources,group]);
   useEffect(()=>{
     const byUrl=new Map<string,{id:string;t:number}[]>();
     const posters:Record<string,string>=Object.create(null);
@@ -27,6 +29,7 @@ export function useClipPosters(clips:Clip[],assets:Artifact[],selected:number){
     setFrames({...posters});
     const queue=byUrl.entries();
     let cancel:(()=>void)|undefined,closed=false;
+    let flush:number|undefined;
     function next(){
       const item=queue.next();
       if(item.done||closed)return;
@@ -37,13 +40,13 @@ export function useClipPosters(clips:Clip[],assets:Artifact[],selected:number){
         if(closed)return;
         if(images.length){
           for(const r of requests)if(r.t===times[images.length-1])posters[r.id]=images[images.length-1];
-          setFrames({...posters});
+          flush??=window.setTimeout(()=>{flush=undefined;setFrames({...posters})},100);
         }
         if(!pending)queueMicrotask(next);
       });
     }
     const timer=setTimeout(next,120);
-    return()=>{closed=true;clearTimeout(timer);cancel?.()};
+    return()=>{closed=true;clearTimeout(timer);clearTimeout(flush);cancel?.()};
   },[key]);
   return frames;
 }

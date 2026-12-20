@@ -26,7 +26,11 @@ def run(recipe: Path, files: list[Path], output: Path, preview=False):
 
 
 def run_payload(payload, files, output, preview=False, progress=None):
-    if payload.get('version') != 1:
+    spec = payload.get('job')
+    style = spec.get('look') if isinstance(spec, dict) else None
+    # A running local Studio can still wrap an in-process request as v1. New
+    # portable range recipes use v2 so older renderers cannot export the whole cut.
+    if payload.get('version') != 1 and not (payload.get('version') == 2 and isinstance(style, dict) and 'renderRange' in style):
         raise ValueError('Unknown recipe version')
     job = payload.get('job')
     if not isinstance(job, dict) or not isinstance(job.get('shots'), list) or not 1 <= len(job['shots']) <= MAX_SHOTS:

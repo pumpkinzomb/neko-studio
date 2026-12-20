@@ -721,7 +721,7 @@ def _gain_for_mix(ffmpeg: str, inputs: list[str], audio: str, timeout: float) ->
 
 
 def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path | None, out: Path,
-                timeout: float, music=None, normalize=False, layers=None, project=None, end_fade=(0, False)) -> None:
+                timeout: float, music=None, normalize=False, layers=None, project=None, end_fade=(0, False), bounds=None) -> None:
     listing = out.parent / "pieces.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file '{p.name}'\n" for p in pieces))
     inputs = ["-f", "concat", "-i", str(listing)]
@@ -755,7 +755,7 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
                   f"{top}[cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
     else:
         graph += f";{top}null[v]"
-    if music and not normalize and not layers and not end_fade[0]:
+    if music and not normalize and not layers and not end_fade[0] and not bounds:
         probe = _binary(FFPROBE, "ffprobe")
         info = json.loads(_run([probe,"-v","error","-protocol_whitelist","file","-format_whitelist","mov",
                                 "-select_streams","a:0","-show_entries","stream=codec_name,duration","-of","json",music["path"]],timeout=30))
@@ -778,6 +778,15 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
     if fade_audio:
         graph += f";{audio_label}{fade_audio[1:]}[fadeda]"
         audio_label = "[fadeda]"
+    frames = plan.total_frames
+    if bounds:
+        first, stop = bounds
+        frames = stop - first
+        # Trim the composited streams to preserve transition phase, keyframes, music and captions.
+        graph += f";{video_label}trim=start_frame={first}:end_frame={stop},setpts=PTS-STARTPTS[rangev]"
+        graph += (f";{audio_label}aresample={SAMPLE_RATE},atrim=start_sample={first * plan.samples_per_frame}:"
+                  f"end_sample={stop * plan.samples_per_frame},asetpts=PTS-STARTPTS[rangea]")
+        video_label, audio_label = "[rangev]", "[rangea]"
     # Multiple animated layers can exceed the platform's per-argument size limit.
     filters = ['-filter_complex', graph]
     if len(graph.encode()) > 96000:
@@ -785,7 +794,7 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
         script.write_text(graph, encoding='utf-8')
         filters = ['-filter_complex_script', str(script)]
     _run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-n", *inputs, *filters,
-          "-map", video_label, "-map", audio_label, "-frames:v", str(plan.total_frames), *_x264(plan, True),
+          "-map", video_label, "-map", audio_label, "-frames:v", str(frames), *_x264(plan, True),
           "-r", str(plan.fps), "-c:a", "aac", "-b:a", "192k" if plan.preview else "320k", "-ar", str(SAMPLE_RATE),
           "-ac", "2", "-movflags", "+faststart", str(out)], timeout=timeout)
 
@@ -830,6 +839,15 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         if duration is not None:
             if not _is_int(duration) or not 0<duration<=MAX_TOTAL_MS: raise ValueError('Invalid timeline duration')
             plan=replace(plan,total_frames=max(plan.total_frames,_ms_to_frames(duration,fps)))
+    bounds = None
+    if isinstance(look, dict) and "renderRange" in look:
+        region = look["renderRange"]
+        if not isinstance(region, dict):
+            raise ValueError("Invalid render range")
+        first, stop = region.get("startFrame"), region.get("endFrame")
+        if not (_is_int(first) and _is_int(stop) and 0 <= first < stop <= plan.total_frames):
+            raise ValueError("Invalid render range")
+        bounds = first, stop
     end_fade = fade_out(look)
     probed: dict[str, dict] = {}  # long edits reuse a few sources many times
     media = [probed.get(shot.path) or probed.setdefault(shot.path, _probe(ffprobe, shot.path)) for shot in plan.shots]
@@ -860,15 +878,18 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         result = work / "out.mp4"
         if progress:
             progress(0)
-        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade)
+        _final_pass(ffmpeg, plan, pieces, captions, result, final_timeout, music, normalize, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade, bounds)
         _publish(result, output)
 
+    offset, end = (_frames_to_ms(n, plan.fps) for n in bounds) if bounds else (0, plan.duration_ms)
+    duration = _frames_to_ms(bounds[1] - bounds[0], plan.fps) if bounds else plan.duration_ms
     return {
         "output": str(output),
         "width": plan.width,
         "height": plan.height,
         "fps": plan.fps,
         "quality": plan.quality,
-        "durationMs": plan.duration_ms,
-        "cues": [{"startMs": c.start_ms, "endMs": c.end_ms, "text": c.text} for c in plan.cues],
+        "durationMs": duration,
+        "cues": [{"startMs": max(0, c.start_ms - offset), "endMs": min(duration, c.end_ms - offset), "text": c.text}
+                 for c in plan.cues if c.end_ms > offset and c.start_ms < end],
     }

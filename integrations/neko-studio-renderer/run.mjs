@@ -42,7 +42,7 @@ export function displayPath(file, home = os.homedir()) {
 
 /** Every `path` in the recipe must be one of the job's content ids. */
 export function checkRecipe(recipe, ids) {
-  if (!recipe || recipe.version !== 1 || !recipe.job || typeof recipe.job !== 'object' || !Array.isArray(recipe.job.shots)) return false;
+  if (!recipe || recipe.version !== (recipe.job?.look?.renderRange ? 2 : 1) || !recipe.job || typeof recipe.job !== 'object' || !Array.isArray(recipe.job.shots)) return false;
   let ok = true;
   JSON.stringify(recipe.job, (key, value) => {
     if (key === 'path' && (typeof value !== 'string' || !MEDIA_ID.test(value) || !ids.has(value))) ok = false;

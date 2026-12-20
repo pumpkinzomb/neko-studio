@@ -12,8 +12,8 @@ import './laneMenu.css';
 
 export type LaneProps={draft:Draft;commit:(next:Draft,ms?:number)=>void;busy:boolean};
 type Menu={x:number;y:number;ms:number;lane?:Lane;slot?:number;id?:string};
-type Props=LaneProps & {importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number,muted?:boolean,rate?:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
-export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,commit,busy,ko,assets,at,jump}:Props){
+type Props=LaneProps & {dropLayer:(e:DragEvent,lane:number,ms:number)=>void;importSource:ImportSource;main:Draft;fps:number;clipWave:(path:string,sourceMs:number,durationMs:number,muted?:boolean,rate?:number)=>React.ReactNode;snap:boolean;handles:(track:Lane)=>React.ReactNode;ko:boolean;assets:Artifact[];at:number;jump:(ms:number)=>void};
+export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,draft,main,commit,busy,ko,assets,at,jump}:Props){
  const [menu,open]=useState<Menu>();
  const [notice,tell]=useState('');
  const [hover,setHover]=useState<{lane:Lane;ms:number;snapped:boolean}>();
@@ -59,7 +59,7 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
  const {total,starts}=arrangement(clips);
  const t=(kr:string,en:string)=>ko?kr:en;
  const pct=(ms:number)=>100*ms/Math.max(1,total)+'%';
- const playable=assets.filter(f=>f.path.startsWith('uploads/'));
+ const playable=assets.filter(f=>/^(local|uploads)\//.test(f.path));
  useEffect(()=>{if(notice){const timer=setTimeout(()=>tell(''),4200);return()=>clearTimeout(timer)}},[notice]);
  useEffect(()=>{open(undefined);setHover(undefined)},[busy,draft]);
  useLayoutEffect(()=>{
@@ -148,8 +148,7 @@ export function useLaneMenu({importSource,fps,clipWave,snap,handles,draft,main,c
      if(clip)put({path:clip.path,sourceMs:clip.startMs,rate:clip.rate,duration:clip.durationMs},lane,ms);
      return;
    }
-   const f=playable.find(a=>a.path===e.dataTransfer.getData('media'));
-   if(f)importSource(f,lane,ms);
+   dropLayer(e,lane,ms);
  };
  const rows=list.map(({id:lane,locked,hidden,type,collapsed})=><div data-type={type} key={lane} data-lane={lane} className="insert-lane" data-over={hover?.lane===lane}
   title={t('미디어를 끌어 넣거나 우클릭하세요 · V1은 복사','Drop media or right-click · V1 copies here')}

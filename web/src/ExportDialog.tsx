@@ -34,6 +34,7 @@ export function reasonText(reason: DestinationReason, t: T, serverClips: number)
 }
 
 export function ExportDialog(props: {
+  rangeLabel?:string;whole:boolean;setWhole:(v:boolean)=>void;
   open: boolean; onClose: () => void; ko: boolean; t: T;
   view: Target; targets: Target[]; setTargets: (t: Target[]) => void;
   output: OutputSettings; configure: (v: OutputSettings) => void; portrait: boolean;
@@ -71,6 +72,12 @@ export function ExportDialog(props: {
             </label>;
           })}
         </div>
+        {props.rangeLabel&&<label className="export-region">{t('렌더 범위','Render range')}
+         <select disabled={!!busy} value={props.whole?'all':'selection'} onChange={e=>props.setWhole(e.target.value==='all')}>
+          <option value="selection">{t('선택 구간','Selection')} · {props.rangeLabel}</option>
+          <option value="all">{t('전체 영상','Full timeline')}</option>
+         </select>
+        </label>}
         <ExportSettings output={props.output} onChange={props.configure} ko={ko} portrait={props.portrait} busy={!!busy}/>
       </section>
       <section>

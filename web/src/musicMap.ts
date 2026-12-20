@@ -1,7 +1,7 @@
 // Times are seconds. A pulse is an estimate, never an instruction to move a cut.
 export type Point={time:number;power:number}
 export type MusicMap={bpm:number|null;confidence:number;hits:Point[];energy:number[];wave:Float32Array;duration:number}
-export function analyze(samples:Float32Array,rate:number):MusicMap{
+export function analyze(samples:Float32Array,rate:number,search?:import('./tempo').TempoSearch):MusicMap{
  const hop=Math.max(1,Math.round(rate/100)),step=hop/rate,n=Math.floor(samples.length/hop)
  const flux=new Float64Array(n),energy:number[]=[]
  const wave=new Float32Array(n*2)
@@ -35,7 +35,8 @@ export function analyze(samples:Float32Array,rate:number):MusicMap{
  let best=0,bpm=0
  const strong=hits.filter(h=>h.power>.1), weight=strong.reduce((s,h)=>s+h.power,0)||1
  if(n*step>=6&&strong.length>=7){
-  for(let k=700;k<=1800;k++){
+  if(search&&strong.length<=8192)({best,bpm}=search(strong,weight));
+  else for(let k=700;k<=1800;k++){
    let x=0,y=0,u=0,v=0
    for(const h of strong){
     const a=h.time*k*Math.PI/300,c=Math.cos(a),s=Math.sin(a)

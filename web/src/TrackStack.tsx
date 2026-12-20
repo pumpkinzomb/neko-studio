@@ -1,3 +1,5 @@
+import {RenderRange,rangeText,type RangeProps} from './RenderRange';
+import {frameRates,type OutputSettings} from './outputSettings';
 import {useClipPosters} from './useClipPosters';
 import {SplitPreview} from './SplitPreview';
 import {type EffectProps,EffectButtons,captionStyle,pasteCaption} from './EffectClipboard';
@@ -19,18 +21,19 @@ import {usePointerReorder} from './usePointerReorder';
 import {rulerTicks} from './cut/cutModel';
 import {direct,defaultDirection,type Direction} from './captionDirection';
 import {useEffect,useMemo,useState,useRef} from 'react';
-import {analyze,type MusicMap} from './musicMap';
+import type {MusicMap} from './musicMap';
+import {analyzeInBackground} from './audioAnalysis';
 import {arrangement,type Clip,type Fx} from './manualModel';
 import type {Artifact} from './types';
-export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project,fps,pause,draft,commit,busy,clips,assets,at,selected,jump,move,ko,openCaptions}:LaneProps & {energyByUrl:{current:Record<string,MusicMap|null>};ripple:boolean;toggleRipple:()=>void;importSource:ImportSource;project:string;fps:number;pause:()=>void;clips:Clip[];assets:Artifact[];at:number;selected:number;openCaptions?:()=>void;jump:(n:number)=>void;move:(i:number,j:number)=>void;ko:boolean}){
+export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,energyByUrl,ripple,toggleRipple,importSource,project,fps,pause,draft,commit,busy,clips,assets,at,selected,jump,move,ko,openCaptions}:LaneProps & RangeProps & {dropLayer:(e:React.DragEvent,lane:number,ms:number)=>void;onMaps:(maps:Record<string,MusicMap|null>)=>void;insertion?:number;setFps:(fps:OutputSettings["fps"])=>void;energyByUrl:{current:Record<string,MusicMap|null>};ripple:boolean;toggleRipple:()=>void;importSource:ImportSource;project:string;fps:number;pause:()=>void;clips:Clip[];assets:Artifact[];at:number;selected:number;openCaptions?:()=>void;jump:(n:number)=>void;move:(i:number,j:number)=>void;ko:boolean}){
  const posters=useClipPosters(clips,assets,selected);
  const layers=useMemo(()=>trackView(draft),[draft]);
  const saveLayers:LaneProps['commit']=(view,ms)=>commit(applyTrackView(draft,view),ms);
  const trim=useTrim({fps,draft,commit,busy,ko,at,pause,layers,saveLayers});
  const [maps,set]=useState<Record<string,MusicMap|null>>({});
- useEffect(()=>{energyByUrl.current=maps;return()=>{energyByUrl.current={}}},[maps,energyByUrl]);
+ useEffect(()=>{energyByUrl.current=maps;onMaps(maps);return()=>{energyByUrl.current={}}},[maps,energyByUrl,onMaps]);
  const scroll=useRef<HTMLDivElement>(null);
- const sources=JSON.stringify([...new Set([...clips.map(c=>c.path),...(draft.overlays??[]).map(v=>v.path)].map(path=>assets.find(f=>f.path===path&&f.kind!=='image')?.url).filter(Boolean))]);
+ const sources=JSON.stringify([...new Set([...(draft.overlays??[]).map(v=>v.path),...clips.map(c=>c.path)].map(path=>assets.find(f=>f.path===path&&f.kind!=='image')?.url).filter(Boolean))]);
  useEffect(()=>{
   const abort=new AbortController();
   (async()=>{for(const url of JSON.parse(sources) as string[]){
@@ -45,13 +48,13 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
       const other=buf.getChannelData(ch);
       for(let i=0;i<samples.length;i++)if(Math.abs(other[i])>Math.abs(samples[i]))samples[i]=other[i];
     }
-    const map=analyze(samples,buf.sampleRate);
+    const map=await analyzeInBackground(samples,buf.sampleRate,abort.signal);
     set(prev=>({...prev,[url]:map}));
    }catch{if(!abort.signal.aborted)set(prev=>({...prev,[url]:null}))}
   }})();
   return()=>abort.abort()
  },[sources]);
- const {starts,transitions}=arrangement(clips);
+ const {starts,transitions,total:mainEnd}=arrangement(clips);
  const total=layers.clips[0].durationMs;
  const {zoom,width,set:scaleZoom}=useZoom(scroll,at,total);
  function clipWave(path:string,sourceMs:number,durationMs:number,muted=true,rate=1){
@@ -59,7 +62,7 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
    const map=url?maps[url]:null;
    return map?<VisibleWave map={map} sourceMs={sourceMs} span={durationMs*rate} muted={muted} ko={ko}/>:null;
  }
- const lane=useLaneMenu({importSource,fps,clipWave,snap:trim.snap,handles:trim.handles,draft:layers,main:draft,commit:saveLayers,busy,ko,assets,at,jump});
+ const lane=useLaneMenu({dropLayer,importSource,fps,clipWave,snap:trim.snap,handles:trim.handles,draft:layers,main:draft,commit:saveLayers,busy,ko,assets,at,jump});
  const fxRows=['text',...(['image','sound'] as const).filter(r=>clips.some(c=>c.fx?.some(f=>(f.kind==='image'||f.kind==='badge')===(r==='image'))))];
  const {gridTemplateRows,handles}=useTrackSize(project,lane.list,ko,fxRows);
  const marks=useMarkers({draft,at,total,ko,commit,jump,pause,busy,fps});
@@ -100,15 +103,23 @@ export function TrackStack({energyByUrl,ripple,toggleRipple,importSource,project
    title={ko?'메인 컷을 자르거나 삭제할 때 뒤쪽 마커와 잠기지 않은 레이어도 이동':'Move later markers and unlocked layers on main trim or deletion'}>{ko?'리플':'Ripple'} {ripple?'ON':'OFF'}</button>
  {marks.controls}{trim.toggle}{trim.feedback}
  {lane.popup}{lane.notice&&<span className="lane-notice" role="status">{lane.notice}</span>}
- <output>{Math.round(at*fps/1000)}f · {fps} fps</output></div>
- <div className="mx-label" style={{gridTemplateRows}}><span>{ko?'시간':'Time'}</span>
+ <label className="nle-fps"><span>{Math.round(at*fps/1000)}f</span>
+  <select aria-label={ko?'타임라인 및 내보내기 FPS':'Timeline and export FPS'} value={fps} disabled={busy} onChange={e=>setFps(+e.target.value as OutputSettings['fps'])}>
+    {frameRates.map(rate=><option key={rate} value={rate}>{rate} fps</option>)}
+  </select></label></div>
+ <div className="mx-label" style={{gridTemplateRows}}><button className="range-reset" type="button" disabled={busy} title={region?rangeText(region,fps):ko?'현재 클립으로 지정':'Set to current clip'} onClick={()=>{
+  if(region)return setRegion();
+  const startFrame=Math.round(starts[selected]*fps/1000);
+  setRegion({startFrame,endFrame:Math.max(startFrame+1,Math.round((starts[selected]+clips[selected].durationMs)*fps/1000))});
+ }}>{region?(ko?'전체로 초기화 ×':'Clear range ×'):(ko?'현재 클립':'Use clip')}</button><span>{ko?'시간':'Time'}</span>
  {lane.labels}
  <span>{ko?'메인 영상':'Main video'}</span>{fxRows.map(r=><span key={r}>{r==='text'?(ko?'대사':'Captions'):r==='image'?(ko?'그래픽':'Graphics'):(ko?'효과음':'SFX')}</span>)}<span>{ko?'원본 음성':'Source audio'}</span></div>
  <div className="mx-scroll" ref={scroll}><div ref={lanesRef} className={'mx-lanes'+(scrub?' tl-scrubbing':'')} style={{width:zoom*100+'%',gridTemplateRows}} onContextMenu={e=>lane.show(e,undefined,undefined,lane.msAt(e.currentTarget,e.clientX))} onClick={e=>locate(e.currentTarget,e.clientX)}>
- <div className="mx-ruler tl-touch" {...scrubbers}>
+ <RenderRange {...{region,setRegion,ko,busy,pause,fps}} count={Math.max(1,Math.round(total*fps/1000))}/>
+ <div className="mx-ruler tl-touch"  {...scrubbers}>
  {ticks.ticks.map(ms=><small key={ms} style={{left:pct(ms)}}>{ms/1000}s</small>)}{marks.pins}</div>
  {lane.rows}
- <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} title={c.name+' · '+(c.durationMs/1000).toFixed(2)+'s'} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{
+ <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{insertion!=null&&<i className="nle-insertion" style={{left:pct(starts[insertion]??mainEnd)}}/>}{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} title={c.name+' · '+(c.durationMs/1000).toFixed(2)+'s'} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{
    e.stopPropagation();
    const rect=e.currentTarget.getBoundingClientRect();
    const span=c.durationMs-(transitions[i]?.durationMs||0);
@@ -134,13 +145,12 @@ export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;u
  const [label,setLabel]=useState('');
  const images=assets.filter(f=>f.kind==='image'&&(f.path.startsWith('uploads/')||f.path.startsWith('local/')));
  return <section className="mx-props">
- <b>{t('자막','Captions')}</b>
- {c.cues.map((q,i)=><div key={i}><RangeInput label={'CC '+(i+1)} limit={500} value={q.text} style={q.typography} put={(text,typography)=>update({cues:c.cues.map((x,j)=>i===j?{...q,text,typography}:x)})}/>
- <EffectButtons effects={effects} ko={ko} kind="caption" locked={q.styleLocked} read={()=>captionStyle(q)}
-  apply={e=>update({cues:c.cues.map(x=>x===q?pasteCaption(e,q):x)})}/>
- <TypePanel caption ko={ko} value={q.typography} put={typography=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography}:x)})}
- size={q.point?.size??q.typography?.size??(q.direction?.look==='aside'?51:q.direction?.look==='emphasis'?69:62)}
- resize={size=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography:{...q.typography,size},point:q.point?{...q.point,size}:undefined}:x)})}/>
+ {c.cues.map((q,i)=><div className="cue-card" key={i} data-current={time>=q.startMs&&time<q.endMs||undefined}>
+ <header><strong>{t('자막 ','Caption ')}{i+1}</strong>
+ <small>{((q.endMs-q.startMs)/1000).toFixed(3)} s</small>
+ <button type="button" aria-label={t('자막 삭제 ','Delete caption ')+(i+1)} onClick={()=>update({cues:c.cues.filter(x=>x!==q)})}>×</button></header>
+ <RangeInput label={'CC '+(i+1)} limit={500} value={q.text} style={q.typography} put={(text,typography)=>update({cues:c.cues.map((x,j)=>i===j?{...q,text,typography}:x)})}/>
+ <div className="cue-times">{(['startMs','endMs'] as const).map(k=><label key={k}>{k==='startMs'?t('시작 (초)','Start (s)'):t('종료 (초)','End (s)')}<input type="number" min={0} max={c.durationMs/1000} step=".001" value={q[k]/1000} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...q,[k]:Math.round(+e.target.value*1000)}:x)})}/></label>)}</div>
  <div className="caption-direction">
  <select aria-label={t('자막 스타일','Caption style')} value={q.direction?.look??'dialogue'} onChange={e=>styleAt(i,{look:e.target.value as Direction['look']})}>
  <option value="dialogue">{t('대사','Dialogue')}</option><option value="emphasis">{t('강조','Emphasis')}</option><option value="aside">{t('보조','Aside')}</option></select>
@@ -148,9 +158,14 @@ export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;u
  <option value="lower">{t('하단','Lower')}</option><option value="picture">{t('영상 안','In frame')}</option><option value="middle">{t('중앙','Center')}</option></select>
  </div>
  <label><input type="checkbox" checked={!!q.styleLocked} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...x,styleLocked:e.target.checked}:x)})}/>{t('스타일 보호','Lock style')}</label>
- <div>{(['startMs','endMs'] as const).map(k=><input key={k} aria-label={k} type="number" min={0} max={c.durationMs/1000} step=".1" value={q[k]/1000} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...q,[k]:Math.round(+e.target.value*1000)}:x)})}/>)}<button onClick={()=>update({cues:c.cues.filter(x=>x!==q)})}>×</button></div></div>)}
+ <EffectButtons effects={effects} ko={ko} kind="caption" locked={q.styleLocked} read={()=>captionStyle(q)}
+  apply={e=>update({cues:c.cues.map(x=>x===q?pasteCaption(e,q):x)})}/>
+ <TypePanel caption ko={ko} value={q.typography} put={typography=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography}:x)})}
+ size={q.point?.size??q.typography?.size??(q.direction?.look==='aside'?51:q.direction?.look==='emphasis'?69:62)}
+ resize={size=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography:{...q.typography,size},point:q.point?{...q.point,size}:undefined}:x)})}/>
+ </div>)}
  <button disabled={c.cues.some(q=>q.startMs<=at&&q.endMs>at)} onClick={()=>update({cues:[...c.cues,{startMs:at,endMs:Math.min(c.durationMs,at+2200,...c.cues.filter(q=>q.startMs>at).map(q=>q.startMs)),text:t('새 자막','Caption')}].sort((a,b)=>a.startMs-b.startMs)})}>＋ {t('현재 위치에 자막','Caption here')}</button>
- <b>{t('이미지 · 효과음','Image · SFX')}</b>
+ <details className="cue-extras" open={fx.length>0||undefined}><summary>{t('이미지 · 효과음','Image · SFX')}{fx.length?' · '+fx.length:''}</summary>
  <select aria-label="Overlay" value="" onChange={e=>{if(e.target.value)add('image',e.target.value)}}><option value="">{images.length?t('＋ 이미지','＋ Image'):t('미디어에서 이미지 가져오기','Import image in Media')}</option>{images.map(f=><option key={f.path} value={f.path}>{f.name}</option>)}</select>
  <div><input aria-label="Badge text" placeholder={t('강조 문구','Badge text')} value={label} maxLength={12} onChange={e=>setLabel(e.target.value)}/><button disabled={!label.trim()} onClick={()=>{update({fx:[...fx,{kind:'badge',at,duration:Math.min(1600,c.durationMs-at),position:'bottom',label:label.trim()}]});setLabel('')}}>＋ {t('스티커','Badge')}</button></div>
  <div><button onClick={()=>add('pop')}>＋ Pop</button><button onClick={()=>add('bell')}>＋ Bell</button></div>
@@ -158,5 +173,6 @@ export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;u
  {(f.kind==='image'||f.kind==='badge')&&<select value={f.position} onChange={e=>update({fx:fx.map(x=>x===f?{...x,position:e.target.value as Fx['position']}:x)})}>{['top','center','bottom'].map(x=><option key={x}>{x}</option>)}</select>}
  {(f.kind==='image'||f.kind==='badge')&&<input aria-label="FX duration" type="number" value={f.duration/1000} min=".1" step=".1" onChange={e=>update({fx:fx.map(x=>x===f?{...x,duration:Math.max(100,Math.min(c.durationMs-f.at,Math.round(+e.target.value*1000)))}:x)})}/>}
  <button onClick={()=>update({fx:fx.filter(x=>x!==f)})}>×</button></div></section>)}
+ </details>
  </section>
 }

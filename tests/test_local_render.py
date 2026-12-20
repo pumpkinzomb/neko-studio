@@ -103,3 +103,16 @@ class RecipeShapes(unittest.TestCase):
             level = subprocess.run([cut_render.FFMPEG, '-v', 'info', '-i', str(out), '-af', 'volumedetect', '-f', 'null', '-'],
                                    capture_output=True, text=True).stderr
             self.assertGreater(float(level.split('mean_volume:')[1].split('dB')[0]), -40)
+
+
+def test_range_recipe_matches_local_bridge(tmp_path):
+    photo = tmp_path/'photo.png'
+    Image.new('RGB', (640, 360), '#102030').save(photo)
+    job = dict(shots=[dict(path=media_id(photo), durationMs=1500, startMs=0, fit=True, cues=[])],
+               transitions=[], portrait=False,
+               look=dict(style='plain', heading='', safe=dict(top=.05, bottom=.05, left=.04, right=.04),
+                         output=dict(resolution=720, fps=24, quality='standard'), layers=[],
+                         renderRange=dict(startFrame=6, endFrame=18)))
+    for version in [1, 2]:
+        result = run_payload(dict(version=version, job=job), [photo], tmp_path/f'preview{version}.mp4', preview=True)
+        assert result['durationMs'] == 500

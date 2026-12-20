@@ -1,7 +1,7 @@
 import {arrangement,type Draft} from './manualModel';
 import {tracks} from './tracks';
 
-// Only for one main-track trim or removal. Independent media is never silently cut.
+// For a main-track trim, removal or insertion at index. Independent media is never silently cut.
 // The shift includes any change to the overlap at both joins.
 export function rippleEdit(prev:Draft,next:Draft,index:number){
  const before=arrangement(prev.clips),after=arrangement(next.clips);
@@ -9,7 +9,7 @@ export function rippleEdit(prev:Draft,next:Draft,index:number){
  if(!delta||!prev.clips[index])return next;
  const old=prev.clips[index],now=next.clips[index];
  const inTrim=now?.id===old.id&&old.startMs!==now.startMs;
- const anchor=inTrim?before.starts[index]+Math.max(0,now.startMs-old.startMs):
+ const anchor=next.clips.length>prev.clips.length?before.starts[index]:inTrim?before.starts[index]+Math.max(0,now.startMs-old.startMs):
    before.starts[index+1]??before.total;
  const locked=new Set(tracks(prev).filter(t=>t.locked).map(t=>t.id));
  const overlays=next.overlays?.map(v=>v.at>=anchor&&!locked.has(v.lane)?{...v,at:v.at+delta}:v);

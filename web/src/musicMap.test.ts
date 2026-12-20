@@ -31,3 +31,13 @@ it('flags reversed intervals and unpaired dialogue',()=>{
  expect(checkCues([{kind:'resume',time:2}])).toBe('order')
  expect(checkCues([{kind:'talk',time:2}])).toBe('open')
 })
+it('agrees with the Rust tempo search on a 120 BPM sample',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {rustTempo}=await import('./tempo');
+ const engine=await rustTempo(new Uint8Array(readFileSync('src/tempo.wasm')).buffer);
+ const samples=new Float32Array(16000*16);
+ for(let t=1600;t<samples.length;t+=8000)for(let j=0;j<350;j++)samples[t+j]=Math.sin(j*.1)*Math.exp(-j/70);
+ const ref=analyze(samples,16000),actual=analyze(samples,16000,engine);
+ expect(actual.bpm).toBe(ref.bpm);
+ expect(actual.confidence).toBeCloseTo(ref.confidence,10);
+});

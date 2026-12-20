@@ -1,0 +1,56 @@
+import {currentAccount} from './accountStorage';
+// Persist read-only references, never file bytes or object URLs. Only a user
+// gesture may grant access. A new file at an old location must match its hash.
+type Handle = FileSystemFileHandle & {queryPermission():Promise<PermissionState>};
+type Picker = (options:{multiple:boolean})=>Promise<Handle[]>;
+const picker=()=> (window as Window & {showOpenFilePicker?:Picker}).showOpenFilePicker;
+export const canRemember=()=>!!picker() && 'indexedDB' in window;
+const handles=new WeakMap<File,Handle>();
+export async function pickLocalFiles(){
+  const selected=await picker()!.call(window,{multiple:true});
+  return Promise.all(selected.map(async handle=>{
+    const file=await handle.getFile();handles.set(file,handle);return file;
+  }));
+}
+export function droppedHandles(data:DataTransfer){
+  // The drag data store is protected after the drop handler returns.
+  return Array.from(data.items).map(item=>{
+    const source=item as DataTransferItem & {getAsFileSystemHandle?:()=>Promise<Handle|null>};
+    const file=item.getAsFile();
+    return {file,handle:source.getAsFileSystemHandle?.().catch(()=>null)};
+  });
+}
+export async function filesWithHandles(items:ReturnType<typeof droppedHandles>){
+  const files:File[]=[];
+  for(const {file,handle} of items){
+    if(!file)continue;
+    const h=await handle;
+    if(h?.kind==='file')handles.set(file,h);
+    files.push(file);
+  }
+  return files;
+}
+async function links<T>(mode:IDBTransactionMode,operation:(store:IDBObjectStore)=>IDBRequest<T>){
+  return new Promise<T>((resolve,reject)=>{
+    const open=indexedDB.open('neko.local-links.v1',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('files');
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      try{
+        const tx=db.transaction('files',mode);
+        const request=operation(tx.objectStore('files'));
+        tx.oncomplete=()=>resolve(request.result);
+        tx.onabort=()=>reject(tx.error);
+      }catch(error){reject(error)}finally{db.close()}
+    };
+  });
+}
+export async function rememberFile(project:string,path:string,file:File){
+  const handle=handles.get(file);
+  if(handle)await links('readwrite',s=>s.put(handle,[currentAccount()??'',project,path]));
+}
+export async function reopenFile(project:string,path:string):Promise<File|undefined>{
+  const handle:Handle|undefined=await links('readonly',s=>s.get([currentAccount()??'',project,path]));
+  if(handle && await handle.queryPermission()==='granted')return handle.getFile();
+}
