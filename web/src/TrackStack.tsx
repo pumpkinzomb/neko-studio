@@ -8,6 +8,7 @@ import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
 import type {ImportSource} from './sourceLength';
 import {trackView,applyTrackView} from './independentTracks';
+import {TrackHeader} from './TrackHeader';
 import {useTrackSize} from './TrackRowHandles';
 import {VisibleWave} from './VisibleWave';
 import {SubtitleImport} from './SubtitleImport';
@@ -18,7 +19,7 @@ import {zoomStep} from './timelineKeys';
 import {usePlayheadScrub,useTimelineKeys} from './usePlayheadScrub';
 import {cutBoundaries} from './playheadEdit';
 import {usePointerReorder} from './usePointerReorder';
-import {rulerTicks} from './cut/cutModel';
+import {ruler,readScale,type Scale} from './timelineRuler';
 import {direct,defaultDirection,type Direction} from './captionDirection';
 import {useEffect,useMemo,useState,useRef} from 'react';
 import type {MusicMap} from './musicMap';
@@ -72,9 +73,15 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
  }
  const lane=useLaneMenu({dropLayer,importSource,fps,clipWave,snap:trim.snap,handles:trim.handles,draft:layers,main:draft,commit:saveLayers,busy,ko,assets,at,jump});
  const fxRows=useMemo(()=>['text',...(['image','sound'] as const).filter(r=>clips.some(c=>c.fx?.some(f=>(f.kind==='image'||f.kind==='badge')===(r==='image'))))],[clips]);
- const {gridTemplateRows,handles}=useTrackSize(project,lane.list,ko,fxRows);
+ const {gridTemplateRows,handles,collapsed,toggle,reset}=useTrackSize(project,lane.list,ko,fxRows);
  const marks=useMarkers({draft,at,total,ko,commit,jump,pause,busy,fps});
- const ticks=useMemo(()=>rulerTicks(total,Math.max(1,width)*zoom/Math.max(1,total),58),[total,width,zoom]);
+ const scaleKey='neko.ruler.'+project;
+ const [scale,setScale]=useState(()=>readScale(scaleKey));
+ function configure(p:Partial<Scale>){
+   const next={...scale,...p};setScale(next);
+   try{localStorage.setItem(scaleKey,JSON.stringify(next))}catch{}
+ }
+ const ticks=useMemo(()=>ruler(total,Math.max(1,width)*zoom/Math.max(1,total),fps,scale),[total,width,zoom,fps,scale]);
  // Shared playhead scrub (snaps to cuts and markers; Alt bypasses) and +/- zoom keys.
  const lanesRef=useRef<HTMLDivElement>(null);
  const scrubPoints=useMemo(()=>[...cutBoundaries(draft,total),...(draft.markers??[]).map(m=>m.at)],[draft,total]);
@@ -111,6 +118,15 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    title={ko?'메인 컷을 자르거나 삭제할 때 뒤쪽 마커와 잠기지 않은 레이어도 이동':'Move later markers and unlocked layers on main trim or deletion'}>{ko?'리플':'Ripple'} {ripple?'ON':'OFF'}</button>
  {marks.controls}{trim.toggle}{trim.feedback}
  {lane.popup}{lane.notice&&<span className="lane-notice" role="status">{lane.notice}</span>}
+ {scale.mode==='beats'&&<>
+ <label>BPM <input type="number" style={{width:63}} min={20} max={400} step={0.1} defaultValue={scale.bpm} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}} onBlur={e=>{
+  const bpm=e.currentTarget.valueAsNumber;
+  if(bpm>=20&&bpm<=400)configure({bpm});else e.currentTarget.value=String(scale.bpm);
+ }}/></label>
+ <select aria-label={ko?'마디당 박 수':'Beats per bar'} value={scale.meter} onChange={e=>configure({meter:+e.target.value})}>{[2,3,4,6,8].map(n=><option key={n} value={n}>{n}{ko?'박':' beats'}</option>)}</select>
+ <button type="button" onClick={()=>configure({zero:Math.round(at)})}>{ko?'여기를 첫 박으로':'Set beat one'}</button>
+ {scale.zero!==0&&<button type="button" onClick={()=>configure({zero:0})}>{ko?'첫 박 초기화':'Reset beat one'}</button>}
+ </>}
  <label className="nle-fps"><span>{Math.round(at*fps/1000)}f</span>
   <select aria-label={ko?'타임라인 및 내보내기 FPS':'Timeline and export FPS'} value={fps} disabled={busy} onChange={e=>setFps(+e.target.value as OutputSettings['fps'])}>
     {frameRates.map(rate=><option key={rate} value={rate}>{rate} fps</option>)}
@@ -119,13 +135,18 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
   if(region)return setRegion();
   const startFrame=Math.round(starts[selected]*fps/1000);
   setRegion({startFrame,endFrame:Math.max(startFrame+1,Math.round((starts[selected]+clips[selected].durationMs)*fps/1000))});
- }}>{region?(ko?'전체로 초기화 ×':'Clear range ×'):(ko?'현재 클립':'Use clip')}</button><span>{ko?'시간':'Time'}</span>
+ }}>{region?(ko?'전체로 초기화 ×':'Clear range ×'):(ko?'현재 클립':'Use clip')}</button><select aria-label={ko?'눈금 단위':'Ruler units'} style={{fontSize:11,padding:'0 2px',minWidth:0,width:'100%',height:'100%'}} value={scale.mode} onChange={e=>configure({mode:e.target.value as Scale['mode']})}>
+ <option value="seconds">{ko?'초':'Seconds'}</option><option value="tc">{ko?'시간코드':'Timecode'}</option>
+ <option value="frames">{ko?'프레임':'Frames'}</option><option value="beats">{ko?'마디·박자':'Bars/Beats'}</option></select>
  {lane.labels}
- <span>{ko?'메인 영상':'Main video'}</span>{fxRows.map(r=><span key={r}>{r==='text'?(ko?'대사':'Captions'):r==='image'?(ko?'그래픽':'Graphics'):(ko?'효과음':'SFX')}</span>)}<span>{ko?'원본 음성':'Source audio'}</span></div>
+ {['v1',...fxRows,'audio'].map(id=>{
+   const name=id==='v1'?(ko?'비디오 1':'Video 1'):id==='text'?(ko?'텍스트 1':'Text 1'):id==='image'?(ko?'그래픽':'Graphics'):id==='sound'?(ko?'효과음':'SFX'):(ko?'오디오 1':'Audio 1');
+   return <TrackHeader key={id} id={id} name={name} ko={ko} folded={collapsed.has(id)} toggle={()=>toggle(id)} reset={()=>reset(id)}/>;
+ })}</div>
  <div className="mx-scroll" ref={scroll}><div ref={lanesRef} className={'mx-lanes'+(scrub?' tl-scrubbing':'')} style={{width:zoom*100+'%',gridTemplateRows}} onContextMenu={e=>lane.show(e,undefined,undefined,lane.msAt(e.currentTarget,e.clientX))} onClick={e=>locate(e.currentTarget,e.clientX)}>
  <RenderRange {...{region,setRegion,ko,busy,pause,fps}} count={Math.max(1,Math.round(total*fps/1000))}/>
  <div className="mx-ruler tl-touch"  {...scrubbers}>
- {ticks.ticks.map(ms=><small key={ms} style={{left:pct(ms)}}>{ms/1000}s</small>)}{marks.pins}</div>
+ {ticks.map(({ms,text})=><small key={ms} style={{left:pct(ms)}}>{text}</small>)}{marks.pins}</div>
  {lane.rows}
  <div className={'main-lane'+(reorder.drag?' reorder-dragging':'')} ref={mainLane}>{insertion!=null&&<i className="nle-insertion" style={{left:pct(starts[insertion]??mainEnd)}}/>}{clips.map((c,i)=><button key={c.id} {...reorder.bind(i)} aria-pressed={selected===i} title={c.name+' · '+(c.durationMs/1000).toFixed(2)+'s'} onDrop={e=>{const a=e.dataTransfer.getData('scene');if(a)move(+a,i)}} onClick={e=>{
    e.stopPropagation();
@@ -134,11 +155,11 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    const ratio=e.detail&&rect.width?(e.clientX-rect.left)/rect.width:0;
    const at=ratio>0&&ratio<1?frameStep(starts[i]+span*ratio,0,total,fps):starts[i];
    jump(Math.max(starts[i],Math.min(at,starts[i]+span-1)));
- }} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{posters[c.id]&&<img className="clip-poster" draggable={false} src={posters[c.id]} alt=""/>}<b className="clip-name">{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}</b>{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),!!c.muted,c.rate,c.gain)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
+ }} style={{left:pct(starts[i]),width:pct(c.durationMs-(transitions[i]?.durationMs||0)),transform:reorder.drag?.from===i?'translateX('+reorder.drag.offset+'px)':undefined}}>{!collapsed.has('v1')&&posters[c.id]&&<img className="clip-poster" draggable={false} src={posters[c.id]} alt=""/>}<b className="clip-name">{i+1} {c.name}{transitions[i]?.durationMs?' ◇':''}</b>{clipWave(c.path,c.startMs,c.durationMs-(transitions[i]?.durationMs||0),!!c.muted,c.rate,c.gain)}</button>)}{trim.handles(1)}{reorder.drag&&<span className="reorder-indicator" data-axis="x" data-noop={reorder.drag.noop||undefined} style={{left:reorder.drag.indicator}}/>}</div>
  {fxRows.map(row=><div key={row} className={"lane-"+row}>{clips.flatMap((c,i)=>{
  const blocks=row==='text'?c.cues.map(q=>({start:q.startMs,end:q.endMs,label:q.text})):(c.fx||[]).filter(f=>(f.kind==='image'||f.kind==='badge')===(row==='image')).map(f=>({start:f.at,end:f.at+f.duration,label:f.label|| (f.kind==='image'?f.path?.split('/').pop():f.kind)}));
  return blocks.map((q,j)=><button key={c.id+j} title={q.label} onClick={e=>{e.stopPropagation();jump(starts[i]+q.start);if(row==='text')openCaptions?.()}} style={{left:pct(starts[i]+q.start),width:pct(Math.min(q.end,c.durationMs)-q.start)}}>{q.label}</button>)})}</div>)}
- <div title={ko?'원본 파형 · 금색은 강세 추정':'Source waveform · gold = estimated accents'}>{clips.map((c,i)=><span key={c.id} style={{left:pct(starts[i]),width:pct(c.durationMs)}}>{waves[i]}</span>)}</div>
+ <div title={ko?'원본 파형 · 금색은 강세 추정':'Source waveform · gold = estimated accents'}>{clips.map((c,i)=><span key={c.id} style={{left:pct(starts[i]),width:pct(c.durationMs)}}>{!collapsed.has('audio')&&waves[i]}</span>)}</div>
  <i style={{left:pct(playhead)}}/><span className="tl-grip" role="slider" tabIndex={0} data-snapped={!!scrub?.snapped} style={{left:pct(playhead)}}
    aria-label={ko?'재생 위치':'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(playhead)}
    aria-valuetext={Math.round(playhead*fps/1000)+'f'} {...scrubbers}/>{trim.guide}</div></div>{handles}</section>

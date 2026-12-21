@@ -1,7 +1,7 @@
 import {expect,it} from 'vitest';
 import {activeLanes,place,setLane} from './laneEdit';
 import type {Draft} from './manualModel';
-const base:Draft={version:1,heading:'',clips:['a','b','c'].map((id,i)=>({
+const base:Draft={version:1,lanes:[3,2],heading:'',clips:['a','b','c'].map((id,i)=>({
   id,name:id,startMs:0,durationMs:i===2?1000:5000,path:'uploads/a.mp4',fit:true,focusX:.5,cues:[],
 }))};
 const source={path:'uploads/b.mp4',sourceMs:2300};

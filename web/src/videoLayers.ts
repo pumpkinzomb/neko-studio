@@ -4,6 +4,7 @@ import type {Clip} from './manualModel';
 
 // Positions are fractions of the free space, not of the source resolution.
 export type Insert = {
+  sourceAudio?:boolean; // absent on legacy silent video overlays
   rate?:number;
   mask?:import('./layerMask').LayerMask; keyframes?:MotionKey[]; typography?:Typography;
   lane: number; label?:string; gain?:number; path: string; at: number; duration: number; sourceMs: number;

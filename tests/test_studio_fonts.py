@@ -27,3 +27,19 @@ def test_fallback_keeps_the_surrounding_type_and_marks():
     assert runs[1][2] == '#ffaa00'
     with pytest.raises(ValueError):
         style_options({'face':'../outside'})
+
+
+def test_shadow_controls():
+    from PIL import Image, ImageDraw
+    from agent_runtime.social_frame import draw_styled
+    opts = style_options(dict(face='jua',shadow=True,shadowColor='#ef3322',shadowX=-15,shadowY=22,shadowBlur=20,shadowOpacity=65))
+    font = styled_font(None, 40, opts)
+    def draw(style):
+        image = Image.new('RGBA',(320,180))
+        draw_styled(ImageDraw.Draw(image),(160,90),'안녕',font,'white',320,style,'mm')
+        return image.tobytes()
+    assert draw(opts) != draw(dict(opts,shadow=False))
+    assert draw(dict(opts,shadowOpacity=0)) == draw(dict(opts,shadow=False))
+    for key,value in [('shadowX',51),('shadowBlur',-1),('shadowColor','oops'),('shadowOpacity',101)]:
+        with pytest.raises(ValueError):
+            style_options({key:value})

@@ -1,6 +1,7 @@
+import {trackContext} from './trackContext';
 import type {ImportSource} from './sourceLength';
-import {timelineRows,addRow,removeRow,patchRow,orderRow,roleName,isStill,isSound,type Track} from './tracks';
-import {Lock,EyeOff,VolumeX,ChevronRight,ChevronDown,Film,Type,Music,MoreHorizontal} from 'lucide-react';
+import {trackLabel,timelineRows,addRow,removeRow,patchRow,orderRow,roleName,isStill,isSound,type Track} from './tracks';
+import {Lock,EyeOff,VolumeX,ChevronRight,ChevronDown,Film,Type,Music} from 'lucide-react';
 import {snapMove,snapPoints} from './trimModel';
 import {useEffect,useLayoutEffect,useRef,useState,type DragEvent,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
@@ -43,17 +44,18 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
    rename(undefined);if(name.trim()&&name.trim()!==row.name)commit(patchRow(draft,row.id,{name:name.trim().slice(0,32)}));
  }
  const labels=list.map(row=>{
+   const label=trackLabel(row,list,ko);
    const Icon=row.locked?Lock:row.hidden?(row.type==='audio'?VolumeX:EyeOff):row.type==='text'?Type:row.type==='audio'?Music:Film;
    const Fold=row.collapsed?ChevronRight:ChevronDown;
-   return <div key={row.id} className="track-name" data-id={row.id} draggable={!busy&&!editing&&!row.locked}
+   return <div key={row.id} className="track-name" {...trackContext()} aria-label={label} data-id={row.id} draggable={!busy&&!editing&&!row.locked}
     onDragStart={e=>{e.stopPropagation();e.dataTransfer.setData('application/x-track',String(row.id))}}
     onDragOver={e=>e.preventDefault()} onDrop={e=>{e.stopPropagation();e.preventDefault();if(!busy)commit(orderRow(draft,+e.dataTransfer.getData('application/x-track'),row.id))}}
     onContextMenu={e=>show(e,row.id)}>
    {editing===row.id?<input autoFocus defaultValue={row.name} maxLength={32} onFocus={e=>e.target.select()}
      onBlur={e=>finish(row,e.target.value)} onKeyDown={e=>{e.stopPropagation();if(e.nativeEvent.isComposing)return;if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.currentTarget.value=row.name;e.currentTarget.blur()}}}/>:
-   <><button disabled={busy} aria-label={ko?'트랙 접기/펼치기':'Collapse or expand'} onClick={()=>commit(patchRow(draft,row.id,{collapsed:!row.collapsed}))}><Fold size={12}/></button>
-   <Icon size={12}/><span title={row.name} onDoubleClick={()=>!busy&&rename(row.id)}>{row.name}</span>
-   <button aria-label={row.name+' menu'} onClick={e=>show(e,row.id)}><MoreHorizontal size={14}/></button></>}
+   <><button disabled={busy} aria-expanded={!row.collapsed} aria-label={(row.collapsed?(ko?'펼치기':'Expand'):(ko?'접기':'Collapse'))+' '+label} onClick={()=>commit(patchRow(draft,row.id,{collapsed:!row.collapsed}))}><Fold size={12}/></button>
+   <Icon size={12}/><span title={label} onDoubleClick={()=>!busy&&rename(row.id)}>{label}</span>
+   </>}
    </div>;
  });
  const {total,starts}=arrangement(clips);
@@ -176,7 +178,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
         select({items,slots:locked?[]:[slot]});jump(start);
       }} style={{left:pct(start),width:pct(v.duration)}}>
       {v.keyframes?.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><b className="motion-diamond" key={k.ms} aria-hidden="true" style={{left:100*k.ms/v.duration+'%'}}>◆</b>)}
-      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,type!=='audio'||!!hidden||!!v.hidden,v.rate,v.gain)}</button>
+      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,(type!=='audio'&&!v.sourceAudio)||!!hidden||!!v.hidden,v.rate,v.gain)}</button>
   }))}
   {!locked&&!collapsed&&handles(lane)}
   {hover?.lane===lane&&<span className="drop-marker" data-snapped={hover.snapped} style={{left:pct(hover.ms)}}/>}
@@ -190,9 +192,11 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
       buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement)+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();
     }
    }}>
-   <small>{row?.name??t('트랙','Tracks')} · {(menu.ms/1000).toFixed(2)}s</small>
+   <small>{row?trackLabel(row,list,ko):t('트랙','Tracks')} · {(menu.ms/1000).toFixed(2)}s</small>
    {row&&<>
+   <button role="menuitem" onClick={()=>{open(undefined);commit(patchRow(draft,row.id,{collapsed:!row.collapsed}))}}>{row.collapsed?t('펼치기','Expand'):t('접기','Collapse')}</button>
    {item&&!row.locked&&<>
+    {row.type==='visual'&&!isStill(item.path)&&<button role="menuitem" onClick={()=>{open(undefined);commit({...draft,clips:clips.map(x=>x===c?{...x,inserts:x.inserts?.map(v=>v===item?{...v,sourceAudio:!v.sourceAudio}:v)}:x)})}}>{item.sourceAudio?t('영상 음소거','Mute video audio'):t('영상 소리 켜기','Enable video audio')}</button>}
     <button role="menuitem" onClick={()=>{open(undefined);jump(starts[index]+item.at)}}>{t('클립 시작점으로','Go to clip')}</button>
     {list.filter(l=>l.type===row.type&&!l.locked&&l.id!==row.id).map(l=><button key={l.id} onClick={()=>{open(undefined);put({id:c.id,lane:row.id,slot:menu.slot},l.id,starts[index]+item.at)}}>{t('이동','Move')} → {l.name}</button>)}
     <button onClick={()=>commit({...draft,clips:clips.map(x=>x===c?{...c,inserts:c.inserts?.map(v=>v===item?{...v,hidden:!v.hidden}:v)}:x)})}>{item.hidden?t('클립 표시','Show clip'):t('클립 숨기기','Hide clip')}</button>

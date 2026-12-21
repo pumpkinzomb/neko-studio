@@ -1,7 +1,7 @@
 import {isReviewCut} from '../timeline.mjs';
 import {sourceName,type LinkState} from './rendererLinks';
 import {offlineSources} from './mediaPlacement';
-import {canRemember,pickLocalFiles} from './localLinks';
+import {canPickFolder,pickProjectFolder,canRemember,pickLocalFiles} from './localLinks';
 import {useEffect, useRef, useState, type ChangeEvent, type ReactNode} from 'react';
 import {ChevronDown, Download, CloudUpload, Film, HardDrive, Music, Plus, Sparkles} from 'lucide-react';
 import {inFilter, isGenerated, mediaFilters, type MediaFilter} from './editorLayout';
@@ -97,6 +97,16 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
   const output=outputs.find(f=>f.path===preview)??outputs[0];
   const originals=assets.filter(f=>!f.path.startsWith('exports/'));
   useEffect(()=>{setHistoryProject('');showPreview('')},[project]);
+  const [folderNote,folderStatus]=useState('');
+  useEffect(()=>folderStatus(''),[project]);
+  async function chooseFolder(){
+    try{
+      const {name,files}=await pickProjectFolder();
+      if(!files.length){folderStatus(t('지원하는 미디어가 없어요','No supported media'));return}
+      folderStatus(name+' · '+files.length+t('개 선택',' files selected'));
+      if(missing.length)relink(files);else linkLocal(files);
+    }catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))folderStatus(t('더 작은 미디어 폴더를 선택해 주세요','Choose a smaller, readable media folder'))}
+  }
   const offline=offlineSources(missing,clips);
   const chips = mediaFilters(originals);
   const active = chips.some(c => c.id === filter) ? filter : 'all';
@@ -105,6 +115,8 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
   const names: Record<MediaFilter, string> = {all: t('전체', 'All'), video: t('영상', 'Video'), image: t('사진', 'Photos'), audio: t('오디오', 'Audio'), ai: t('AI 생성', 'AI')};
   return <aside className="m-bin nle-media" aria-label={t('미디어', 'Media')}>
     <div className="nle-panel-head"><strong>{t('미디어', 'Media')}</strong><ImportMenu t={t} onTimeline={onTimeline} onLink={files=>{setHistoryProject('');linkLocal(files)}} onUpload={files=>{setHistoryProject('');upload(files)}}/></div>
+    {!history&&canPickFolder()&&<div style={{padding:'4px 10px 8px'}}><button type="button" className="studio-btn" onClick={chooseFolder}>{t('원본 폴더 연결','Link source folder')}</button>
+      <small style={{display:'block',marginTop:4}}>{folderNote||t('브라우저에서만 읽기 · 업로드 없음','Browser access only · no upload')}</small></div>}
     {outputs.length>0&&<div className="nle-library" role="group" aria-label={t('미디어 보관함','Media library')}>
       <button type="button" aria-pressed={!history} onClick={()=>setHistoryProject('')}>{t('원본','Sources')} <small>{originals.length}</small></button>
       <button type="button" aria-pressed={history} onClick={()=>setHistoryProject(project)}>{t('내보낸 영상','Exports')} <small>{outputs.length}</small></button>

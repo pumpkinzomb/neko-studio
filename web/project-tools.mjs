@@ -59,9 +59,10 @@ const CLIP = {type: 'object', additionalProperties: true, description: 'One main
       properties: {x: {type: 'number', minimum: 0, maximum: 1}, y: {type: 'number', minimum: 0, maximum: 1}}, required: ['x', 'y'], additionalProperties: false},
     ...LOOK, cues: {type: 'array', items: CUE, maxItems: 100}},
   required: ['durationMs']};
-const LAYER = {type: 'object', additionalProperties: true, description: 'A layer on an overlay track (audio or visual), on output time.',
+const LAYER = {type: 'object', additionalProperties: true, description: 'An audio, visual or text layer on output time. For text use label instead of a media source.',
   properties: {lane: {type: 'integer', minimum: 2, description: 'Track id.'}, ...SOURCE, at: {...ms, description: 'Output time where the layer starts, ms.'},
     duration: {type: 'integer', minimum: 1, maximum: 86_400_000}, sourceMs: {...ms, description: 'Offset into the source, ms.'},
+    sourceAudio: {type:'boolean',description:'Include the audio stream of this video layer. Defaults on for new video inserts.'},
     gain: {...percent, description: 'Audio level in percent.'}, rate: {type: 'number'}, label: {type: 'string', maxLength: 80},
     x: percent, y: percent, size: {type: 'integer', minimum: 10, maximum: 100}, opacity: percent, keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK},
   required: ['lane', 'at', 'duration']};
@@ -168,7 +169,7 @@ const DEFINITIONS = [
       'clip_remove (clip_id); clip_move (clip_id, index); clip_split (clip_id, at_ms clip-relative); clip_trim (clip_id, start_ms new source in point and/or duration_ms; captions follow); ' +
       'zoom (clip_id or clip_ids, zoom 1..' + MAX_ZOOM + ', 1 resets); grade (clip_id or clip_ids, grade ' + GRADES.join('/') + ' or none); ' +
       'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
-      'marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio or visual, optional name; returns track_id); ' +
+      'marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
       'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain); layer_remove (layer_index). ' +
       'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
@@ -183,7 +184,7 @@ const DEFINITIONS = [
       zoom: LOOK.zoom, grade: {type: 'string', enum: [...GRADES, 'none']}, muted: LOOK.muted, gain: LOOK.gain,
       fade_out_ms: {type: 'integer', minimum: 0, maximum: MAX_FADE_MS}, fade_audio: {type: 'boolean'},
       marker_id: {type: 'string', minLength: 1, maxLength: 150}, label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3},
-      track_type: {type: 'string', enum: ['audio', 'visual']}, track_id: {type: 'integer', minimum: 2}, name: {type: 'string', minLength: 1, maxLength: 60}},
+      track_type: {type: 'string', enum: ['audio', 'visual', 'text']}, track_id: {type: 'integer', minimum: 2}, name: {type: 'string', minLength: 1, maxLength: 60}},
     ['project_id', 'revision', 'operation'])},
   {name: 'timeline_import', title: 'Import timeline', scope: 'edit', hints: WRITE,
     description: 'Create or replace the whole timeline from one structured payload and save it as a new revision (versioned; timeline_restore brings back any earlier one). ' +
@@ -634,7 +635,7 @@ function editOperation(args, sources = new Map()) {
     case 'marker_remove': return {type: 'markerRemove', id: args.marker_id};
     case 'track_add': return {type: 'trackAdd', kind: args.track_type, name: args.name};
     case 'track_remove': return {type: 'trackRemove', id: args.track_id};
-    case 'layer_add': return {type: 'layerAdd', layer: withPath(args.layer, sources, 'layer')};
+    case 'layer_add': return {type: 'layerAdd', layer: withPath(args.layer, sources, 'layer', !!args.layer.label)};
     case 'layer_remove': return {type: 'layerRemove', index: args.layer_index};
   }
   switch (args.operation) {

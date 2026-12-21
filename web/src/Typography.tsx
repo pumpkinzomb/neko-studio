@@ -10,14 +10,14 @@ export const studioFaces={
  gaegu:['개구 · 손글씨','Gaegu · Handwriting'],
 } as const;
 const family=(id:string)=>'"Neko-'+id+'", "Neko-gowundodum", "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif';
-export type Typography={marks?:import('./TextSelection').Marks;keyword?:string;accent?:string;intro?:'pop'|'rise'|'off';exit?:boolean;exitMs?:number;face?:'bold'|'regular'|'serif'|keyof typeof studioFaces;ink?:string;outline?:number;edge?:string;shadow?:boolean;plate?:boolean;leading?:number;size?:number};
+export type Typography={marks?:import('./TextSelection').Marks;keyword?:string;accent?:string;intro?:'pop'|'rise'|'off';exit?:boolean;exitMs?:number;face?:'bold'|'regular'|'serif'|keyof typeof studioFaces;ink?:string;outline?:number;edge?:string;shadow?:boolean;shadowColor?:string;shadowX?:number;shadowY?:number;shadowBlur?:number;shadowOpacity?:number;plate?:boolean;leading?:number;size?:number};
 export function typeStyle(s?:Typography):CSSProperties{
  if(!s)return {};
  return {
   ...(s.face?{fontFamily:Object.hasOwn(studioFaces,s.face)?family(s.face):s.face==='serif'?'AppleMyungjo, "Noto Serif CJK KR", serif':'"Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif',fontWeight:s.face==='bold'?700:400}:{}),
   ...(s.ink?{color:s.ink}:{}),
   ...(s.outline!=null?{WebkitTextStroke:'calc(var(--frame-width)*'+s.outline/1000+') '+(s.edge??'#101017'),paintOrder:'stroke fill'}:{}),
-  ...(s.shadow!=null?{textShadow:s.shadow?'0 .06em .1em #000':'none'}:{}),
+  textShadow:s.shadow===false?'none':[(s.shadowX??0)/100+'em',(s.shadowY??6)/100+'em',(s.shadowBlur??0)/100+'em',(s.shadowColor??'#000000')+Math.round((s.shadowOpacity??100)*255/100).toString(16).padStart(2,'0')].join(' '),
   ...(s.plate?{background:'rgba(0,0,0,.72)',borderRadius:'.16em'}:{}),
   ...(s.leading?{lineHeight:s.leading/100}:{}),
   ...(s.size?{fontSize:'calc(var(--frame-width)*'+s.size/1000+')'}:{})
@@ -50,6 +50,10 @@ export function TypePanel({caption=false,value,put,ko,disabled=false,size,resize
  <label>{t('외곽선 색','Stroke')}<input type="color" value={s.edge??'#101017'} onChange={e=>set({edge:e.target.value,outline:s.outline||3})}/></label>
  <label>{t('줄 간격','Line height')} {s.leading??123}%<input type="range" min={100} max={180} value={s.leading??123} onChange={e=>set({leading:+e.target.value})}/></label>
  <label><input type="checkbox" checked={s.shadow??true} onChange={e=>set({shadow:e.target.checked})}/>{t('그림자','Shadow')}</label>
+ {s.shadow!==false&&<>
+ <label>{t('그림자 색','Shadow color')}<input type="color" value={s.shadowColor??'#000000'} onChange={e=>set({shadow:true,shadowColor:e.target.value})}/></label>
+ {([['shadowX','가로','Offset X',-50,50,0],['shadowY','세로','Offset Y',-50,50,6],['shadowBlur','흐림','Blur',0,60,0],['shadowOpacity','불투명도','Opacity',0,100,100]] as const).map(([key,kr,en,min,max,fallback])=><label key={key}>{t(kr,en)} {s[key]??fallback}%<input type="range" min={min} max={max} value={s[key]??fallback} onChange={e=>set({shadow:true,[key]:+e.target.value})}/></label>)}
+ </>}
  <label><input type="checkbox" checked={!!s.plate} onChange={e=>set({plate:e.target.checked})}/>{t('배경','Background')}</label>
  <button type="button" onClick={()=>put(undefined)}>{t('기본 스타일','Default style')}</button>
  </div></details>

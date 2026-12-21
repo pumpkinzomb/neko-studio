@@ -451,3 +451,7 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .range-duration{color:#cf9327;font-size:12px;white-space:nowrap}
 .export-region{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0}
 .export-region select{padding:6px 8px;max-width:100%;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:6px}
+
+.manual.nle .base-layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
+.manual.nle .base-layers button{display:flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:5px 2px;font-size:12px}
+.manual.nle .base-layers button:nth-child(4){grid-column:1/-1}

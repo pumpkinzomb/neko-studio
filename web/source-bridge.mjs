@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto';
 export function sourceBridge(wake, timeout = 9500) {
   const pending = new Map();
   return {
-    request(account, ids) {
+    request(account, ids, projectId) {
       if (!ids.length || pending.has(account)) return null;
       return new Promise(resolve => {
         const timer = setTimeout(() => finish(null), timeout);
@@ -14,7 +14,7 @@ export function sourceBridge(wake, timeout = 9500) {
           pending.delete(account);
           resolve(value);
         }
-        pending.set(account, {ids, finish});
+        pending.set(account, {ids, finish, projectId});
         wake(account);
       });
     },
@@ -23,7 +23,7 @@ export function sourceBridge(wake, timeout = 9500) {
       if (!entry || !Number.isInteger(port) || port < 1024 || port > 65535) return null;
       const token = randomBytes(32).toString('hex');
       entry.finish({port, token, ids: entry.ids});
-      return {token, ids: entry.ids};
+      return {token, ids: entry.ids, projectId: entry.projectId};
     },
   };
 }

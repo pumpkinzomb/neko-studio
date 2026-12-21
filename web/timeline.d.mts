@@ -15,7 +15,7 @@ export type TimelineEdit=
  |{type:'fade';ms:number;audio?:boolean}
  |{type:'markerAdd';id?:string;at:number;label?:string;color?:number}
  |{type:'markerRemove';id:string}
- |{type:'trackAdd';kind:'audio'|'visual';name?:string}
+ |{type:'trackAdd';kind:'audio'|'visual'|'text';name?:string}
  |{type:'trackRemove';id:number}
  |{type:'layerAdd';layer:Partial<import('./src/videoLayers').Insert>&{lane:number;path:string;at:number;duration:number}}
  |{type:'layerRemove';index:number};

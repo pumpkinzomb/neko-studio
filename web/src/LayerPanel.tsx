@@ -1,11 +1,11 @@
 import {useState,type DragEvent} from 'react';
 import {ArrowDown,ArrowUp,Copy,Eye,EyeOff,Film,GripVertical,Lock,Music,Trash2,Type,Unlock,Volume2,VolumeX} from 'lucide-react';
-import {addRow,orderRow,patchRow,removeRow,roleName,tracks,type Track} from './tracks';
+import {trackLabel,baseLayers,addRow,orderRow,patchRow,removeRow,roleName,tracks,type Track} from './tracks';
 import type {Draft} from './manualModel';
 
-type Props={view:Draft;ko:boolean;busy:boolean;selected:number|undefined;choose:(id:number)=>void;
+type Props={openBase:(t:Track['type'])=>void;detach?:()=>void;view:Draft;ko:boolean;busy:boolean;selected:number|undefined;choose:(id:number)=>void;
  commit:(next:Draft)=>void;dropMedia:(e:DragEvent,lane:number)=>void};
-export function LayerPanel({view,ko,busy,selected,choose,commit,dropMedia}:Props){
+export function LayerPanel({openBase,detach,view,ko,busy,selected,choose,commit,dropMedia}:Props){
  const rows=tracks(view);
  const t=(kr:string,en:string)=>ko?kr:en;
  const index=rows.findIndex(row=>row.id===selected),current=rows[index];
@@ -25,6 +25,7 @@ export function LayerPanel({view,ko,busy,selected,choose,commit,dropMedia}:Props
    <button key={type} type="button" onClick={()=>create(type)}>＋ {roleName(type,ko)}</button>)}</div>
   <div className="layer-stack">
    {rows.map(row=>{
+     const label=trackLabel(row,rows,ko);
      const Icon=row.type==='visual'?Film:row.type==='audio'?Music:Type;
      const Visibility=row.type==='audio'?(row.hidden?VolumeX:Volume2):(row.hidden?EyeOff:Eye);
      const Padlock=row.locked?Lock:Unlock;
@@ -42,11 +43,17 @@ export function LayerPanel({view,ko,busy,selected,choose,commit,dropMedia}:Props
        }}>
        <span draggable={!busy&&!row.locked} onDragStart={e=>e.dataTransfer.setData('application/x-track',String(row.id))} className="layer-grip"><GripVertical size={14}/></span>
        <button type="button" aria-label={visibility} title={visibility} onClick={()=>commit(patchRow(view,row.id,{hidden:!row.hidden}))}><Visibility size={15}/></button>
-       <button type="button" className="layer-title" aria-pressed={selected===row.id} title={row.name}><Icon size={14}/><span>{row.name}</span></button>
+       <button type="button" className="layer-title" aria-pressed={selected===row.id} title={label}><Icon size={14}/><span>{label}</span></button>
        <button type="button" aria-label={lock} title={lock} onClick={()=>commit(patchRow(view,row.id,{locked:!row.locked}))}><Padlock size={14}/></button>
      </div>;
    })}
-   <div className="layer-base"><Film size={14}/>{t('메인 영상','Main video')}</div>
+  <div className="base-layers">
+   {baseLayers(ko).map(row=>{
+     const Icon=row.type==='visual'?Film:row.type==='text'?Type:Music;
+     return <button type="button" key={row.id} onClick={()=>openBase(row.type)}><Icon size={13}/> {row.name}</button>
+   })}
+   {detach&&<button type="button" onClick={detach}>{t('이 클립의 오디오 분리','Detach clip audio')}</button>}
+  </div>
   </div>
   {current&&<div className="layer-actions">
     <input key={current.id+':'+current.name} maxLength={32} defaultValue={current.name} aria-label={t('레이어 이름','Layer name')}

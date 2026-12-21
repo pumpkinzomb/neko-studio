@@ -15,6 +15,21 @@ export function useTrackSize(project:string,enabled:Track[],ko:boolean,fxRows:st
  const names:Record<string,string>=ko?{v1:'V1',v2:'V2',v3:'V3',audio:'음성',text:'자막',image:'이미지',sound:'효과음'}:
    {v1:'V1',v2:'V2',v3:'V3',audio:'Audio',text:'Text',image:'Image',sound:'SFX'};
  const collapsed=new Set(enabled.filter(t=>t.collapsed).map(t=>'v'+t.id));
+ const foldKey=key+'.folded';
+ function readFolded():string[]{
+   try{const data=JSON.parse(localStorage.getItem(foldKey)||'[]');return Array.isArray(data)?data.filter(x=>['v1','text','audio','sound','image'].includes(x)):[]}catch{return []}
+ }
+ const [folds,setFolds]=useState(readFolded);
+ for(const r of folds)collapsed.add(r);
+ function toggle(row:string){
+   const next=folds.includes(row)?folds.filter(x=>x!==row):[...folds,row];
+   setFolds(next);
+   try{localStorage.setItem(foldKey,JSON.stringify(next))}catch{}
+ }
+ function reset(row:string){
+   if(folds.includes(row))toggle(row);
+   apply(row as Row,initial(row as Row));
+ }
  const initial=(r:Row)=>enabled.some(t=>t.type==='audio'&&r==='v'+t.id)?76:(defaultSizes as Record<string,number>)[r]??38;
  const height=(r:Row)=>collapsed.has(r)?22:sizes[r]??initial(r);
  enabled.forEach(t=>names['v'+t.id]=t.name);
@@ -29,7 +44,7 @@ export function useTrackSize(project:string,enabled:Track[],ko:boolean,fxRows:st
    drag.current=undefined;mark(undefined);
  }
  useEffect(()=>{
-    drag.current=undefined;mark(undefined);set(load(key));
+    drag.current=undefined;mark(undefined);set(load(key));setFolds(readFolded());
     function escape(e:KeyboardEvent){if(e.key==='Escape')cancel()}
     window.addEventListener('blur',cancel);window.addEventListener('keydown',escape);
     return ()=>{window.removeEventListener('blur',cancel);window.removeEventListener('keydown',escape)};
@@ -65,5 +80,5 @@ export function useTrackSize(project:string,enabled:Track[],ko:boolean,fxRows:st
     {active===row&&<b>{height(row)} px</b>}
   </div>)}
  </div>;
- return {gridTemplateRows,handles};
+ return {gridTemplateRows,handles,collapsed,toggle,reset};
 }

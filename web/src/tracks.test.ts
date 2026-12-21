@@ -3,17 +3,15 @@ import {tracks,timelineRows,addRow,patchRow,orderRow,removeRow,outputItems,locke
 import {place} from './laneEdit';
 import type {Draft} from './manualModel';
 const base:Draft={version:1,heading:'',clips:[{id:'a',name:'a',startMs:0,durationMs:8000,path:'uploads/a.mp4',fit:true,focusX:.5,cues:[]}]};
-it('folds unused V3/V2 without overwriting explicit preferences, drop targets or content',()=>{
- const folded=(d:Draft,hover?:number)=>timelineRows(d,false,hover).filter(t=>t.collapsed).map(t=>t.id);
- expect(folded(base)).toEqual([3,2]);
- expect(folded(base,2)).toEqual([3]);
- expect(folded(patchRow(base,3,{collapsed:false}))).toEqual([2]);
- expect(folded(patchRow(base,3,{collapsed:true}),3)).toEqual([3,2]);
- const placed=place(base,{path:'uploads/a.mp4'},2,0);
+it('starts empty and keeps explicit and occupied legacy layers',()=>{
+ expect(timelineRows(base,false)).toEqual([]);
+ expect(tracks(addRow(base,'visual',false)).map(t=>t.id)).toEqual([4]);
+ const legacy={...base,lanes:[3,2]};
+ expect(timelineRows(legacy,false).map(t=>t.id)).toEqual([3,2]);
+ expect(timelineRows(legacy,true,2).filter(t=>t.collapsed).map(t=>t.id)).toEqual([3]);
+ const placed=place(legacy,{path:'uploads/a.mp4'},2,0);
  if(typeof placed==='string')throw Error(placed);
- expect(folded(placed.draft)).toEqual([3]);
- expect(folded(addRow(base,'visual',false))).toEqual([3,2]);
- expect(tracks(base).every(t=>t.collapsed===undefined)).toBe(true);
+ expect(tracks({...placed.draft,tracks:undefined,lanes:undefined}).map(t=>t.id)).toEqual([2]);
 });
 function insert(d:Draft,path:string,at:number){
  const result=place(d,{path:'uploads/'+path},4,at);
@@ -21,7 +19,7 @@ function insert(d:Draft,path:string,at:number){
  return result.draft;
 }
 it('preserves legacy tracks and accepts nonoverlapping pictures and video',()=>{
- expect(tracks(base).map(r=>r.id)).toEqual([3,2]);
+ expect(tracks(base)).toEqual([]);
  const d=insert(insert(addRow(base,'visual',false),'a.jpg',0),'b.mp4',3100);
  expect(outputItems(d).map(i=>i.kind)).toEqual(['picture','video']);
  expect(place(d,{path:'uploads/x.png'},4,100)).toBe('occupied');
@@ -36,4 +34,40 @@ it('renames, duplicates and reorders by stable ID; protects locked items',()=>{
  const locked=patchRow(d,4,{locked:true});
  expect(removeRow(locked,4)).toBe(locked);
  expect(lockedChange(locked,{...locked,clips:base.clips})).toBe(true);
+});
+
+it('keeps linked media singular until explicitly detached',async()=>{
+ const {detachAudio,baseLayers}=await import('./tracks');
+ expect(baseLayers(false).map(t=>t.name)).toEqual(['Video 1','Text 1','Audio 1']);
+ const d=detachAudio({...base,overlays:[]},0,0,false);
+ expect(d.clips[0].muted).toBe(true);
+ expect(d.overlays).toMatchObject([{lane:4,path:'uploads/a.mp4',at:0,duration:8000,sourceMs:0}]);
+ expect(detachAudio(d,0,0,false)).toBe(d);
+ expect(tracks(d).map(t=>t.name)).toEqual(['Audio 2']);
+ expect(base.clips[0].muted).toBeUndefined();
+});
+
+it('labels old visual and music tracks by type without changing saved names',async()=>{
+ const {trackLabel}=await import('./tracks');
+ const rows=tracks(addRow(addRow(base,'audio',false),'visual',false));
+ rows[0].name='Visual 1';rows[1].name='Music';
+ expect(trackLabel(rows[0],rows,false)).toBe('Video 2');
+ expect(trackLabel(rows[1],rows,false)).toBe('Music');
+ expect(trackLabel({...rows[1],collapsed:true},rows,true)).toBe('Music');
+ const renamed=tracks(patchRow({...base,tracks:rows},rows[1].id,{name:'Audio 7'}));
+ expect(trackLabel(renamed[1],renamed,true)).toBe('Audio 7');
+ expect(rows[1].name).toBe('Music');
+});
+
+it('links sound on new video inserts and detaches once without shifting source timing',async()=>{
+ const {detachInsertAudio}=await import('./tracks');
+ const placed=place(addRow(base,'visual',false),{path:'uploads/b.mp4',sourceMs:310,rate:1.25},4,500);
+ if(typeof placed==='string')throw Error(placed);
+ expect(placed.item.sourceAudio).toBe(true);
+ const v={...placed.item,gain:37};
+ const d={...base,tracks:placed.draft.tracks,overlays:[v]};
+ const next=detachInsertAudio(d,v,false);
+ expect(next.overlays).toMatchObject([{sourceAudio:false},{lane:5,path:v.path,sourceMs:310,rate:1.25,at:500,gain:37,duration:v.duration}]);
+ expect(detachInsertAudio(next,next.overlays![0],false)).toBe(next);
+ expect(v.sourceAudio).toBe(true);
 });

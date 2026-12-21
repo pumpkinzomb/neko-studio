@@ -293,7 +293,7 @@ export function createRenderJobs({readDraft, renders, auth, workHome, signMedia,
       const {data} = await readDraft(account, id);
       const saved = new Set(mediaPaths(data));
       const ids = [...new Set(value.ids)].filter(x => typeof x === 'string' && DEVICE_MEDIA.test(x) && saved.has(x)).slice(0, MAX_MEDIA);
-      const result = await bridge.request(account, ids);
+      const result = await bridge.request(account, ids, id);
       return result ? reply(res, 200, result) : reply(res, 204);
     }
     if (url.pathname === '/api/render-jobs' && req.method === 'GET') {

@@ -136,10 +136,10 @@ def style_options(value):
         raise ValueError('Invalid font')
     if not isinstance(value.get('keyword',''),str) or len(value.get('keyword',''))>60: raise ValueError('Invalid highlight')
     if value.get('intro','off') not in ('off','pop','rise'): raise ValueError('Invalid motion')
-    for k in ('ink','edge','accent'):
+    for k in ('ink','edge','accent','shadowColor'):
         if k in value and (not isinstance(value[k],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value[k])):
             raise ValueError('Invalid text color')
-    for k,a,b in [('outline',0,10),('leading',100,180),('size',30,100)]:
+    for k,a,b in [('shadowX',-50,50),('shadowY',-50,50),('shadowBlur',0,60),('shadowOpacity',0,100),('outline',0,10),('leading',100,180),('size',30,100)]:
         if k in value and (type(value[k])!=int or not a<=value[k]<=b): raise ValueError('Invalid type setting')
     for k in ('plate','shadow','exit'):
         if k in value and type(value[k])!=bool: raise ValueError('Invalid text effect')
@@ -194,7 +194,23 @@ def draw_styled(pen,xy,text,font,color,width,style,anchor=None):
         pad=max(1,round(font.size*.09))
         pen.rounded_rectangle((a-pad,b-pad,c+pad,d+pad),radius=pad,fill=(0,0,0,184))
     if style.get('shadow',bool(style)):
-        pen.text((x,y+max(1,round(font.size*.06))),text,font=font,anchor=anchor,fill='#000000')
+        from PIL import ImageDraw, ImageFilter, ImageColor
+        dx,dy=(round(font.size*style.get(k,v)/100) for k,v in [('shadowX',0),('shadowY',6)])
+        radius=font.size*style.get('shadowBlur',0)/200
+        alpha=round(255*style.get('shadowOpacity',100)/100)
+        ink=style.get('shadowColor','#000000')
+        if not radius and alpha==255:
+            pen.text((x+dx,y+dy),text,font=font,anchor=anchor,fill=ink)
+        elif alpha:
+            a,b,c,d=pen.textbbox((0,0),text,font=font,anchor=anchor)
+            pad=int(radius*4)+2
+            tile=Image.new('RGBA',(c-a+pad*2,d-b+pad*2))
+            ImageDraw.Draw(tile).text((pad-a,pad-b),text,font=font,anchor=anchor,fill=ImageColor.getrgb(ink)+(alpha,))
+            if radius:tile=tile.filter(ImageFilter.GaussianBlur(radius))
+            canvas=pen._image
+            pos=(round(x+dx+a-pad),round(y+dy+b-pad))
+            if canvas.mode=='RGBA':canvas.alpha_composite(tile,pos)
+            else:canvas.paste(tile,pos,tile)
     stroke=round(width*style['outline']/2000) if 'outline' in style else max(1,width//500)
     pen.text(xy,text,font=font,anchor=anchor,fill=style.get('ink',color),stroke_width=stroke,stroke_fill=style.get('edge','#101017'))
 

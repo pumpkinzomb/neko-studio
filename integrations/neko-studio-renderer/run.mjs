@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import {link, mkdir, rm, stat, unlink} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {exportsDir} from './projects.mjs';
 import {createInterface} from 'node:readline';
 import {MEDIA_ID, MediaError, fetchToCache, findInFolders, sha256File} from './media.mjs';
 
@@ -128,8 +129,9 @@ export async function runJob(job, api, ctx) {
     }
     if (stopped) return stopped;
 
+    if(ctx.projectUnavailable)return await fail('missing_media','Project folder unavailable');
     // 2. Render into a private staging folder next to the output.
-    const projectDir = path.join(ctx.outputRoot, safeName(job.projectName, safeName(job.projectId, 'Project')));
+    const projectDir = ctx.projectRoot?await exportsDir(ctx.projectRoot):path.join(ctx.outputRoot, safeName(job.projectName, safeName(job.projectId, 'Project')));
     await mkdir(projectDir, {recursive: true});
     await rm(staging, {recursive: true, force: true});
     await mkdir(staging, {recursive: true, mode: 0o700});

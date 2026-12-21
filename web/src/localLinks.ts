@@ -59,3 +59,26 @@ export async function reopenFile(project:string,path:string):Promise<File|undefi
   const handle:Handle|undefined=await links('readonly',s=>s.get([currentAccount()??'',project,path]));
   if(handle && await handle.queryPermission()==='granted')return handle.getFile();
 }
+
+
+type Directory=FileSystemDirectoryHandle & {values():AsyncIterableIterator<Handle|Directory>};
+const directoryPicker=()=> (window as Window & {showDirectoryPicker?:(options:{mode:'read'})=>Promise<Directory>}).showDirectoryPicker;
+export const canPickFolder=()=>!!directoryPicker()&&'indexedDB' in window;
+export async function pickProjectFolder(){
+ const root=await directoryPicker()!.call(window,{mode:'read'});
+ const files:File[]=[];
+ let count=0;
+ async function visit(dir:Directory,depth:number){
+   for await(const item of dir.values()){
+     if(++count>5000||files.length>=500)throw Error('Folder too large');
+     if(item.name.startsWith('.'))continue;
+     if(item.kind==='directory'){
+       if(depth<6&&!['cache','exports','node_modules'].includes(item.name.toLowerCase()))await visit(item,depth+1);
+     }else if(/[.](mp4|mov|m4v|webm|png|webp|gif|jpe?g|wav|mp3|aac|m4a|ogg|flac)$/i.test(item.name)){
+       const file=await item.getFile();handles.set(file,item);files.push(file);
+     }
+   }
+ }
+ await visit(root,0);
+ return {name:root.name,files};
+}

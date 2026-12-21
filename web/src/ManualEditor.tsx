@@ -27,7 +27,7 @@ import {insertionPoint} from './mediaPlacement';
 import {ExportSettings,useOutput} from './ExportSettings';
 import {createError,useRenderJobs} from './PcRender';
 import {renderLookProblem} from '../render-look.mjs';
-import {tracks,activeItems,lockedChange,isSound,isStill} from './tracks';
+import {detachInsertAudio,detachAudio,tracks,activeItems,lockedChange,isSound,isStill} from './tracks';
 import {InsertControls,InsertPreview} from './VideoInserts';
 import {visibleInserts,sliceInserts} from './videoLayers';
 import {captionStyle} from './captionDirection';
@@ -898,9 +898,16 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    <Layers effects={effects} {...{c,update,time,ko,assets}}/>
   </>}
   {clipTab==='overlays'&&<>
-   <LayerPanel view={layerView} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
+   <LayerPanel openBase={type=>{pauseStage();setClipTab(type==='visual'?'basic':type==='text'?'captions':'audio')}}
+     detach={c.muted||isStill(c.path)||(c.gain??100)>100||!!transitions[index]?.durationMs||!!transitions[index-1]?.durationMs?undefined:()=>{
+       pauseStage();const next=detachAudio(draft,index,before,ko);
+       if(next!==draft&&change(next))selectLayer(next.nextTrack!-1);
+     }} view={layerView} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
      commit={next=>{pauseStage();change(applyTrackView(draft,next))}}/>
-   <InsertControls maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}
+   <InsertControls detach={v=>{
+     const next=detachInsertAudio(draft,v,ko);
+     if(next!==draft){pauseStage();if(change(next))selectLayer(next.nextTrack!-1)}
+   }} maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}
  </>}
  {!!clips.length&&(!showClip||clipTab==='audio'||clipTab==='overlays')&&
   <AudioPeaks ko={ko} enabled={!!draft.peakNormalize} change={peakNormalize=>change({...draft,peakNormalize})}/>}
@@ -923,8 +930,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </div>
  {clips.length>0&&active?<TrackStack region={region} setRegion={setRegion} onMaps={setAudioMaps} dropLayer={dropLayer} insertion={typeof dropAt==='number'?dropAt:undefined} setFps={fps=>outputChange({...output,fps})} openCaptions={openCaptions} energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>:
  <section className="nle-tl-empty" aria-label={t('빈 타임라인','Empty timeline')}>
-  <div className="nle-tl-lane"><span>{t('영상','Video')}</span><i>{t('미디어를 여기로 끌어 놓으면 편집이 시작돼요','Drag media here to start editing')}</i></div>
-  <div className="nle-tl-lane"><span>{t('자막','Captions')}</span><i/></div>
+  <div className="nle-tl-lane"><span>{t('비디오 1','Video 1')}</span><i>{t('미디어를 여기로 끌어 놓으면 편집이 시작돼요','Drag media here to start editing')}</i></div>
+  <div className="nle-tl-lane"><span>{t('텍스트 1','Text 1')}</span><i/></div>
   <div className="nle-tl-lane"><span>{t('오디오','Audio')}</span><i/></div>
  </section>}
  </div>

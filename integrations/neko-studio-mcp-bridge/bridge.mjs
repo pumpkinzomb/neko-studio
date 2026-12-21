@@ -424,6 +424,18 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
     const fail = (code, message, data) => isRequest ? [rpcError(msg.id, code, message, data)] : [];
     try {
       let creds = await validCredentials(file);
+      const local=process.platform==='darwin'&&process.env.NEKO_LOCAL_PROJECTS==='1';
+      if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_project_media'){
+        const args=msg.params.arguments??{};
+        const [check]=await forward({...msg,params:{name:'project_read',arguments:{project_id:args.project_id}}});
+        if(!check?.result||check.result.isError)return fail(-32602,'Project unavailable');
+        const {localMedia}=await import('./local-media.mjs');
+        const {paths}=await import('../neko-studio-renderer/renderer.mjs');
+        try{
+          const result=await localMedia(paths(),args);
+          return [{jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:JSON.stringify(result)}]}}];
+        }catch{return fail(-32602,'Local operation cancelled or unavailable; check folder and file conflicts.')}
+      }
       let res = await post(creds, msg);
       if (res.status === 401) {
         log(`access token rejected (${challengeError(res.headers) ?? 'no error code'}); refreshing`);
@@ -437,6 +449,10 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       }
       if (res.status === 429) return fail(-32004, 'Neko Studio rate limit reached; retry in a minute.');
       const messages = parseResponse(res);
+      if(local&&msg.method==='tools/list'&&!msg.params?.cursor){
+        const list=messages.find(m=>m.id===msg.id)?.result?.tools;
+        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool);
+      }
       if (res.status >= 400 && !messages.length) return fail(-32603, `Neko Studio returned HTTP ${res.status}.`);
       if (msg.method === 'initialize') {
         const reply = messages.find((m) => m.id === msg.id);

@@ -1,35 +1,35 @@
 import type {Draft,Clip} from './manualModel';
 import type {Insert} from './videoLayers';
 export type Kind='visual'|'text'|'audio';
-export type Track={id:number;name:string;type:Kind;role:'overlay'|'main'|'captions'|'source'|'effects';locked?:boolean;hidden?:boolean;collapsed?:boolean};
+export type Track={id:number;name:string;customName?:boolean;type:Kind;role:'overlay'|'main'|'captions'|'source'|'effects';locked?:boolean;hidden?:boolean;collapsed?:boolean};
 export const isStill=(path:string)=>/\.(png|jpe?g|webp|gif)$/i.test(path);
 export const isSound=(path:string)=>/\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(path);
 export function tracks(d:Draft):Track[]{
  if(d.tracks)return d.tracks;
- const used=new Set(d.clips.flatMap(c=>c.inserts?.map(v=>v.lane)??[]));
- return [3,2].filter(id=>!d.lanes||d.lanes.some(n=>n===id)||used.has(id)).map((id):Track=>({id,name:'V'+id,type:'visual',role:'overlay'}));
+ const used=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
+ return [3,2].filter(id=>d.lanes?.includes(id)||used.has(id)).map((id):Track=>({id,name:'V'+id,type:'visual',role:'overlay'}));
 }
 // A display hint only. Never write automatic folding into a timeline or export.
 export function timelineRows(d:Draft,narrow:boolean,hover?:number){
  const occupied=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
  return tracks(d).map(t=>{
-   const automatic=narrow||(t.type==='visual'&&(t.id===2||t.id===3));
+   const automatic=narrow;
    return automatic&&t.collapsed===undefined&&t.id!==hover&&!occupied.has(t.id)?{...t,collapsed:true}:t;
  });
 }
 export function roleName(type:Kind,ko:boolean){
- return type==='visual'?(ko?'비주얼':'Visual'):type==='text'?(ko?'텍스트':'Text'):(ko?'오디오':'Audio');
+ return type==='visual'?(ko?'비디오':'Video'):type==='text'?(ko?'텍스트':'Text'):(ko?'오디오':'Audio');
 }
 export function addRow(d:Draft,type:Kind,ko:boolean,source?:Track):Draft{
  const rows=tracks(d);
  const id=Math.max(d.nextTrack??4,4,...rows.map(t=>t.id+1));
- const row:Track={id,type,role:'overlay',name:source?source.name+' ②':roleName(type,ko)+' '+(rows.filter(r=>r.type===type).length+1)};
+ const row:Track={id,type,role:'overlay',name:source?source.name+' ②':roleName(type,ko)+' '+(rows.filter(r=>r.type===type).length+2)};
  const out=rows.slice();
  out.splice(source?rows.indexOf(source):0,0,row);
  return {...d,tracks:out,nextTrack:id+1,clips:!source?d.clips:d.clips.map(c=>({...c,inserts:[...(c.inserts??[]),...(c.inserts??[]).filter(v=>v.lane===source.id).map(v=>({...v,lane:id}))]}))};
 }
 export function patchRow(d:Draft,id:number,patch:Partial<Pick<Track,'name'|'locked'|'hidden'|'collapsed'>>):Draft{
- return {...d,tracks:tracks(d).map(t=>t.id===id?{...t,...patch}:t)};
+ return {...d,tracks:tracks(d).map(t=>t.id===id?{...t,...patch,...(patch.name!==undefined?{customName:true}:{})}:t)};
 }
 export function removeRow(d:Draft,id:number):Draft{
  if(!tracks(d).some(t=>t.id===id&&!t.locked))return d;
@@ -62,4 +62,39 @@ export function lockedChange(a:Draft,b:Draft){
    const next=b.clips[i];
    return next?.id!==c.id||JSON.stringify(old)!==JSON.stringify(next.inserts?.filter(v=>v.lane===t.id));
   }));
+}
+
+
+// Base layers project the original edit; never render these a second time.
+export function baseLayers(ko:boolean):Track[]{
+ return (['visual','text','audio'] as const).map((type,i)=>({
+  id:-1-i,type,role:(['main','captions','source'] as const)[i],name:roleName(type,ko)+' 1'
+ }));
+}
+export function detachAudio(d:Draft,index:number,at:number,ko:boolean):Draft{
+ const c=d.clips[index];
+ if(!c||c.muted||(c.gain??100)>100||isStill(c.path)||!Number.isSafeInteger(at)||at<0)return d;
+ const next=addRow(d,'audio',ko);
+ const item:Insert={lane:next.nextTrack!-1,at,path:c.path,sourceMs:c.startMs,duration:c.durationMs,
+  gain:c.gain??100,rate:c.rate??1,x:50,y:50,size:100,opacity:100};
+ return {...next,overlays:[...(d.overlays??[]),item],clips:d.clips.map((v,i)=>i===index?{...v,muted:true}:v)};
+}
+
+// Old projects may store auto-generated Visual N names or user supplied aliases.
+// Derive the display number from creation order, never from the vertical stack.
+export function trackLabel(row:Track,rows:Track[],ko:boolean){
+ const n=2+rows.filter(t=>t.type===row.type&&t.id<row.id).length;
+ const name=roleName(row.type,ko)+' '+n;
+ const generated=/^(?:Visual|Video|비주얼|비디오|Audio|오디오|Text|텍스트) [0-9]+$|^V[23]$/i.test(row.name);
+ return (!generated||row.customName)&&row.name.trim()?row.name.trim():name;
+}
+
+
+export function detachInsertAudio(d:Draft,v:Insert,ko:boolean):Draft{
+ const row=tracks(d).find(t=>t.id===v.lane);
+ if(!v.sourceAudio||row?.type!=='visual'||row.locked||isStill(v.path)||!d.overlays?.includes(v))return d;
+ const next=addRow(d,'audio',ko);
+ const {at,duration,sourceMs,path,rate,gain,hidden}=v;
+ const audio:Insert={lane:next.nextTrack!-1,path,at,duration,sourceMs,rate,gain,hidden,x:50,y:50,size:100,opacity:100};
+ return {...next,overlays:[...d.overlays.map(x=>x===v?{...x,sourceAudio:false}:x),audio]};
 }

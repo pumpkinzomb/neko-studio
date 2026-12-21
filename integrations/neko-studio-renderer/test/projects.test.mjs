@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {localMedia} from '../../neko-studio-mcp-bridge/local-media.mjs';
+import {resolveProject,unbind} from '../projects.mjs';
+test('project-local media, no overwrite or cross-project fallback',async t=>{
+ const home=await mkdtemp(join(tmpdir(),'studio-project-'));
+ t.after(()=>rm(home,{recursive:true,force:true}));
+ const p={home},root=join(home,'edit'),src=join(home,'in.mp4');
+ const run=(action,file)=>localMedia(p,{action,project_id:'p'},async()=>file);
+ await run('init',root);
+ assert.deepEqual((await resolveProject(p,'p',['other'])).folders,[root]);
+ assert.deepEqual((await resolveProject(p,'q',[])).folders,[]);
+ await writeFile(src,'first');
+ await assert.rejects(run('link',src));
+ const a=await run('copy',src);
+ assert.deepEqual(await run('link',join(root,'Sources/in.mp4')),a);
+ await assert.rejects(run('move',src));
+ assert.equal(await readFile(src,'utf8'),'first');
+ await unbind(p,'p');
+ await assert.rejects(resolveProject(p,'../bad',[]));
+ assert.equal(await readFile(join(root,'Sources/in.mp4'),'utf8'),'first');
+});

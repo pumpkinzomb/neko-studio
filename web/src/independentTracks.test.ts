@@ -34,7 +34,7 @@ it('moves and trims a single overlay past 60 seconds without changing main scene
 });
 
 it('keeps full length on drop and extends the timeline; templates never silently truncate',()=>{
- const d=independent({...old,overlays:[]});
+ const d=independent({...old,lanes:[2],overlays:[]});
  const placed=place(trackView(d),{path:'uploads/episode101.mp4',duration:498649},2,10000);
  if(typeof placed==='string')throw Error(placed);
  const next=applyTrackView(d,placed.draft);

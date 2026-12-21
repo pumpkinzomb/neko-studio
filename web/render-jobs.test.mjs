@@ -226,6 +226,7 @@ describe('render job API', () => {
     const pending=call(route,{method,body});
     expect((await claim(other,0)).status).toBe(204);
     const result=await claim(pc,2);
+    expect(result.json.sources.projectId).toBe(body.project);
     expect(result.json.sources.ids).toEqual([DEVICE]);
     expect((await pending).json).toEqual({port:53210,token:result.json.sources.token,ids:[DEVICE]});
     expect((await claim(pc,0)).status).toBe(204);

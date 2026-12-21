@@ -39,6 +39,7 @@ export function place(draft:Draft,source:Source,lane:Lane,ms:number){
     const gap=Math.min(room,...(target.inserts??[]).filter(v=>v.lane===lane&&v.at>at).map(v=>v.at))-at;
     item={lane,at,rate:source.rate,path:source.path,label:source.label,sourceMs:source.sourceMs??0,duration:full?source.duration!:Math.min(source.duration??3000,gap),
       x:50,y:50,size:100,opacity:100};
+    if(row.type==='visual'&&!isStill(source.path))item.sourceAudio=true;
     if(row.type==='text')Object.assign(item,{x:50,y:50,size:60});
   }else{
     if(!old||old.lane!==source.lane)return 'invalid';

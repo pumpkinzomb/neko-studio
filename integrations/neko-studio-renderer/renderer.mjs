@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {ReauthError, http, login as bridgeLogin, logout as bridgeLogout, readCredentials, refreshCredentials, validCredentials} from '../neko-studio-mcp-bridge/bridge.mjs';
+import {resolveProject,bind,unbind,ingest,projectRoot} from './projects.mjs';
 import {writePrivateJson} from './media.mjs';
 import {runJob} from './run.mjs';
 import {createResultServer} from './results.mjs';
@@ -187,7 +188,8 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
       try {
         job = await api.claim(wait, !once && results ? results.port : undefined);
         if (job?.sources) {
-          results.grantSources(job.sources, (await readConfig(p)).folders, p.index);
+          const scoped=await resolveProject(p,job.sources.projectId,(await readConfig(p)).folders).catch(()=>({folders:[]}));
+          results.grantSources(job.sources, scoped.folders, p.index);
           continue;
         }
         backoff = 1000;
@@ -201,7 +203,8 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
       if (!job) { if (once) return 0; continue; }
       print(`job ${job.id} · ${job.projectName ?? job.projectId} · ${job.label || 'render'}`);
       const config = await readConfig(p);
-      const outcome = await runJob(job, api, {folders: config.folders, indexFile: p.index, cacheDir: p.cache, outputRoot: p.output,
+      const scoped=await resolveProject(p,job.projectId,config.folders).catch(()=>({folders:[],projectUnavailable:true}));
+      const outcome = await runJob(job, api, {...scoped, indexFile: p.index, cacheDir: p.cache, outputRoot: p.output,
         studioRoot: runtime.studioRoot, python: runtime.python, signal, log: print, heartbeatMs, fetchImpl, results});
       print(`job ${job.id} ${outcome}`);
       if (once) return outcome === 'done' ? 0 : 1;
@@ -258,6 +261,8 @@ const USAGE = `Usage: renderer.mjs <command>
   uninstall-agent                                                      macOS: stop it and remove the LaunchAgent
   status [--offline]                                                   show the connection
   logout                                                               disconnect and delete the credentials
+  project bind|init|status|unlink <projectId> [dir]                     link existing or initialize layout
+  project link|copy|move <projectId> <file>                            import a local source
   folders add|list|remove [<dir>]                                      folders searched for media linked from this device
 Env: NEKO_RENDERER_HOME, NEKO_RENDERER_OUTPUT (default ~/Movies/Neko Studio), NEKO_RENDERER_CACHE, NEKO_RENDERER_STUDIO_ROOT, NEKO_RENDERER_PYTHON`;
 
@@ -290,6 +295,14 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (command === 'status') return status({p, offline: opts.offline});
   if (command === 'logout') { await bridgeLogout({file: p.credentials}); return 0; }
+  if(command==='project'){
+    const [action,id,arg]=opts._;
+    if(action==='bind'||action==='init')console.log(await bind(p,id,arg,action==='init'));
+    else if(action==='unlink')await unbind(p,id);
+    else if(action==='status')console.log(await projectRoot(p,id)??'Not linked');
+    else console.log(JSON.stringify(await ingest(await projectRoot(p,id),arg,action)));
+    return 0;
+  }
   if (command === 'folders') { await folders(p, opts._[0], opts._[1]); return 0; }
   process.stderr.write(USAGE + '\n');
   return command === undefined || command === 'help' || command === '--help' ? 0 : 2;

@@ -16,17 +16,17 @@ import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
 import {canPlace,isSound,isStill,type Track} from './tracks';
 
-function TimedMedia({src,at,playing,audio,gain,mask,level,rate=1}:{level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
+function TimedMedia({src,at,playing,audio,linked=false,gain,mask,level,rate=1}:{linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
  useEffect(()=>{
    const v=ref.current;if(!v)return;
    v.preservesPitch=true;v.playbackRate=rate;
-   v.volume=audio?Math.min(1,level*gain/100):0;
+   v.volume=audio||linked?Math.min(1,level*gain/100):0;
    if(!playing||Math.abs(v.currentTime-at)>.16)v.currentTime=at;
    if(!playing)v.pause();
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
- },[at,playing,src,gain,audio,rate,level]);
- return <video className="insert-preview" ref={ref} src={src} muted={!audio} playsInline
+ },[at,playing,src,gain,audio,linked,rate,level]);
+ return <video className="insert-preview" ref={ref} src={src} muted={!audio&&!linked} playsInline
    onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)v.style.setProperty('--media-ratio',String(v.videoWidth/v.videoHeight))}}
    style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...maskStyle(mask)}}/>;
 }
@@ -35,7 +35,7 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put,level=
 }){
  const ms=Math.round(time-base.at);
  const v={...base,...poseAt(base,ms)};
- const media=src&&<TimedMedia level={level} mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} gain={v.gain??100}/>;
+ const media=src&&<TimedMedia level={level} mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
@@ -75,8 +75,8 @@ function AudioStrip({map,item,now,jump,ko,locked,adjust}:{map:MusicMap;item:Inse
  </>
 }
 
-export function InsertControls({maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
- maps:Record<string,MusicMap|null>;jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
+export function InsertControls({detach,maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
+ detach?:(v:Insert)=>void;maps:Record<string,MusicMap|null>;jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
 }){
  const items=c.inserts??[];
  const t=(k:string,e:string)=>ko?k:e;
@@ -111,11 +111,14 @@ export function InsertControls({maps,effects,jump,pause,importSource,c,assets,ti
        if(!row.locked&&canPlace(c,next,v))update({inserts:items.map(x=>x===v?next:x)});
       };
       const file=assets.find(f=>f.path===v.path);
+      const video=!text&&!audio&&!isStill(v.path);
       const map=file&&maps[file.url];
       return <details key={i} open={active||list.length===1}>
        <summary title={file?.name}>{audio?'♫ ':''}{v.label||file?.name||v.path.split('/').pop()}</summary>
        <div className="insert-fields">
-       {audio&&<>
+       {video&&<label><input type="checkbox" disabled={row.locked} checked={v.sourceAudio===true} onChange={e=>put({sourceAudio:e.target.checked})}/>{t('영상 원음','Clip audio')}</label>}
+       {(audio||video&&v.sourceAudio)&&<>
+        {video&&detach&&map&&<button type="button" disabled={row.locked} onClick={()=>detach(v)}>{t('오디오 분리','Detach audio')}</button>}
         <small>{file?.name??t('원본 연결 필요','Offline')} · {(v.duration/1000).toFixed(2)} s</small>
         {map&&<AudioStrip map={map} item={v} now={ms} jump={jump} ko={ko} locked={!!row.locked} adjust={gain=>put({gain})}/>}
         <label className="music-level"><span>{t('볼륨','Volume')} <strong>{v.gain??100}%</strong></span>

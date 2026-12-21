@@ -265,8 +265,8 @@ export function makeClip(v,n=1){
 }
 function rows(d){
   if(d.tracks)return d.tracks;
-  const used=new Set(d.clips.flatMap(c=>c.inserts?.map(v=>v.lane)??[]));
-  return [3,2].filter(id=>!d.lanes||d.lanes.includes(id)||used.has(id)).map(id=>({id,name:'V'+id,type:'visual',role:'overlay'}));
+  const used=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
+  return [3,2].filter(id=>d.lanes?.includes(id)||used.has(id)).map(id=>({id,name:'V'+id,type:'visual',role:'overlay'}));
 }
 const SOUND=/\.(mp3|m4a|aac|wav|ogg|flac)$/i;
 const MOVIE=/\.(mp4|mov|m4v|webm)$/i;
@@ -335,9 +335,9 @@ const EDITS={
     return {...d,markers:d.markers.filter(m=>m.id!==op.id)};
   },
   trackAdd(d,op){
-    if(!['audio','visual'].includes(op.kind)||op.name!==undefined&&(!text(op.name,60)||!op.name.trim()))fail();
+    if(!['audio','visual','text'].includes(op.kind)||op.name!==undefined&&(!text(op.name,60)||!op.name.trim()))fail();
     const list=rows(d),id=Math.max(d.nextTrack??4,4,...list.map(t=>t.id+1));
-    const row={id,name:op.name?.trim()||(op.kind==='audio'?'Audio ':'Visual ')+(list.filter(t=>t.type===op.kind).length+1),type:op.kind,role:'overlay'};
+    const row={id,name:op.name?.trim()||(op.kind==='audio'?'Audio ':op.kind==='text'?'Text ':'Video ')+(list.filter(t=>t.type===op.kind).length+2),type:op.kind,role:'overlay'};
     return {...d,tracks:op.kind==='audio'?[...list,row]:[row,...list],nextTrack:id+1,overlays:d.overlays??[]};
   },
   trackRemove(d,op){
@@ -349,8 +349,10 @@ const EDITS={
     const v=op.layer;
     if(!v||typeof v!=='object'||d.clips.some(c=>c.inserts?.length))fail();
     const row=rows(d).find(t=>t.id===v.lane),path=String(v.path??'');
-    if(!row||row.locked||row.role!=='overlay'||(row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):row.type!=='visual'||SOUND.test(path)))fail();
-    const layer={lane:v.lane,path:v.path,at:v.at,duration:v.duration,sourceMs:v.sourceMs??0,x:v.x??50,y:v.y??50,size:v.size??100,opacity:v.opacity??100,
+    if(!row||row.locked||row.role!=='overlay'||(row.type==='text'?!!path||!text(v.label,80)||!v.label.trim():!path||row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):row.type!=='visual'||SOUND.test(path)))fail();
+    const video=row.type==='visual'&&MOVIE.test(path);
+    if(v.sourceAudio!==undefined&&(!video||typeof v.sourceAudio!=='boolean'))fail();
+    const layer={...(video?{sourceAudio:v.sourceAudio??true}:{}),lane:v.lane,path,at:v.at,duration:v.duration,sourceMs:v.sourceMs??0,x:v.x??50,y:v.y??50,size:v.size??100,opacity:v.opacity??100,
       ...(v.gain!==undefined?{gain:v.gain}:{}),...(v.rate!==undefined&&v.rate!==1?{rate:v.rate}:{}),...(v.label!==undefined?{label:v.label}:{})};
     if(!int(layer.at)||!int(layer.duration)||!layer.duration||!int(layer.sourceMs)||![layer.x,layer.y,layer.size,layer.opacity].every(n=>int(n)&&n<=100)||layer.size<10||
       layer.gain!==undefined&&(!int(layer.gain)||layer.gain>100)||layer.label!==undefined&&!text(layer.label,80)||

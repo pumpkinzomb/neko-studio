@@ -95,7 +95,7 @@ it('splits and trims like the editor, and edits markers, tracks and layers',()=>
  t=applyTimeline(t,{type:'markerAdd',id:'c1',at:1000,label:'Chorus',color:1});
  expect(t.markers).toEqual([{id:'c1',at:1000,label:'Chorus',color:1}]);
  t=applyTimeline(applyTimeline(t,{type:'markerRemove',id:'c1'}),{type:'trackRemove',id:4});
- expect([t.markers,t.overlays,t.tracks?.map(r=>r.id)]).toEqual([[],[],[3,2]]);
+ expect([t.markers,t.overlays,t.tracks?.map(r=>r.id)]).toEqual([[],[],[]]);
  expect(()=>applyTimeline({...t,tracks:[{id:1,name:'Main',type:'visual',role:'main',locked:true}]},{type:'clipRemove',clipId:'a'})).toThrow();
 });
 it('explains invalid timelines for MCP dry runs',()=>{
@@ -108,4 +108,12 @@ it('previews zoom around the pan point, grades and the end fade',()=>{
  expect(mediaLook({zoom:1.4,fit:true})).toEqual({});
  expect([0,9000,9500,10000].map(at=>fadeCover({fadeOutMs:1000},at,10000))).toEqual([0,0,.5,1]);
  expect(fadeCover({},9999,10000)).toBe(0);
+});
+
+it('adds independent text layers without media or default visual tracks',()=>{
+ const d=applyTimeline({version:1,heading:'',clips:[]},{type:'trackAdd',kind:'text'});
+ expect(d.tracks?.map(t=>t.name)).toEqual(['Text 2']);
+ const layer={lane:4,path:'',label:'한 번 더',at:0,duration:1200};
+ expect(applyTimeline(d,{type:'layerAdd',layer}).overlays?.[0].label).toBe(layer.label);
+ expect(()=>applyTimeline(d,{type:'layerAdd',layer:{...layer,label:' '}})).toThrow();
 });

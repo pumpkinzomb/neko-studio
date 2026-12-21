@@ -3,8 +3,15 @@ from pathlib import Path
 import re
 from .frame_engine import caption_pen, layer_filter
 
+class _LinkedAudio(dict):
+    # Only the local video probe can supply a trusted input index.
+    def __init__(self, video, index, start, end, fps):
+        super().__init__(video, kind='audio')
+        self.index, self.span = index, (start/fps, end/fps)
+
+
 def compose(graph, inputs, plan, layers, project, work, fps):
-    if not isinstance(layers, list) or len(layers)>40:
+    if not isinstance(layers, list) or len(layers)>52 or sum(not isinstance(v,_LinkedAudio) for v in layers)>40:
         raise ValueError('Invalid layers')
     v,a='v','a'
     previous_audio = 0
@@ -20,6 +27,7 @@ def compose(graph, inputs, plan, layers, project, work, fps):
         if not (0<=at<frames*1000/fps+1000/fps and 0<d<=(3600000 if global_audio else 300000)): raise ValueError('Invalid times')
         start=shot.start_frame/fps+at/1000
         end=min(start+d/1000,(shot.start_frame+frames)/fps)
+        if isinstance(item,_LinkedAudio): start,end=item.span
         if end<=start: continue
         kind=item.get('kind')
         if kind in ('image','badge'):
@@ -59,9 +67,12 @@ def compose(graph, inputs, plan, layers, project, work, fps):
             offset=item.get('sourceMs')
             if type(gain)!=int or not 0<=gain<=100 or type(offset)!=int or not 0<=offset<=86400000:
                 raise ValueError('Invalid audio settings')
-            idx=inputs.count('-i')
-            inputs.extend(['-ss',str(offset/1000),'-t',str((end-start)*rate),'-protocol_whitelist','file',
-                           '-format_whitelist','mov,matroska,webm,matroska_webm,mp3,wav,aac,ogg,flac','-i',str(source)])
+            if isinstance(item,_LinkedAudio):
+                idx=item.index
+            else:
+                idx=inputs.count('-i')
+                inputs.extend(['-ss',str(offset/1000),'-t',str((end-start)*rate),'-protocol_whitelist','file',
+                               '-format_whitelist','mov,matroska,webm,matroska_webm,mp3,wav,aac,ogg,flac','-i',str(source)])
             native = layer_filter(3, i, idx, previous_audio, round(start*1000), fps,
                                   level=gain, duration=end-start) if rate == 1 else None
             graph+=native or (f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={end-start:.6f},volume={gain/100},'
@@ -200,7 +211,7 @@ def _animated_layer(i, idx, v, label, plan, start, end, fps):
 
 
 def video_stack(inputs, plan, layers, project, fps, probe):
-    """Place muted scene inserts below graphics and subtitles, above the primary cut."""
+    """Place scene inserts with optional linked sound below graphics and subtitles, above the primary cut."""
     if not isinstance(layers, list) or len(layers)>52 or not all(isinstance(v,dict) for v in layers):
         raise ValueError("Invalid layer list")
     inserts=[v for v in layers if v.get('kind') in ('video','picture','title')]
@@ -281,6 +292,14 @@ def video_stack(inputs, plan, layers, project, fps, probe):
                 inputs.extend(['-protocol_whitelist','file','-i',str(file)])
             else:
                 meta=probe(str(file))
+                if type(v.get('sourceAudio',False)) is not bool:
+                    raise ValueError('Invalid source audio flag')
+                if v.get('sourceAudio') and meta.get('audio'):
+                    gain=v.get('gain',100)
+                    if type(gain)!=int or not 0<=gain<=100:
+                        raise ValueError('Invalid linked audio gain')
+                    if gain:
+                        others.append(_LinkedAudio(v,idx,start,end,fps))
                 if meta['still'] or (meta['duration'] and offset>=meta['duration']):
                     raise ValueError("Invalid insert start")
                 inputs.extend(['-ss',str(offset),'-t',str((end-start+1)*_rate(v)/fps),'-protocol_whitelist','file',
