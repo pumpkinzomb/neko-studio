@@ -3,7 +3,7 @@ import {checkTimeline} from '../timeline.mjs';
 import {createContext, useEffect, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, X} from 'lucide-react';
+import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, UsersRound, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import type {MessageKey} from './i18n';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
@@ -160,7 +160,11 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
       <KnowledgeFiles knowledge={knowledge}/>
       <div className="composer-controls">
         <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
-        <button type="button" disabled={chat.busy||!chat.projectId||!draft.trim()||draft.trim().length>2000} onClick={()=>void submit(true)}>{ko?'팀 검토':'Team review'}</button>
+        <button type="button" className="composer-add composer-team" aria-label={ko?'팀 검토':'Team review'}
+          title={ko?'편집자·디자이너와 함께 검토':'Review with the editor and designer'}
+          disabled={chat.busy||!chat.projectId||!draft.trim()||draft.trim().length>2000} onClick={()=>void submit(true)}>
+          <UsersRound size={17} strokeWidth={1.8} aria-hidden="true"/><span>{ko?'팀 검토':'Team review'}</span>
+        </button>
         <div className="composer-spacer"/>
         <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId}
           aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>
