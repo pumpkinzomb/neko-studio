@@ -964,7 +964,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {aiOpen&&<aside className="nle-ai" aria-label="AI PD">
   <div className="nle-panel-head"><strong><Sparkles size={15}/> AI PD</strong><button type="button" className="nle-icon" aria-label={t('AI PD 닫기','Close AI PD')} onClick={()=>setAiOpen(false)}><X size={16}/></button></div>
   <div className="nle-ai-scroll">
-   {aiOpen&&<ProductionReview key={id} {...{id,title,production,ko}} edit={JSON.stringify({draft,output,view,region:whole?null:region})}/>}
+   {aiOpen&&<ProductionReview key={id} onDraft={chat?text=>setSeed(s=>({text,n:(s?.n??0)+1})):undefined} {...{id,title,production,ko}} edit={JSON.stringify({draft,output,view,region:whole?null:region})}/>}
    <EditPD assets={assets} jump={compareJump} projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
    energy={path=>energyByUrl.current[assets.find(f=>f.path===path)?.url??'']?.energy} draft={draft} target={view} ko={ko} apply={next=>{if(!change(next,0))return false;jump(0,false,next.clips,timelineLength(next));return true}}/>
    {chat?<div className="message-stream nle-chat"><PdChatStream chat={chat}/></div>:

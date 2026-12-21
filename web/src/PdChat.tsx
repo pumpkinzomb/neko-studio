@@ -135,7 +135,7 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
   useEffect(() => { if (seed?.text) { setDraft(d => d + (d ? '\n' : '') + seed.text + ' '); input.current?.focus({preventScroll: true}); } }, [seed?.n]);
   async function submit() {
     const text = draft.trim();
-    if (!text || chat.busy) return;
+    if (!text || text.length>2000 || chat.busy) return;
     setDraft('');
     if (!await chat.send(text)) setDraft(text);
     input.current?.focus();
@@ -146,6 +146,7 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
     {knowledge.error && <div className="inline-error" role="alert"><span>{t(knowledge.error)}</span>
       <button type="button" onClick={knowledge.clearError} aria-label={t('error.dismiss')}><X size={15}/></button></div>}
     <div className={'composer' + (chat.busy ? ' is-busy' : '')}>
+      {draft.trim().length>2000&&<small role="alert">{draft.trim().length} / 2000</small>}
       <textarea ref={input} value={draft} rows={1} maxLength={2000} disabled={!chat.projectId}
         aria-label={t('pdChat.label')} placeholder={t('pdChat.placeholder')}
         onChange={e => setDraft(e.target.value)}
@@ -157,7 +158,7 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
       <div className="composer-controls">
         <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
         <div className="composer-spacer"/>
-        <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || !chat.projectId}
+        <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId}
           aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>
       </div>
     </div>

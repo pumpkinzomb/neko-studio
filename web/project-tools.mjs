@@ -115,7 +115,7 @@ const DEFINITIONS = [
     description: 'List the reference files uploaded to the project (scripts, notes, PDFs, subtitles) with their size in chunks.',
     inputSchema: schema(projectArg, ['project_id'])},
   {name: 'knowledge_search', title: 'Search knowledge', scope: 'read', hints: READ,
-    description: 'Search the project knowledge: uploaded reference files and older conversation decisions. Returns the most relevant passages with their source.',
+    description: 'Search the project knowledge: uploaded reference files and older conversation decisions. All-source searches also include relevant approved editing lessons from permitted projects. Returns the most relevant passages with their source.',
     inputSchema: schema({...projectArg, query: {type: 'string', minLength: 1, maxLength: 500}, source: {type: 'string', enum: ['all', 'files', 'conversation']},
       limit: {type: 'integer', minimum: 1, maximum: 10}}, ['project_id', 'query'])},
   {name: 'conversation_read', title: 'Read conversation', scope: 'read', hints: READ,
@@ -405,7 +405,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if (!knowledge) return {status: 'unavailable', reason: 'Project knowledge needs the account server.'};
       const kinds = {files: ['file'], conversation: ['conversation']}[args.source] ?? undefined;
       const found = await knowledge.search(id, args.query, {k: args.limit ?? 6, kinds, before: ctx.memoryBefore});
-      return {status: 'ok', note: DATA_NOTE, mode: found.mode, results: found.results};
+      const lessons = !kinds && stores.pdMemory ? await stores.pdMemory().recall(id, args.query, ctx.projects ?? null) : [];
+      return {status: 'ok', note: DATA_NOTE, mode: found.mode, results: found.results, ...(lessons.length ? {lessons} : {})};
     },
     async conversation_read(args, ctx, {sessionId: id}) {
       return conversation(async (db) => ({status: 'ok', note: DATA_NOTE, summary: (await db.summary(id)).text,

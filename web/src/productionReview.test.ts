@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest'
-import {begin,advance,canProduce} from './productionReview'
+import {begin,advance,canProduce,revisionDraft,previousFixes} from './productionReview'
 const plan={title:'A',goal:'B',scenes:[{id:'a',seconds:5,intent:'opening'}]}
 const submitted=advance(begin(plan),{type:'submit',plan,note:'PD'})
 const approved=advance(submitted,{type:'approve',note:'yes'})
@@ -24,5 +24,27 @@ it('cannot sign off a hold, reuse a rejected print or relabel it',()=>{
  expect(()=>advance(next,{type:'finish',note:'done'})).toThrow()
  expect(()=>advance(next,{type:'attach',print:{...print,edit:'other'}})).toThrow()
  if(verdict==='revise')expect(()=>advance(next,{type:'attach',print})).toThrow()
+ }
+})
+
+it('routes a current revision to PD without sharing file details or reviving stale checks',()=>{
+ const findings=[{...finding,verdict:'revise' as const,role:'sound' as const,note:'harsh consonants'}]
+ const b=advance(screening,{type:'review',findings,note:'fix'})
+ const prompt=revisionDraft(b,'cut','a',false)
+ for(const fragment of ['Sound','harsh consonants','2.000s','alternative B','opening'])expect(prompt).toContain(fragment)
+ expect(prompt).not.toContain(print.name)
+ expect(revisionDraft(b,'other','a',false)).toBe('')
+ const next=advance(b,{type:'attach',print:{...print,hash:'b'.repeat(64)}})
+ expect(revisionDraft(next,'cut','a',false)).toBe('')
+ expect(previousFixes(next).get('a')?.note).toBe('harsh consonants')
+ expect(previousFixes(screening).size).toBe(0)
+ expect(previousFixes({...next,version:2}).size).toBe(0)
+})
+it('separates missing evidence from fixes and ignores passes',()=>{
+ for(const verdict of ['pass','hold'] as const){
+  const b=advance(screening,{type:'review',findings:[{...finding,verdict}],note:'look'})
+  const draft=revisionDraft(b,'cut','a',true)
+  if(verdict==='pass')expect(draft).toBe('')
+  else {expect(draft).toContain('확인 질문');expect(draft).not.toContain('수정안 A')}
  }
 })

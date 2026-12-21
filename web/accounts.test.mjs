@@ -109,6 +109,15 @@ it('separates accounts, provider settings, media, edits and project access via H
     const id=created.json().sessionId;
     expect((await A('/api/sessions')).text).toContain(id);
     expect((await B('/api/sessions')).json().sessions).toEqual([]);
+    const memory='/api/pd-memory?session='+id;
+    expect((await B(memory)).status).toBe(404);
+    expect((await A(memory)).json()).toMatchObject({revision:0,book:null});
+    const settings={type:'settings',revision:0,channel:'series',paused:true};
+    expect((await A(memory,'POST',settings,'https://other.example')).status).toBe(403);
+    expect((await A(memory,'POST',settings)).json()).toMatchObject({revision:1,channel:'series',paused:true});
+    expect((await A(memory,'POST',settings)).status).toBe(409);
+    expect((await A(memory,'POST',{type:'sync',revision:1,book:{log:[]}})).status).toBe(400);
+    expect((await A(memory)).json().revision).toBe(1);
     const file='/api/artifact?session='+id+'&path=uploads/demo.txt';
     expect((await A('/api/uploads?session='+id+'&name=demo.txt','POST','only A')).status).toBeLessThan(300);
     // Media: the app origin only hands out a short-lived signed URL on the separate media origin.

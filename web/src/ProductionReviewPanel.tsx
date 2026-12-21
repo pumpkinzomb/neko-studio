@@ -1,15 +1,17 @@
 import {useEffect,useRef,useState,useMemo} from 'react'
-import {advance,begin,canProduce,editDigest,type Book,type Finding,type Brief} from './productionReview'
+import {previousFixes,revisionDraft,reviewRoles,reviewChecks,type ReviewRole,advance,begin,canProduce,editDigest,type Book,type Finding,type Brief} from './productionReview'
 import type {Production} from './production'
 import {localId} from './localMedia'
 import './productionReview.css'
+import {currentAccount} from './accountStorage'
+import {PdMemory} from './PdMemory'
 
 const name=(id:string)=>'neko.review.v1.'+id
 export function permitted(id:string){
  try{const raw=localStorage.getItem(name(id));return !raw||canProduce(JSON.parse(raw))}catch{return false}
 }
 const phases={draft:['기획 작성','Draft'],review:['승인 대기','Awaiting approval'],approved:['제작 승인','Approved'],screening:['시사 중','Screening'],revise:['수정 필요','Revise'],verified:['최종 확인 대기','Awaiting sign-off'],complete:['완료','Complete']}
-export function ProductionReview({id,title,production,ko,edit}:{id:string;title?:string;production?:Production;ko:boolean;edit:string}){
+export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?:(text:string)=>void;id:string;title?:string;production?:Production;ko:boolean;edit:string}){
  const t=(k:string,e:string)=>ko?k:e
  const questions=useMemo(()=>{
   try{
@@ -25,6 +27,7 @@ export function ProductionReview({id,title,production,ko,edit}:{id:string;title?
  const [plan,update]=useState<Brief>(saved?.plan??book.plan),[note,say]=useState<string>(saved?.note??''),[error,fail]=useState(''),[url,preview]=useState(''),[digest,stamp]=useState('')
  const [rows,find]=useState<Finding[]>(saved?.rows??[]),[busy,wait]=useState(false)
  const [editing,open]=useState(book.phase==='draft')
+ const fixes=useMemo(()=>previousFixes(book),[book])
  const active=!!raw,current=book.phase
  useEffect(()=>{
   try{
@@ -65,6 +68,13 @@ export function ProductionReview({id,title,production,ko,edit}:{id:string;title?
  return <details className="pd-review">
  <summary>{t('제작 검토','Production review')} · {active?'v'+book.version+' '+phases[current][ko?0:1]:t('시작','Start')}</summary>
  <small>{t('이 브라우저에 저장 · 기획 검토를 요청하면 승인 전까지 편집기 출력이 보류됩니다.','Saved in this browser. Submitting a plan holds editor exports until approved.')}</small>
+ {typeof document!=='undefined'&&currentAccount()&&<PdMemory key={id} id={id} ko={ko} book={active?book:null} restore={next=>{
+  try{
+   if(busy||raw||note||rows.length||plan!==book.plan||localStorage.getItem(key)||localStorage.getItem(work))return false
+   const json=JSON.stringify(next)
+   localStorage.setItem(key,json);store(json);set(next);update(next.plan);open(next.phase==='draft');fail('');return true
+  }catch{return false}
+ }}/>}
  {editing?<><input aria-label={t('제목','Title')} value={plan.title} onChange={e=>update({...plan,title:e.target.value})}/>
  <textarea placeholder={t('관객에게 남길 감정과 마지막 장면','Audience, intent and ending')} value={plan.goal} onChange={e=>update({...plan,goal:e.target.value})}/>
  {plan.scenes.map((s,i)=><div key={s.id}><label>#{i+1} · {t('초','seconds')} <input type="number" min="1" value={s.seconds} onChange={e=>put(i,{seconds:+e.target.value})}/></label>
@@ -81,6 +91,11 @@ export function ProductionReview({id,title,production,ko,edit}:{id:string;title?
  {!!questions.length&&<details open><summary>{t('연출 시사 질문','Direction checks')}</summary>
  {questions.map(m=><button key={m.id} type="button" disabled={m.at>=book.print!.seconds*1000} onClick={()=>{const v=video.current;if(v){v.pause();v.currentTime=m.at/1000}}}>{(m.at/1000).toFixed(2)}s · {m.label}</button>)}</details>}
  {rows.map((r,i)=><div key={r.id}><strong>#{i+1} {plan.scenes[i].intent}</strong>
+ {fixes.has(r.id)&&<small>{t('이전 출력에서 재확인할 점','Recheck from previous export')} · {fixes.get(r.id)!.at.toFixed(2)}s — {fixes.get(r.id)!.note}</small>}
+ <select aria-label={t('검수 분야','Review focus')} value={r.role??'direction'} onChange={e=>patch(i,{role:e.target.value as ReviewRole})}>
+ {(Object.keys(reviewRoles) as ReviewRole[]).map(role=><option key={role} value={role}>{reviewRoles[role][ko?0:1]}</option>)}
+ </select>
+ <small>{reviewChecks[r.role??'direction'][ko?0:1]}</small>
  <button onClick={()=>patch(i,{at:video.current?.currentTime??0})}>{t('시점 기록','Mark time')} · {r.at.toFixed(2)}s</button>
  <select value={r.verdict} onChange={e=>patch(i,{verdict:e.target.value as Finding['verdict']})}><option value="hold">{t('보류','Hold')}</option><option value="revise">{t('수정','Revise')}</option><option value="pass">{t('통과','Pass')}</option></select>
  <textarea placeholder={t('근거 · 수정점','Evidence · fixes')} value={r.note} onChange={e=>patch(i,{note:e.target.value})}/></div>)}</>}
@@ -90,6 +105,11 @@ export function ProductionReview({id,title,production,ko,edit}:{id:string;title?
  {can&&current==='screening'&&url&&!stale&&<button onClick={()=>save({type:'review',findings:rows,note})}>{t('시사 판정 기록','Record review')}</button>}
  {current==='verified'&&!stale&&<button onClick={()=>save({type:'finish',note})}>{t('최종 승인','Sign off')}</button>}
  <button disabled={busy} onClick={()=>{if(save({type:'return',note})){open(true);find([]);preview('')}}}>{t('기획 수정으로 되돌리기','Reopen planning')}</button></>}
+ {onDraft&&!stale&&!editing&&book.log.at(-1)?.findings?.map(f=>{
+   const text=revisionDraft(book,digest,f.id,ko)
+   if(!text)return null
+   return <button type="button" key={f.id} onClick={()=>onDraft(text)}>{f.at.toFixed(2)}s · {f.verdict==='hold'?t('확인 질문 초안','Draft question'):t('AI PD 수정안 A/B 요청 초안','Draft A/B revision request')}</button>
+ })}
  {!!error&&<small role="alert">{error}</small>}
  {active&&<details><summary>{t('판정 이력','Review history')}</summary>{book.log.slice().reverse().map((l,i)=><div key={i}><b>v{l.version} · {phases[l.phase][ko?0:1]}</b><small>{new Date(l.date).toLocaleString()}</small>{l.plan&&<details><summary>{l.plan.title}</summary><p>{l.plan.goal}</p>{l.plan.scenes.map(s=><p key={s.id}>{s.seconds}s · {s.intent}</p>)}</details>}<p>{l.note}</p>{l.findings?.map(r=><small key={r.id}>{r.at.toFixed(2)}s · {r.verdict} · {r.note}</small>)}</div>)}</details>}
  </details>

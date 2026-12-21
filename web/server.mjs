@@ -111,6 +111,7 @@ const server = createServer(async (request, response) => {
   try {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
+    if(url.pathname==='/api/pd-memory')return await handlePdMemory(request,response,url);
     if(url.pathname==='/api/knowledge')return await handleKnowledge(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
       response.setHeader('Cache-Control','no-store');
@@ -231,6 +232,7 @@ const server = createServer(async (request, response) => {
       if (motion.active() || opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
+      await stores.pdMemory?.().clear(sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
       return sendJson(response, 200, state);
     }
@@ -697,6 +699,23 @@ async function serveProductionApp(response, pathname) {
 }
 
 /** GET list, POST upload (raw body, ?name=), DELETE ?id= — project reference files for the AI PD and MCP. */
+async function handlePdMemory(request,response,url) {
+  response.setHeader('Cache-Control','private, no-store');
+  const id=url.searchParams.get('session');
+  if(!stores.pdMemory || !id || !(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))
+    return sendJson(response,404,{error:'Project memory unavailable'});
+  if(request.method==='GET')return sendJson(response,200,await stores.pdMemory().read(id));
+  if(request.method!=='POST')return sendJson(response,405,{error:'Method'});
+  if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Origin'});
+  try {
+    const change=JSON.parse((await readBinaryBody(request,900000)).toString());
+    return sendJson(response,200,await stores.pdMemory().change(id,change));
+  }catch(e){
+    const status=e instanceof SyntaxError?400:[400,409,413].includes(e.statusCode)?e.statusCode:500;
+    return sendJson(response,status,{error:status===409?'Review changed':'Could not save review'});
+  }
+}
+
 async function handleKnowledge(request, response, url) {
   if (!knowledge) return sendJson(response, 404, {error: 'Project knowledge needs an account.'});
   const sessionId = url.searchParams.get('session') || '';

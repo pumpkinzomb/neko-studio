@@ -1,4 +1,8 @@
 .nle .pd-review{margin:12px;padding:14px;border:1px solid var(--line);border-radius:12px;line-height:1.5;overflow-wrap:anywhere}
+.nle .pd-memory{border-block:1px solid var(--line);padding:10px 0}
+.nle .pd-memory fieldset{border:0;min-width:0;margin:0;padding:0}
+.nle .pd-memory article{margin-block:14px;padding:0 10px 10px;border:1px solid var(--line);border-radius:10px}
+.nle .pd-memory footer{display:flex;flex-wrap:wrap;gap:8px}
 .nle .pd-review summary{font-weight:600;cursor:pointer}
 .nle .pd-review :is(small,strong,label,video,textarea,input,select,button,details){display:block;margin:10px 0 0;max-width:100%;box-sizing:border-box}
 .nle .pd-review :is(video,textarea,input,select){width:100%}
