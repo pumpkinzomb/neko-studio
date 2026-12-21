@@ -32,7 +32,10 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   const rows=shotTimeline(production);
   // Keep only live file references, scoped to this mounted project. Each monitor owns its own blob URLs.
   const sessionFiles=useMemo(()=>new Map<string,File>(),[projectId]);
-  const [preview,showPreview]=useState(false);
+  const [preview,showPreview]=useState(true);
+  const [reload,bump]=useState(0);
+  const reviewAt=useRef(0);
+  const autoCompare=useRef(true);
   const same=!preview&&clip&&play.url===clip.url&&Math.abs(play.length-(rows.at(-1)?.end??0))<.15;
   const [editing,edit]=useState(false);
   const [visited,visit]=useState(false);
@@ -80,6 +83,9 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   function toggle(shotId?:string){
     if(!editing){
       ref.current?.pause();
+      if(preview&&!shotId){
+        startAt.current=reviewAt.current;setEntry({});visit(true);edit(true);return;
+      }
       const at=ref.current?.currentTime??0;
       const explicit=shotId||selected;
       const row=explicit?rows.find(r=>r.shot.id===explicit):rows.find(r=>at>=r.start&&at<r.end);
@@ -96,24 +102,24 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
     <div className="edit-head studio-card-row">
       <span className="studio-card-icon" aria-hidden="true"><Film size={16}/></span>
       <div className="studio-card-copy"><strong>{ko?'편집':'Edit'}</strong>
-        <span>{ko?'검토 화면에서 내보낸 컷을 기획 샷과 맞춰 보고, 편집 화면에서 타임라인을 직접 고쳐요.':'Review the exported cut against the planned shots, then change the timeline in the editor.'}</span></div>
+        <span>{ko?'편집본을 재생하고 선택한 위치에서 편집을 이어가세요.':'Review your current edit and continue editing at the playhead.'}</span></div>
       <div className="edit-views" role="tablist" aria-label={ko?'편집 화면 선택':'Edit view'}>
         <button type="button" role="tab" aria-selected={!editing} onClick={()=>{if(editing)toggle()}}><Eye size={14} aria-hidden="true"/>{ko?'검토 화면':'Review'}</button>
         <button type="button" role="tab" className="edit-switch" aria-selected={editing} onClick={()=>{if(!editing)toggle()}}><Scissors size={14} aria-hidden="true"/>{ko?'편집 화면':'Editor'}<Maximize2 size={12} aria-hidden="true"/></button>
       </div>
       <div className="studio-card-actions">
-        {!editing&&<button type="button" className="studio-btn" aria-pressed={preview} onClick={()=>{ref.current?.pause();showPreview(v=>!v)}}>{preview?(ko?'미리보기 닫기':'Close preview'):(ko?'편집본 미리보기':'Preview edit')}</button>}
+        {!editing&&<button type="button" className="studio-btn" aria-pressed={!preview} onClick={()=>{ref.current?.pause();autoCompare.current=false;showPreview(v=>!v)}}>{preview?(ko?'기획안·출력본 비교':'Compare plan & exports'):(ko?'편집본 보기':'Current edit')}</button>}
         {stage&&<span role="status" className="studio-status">{stageText(stage,ko)}</span>}
-        {clip&&!editing&&<select className="studio-select" aria-label={ko?'편집 버전':'Cut version'} value={picked===clip.path?picked:''} onChange={e=>{select('');setPicked(e.target.value)}}>
+        {clip&&!preview&&!editing&&<select className="studio-select" aria-label={ko?'편집 버전':'Cut version'} value={picked===clip.path?picked:''} onChange={e=>{select('');setPicked(e.target.value)}}>
           <option value="">{ko?'최신':'Latest'} · {cuts[0].name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+cuts.length}</option>
           {cuts.slice(1).map((c,i)=><option key={c.path} value={c.path}>{c.name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+(cuts.length-i-1)} · {new Date(c.updatedAt).toLocaleDateString()}</option>)}
         </select>}
-        <button type="button" className="studio-btn" onClick={refresh}><RefreshCw size={13} aria-hidden="true"/>{ko?'새로고침':'Refresh'}</button>
-        {clip&&!editing&&<a className="studio-btn" download={clip.name} href={clip.url}><Download size={13} aria-hidden="true"/>{ko?'MP4 저장':'Download MP4'}</a>}
+        <button type="button" className="studio-btn" onClick={()=>{refresh();if(preview)bump(n=>n+1)}}><RefreshCw size={13} aria-hidden="true"/>{ko?'새로고침':'Refresh'}</button>
+        {clip&&!preview&&!editing&&<a className="studio-btn" download={clip.name} href={clip.url}><Download size={13} aria-hidden="true"/>{ko?'MP4 저장':'Download MP4'}</a>}
       </div>
     </div>
-    {visited&&<div hidden={!editing}><ManualEditor sessionFiles={sessionFiles} key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
-    {preview&&!editing&&<ManualEditor key={'preview:'+projectId} reviewOnly sessionFiles={sessionFiles} onOpenEditor={()=>toggle()} id={projectId} title={title} files={files} refresh={refresh} active startAt={0} onPosition={()=>{}}/>}
+    {visited&&<div hidden={!editing}><ManualEditor sessionFiles={sessionFiles} key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(preview)reviewAt.current=s.at;if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
+    {preview&&!editing&&<ManualEditor key={'preview:'+projectId+':'+reload} reviewOnly onEmptyReview={()=>{if(autoCompare.current)showPreview(false)}} sessionFiles={sessionFiles} onOpenEditor={()=>toggle()} id={projectId} title={title} files={files} refresh={refresh} active startAt={reviewAt.current} onPosition={s=>{reviewAt.current=s.at}}/>}
     {clip&&!preview&&<div className="edit-screen">
       <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onPlay={()=>select('')} onSeeked={e=>{
@@ -132,7 +138,7 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
         </button>)}
       </div>
     </div>}
-    {!editing&&rows.length>0&&<CutTimeline exportUrl={same?clip.url:undefined} production={production} projectId={projectId} files={files}
+    {!editing&&!preview&&rows.length>0&&<CutTimeline exportUrl={same?clip.url:undefined} production={production} projectId={projectId} files={files}
       media={shotMediaIndex(files)} nodeForShot={new Map(cutShots(production).map(s=>[s.id,s.boardDir]))}
       sources={new Map(bindings.map(c=>[c.id,{clip:c,file:files.find(f=>f.path===c.path)}]))}
       at={same?play.at*1000:0}
@@ -143,7 +149,7 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
       }}:undefined}
       selectedShotId={selected||(same?rows.find(r=>play.at>=r.start&&play.at<r.end)?.shot.id:undefined)}
       onEditShot={shot=>toggle(shot)} onSelectShot={shot=>selectShot(shot)} />}
-    {clip&&<MusicDesk key={projectId+clip.url} id={projectId} video={ref} url={clip.url} at={play.url===clip.url?play.at:0} duration={play.url===clip.url?play.length:0} ko={ko}/>}
-    {clip&&<div className="edit-output-review studio-sub"><div className="studio-sub-head"><strong>{ko?'컷 검수':'Check cut'}</strong><span>{ko?'내보낸 MP4에서 배너·얼굴·글자 가림 위험을 이 기기에서 찾아요.':'Finds banners and covered faces or text in the exported MP4, on this device.'}</span></div><ExportReview key={projectId+clip.url} session={projectId} name={clip.path.split('/').pop()!} prefs={prefs} portrait={!!ref.current&&ref.current.videoHeight>ref.current.videoWidth} seek={t=>{if(ref.current){ref.current.pause();ref.current.currentTime=t}}}/></div>}
+    {clip&&!preview&&<MusicDesk key={projectId+clip.url} id={projectId} video={ref} url={clip.url} at={play.url===clip.url?play.at:0} duration={play.url===clip.url?play.length:0} ko={ko}/>}
+    {clip&&!preview&&<div className="edit-output-review studio-sub"><div className="studio-sub-head"><strong>{ko?'컷 검수':'Check cut'}</strong><span>{ko?'내보낸 MP4에서 배너·얼굴·글자 가림 위험을 이 기기에서 찾아요.':'Finds banners and covered faces or text in the exported MP4, on this device.'}</span></div><ExportReview key={projectId+clip.url} session={projectId} name={clip.path.split('/').pop()!} prefs={prefs} portrait={!!ref.current&&ref.current.videoHeight>ref.current.videoWidth} seek={t=>{if(ref.current){ref.current.pause();ref.current.currentTime=t}}}/></div>}
   </section>;
 }

@@ -23,6 +23,7 @@ import {place} from './laneEdit';
 import {independent,trackView,applyTrackView,timelineLength} from './independentTracks';
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
+import {ReviewClips,linkLabel} from './ReviewClips';
 import {fromRenderer,sourceName,type LinkState} from './rendererLinks';
 import {rememberFile,reopenFile,droppedHandles,filesWithHandles} from './localLinks';
 import {insertionPoint} from './mediaPlacement';
@@ -64,7 +65,7 @@ import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
 import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
 import './manual.css';
 
-export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor}:{reviewOnly?:boolean;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
+export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor,onEmptyReview}:{reviewOnly?:boolean;onEmptyReview?:()=>void;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
  id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;entry?:{shot?:string;path?:string};
  onPosition:(position:{at:number;total:number})=>void;
 }){
@@ -88,6 +89,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [linkRetry,recheckLinks]=useState(0);
  useEffect(()=>{for(const f of local)sourceName(id,f.path,f.name)},[local,id]);
  const missingLocal=linked.filter(path=>!urls.current.has(path));
+ const unresolved=missingLocal.filter(path=>issues[path]&&issues[path]!=='checking');
  useEffect(()=>{
    if(!active||!ready||!missingLocal.length)return;
    let stopped=false;
@@ -220,6 +222,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  }
  if(!alive)return;
  if(data&&(data.version!==1||!Array.isArray(data.clips)))throw Error('Invalid edit');
+ if(reviewOnly&&!data?.clips.length)onEmptyReview?.();
  const oldView=localStorage.getItem(key+'.template');
  const mode=oldView&&Object.hasOwn(platforms,oldView)?oldView as Target:data?.clips?.length&&!data.clips.some((c:Clip)=>isReviewCut(c.path)||c.path.startsWith('local/'))?'shorts':'none';
  show(mode);check([mode]);pool(artifacts);if(data)set(independent(data));load(true);
@@ -369,6 +372,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const clock=(ms:number)=>Math.floor(ms/60000)+':'+(Math.floor(ms/1000)%60).toString().padStart(2,'0')+'.'+String(Math.floor(ms%1000)).padStart(3,'0');
  const pending=useRef(0);
  const wasActive=useRef(false);
+ useEffect(()=>{if(reviewOnly&&ready&&active&&clips.length)onPosition({at:absolute/1000,total:total/1000})},[reviewOnly,ready,active,absolute,total]);
  function compareJump(clipId:string,offset:number){
    pauseStage();
    const i=clips.findIndex(v=>v.id===clipId);
@@ -411,7 +415,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    else run(false)
  }
  useEffect(()=>{
-   const offset=pending.current;pending.current=0;seek(offset);
+   // A local file may arrive after the viewer has already scrubbed into this clip.
+   if(reviewOnly&&c?.path.startsWith('local/')&&!current)return;
+   const offset=reviewOnly?time:pending.current;pending.current=0;
+   if(!reviewOnly)seek(offset);
    if(c&&video.current){
      video.current.preservesPitch=true;
      video.current.playbackRate=c.rate??1;
@@ -738,7 +745,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small className="nle-missing">{t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
+ {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
@@ -778,7 +785,12 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
   <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
-  {missingLocal.length>0&&onOpenEditor&&<button type="button" className="studio-btn" onClick={onOpenEditor}>{t('편집기에서 원본 연결','Relink in Editor')}</button>}
+  {!!clips.length&&<ReviewClips clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>}
+  {unresolved.length>0&&<div className="review-relink" role="status">
+   <span>{linkLabel(issues[unresolved[0]],ko)} · {unresolved.length}</span>
+   <button type="button" className="studio-btn" onClick={()=>recheckLinks(x=>x+1)}>{t('다시 확인','Retry')}</button>
+   {onOpenEditor&&<button type="button" className="studio-btn" onClick={onOpenEditor}>{t('편집기에서 원본 연결','Relink in Editor')}</button>}
+  </div>}
  </section>;
  return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}
   onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}
