@@ -1,0 +1,9 @@
+[Unit]
+Description=Wake the existing guarded Studio sync
+After=neko-wake.service
+Requires=neko-wake.service
+[Path]
+PathChanged=/run/neko-wake/request
+Unit=neko-studio@sync.service
+[Install]
+WantedBy=multi-user.target

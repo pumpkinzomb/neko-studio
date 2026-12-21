@@ -154,5 +154,45 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Wake guarded VM sync (timer remains the fallback)
+        env:
+          WAKE_KEY: ${{ secrets.STUDIO_WAKE_KEY }}
+        run: |
+          if [ -z "$WAKE_KEY" ]; then
+            echo "::notice::Wake not configured; waiting for the VM timer."
+            exit 0
+          fi
+          body="$(date +%s):$GITHUB_SHA"
+          sig=$(printf %s "$body" | python3 -c 'import os,sys,hmac; print(hmac.digest(os.environ["WAKE_KEY"].strip().encode(),sys.stdin.buffer.read(),"sha256").hex())')
+          curl -fs --max-time 8 --retry 1 -H "X-Studio-Signature: $sig" --data-binary "$body" https://nekostudio.app/ops/studio-wake -o /dev/null || echo "::warning::Wake failed; waiting for VM timer"
       - name: Confirm live Studio revision after VM sync
-        run: python3 ops/verify_live.py "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+        id: live
+        run: |
+          result=$(python3 ops/verify_live.py "$GITHUB_SHA")
+          echo "$result" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$result" == Live:* ]]; then
+            echo "state=live" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=superseded" >> "$GITHUB_OUTPUT"
+          fi
+    outputs:
+      state: ${{ steps.live.outputs.state }}
+  notify:
+    needs: [test, image, release, verify-live]
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio' && needs.test.outputs.publish == 'enabled'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Report verified outcome
+        env:
+          STATUS: ${{ needs.verify-live.outputs.state || 'not-confirmed' }}
+        run: |
+          case "$STATUS" in
+            live) label="운영 반영 확인" ;;
+            superseded) label="새 버전으로 대체 · 운영 반영 미확인" ;;
+            *) label="배포 실패 또는 운영 반영 미확인" ;;
+          esac
+          message="Neko Studio · $label · ${GITHUB_SHA:0:7} · $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "::notice::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"

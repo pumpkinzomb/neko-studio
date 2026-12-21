@@ -62,7 +62,7 @@ import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
 import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
 import './manual.css';
 
-export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false}:{reviewOnly?:boolean;
+export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor}:{reviewOnly?:boolean;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
  id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;entry?:{shot?:string;path?:string};
  onPosition:(position:{at:number;total:number})=>void;
 }){
@@ -98,7 +98,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      for(const path of missingLocal){
        if(stopped)return;
        try{
-         const file=await reopenFile(id,path);
+         const file=sessionFiles?.get(path)??await reopenFile(id,path);
          if(!file||stopped)continue;
          const item=await connectFile(file);
          if(item.path!==path)report(path,'changed');
@@ -111,7 +111,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        const item=await connectFile(file,new Set([path]));
        if(!item)return;
        if(stopped||urls.current.has(path))URL.revokeObjectURL(item.url);
-       else {urls.current.set(path,item);setLocal([...urls.current.values()])}
+       else {sessionFiles?.set(path,file);urls.current.set(path,item);setLocal([...urls.current.values()])}
      },report).catch(()=>{/* Keep manual relinking available. */});
      if(!stopped)setIssues(prev=>Object.fromEntries(Object.entries(prev).map(([k,v])=>[k,v==='checking'?'unknown':v])));
    }
@@ -144,6 +144,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        else urls.current.set(item.path,item);
        if(!mounted.current)break;
        result.push(urls.current.get(item.path)!);
+       sessionFiles?.set(item.path,file);
        try{await rememberFile(id,item.path,file)}catch{fail(t('이번에만 연결됐어요. 파일 권한을 저장하지 못했어요.','Linked for this session. File access could not be saved.'))}
      }
      if(skipped&&mounted.current)fail(expected
@@ -751,6 +752,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
   <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
+  {missingLocal.length>0&&onOpenEditor&&<button type="button" className="studio-btn" onClick={onOpenEditor}>{t('편집기에서 원본 연결','Relink in Editor')}</button>}
  </section>;
  return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}
   onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}

@@ -16,6 +16,7 @@
 # Everything lives on one origin: the app, sign-in, /mcp, /oauth/* and /.well-known/*.
 nekostudio.app {
     import studio_headers
+    reverse_proxy /ops/studio-wake 127.0.0.1:4188
     @private path /internal/*
     respond @private 404
     reverse_proxy 127.0.0.1:4174

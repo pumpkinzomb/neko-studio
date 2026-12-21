@@ -160,3 +160,20 @@ class LiveChecks(unittest.TestCase):
             self.assertIn('Superseded', verify_live.check('b'*40))
         with self.assertRaises(SystemExit):
             verify_live.check('b'*40, timeout=0)
+
+
+class WakeChecks(unittest.TestCase):
+    def test_only_recent_signed_release_signals(self):
+        import hmac
+        from ops.wake import valid
+        secret = b'x' * 32
+        now = 1800000000
+        body = b'1800000000:' + b'a' * 40
+        sig = hmac.digest(secret, body, 'sha256').hex()
+        self.assertTrue(valid(body, sig, secret, now))
+        for offset in (91, -91):
+            self.assertFalse(valid(body, sig, secret, now + offset))
+        self.assertFalse(valid(body[:-1] + b'b', sig, secret, now))
+        self.assertFalse(valid(body, '', secret, now))
+        self.assertFalse(valid(body, sig, b'', now))
+        self.assertFalse(valid(body + b';', sig, secret, now))

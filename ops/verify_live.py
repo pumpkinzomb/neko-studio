@@ -36,7 +36,7 @@ def check(revision, timeout=1440, sleep=time.sleep, clock=time.monotonic):
                 return f'Live: https://nekostudio.app/healthz — HTTP 200 twice, revision `{revision}`.'
         except (OSError, http.client.HTTPException):
             matches = 0
-        sleep(10 if matches else 40)
+        sleep(5 if matches else 10)
     raise SystemExit('VM sync not confirmed: check release health and the sync timer. No forced deployment.')
 
 

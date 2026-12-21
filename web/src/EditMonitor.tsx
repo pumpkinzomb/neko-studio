@@ -8,7 +8,7 @@ import {SafeArea} from './safeArea/SafeArea';
 import {DEFAULT_SAFE_PREFS} from './safeArea/safeModel';
 import {ExportReview} from './ExportReview';
 import {initPreviewVolume} from './previewVolume';
-import {useRef,useState,useEffect,useImperativeHandle,type Ref} from 'react';
+import {useMemo,useRef,useState,useEffect,useImperativeHandle,type Ref} from 'react';
 import {Download,Eye,Film,Maximize2,RefreshCw,Scissors} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {shotTimeline,type Production} from './production';
@@ -30,6 +30,8 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   const ref=useRef<HTMLVideoElement>(null);
   const [play,setPlay]=useState({url:'',at:0,length:0});
   const rows=shotTimeline(production);
+  // Keep only live file references, scoped to this mounted project. Each monitor owns its own blob URLs.
+  const sessionFiles=useMemo(()=>new Map<string,File>(),[projectId]);
   const [preview,showPreview]=useState(false);
   const same=!preview&&clip&&play.url===clip.url&&Math.abs(play.length-(rows.at(-1)?.end??0))<.15;
   const [editing,edit]=useState(false);
@@ -110,8 +112,8 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
         {clip&&!editing&&<a className="studio-btn" download={clip.name} href={clip.url}><Download size={13} aria-hidden="true"/>{ko?'MP4 저장':'Download MP4'}</a>}
       </div>
     </div>
-    {visited&&<div hidden={!editing}><ManualEditor key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
-    {preview&&!editing&&<ManualEditor key={'preview:'+projectId} reviewOnly id={projectId} title={title} files={files} refresh={refresh} active startAt={0} onPosition={()=>{}}/>}
+    {visited&&<div hidden={!editing}><ManualEditor sessionFiles={sessionFiles} key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
+    {preview&&!editing&&<ManualEditor key={'preview:'+projectId} reviewOnly sessionFiles={sessionFiles} onOpenEditor={()=>toggle()} id={projectId} title={title} files={files} refresh={refresh} active startAt={0} onPosition={()=>{}}/>}
     {clip&&!preview&&<div className="edit-screen">
       <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onPlay={()=>select('')} onSeeked={e=>{
