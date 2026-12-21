@@ -43,8 +43,15 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
 
 ### Opt-in single-VM deployment
 
-* `.github/workflows/studio.yml`: PR and main validation use the web suites plus
-  native amd64 and arm64 builds and the isolated container test. Releases require
+* `.github/workflows/studio.yml`: PR and main validation always run the web suites
+  and native amd64 container smoke test. Engine, native dependency, Docker and
+  build-policy changes also test arm64 (see `ops/ci_platforms.py`). Missing diff
+  history defaults to both. For a full release, run Studio CI manually on main.
+  Version tags (`v*`) validate both but never publish or deploy.
+* `stable` tracks the guarded VM release and can be amd64-only. ARM Docker
+  users should pull `stable-multi`, the last verified dual build, which may lag
+  main. Both architectures in a dual index always use the same commit.
+  Publishing requires
   main in the owner repository and the explicit repository variable
   `STUDIO_PUBLISH=true`. The same-named Actions secret is accepted only when the variable is unset. The default is no registry write. No VM credentials or
   public runners on the VM. Keep the separate public history; do not force push.

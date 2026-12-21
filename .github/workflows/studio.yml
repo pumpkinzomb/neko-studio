@@ -4,6 +4,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +17,7 @@ jobs:
   test:
     outputs:
       publish: ${{ steps.gate.outputs.publish }}
+      matrix: ${{ steps.platforms.outputs.matrix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -44,6 +46,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Choose native platforms
+        id: platforms
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 -m unittest discover -s tests -p test_ci_platforms.py
+          python3 ops/ci_platforms.py | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -84,10 +94,7 @@ jobs:
     needs: test
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {arch: amd64, runner: ubuntu-24.04}
-          - {arch: arm64, runner: ubuntu-24.04-arm}
+      matrix: ${{ fromJSON(needs.test.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     permissions:
@@ -138,13 +145,26 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish and verify the multi-platform index
+      - name: Publish and verify exactly the tested platforms
+        env:
+          MATRIX: ${{ needs.test.outputs.matrix }}
         run: |
           ref="$IMAGE:sha-$GITHUB_SHA"
-          docker buildx imagetools create -t "$ref" "$IMAGE:ci-$GITHUB_RUN_ID-amd64" "$IMAGE:ci-$GITHUB_RUN_ID-arm64"
-          docker buildx imagetools inspect --raw "$ref" | jq -e '([.manifests[].platform | select(.os=="linux") | .architecture] | unique) == ["amd64","arm64"]'
+          set -euo pipefail
+          arches=$(jq -ce '[.include[].arch] | sort' <<< "$MATRIX")
+          candidates=("$IMAGE:ci-$GITHUB_RUN_ID-amd64")
+          case "$arches" in
+            '["amd64"]') ;;
+            '["amd64","arm64"]') candidates+=("$IMAGE:ci-$GITHUB_RUN_ID-arm64") ;;
+            *) exit 1 ;;
+          esac
+          docker buildx imagetools create -t "$ref" "${candidates[@]}"
+          docker buildx imagetools inspect --raw "$ref" | jq -e --argjson expected "$arches" '([.manifests[].platform | select(.os=="linux") | .architecture] | sort) == $expected'
           docker buildx imagetools inspect "$ref" >> "$GITHUB_STEP_SUMMARY"
           if [ "$(git ls-remote https://github.com/pumpkinzomb/neko-studio.git refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
+            if (( ${#candidates[@]} == 2 )); then
+              docker buildx imagetools create -t "$IMAGE:stable-multi" "$ref"
+            fi
             docker buildx imagetools create -t "$IMAGE:stable" "$ref"
             docker buildx imagetools inspect "$IMAGE:stable" >> "$GITHUB_STEP_SUMMARY"
           fi
