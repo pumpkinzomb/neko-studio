@@ -37,6 +37,8 @@ export function validMusic(music, local=false) {
 }
 export function validateCut({shots, transitions, sessionId, portrait, preview, look, music}, local=false) {
   if (!validMusic(music, local)) return false;
+  if (look?.previewResolution !== undefined &&
+      (!preview || ![360, 540, 720, 1080].includes(look.previewResolution))) return false;
   if (look?.renderRange !== undefined) {
     const {startFrame, endFrame} = look.renderRange ?? {};
     if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) ||

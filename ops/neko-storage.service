@@ -1,0 +1,12 @@
+[Unit]
+Description=Studio disk usage and scoped retention
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/neko/vm.env
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/neko-studio/storage/storage_guard.py --apply
+TimeoutStartSec=10min
+PrivateTmp=yes
+NoNewPrivileges=yes

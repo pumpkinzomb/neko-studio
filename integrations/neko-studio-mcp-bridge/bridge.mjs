@@ -424,7 +424,8 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
     const fail = (code, message, data) => isRequest ? [rpcError(msg.id, code, message, data)] : [];
     try {
       let creds = await validCredentials(file);
-      const local=process.platform==='darwin'&&process.env.NEKO_LOCAL_PROJECTS==='1';
+      const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
+        creds.scope?.split(/\s+/).includes('edit')&&await localEnabled(file);
       if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_project_media'){
         const args=msg.params.arguments??{};
         const [check]=await forward({...msg,params:{name:'project_read',arguments:{project_id:args.project_id}}});
@@ -523,15 +524,31 @@ function parseArgs(argv) {
 }
 
 const USAGE = `Usage: bridge.mjs <command>
+  enable-local-projects | disable-local-projects | local-projects-status   Mac native chooser for local project media
   login [--url <https://nekostudio.app/mcp>]   [--open]   connect (DCR + PKCE, browser approval)
   serve                                                     stdio MCP server (for commonMcpServers)
   status [--offline]                                        show the connection and check it
   logout                                                    revoke and delete the credentials
 Env: NEKO_STUDIO_MCP_CREDENTIALS (default ~/.config/neko-studio-mcp/credentials.json), NEKO_STUDIO_MCP_URL`;
 
+async function localEnabled(file){
+  if(process.env.NEKO_LOCAL_PROJECTS!==undefined)return process.env.NEKO_LOCAL_PROJECTS==='1';
+  return (await readFile(file+'.local-projects','utf8').catch(()=>''))==='enabled';
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const {command, opts} = parseArgs(argv);
   const file = credentialsPath();
+  if(['enable-local-projects','disable-local-projects','local-projects-status'].includes(command)){
+    const marker=file+'.local-projects';
+    if(command==='enable-local-projects'&&!await localEnabled(file)){
+      const f=await open(marker,'wx',0o600);
+      try{await f.writeFile('enabled')}finally{await f.close()}
+    }
+    if(command==='disable-local-projects')await unlink(marker).catch(e=>{if(e.code!=='ENOENT')throw e});
+    console.log('Local projects: '+(await localEnabled(file)?'enabled':'disabled'));
+    return 0;
+  }
   if (command === 'serve') { await serve({file}); return 0; }
   if (command === 'login') {
     const stored = await readCredentials(file).catch(() => null);

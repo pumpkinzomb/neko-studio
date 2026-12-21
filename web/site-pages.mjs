@@ -1,4 +1,5 @@
 // Public marketing pages on the root domain: routing, robots.txt, sitemap.xml and llms.txt share this list.
+import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 
 /** Canonical origin: the configured NEKO_DOMAIN; local runs (no domain) keep the production one. */
@@ -20,7 +21,7 @@ const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cur
 // The home pair has no file: google-entry.mjs renders it per request (sign-in nonce), with homeHead().
 const home=pair('/','/en/');
 export const sitePages=[
-  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-19'})),
+  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-21'})),
   ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-19'}))),
   ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-19'})),
 ];
@@ -58,11 +59,16 @@ export function robotsTxt(rootHost){
     'Disallow: /mcp$','Disallow: /mcp/','Disallow: /internal/','Disallow: /.well-known/','','Sitemap: '+SITE_ORIGIN+'/sitemap.xml',''].join('\n');
 }
 
-export function sitemapXml(){
+// Release builds carry the publication dates and public IndexNow proof, never credentials.
+let release={};
+try { release=JSON.parse(readFileSync(new URL('./search-release.json',import.meta.url),'utf8')); }
+catch(error){ if(error.code!=='ENOENT')throw error; }
+
+export function sitemapXml(dates=release.dates??{}){
   const urls=sitePages.map(page=>{
     const links=page.alternates?[...Object.entries(page.alternates),['x-default',page.alternates.ko]]
       .map(([lang,path])=>`\n    <xhtml:link rel="alternate" hreflang="${lang}" href="${SITE_ORIGIN}${path}"/>`).join(''):'';
-    return `  <url>\n    <loc>${SITE_ORIGIN}${page.path}</loc>\n    <lastmod>${page.lastmod}</lastmod>${links}\n  </url>`;
+    return `  <url>\n    <loc>${SITE_ORIGIN}${page.path}</loc>\n    <lastmod>${dates[page.path]??page.lastmod}</lastmod>${links}\n  </url>`;
   });
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'+urls.join('\n')+'\n</urlset>\n';
 }
@@ -129,7 +135,7 @@ export async function crawlerFile(pathname,env=process.env){
   if(pathname==='/sitemap.xml')return {type:'application/xml;charset=utf-8',body:sitemapXml()};
   if(pathname==='/llms.txt')return {type:TEXT,body:await llmsTxt()};
   if(pathname==='/llms-full.txt')return {type:TEXT,body:await llmsFullTxt()};
-  const key=indexNowKey(env);
+  const key=indexNowKey(env)??(env.NEKO_DOMAIN==='nekostudio.app'?indexNowKey({NEKO_INDEXNOW_KEY:release.key}):null);
   if(key&&pathname==='/'+key+'.txt')return {type:TEXT,body:key};
   return null;
 }
@@ -157,7 +163,7 @@ const graphFor=lang=>({
 const verificationToken=/^[A-Za-z0-9_-]{10,100}$/;
 /** Search console ownership tags from NEKO_GOOGLE_SITE_VERIFICATION / NEKO_NAVER_SITE_VERIFICATION. Malformed values are ignored. */
 function verificationTags(env){
-  return [['google-site-verification',env.NEKO_GOOGLE_SITE_VERIFICATION],['naver-site-verification',env.NEKO_NAVER_SITE_VERIFICATION]]
+  return [['google-site-verification',env.NEKO_GOOGLE_SITE_VERIFICATION],['naver-site-verification',env.NEKO_NAVER_SITE_VERIFICATION],['msvalidate.01',env.NEKO_BING_SITE_VERIFICATION]]
     .filter(([,token])=>verificationToken.test(token||'')).map(([name,token])=>`<meta name="${name}" content="${token}">\n`).join('');
 }
 

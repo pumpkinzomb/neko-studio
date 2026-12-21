@@ -257,18 +257,20 @@ async function handle(req,res){
       const crawler=await crawlerFile(url.pathname);
       if(crawler)return publicText(crawler.type,crawler.body);
       // The English home's canonical URL is /en/.
+      if(url.pathname.length>1&&url.pathname.endsWith('/')&&landingFile(url.pathname.slice(0,-1)))
+        return redirect(url.pathname.slice(0,-1)+url.search,301);
       if(url.pathname==='/en')return redirect('/en/'+url.search,301);
       const landingName=landingFile(url.pathname);
       if(landingName)return publicText('text/html;charset=utf-8',withSiteOrigin(await sitePage(landingName)));
     }
     const siteName=url.pathname.slice(6);
-    if(req.method==='GET' && url.pathname.startsWith('/site/') && Object.hasOwn(siteTypes,siteName)){
+    if((req.method==='GET'||req.method==='HEAD') && url.pathname.startsWith('/site/') && Object.hasOwn(siteTypes,siteName)){
       const file=siteName==='motion.js'?'dist':'public';
       const bytes=await readFile(new URL('./'+file+'/site/'+siteName,import.meta.url));
       res.writeHead(200,{'Content-Type':siteTypes[siteName],'Cache-Control':'no-cache'});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&/^\/site\/(index|privacy|terms|data-deletion|contact)\.html$/.test(url.pathname)){
+    if((req.method==='GET'||req.method==='HEAD')&&/^\/site\/(index|privacy|terms|data-deletion|contact)\.html$/.test(url.pathname)){
       const file=url.pathname.slice(1);
       const read=dir=>readFile(new URL('./'+dir+'/'+file,import.meta.url),'utf8');
       return send(200,withSiteOrigin(await read('public').catch(()=>read('dist'))));
@@ -306,7 +308,7 @@ async function handle(req,res){
       res.setHeader('Set-Cookie',cookieName+'=; Max-Age=0'+cookieAttrs);
       return redirect(appOrigin()+'/');
     }
-    if(!session&&req.method==='GET'&&(url.pathname==='/'||url.pathname==='/en/')){
+    if(!session&&(req.method==='GET'||req.method==='HEAD')&&(url.pathname==='/'||url.pathname==='/en/')){
       if(google)return await google.handle({req,res,url,send,redirect,login});
       if(url.pathname==='/en/')return redirect('/',302);
       return send(200,page('',url.searchParams.get('signup')==='1'));

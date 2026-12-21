@@ -32,3 +32,5 @@ project_plan/
 project_working/
 user_idea/
 !web/.env.local.example
+
+/web/search-release.json

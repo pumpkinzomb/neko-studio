@@ -50,3 +50,19 @@ groups of up to four; NEKO_RENDER_BATCH=0 disables grouping.
 NEKO_PREVIEW_ENCODER=videotoolbox opts in on macOS for preview only; this is a
 lossy alternative, not bit-identical to x264. Final exports stay on x264.
 The server image tests and builds the native library for its own architecture.
+
+## Native scheduling and range export
+
+The scheduler groups independent shots and places barriers at transitions.
+The host keeps file validation, the bounded executor and ordered publication.
+For a plain local range without transitions, overlays, captions, music, pans,
+padding, fades or whole-program normalization, only intersecting shots need
+encoding. Keep whole boundary shots and trim their composed video/PCM in
+frame/sample units. Other ranges use absolute timeline composition.
+
+The pieces ABI builds audio tempo/gain, exact-length silence, and the video
+and audio transition splits. Cache retention ranks only validated metadata;
+the host alone opens files. A missing ABI in auto mode retains the reference
+path. Rebuild the library before running the native parity suite:
+
+    .venv/bin/python -m pytest tests/test_native_schedule.py tests/test_render_pipeline.py

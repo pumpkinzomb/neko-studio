@@ -60,7 +60,7 @@ footer a:hover,nav a:hover,.back:hover{color:var(--ink)}
 .docs nav{justify-content:flex-start;border-bottom:1px solid var(--line);gap:6px 20px;font-size:13px;padding-bottom:14px}
 nav [aria-current]{color:var(--ink);font-weight:650;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:7px}
 article{padding:32px 0 16px;background:radial-gradient(ellipse at center,color-mix(in srgb,var(--canvas) 82%,transparent),transparent)}
-article h1{font-size:clamp(27px,4vw,39px);line-height:1.28;letter-spacing:-.05em;margin:0 0 20px;text-wrap:balance}
+article h1,article h2.doc-title{font-size:clamp(27px,4vw,39px);line-height:1.28;letter-spacing:-.05em;margin:0 0 20px;text-wrap:balance}
 article h2{font-size:19px;letter-spacing:-.035em;line-height:1.45;margin:32px 0 7px}
 article p,article li{color:color-mix(in srgb,var(--ink) 73%,var(--muted));margin:0 0 12px;line-height:1.85;letter-spacing:-.012em}
 article p:first-of-type{color:var(--muted)}
@@ -85,3 +85,11 @@ article table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:14px
 .dev-login{display:grid;gap:6px;justify-items:center;margin-top:12px}
 .dev-login button{width:280px;height:40px;border:1px dashed var(--accent);border-radius:4px;color:var(--accent);font-weight:600;background:var(--canvas)}
 .dev-login small{color:var(--muted);font-size:12px}
+
+.login .workflow{width:min(920px,92%);margin:12px auto 32px;padding:24px 0;border-top:1px solid var(--line)}
+.workflow h2{font-size:18px;margin:0 0 18px;text-align:center;text-wrap:balance}
+.workflow ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr));gap:20px;padding:0;margin:0;list-style:none;counter-reset:step}
+.workflow li{counter-increment:step}
+.workflow li::before{content:'0' counter(step);color:var(--muted);font-size:12px;margin-right:8px}
+.workflow a{font-size:14px;font-weight:650;text-underline-offset:4px}
+.workflow p{font-size:13px;line-height:1.65;color:var(--muted);margin:9px 0 0;word-break:keep-all}

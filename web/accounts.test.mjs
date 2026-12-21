@@ -37,6 +37,12 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect([old.status,old.location,old.headers['x-robots-tag']]).toEqual([301,origin+'/projects/p1?x=1','noindex, nofollow']);
     expect((await call('alice','/','','GET','',origin,'evil.example')).status).toBe(403);
     // Search engines: only the marketing pages are indexable; everything else sends noindex.
+    for(const route of ['/','/guides','/site/og.png','/site/contact.html','/site/favicon.svg']){
+      const head=await call('alice',route,'','HEAD');
+      expect([head.status,head.text,head.robots],route).toEqual([200,'',undefined]);
+    }
+    const slash=await call('alice','/guides/?utm_source=test');
+    expect([slash.status,slash.location]).toEqual([301,'/guides?utm_source=test']);
     const robots=await call('alice','/robots.txt');
     expect(robots.text).toContain('Sitemap: https://nekostudio.app/sitemap.xml');
     expect(robots.robots).toBe(undefined);

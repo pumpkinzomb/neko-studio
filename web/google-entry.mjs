@@ -91,7 +91,8 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
     const fail=()=>{const back=readReturn(req);return redirect(origin+'/?error=login'+(back?'&return_to='+encodeURIComponent(back):''))};
     res.setHeader('Referrer-Policy','strict-origin');
     if(host!==site.root)return send(404);
-    if((route==='/'||route==='/en/')&&req.method==='GET'){
+    if((route==='/'||route==='/en/')&&(req.method==='GET'||req.method==='HEAD')){
+      if(req.method==='HEAD')return send(200,'');
       let nonce='';
       if(configured){
         const id=uid();nonce=sign('nonce',id);
@@ -171,6 +172,23 @@ const HOME_TEXT={
     footer:[['/site/index.html','About'],['/site/privacy.html','Privacy'],['/site/terms.html','Terms'],['/site/data-deletion.html','Data deletion'],['/site/contact.html','Contact']]},
 };
 const links=list=>list.map(([href,label])=>`<a href="${href}">${label}</a>`).join('');
+function workflow(lang){
+  const ko=lang==='ko';
+  const base=ko?'':'/en';
+  const steps=ko?[
+    ['ai-video-editor','인터뷰에서 핵심 장면 고르기','“만들면서 가장 힘들었던 순간부터 시작해 줘.” AI PD와 도입부를 정하고, 타임라인에서 질문과 답변 사이의 여백을 조절하세요.'],
+    ['guides/ai-subtitle-editing','말의 리듬에 맞춰 자막 나누기','긴 답변은 호흡이 바뀌는 곳에서 나눠 보세요. 한 단어를 강조할 때는 그 구간만 글자 크기와 위치를 바꿀 수 있습니다.'],
+    ['guides/horizontal-to-vertical-video','가로 영상을 세로 쇼츠로','9:16 화면에서 화자가 바뀔 때마다 구도를 조절하고, 자막이 재생 버튼과 겹치지 않는지 가이드로 확인하세요.']
+  ]:[
+    ['ai-video-editor','Choose the opening line','Ask the AI PD to open on the hardest moment in the interview. Adjust the pause between the question and the answer on the timeline.'],
+    ['guides/ai-subtitle-editing','Time captions to the speaker','Split a long answer at a breath. Move or enlarge one phrase without changing the rest of the captions.'],
+    ['guides/horizontal-to-vertical-video','Cut a vertical Short','Reframe for each speaker in 9:16. Check the safe area so playback controls won’t cover the captions.']
+  ];
+  return '<section class="workflow"><h2>'+(ko?'인터뷰 한 편을 쇼츠로 편집하는 방법':'Turn an interview into a Short')+'</h2><ol>'+
+    steps.map(([slug,title,body])=>'<li><a href="'+base+'/'+slug+'">'+title+'</a><p>'+body+'</p></li>').join('')+
+    '</ol></section>';
+}
+
 function screen({client,nonce,origin,error,dev,env,lang='ko'}){
   const t=HOME_TEXT[lang];
   return `<!doctype html><html lang="${lang}" data-lang-fixed><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -186,7 +204,8 @@ ${client||dev?'':`<div role="alert">${t.unconfigured}</div>`}
 ${error?`<div role="alert">${t.error}</div>`:''}
 <nav class="explore" aria-label="${t.explore[0]}">${links(t.explore[1])}</nav>
 <noscript>${t.noscript}</noscript></main>
-<footer>${links(t.footer)}</footer>
+${workflow(lang)}
+<footer>${links(t.footer)}<a href="${lang==='ko'?'/en/':'/'}" hreflang="${lang==='ko'?'en':'ko'}">${lang==='ko'?'English':'Korean'}</a></footer>
 <script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?'<script src="https://accounts.google.com/gsi/client" async defer></script>':''}
 </body></html>`;
 }

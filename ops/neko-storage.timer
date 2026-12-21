@@ -1,0 +1,7 @@
+[Unit]
+Description=Watch Studio storage and protect recent releases
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+[Install]
+WantedBy=timers.target

@@ -106,3 +106,5 @@ render-core/**
 !web/public/fonts/*/
 !web/public/fonts/*/*.ttf
 !web/public/fonts/*/OFL.txt
+
+!web/search-release.json

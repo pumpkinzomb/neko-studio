@@ -78,12 +78,28 @@ class PieceCache:
 
     def prune(self):
         try:
-            entries = [(p.stat().st_mtime_ns, p.stat().st_size, p) for p in self.root.iterdir()
-                       if _ENTRY.fullmatch(p.name) and not p.is_symlink() and p.is_file()]
-            total = 0
-            for _, size, path in sorted(entries, reverse=True):
-                total += size
-                if total > _LIMIT:
-                    path.unlink(missing_ok=True)
+            entries = []
+            for path in self.root.iterdir():
+                if _ENTRY.fullmatch(path.name) and not path.is_symlink() and path.is_file():
+                    info = path.stat()
+                    entries.append((info.st_mtime_ns, info.st_size, path))
+            for path in expired(entries, _LIMIT):
+                path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def expired(entries, limit):
+    # Small caches do not need a sort, FFI call, or a second metadata scan.
+    if sum(size for _, size, _ in entries) <= limit:
+        return
+    from .native_schedule import cache_victims
+    victims = cache_victims(entries, limit)
+    if victims is not None:
+        yield from victims
+        return
+    total = 0
+    for _, size, path in sorted(entries, reverse=True):
+        total += size
+        if total > limit:
+            yield path

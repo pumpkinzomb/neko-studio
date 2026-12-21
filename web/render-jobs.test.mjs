@@ -55,6 +55,16 @@ describe('content ids', () => {
 });
 
 describe('prepareJob', () => {
+  test('preserves preview dimensions without rewriting the PC export profile', async () => {
+    const home = path.join(await workFolder(['alice']), 'alice', 'work');
+    const preview = job([shot(DEVICE)]);
+    preview.preview = true;
+    preview.look.previewResolution = 1080;
+    const prepared = await prepareJob({label:'preview',job:preview},{home});
+    expect(prepared.recipe.job).toMatchObject({preview:true,look:{previewResolution:1080,
+      output:{resolution:720,fps:24,quality:'standard'}}});
+    expect(prepared.media).toEqual([{id:DEVICE,source:'device'}]);
+  });
   test('replaces server paths by content ids and keeps device ids', async () => {
     const base = await workFolder(['alice']);
     const home = path.join(base, 'alice', 'work');

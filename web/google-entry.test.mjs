@@ -50,9 +50,9 @@ it('rejects invalid identity and CSRF before starting any session',async()=>{
 import {loginSite,devLoginEnabled,isLoopbackHost} from './login-site.mjs';
 const port=4999,localOrigin='http://localhost:'+port;
 function harness(app,base){
- return async function call(url,{body,cookie='',from=base,peer='127.0.0.1'}={}){
+ return async function call(url,{body,cookie='',from=base,peer='127.0.0.1',method}={}){
    const req=Readable.from([body||'']);
-   req.method=body!==undefined?'POST':'GET';req.headers={'content-type':'application/x-www-form-urlencoded',cookie,origin:from};req.socket={remoteAddress:peer};
+   req.method=method??(body!==undefined?'POST':'GET');req.headers={'content-type':'application/x-www-form-urlencoded',cookie,origin:from};req.socket={remoteAddress:peer};
    const headers={};
    let session;
    const out=await app.handle({req,res:{setHeader:(k,v)=>headers[k]=v,getHeader:k=>headers[k]},url:new URL(url,base),
@@ -148,6 +148,15 @@ it('dev sign-in: only on the local landing, loopback peer and same-origin form',
 it('serves the home in Korean at / and in English at /en/, each with hreflang and the matching Google button locale',async()=>{
  const call=harness(googleEntry(domain,cfg,keys.publicKey),origin);
  const ko=await call('/'),en=await call('/en/');
+ for(const route of ['/','/en/']){
+   const head=await call(route,{method:'HEAD'});
+   expect(head.status).toBe(200);
+   expect(head.headers['Set-Cookie']).toBeUndefined();
+ }
+ expect(ko.html).toContain('<a href="/en/" hreflang="en">');
+ expect(en.html).toContain('<a href="/" hreflang="ko">');
+ expect(ko.html).toContain('href="/guides/ai-subtitle-editing"');
+ expect(en.html).toContain('href="/en/guides/ai-subtitle-editing"');
  for(const [page,lang,path] of [[ko,'ko','/'],[en,'en','/en/']]){
   expect(page.status).toBe(200);
   expect(page.html).toContain('<html lang="'+lang+'" data-lang-fixed>');

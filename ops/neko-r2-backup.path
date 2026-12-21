@@ -1,0 +1,7 @@
+[Unit]
+Description=Replicate each completed cold snapshot
+[Path]
+PathChanged=/var/backups/neko-studio
+Unit=neko-r2@backup.service
+[Install]
+WantedBy=multi-user.target

@@ -665,6 +665,27 @@ def _x264(plan: CutPlan, final: bool) -> list[str]:
 _PCM = ["-c:a", "pcm_f32le", "-ar", str(SAMPLE_RATE), "-ac", "2"]
 
 
+def _reference_pieces(video, plan, shot, media, ranges):
+    frames = shot.frames
+    tempo = atempo(shot.rate)
+    samples = frames * plan.samples_per_frame
+    volume = f"volume={shot.gain / 100}," if shot.gain != 100 else ""
+    if media["audio"] and not media["still"] and shot.gain:
+        audio = (f"[0:a:0]asetpts=PTS-STARTPTS,aresample={SAMPLE_RATE}:async=1:first_pts=0,"
+                 f"aformat=sample_fmts=flt:channel_layouts=stereo,{tempo}{volume}apad,atrim=end_sample={samples}")
+    else:
+        audio = f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={samples}"
+
+    n = len(ranges)
+    graph = [f"{video},split={n}" + "".join(f"[v{k}]" for k in range(n)),
+             f"{audio},asplit={n}" + "".join(f"[a{k}]" for k in range(n))]
+    for k, (a, b) in enumerate(ranges.values()):
+        graph.append(f"[v{k}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[vo{k}]")
+        graph.append(f"[a{k}]atrim=start_sample={a * plan.samples_per_frame}:end_sample={b * plan.samples_per_frame},"
+                     f"asetpts=PTS-STARTPTS[ao{k}]")
+    return ";".join(graph)
+
+
 def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: Path, timeout: float, social=False, pan=None, story=None, batch=None) -> dict[str, Path]:
     """Normalize one shot and split it into head/body/tail pieces in a single decode."""
     frames, seconds = shot.frames, _seconds(shot.frames, plan.fps)
@@ -689,34 +710,22 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
         top=round(h*.2/2)*2 if comic else (h-w)//4*2
         bg='0xe6f1f6' if comic else 'black'
         framing=f"{_framing(shot, w, w, x, y)},pad={w}:{h}:0:{top}:color={bg}"
-    tempo = atempo(shot.rate)
     rate = 1 if media["still"] else shot.rate
     video = (f"[0:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{rate},fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")
-    samples = frames * plan.samples_per_frame
-    volume = f"volume={shot.gain / 100}," if shot.gain != 100 else ""
-    if media["audio"] and not media["still"] and shot.gain:
-        audio = (f"[0:a:0]asetpts=PTS-STARTPTS,aresample={SAMPLE_RATE}:async=1:first_pts=0,"
-                 f"aformat=sample_fmts=flt:channel_layouts=stereo,{tempo}{volume}apad,atrim=end_sample={samples}")
-    else:
-        audio = f"anullsrc=r={SAMPLE_RATE}:cl=stereo,atrim=end_sample={samples}"
-
     ranges = {"head": (0, shot.head_frames), "body": (shot.head_frames, frames - shot.tail_frames),
               "tail": (frames - shot.tail_frames, frames)}
     ranges = {name: r for name, r in ranges.items() if r[1] > r[0]}
-    n = len(ranges)
-    graph = [f"{video},split={n}" + "".join(f"[v{k}]" for k in range(n)),
-             f"{audio},asplit={n}" + "".join(f"[a{k}]" for k in range(n))]
+    from .native_schedule import piece_filters
+    suffix = piece_filters(shot, plan.fps, media["audio"] and not media["still"])
+    graph = video + suffix if suffix else _reference_pieces(video, plan, shot, media, ranges)
     outputs: list[str] = []
     paths: dict[str, Path] = {}
-    for k, (name, (a, b)) in enumerate(ranges.items()):
-        graph.append(f"[v{k}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[vo{k}]")
-        graph.append(f"[a{k}]atrim=start_sample={a * plan.samples_per_frame}:end_sample={b * plan.samples_per_frame},"
-                     f"asetpts=PTS-STARTPTS[ao{k}]")
+    for k, name in enumerate(ranges):
         paths[name] = work / f"s{shot.index:04d}_{name}.mov"
         outputs += ["-map", f"[vo{k}]", "-map", f"[ao{k}]", *_x264(plan, False), *_PCM,
                     "-r", str(plan.fps), str(paths[name])]
-    spec = (inputs, ";".join(graph), outputs)
+    spec = (inputs, graph, outputs)
     if batch is None:
         _encode_group(ffmpeg, [spec], timeout)
     else:
@@ -932,13 +941,20 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         raise ValueError(f"Output directory does not exist: {output.parent}")
     plan = plan_cut(shots, transitions, portrait=portrait, preview=preview, resolution=resolution, fps=fps, quality=quality)
     ffmpeg, ffprobe = _binary(FFMPEG, "ffmpeg"), _binary(FFPROBE, "ffprobe")
+    preview_size = look.get("previewResolution", 540) if preview and isinstance(look, dict) else 540
+    if not _is_int(preview_size) or preview_size not in (360, 540, 720, 1080):
+        raise ValueError("Invalid preview resolution")
+    preview_long = preview_size * 16 // 9
+    if preview:
+        w, h = (preview_size, preview_long) if portrait else (preview_long, preview_size)
+        plan = replace(plan, width=w, height=h)
     if isinstance(look,dict):
         aspect=look.get("sourceAspect")
         if aspect is not None:
             if type(aspect) not in (float,int) or not .25<=aspect<=4: raise ValueError("Invalid aspect")
-            short=540 if preview else resolution
+            short=preview_size if preview else resolution
             w,h=(short,short/aspect) if aspect<1 else (short*aspect,short)
-            factor=min(1,(960 if preview else 3840)/max(w,h))
+            factor=min(1,(preview_long if preview else 3840)/max(w,h))
             plan=replace(plan,width=round(w*factor/2)*2,height=round(h*factor/2)*2)
         duration=look.get('timelineMs')
         if duration is not None:
@@ -962,6 +978,22 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
     framing=look.get("framing") if isinstance(look,dict) else None
     if framing is not None and (not isinstance(framing,list) or len(framing)!=len(plan.shots)):
         raise ValueError("Invalid framing")
+    from .native_schedule import encoder_groups, window
+    skipped = 0
+    # Keep absolute composition for time-dependent effects, end padding, or
+    # whole-program gain analysis. Plain cuts can omit off-range encodes.
+    if (bounds and local_media is not None and native_enabled() and not music
+            and not normalize and not plan.cues and not end_fade[0] and all(p is None for p in framing or [])
+            and not any(t.frames for t in plan.transitions)
+            and not any(look.get(k) for k in ('layers', 'story', 'heading'))
+            and plan.total_frames == sum(s.frames for s in plan.shots)):
+        for shot, info in zip(plan.shots, media):
+            if not info['still'] and info['duration'] and shot.start_ms / 1000 >= info['duration']:
+                raise ValueError(f"Shot {shot.index}: startMs is past the end of the video")
+        plan, bounds, skipped = window(plan, bounds)
+        media = media[skipped:skipped+len(plan.shots)]
+        if framing:
+            framing = framing[skipped:skipped+len(plan.shots)]
     # Generous per-step ceilings: a stuck process is killed instead of hanging the caller.
     step_timeout = 300 + 4 * max(s.frames for s in plan.shots) / plan.fps * (1 if preview else 3)
     final_timeout = 600 + 6 * plan.total_frames / plan.fps
@@ -976,7 +1008,7 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         sources = list(_piece_sources(plan.shots, framing)) if local else range(len(plan.shots))
         batch = (local and preview and plan.width * plan.height <= 1280 * 720
                  and os.environ.get("NEKO_RENDER_BATCH") != "0")
-        groups = iter(_groups(plan, sources, batch))
+        groups = encoder_groups(plan, sources, batch, _groups)
 
         cache = None
         directory = os.environ.get("NEKO_PIECE_CACHE")
@@ -1019,7 +1051,7 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
             pending, ready, bodies = [], {}, {}
             for shot in plan.shots:
                 if progress:
-                    progress(shot.index + 1)
+                    progress(skipped + shot.index + 1)
                 source = sources[shot.index]
                 if source != shot.index:
                     parts = {"body": bodies[source]}

@@ -97,7 +97,7 @@ export function PcRenderStatus({pc, t, clips, ko, play}: {pc: ReturnType<typeof 
   return <div className="m-pc" role="status">
     <small>{status}</small>
     {jobs.map(job => <small key={job.id} className={'m-pc-job is-' + job.status}>
-      <b>{job.label === 'none' ? t('원본 비율', 'Original') : platforms[job.label as Target] ?? job.label}</b> {jobLine(job, t, clips)}
+      <b>{job.label === 'preview' ? t('미리보기', 'Preview') : job.label === 'none' ? t('원본 비율', 'Original') : platforms[job.label as Target] ?? job.label}</b> {jobLine(job, t, clips)}
       {isOpen(job) && <button type="button" className="m-secondary" onClick={() => void pc.cancel(job.id)}>{t('취소', 'Cancel')}</button>}
       {job.status === 'done' && job.result && <PcResult job={job} t={t} play={play}/>}
     </small>)}

@@ -92,3 +92,13 @@ it.skipIf(!process.env.NEKO_TEST_LOCAL_RENDER)('renders a local preview and expo
   await expect(render(root,{...job,handle:preview.handle,shots:[{...shot,path:'local/'+'0'.repeat(64)+'.png'}]},python,env)).rejects.toThrow();
  }finally{await rm(root,{force:true,recursive:true})}
 },30000);
+
+it('keeps preview sizes separate from export settings',()=>{
+  for(const previewResolution of [360,540,720,1080]){
+    const job={...edit,preview:true,look:{previewResolution,output:{resolution:2160}}};
+    expect(validateCut(job)).toBe(true);
+    expect(validateCut({...job,preview:false})).toBe(false);
+  }
+  for(const previewResolution of [null,0,480,'540',2160])
+    expect(validateCut({...edit,preview:true,look:{previewResolution}})).toBe(false);
+});

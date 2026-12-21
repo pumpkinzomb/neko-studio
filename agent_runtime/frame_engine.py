@@ -7,7 +7,7 @@ import sys
 
 
 @lru_cache(maxsize=1)
-def _native():
+def _library():
     name = {'darwin': 'libneko_render_core.dylib', 'win32': 'neko_render_core.dll',
             'linux': 'libneko_render_core.so'}.get(sys.platform)
     if not name:
@@ -16,7 +16,17 @@ def _native():
     if not library.is_file():
         return None
     try:
-        lib = ct.CDLL(str(library))
+        return ct.CDLL(str(library))
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=1)
+def _native():
+    lib = _library()
+    if lib is None:
+        return None
+    try:
         functions = (lib.neko_plan_v1, lib.neko_cues_v1)
     except (OSError, AttributeError):
         return None

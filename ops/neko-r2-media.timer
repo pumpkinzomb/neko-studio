@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy new Studio server media to private R2
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+Unit=neko-r2@media.service
+[Install]
+WantedBy=timers.target

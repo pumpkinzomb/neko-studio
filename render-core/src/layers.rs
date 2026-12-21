@@ -2,7 +2,7 @@
 fn build(p: &[u32], duration: f64, rate: f64) -> Option<String> {
     let [kind, i, idx, prev, start, stop, fps, width, height, x, y, opacity, float_rate] =
         *<&[u32; 13]>::try_from(p).ok()?;
-    if i >= 40
+    if i >= 52
         || idx > 128
         || prev > i
         || opacity > 100
@@ -50,9 +50,10 @@ fn build(p: &[u32], duration: f64, rate: f64) -> Option<String> {
         format!("mix{}", prev - 1)
     };
     let prefix = match kind {
-        3 if rate == 1. => {
+        3 => {
+            let tempo = crate::pieces::tempo(rate)?;
             let gain = opacity as f64 / 100.;
-            format!(";[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,atrim=duration={duration:.6},volume={gain:?},")
+            format!(";[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={duration:.6},volume={gain:?},")
         }
         4 | 5 => {
             let (freq, d) = if kind == 4 {

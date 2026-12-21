@@ -62,7 +62,8 @@ def compose(graph, inputs, plan, layers, project, work, fps):
             source=_source(project,item.get('path'),r'mp4|mov|m4v|webm|mp3|wav|aac|m4a|ogg|flac')
             rate=_rate(item)
             from .cut_render import atempo
-            tempo=atempo(rate)
+            from .native_schedule import has_piece_builder
+            native_audio = has_piece_builder()
             gain=item.get('gain',100)
             offset=item.get('sourceMs')
             if type(gain)!=int or not 0<=gain<=100 or type(offset)!=int or not 0<=offset<=86400000:
@@ -74,7 +75,8 @@ def compose(graph, inputs, plan, layers, project, work, fps):
                 inputs.extend(['-ss',str(offset/1000),'-t',str((end-start)*rate),'-protocol_whitelist','file',
                                '-format_whitelist','mov,matroska,webm,matroska_webm,mp3,wav,aac,ogg,flac','-i',str(source)])
             native = layer_filter(3, i, idx, previous_audio, round(start*1000), fps,
-                                  level=gain, duration=end-start) if rate == 1 else None
+                                  level=gain, duration=end-start, rate=rate) if rate == 1 or native_audio else None
+            tempo = '' if native else atempo(rate)
             graph+=native or (f';[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,{tempo}atrim=duration={end-start:.6f},volume={gain/100},'
                     f'adelay={round(start*1000)}:all=1[fx{i}];[{a}][fx{i}]amix=inputs=2:duration=first:normalize=0,'
                     f'alimiter=limit=0.97:level=0:latency=1[mix{i}]')

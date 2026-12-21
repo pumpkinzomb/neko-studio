@@ -1,5 +1,5 @@
 import {AudioPeaks} from './AudioPeaks';
-import {useEffect, useRef, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {Download, ExternalLink, X} from 'lucide-react';
 import {ExportSettings} from './ExportSettings';
 import {PcRenderStatus, type PlayResult, type useRenderJobs} from './PcRender';
@@ -41,12 +41,18 @@ export function ExportDialog(props: {
   view: Target; targets: Target[]; setTargets: (t: Target[]) => void;
   output: OutputSettings; configure: (v: OutputSettings) => void; portrait: boolean;
   options: DestinationOption[]; destination: Destination | null; choose: (d: Destination) => void; device?: string; serverClips: number;
-  busy: string; canExport: boolean; start: () => void; preview: () => void; canPreview: boolean; recipe?: () => void;
+  busy: string; canExport: boolean; start: () => void; preview: (size:number) => void; canPreview: boolean; recipe?: () => void;
   links: {label: string; url: string}[]; checks: string[]; outputs: Artifact[]; id: string;
   pc: ReturnType<typeof useRenderJobs>; clips: {name: string; path: string}[]; play: PlayResult;
   proof: string; proofCors?: 'anonymous'; proofError: () => void; closeProof: () => void; err: string; problem?: ReactNode;
 }) {
   const {open, onClose, ko, t, view, targets, setTargets, busy} = props;
+  const [size,setSize] = useState(()=>{
+    try {
+      const saved=Number(localStorage.getItem('studio.previewResolution'));
+      return [360,540,720,1080].includes(saved)?saved:540;
+    } catch {return 540}
+  });
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = dialog.current;
@@ -97,6 +103,23 @@ export function ExportDialog(props: {
         </div>
         {!chosen && <small role="alert">{t('지금 쓸 수 있는 렌더 위치가 없어요. 파일을 다시 연결하거나 로컬 렌더 지시서를 저장하세요.', 'No render location is available. Relink files or save a local render recipe.')}</small>}
       </section>
+      <section className="nle-preview-options">
+        <div><h3>{t('미리보기 렌더','Preview render')}</h3>
+          <small>{props.destination==='pc-queue'?t('렌더 PC가 온라인일 때 사용할 수 있어요.','Available when the render PC is online.'):t('최종 출력 화질은 바뀌지 않아요.','Does not change export quality.')}</small>
+        </div>
+        <select aria-label={t('미리보기 해상도','Preview resolution')} disabled={!!busy}
+          value={size} onChange={e=>{
+            setSize(Number(e.target.value));
+            try {localStorage.setItem('studio.previewResolution',e.target.value)} catch {/* Session only. */}
+          }}>
+          <option value={360}>360p · {t('빠르게','Fast')}</option>
+          <option value={540}>540p · {t('기본','Default')}</option>
+          <option value={720}>720p · HD</option>
+          <option value={1080}>1080p · Full HD</option>
+        </select>
+        <button type="button" className="nle-secondary" disabled={!props.canPreview || !!busy}
+          onClick={()=>props.preview(size)}>{t('미리보기 생성','Render preview')}</button>
+      </section>
       {(props.proof || props.links.length > 0 || props.checks.length > 0 || props.pc.state.supported || props.outputs.length > 0 || busy || props.err) && <section className="nle-results">
         <h3>{t('결과', 'Results')}</h3>
         {busy && <p role="status" className="nle-busy">{busy}</p>}
@@ -121,8 +144,6 @@ export function ExportDialog(props: {
       </section>}
     </div>
     <div className="nle-export-actions">
-      <button type="button" className="nle-secondary" disabled={!props.canPreview || !!busy} onClick={props.preview}
-        title={t('현재 화면 비율로 전환·효과를 540p로 빠르게 확인해요', 'A quick 540p check of transitions and effects in the current view')}>{t('미리보기 렌더', 'Preview render')}</button>
       {props.recipe && <button type="button" className="nle-secondary" disabled={!!busy} onClick={props.recipe}
         title={t('현재 화면 비율 · 로컬 엔진에서 실행', 'Current layout · run in the local engine')}>{t('로컬 렌더 지시서 저장', 'Save local render recipe')}</button>}
       <span/>

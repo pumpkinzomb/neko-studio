@@ -14,6 +14,10 @@
     }
 }
 # Everything lives on one origin: the app, sign-in, /mcp, /oauth/* and /.well-known/*.
+www.nekostudio.app {
+    import studio_headers
+    redir https://nekostudio.app{uri} 301
+}
 nekostudio.app {
     import studio_headers
     reverse_proxy /ops/studio-wake 127.0.0.1:4188

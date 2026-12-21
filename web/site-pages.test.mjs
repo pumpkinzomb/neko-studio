@@ -291,3 +291,8 @@ it('every page directory is shipped in the container image',async()=>{
   for(const dir of new Set(sitePages.filter(p=>p.file).map(p=>p.file.split('/').slice(0,-1).join('/'))))
     expect(ignore,dir||'site root').toContain('!web/public/site/'+(dir?dir+'/':'')+'*.html\n');
 });
+
+it('emits only well formed Bing ownership tags',()=>{
+  expect(homeHead({NEKO_BING_SITE_VERIFICATION:'A1B2C3D4E5F6'})).toContain('name="msvalidate.01" content="A1B2C3D4E5F6"');
+  expect(homeHead({NEKO_BING_SITE_VERIFICATION:'"><script>'})).not.toContain('msvalidate.01');
+});

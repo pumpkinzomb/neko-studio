@@ -1,3 +1,5 @@
+import {usePlaybackProxy} from './usePlaybackProxy';
+import {useLayoutEffect as useStageLayout} from 'react';
 import {ProductionReview,permitted} from './ProductionReviewPanel';
 import {regionAt,rangeText,type Region} from './RenderRange';
 import {LayerPanel} from './LayerPanel';
@@ -201,6 +203,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const activeRow=rows.find(row=>row.id===chosenLayer)??rows[0];
  const [audioMaps,setAudioMaps]=useState<Record<string,import('./musicMap').MusicMap|null>>({});
  const current=assets.find(f=>f.path===c?.path);
+ const playback=usePlaybackProxy(current?.kind==='video'?current.url:undefined,active);
  const control=usePreviewLevel(active);
  const loudness=Math.min(1,control.level*(c?.gain??100)/100);
  useEffect(()=>{let alive=true;
@@ -349,9 +352,13 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    setSelection(value?{project:id,fps:output.fps,region:value}:undefined);
    setWhole(false);proofUrl('');link([]);
  }
- function jobFor(target:Target){
+ function jobFor(target:Target,previewResolution?:number){
    const job=makeJob(id,draft,target,output,ratio);
    if(region&&!whole)Object.assign(job.look,{renderRange:region});
+   if(previewResolution!==undefined){
+     job.preview=true;
+     Object.assign(job.look,{previewResolution});
+   }
    return job;
  }
  const before=starts[index]||0;
@@ -413,6 +420,16 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  },[c?.id,c?.startMs,c?.rate,current?.url]);
  // NLE keys (timelineKeys.ts). Undo/redo stay with the history hotkey above; zoom lives in TrackStack.
  const [shuttleRate,setShuttleRate]=useState(1);
+ // A proxy is a different encoding of the same source, not a new timeline clip.
+ useStageLayout(()=>{
+   const el=video.current;
+   if(!el||!playback.url||el.getAttribute('src')===playback.url)return;
+   const position=el.currentTime;
+   el.src=playback.url;
+   el.currentTime=position;
+   el.playbackRate=(c?.rate??1)*shuttleRate;
+   el.volume=loudness;
+ },[playback.url,c?.id,tail]);
  useEffect(()=>{if(video.current)video.current.playbackRate=(c?.rate??1)*shuttleRate},[shuttleRate,c?.id,c?.rate,current?.url]);
  const [help,setHelp]=useState(false);
  const {message:spoken,announce}=useTimeAnnouncer(output.fps);
@@ -465,7 +482,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    const origin=performance.now()-time;
    const timer=setInterval(()=>{const elapsed=performance.now()-origin;if(elapsed>=c.durationMs-(transitions[index]?.durationMs||0))advance();else seek(elapsed)},50);
    return()=>clearInterval(timer);
- },[active,playAll,c?.id,c?.rate,current?.url,tail,total]);
+ },[active,playAll,c?.id,c?.rate,current?.url,playback.url,tail,total]);
  useEffect(()=>{if(active)pool(files)},[active,files]);
  const [checks,review]=useState<string[]>([]);
  const [proof,proofUrl]=useState('');
@@ -482,17 +499,17 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   if(permitted(id))return false
   setExportOpen(false);setAiOpen(true);fail(t('AI PD에서 기획안을 먼저 승인하세요.','Approve the plan in AI PD first.'));return true
  }
- async function renderOnPc(){if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
+ async function renderOnPc(previewResolution?:number){if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
  try{
    status(t('PC 작업 등록 중','Queuing for your PC'));
-   for(const p of targets){
+   for(const p of previewResolution?[view]:targets){
      if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
      // Device-linked files are found by the PC itself; server files must exist here.
      if(clips.some(x=>!x.path.startsWith('local/')&&!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
-     const body=jobFor(p);body.preview=false;
+     const body=jobFor(p,previewResolution);
      const problem=renderLookProblem(JSON.parse(JSON.stringify(body)));
      if(problem)throw Error(t('PC 렌더러가 읽을 수 없는 편집 설정이에요','The PC renderer cannot read this edit setting')+' · '+problem);
-     try{await pc.create(p,body)}catch(e){throw Error(createError(e,t))}
+     try{await pc.create(previewResolution?"preview":p,body)}catch(e){throw Error(createError(e,t))}
    }
  }catch(e){fail(e instanceof Error?e.message:String(e))}finally{status('')}}
  function exportRecipe(){if(held())return;
@@ -507,7 +524,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      fail('');
    }catch(e){fail(String(e))}
  }
- async function render(preview=false){if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
+ async function render(previewResolution?:number){const preview=previewResolution!==undefined;if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
  try{
  const local=linked.length>0;
  if(local&&(!['localhost','127.0.0.1','[::1]'].includes(location.hostname)||missingLocal.length))
@@ -515,7 +532,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  for(const p of preview?[view]:targets){
  if(p==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Source aspect unavailable.'));
  if(!local&&clips.length>SERVER_CLIPS)throw Error(t('서버 출력은 '+SERVER_CLIPS+'씬까지예요. 내 PC에서 출력하세요.','Server export takes up to '+SERVER_CLIPS+' scenes. Use Render on my PC.'));
- status(platforms[p]);const body=jobFor(p);body.preview=preview;
+ status(platforms[p]);const body=jobFor(p,previewResolution);
  if(clips.some(x=>!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
  if(local&&(body.shots.some(s=>!s.path.startsWith('local/'))||body.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/'))))
    throw Error(t('로컬 출력은 모든 소스를 기기 파일로 연결하세요.','Link all sources locally to render.'));
@@ -721,7 +738,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small className="nle-missing">{t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
+ {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small className="nle-missing">{t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
@@ -747,6 +764,15 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <input aria-label={t('전체 재생 위치','Timeline position')} type="range" min={0} max={total} value={Math.min(total,before+time)} onChange={e=>jump(+e.target.value)}/>
  <span>{clock(before+time)} / {clock(total)}</span>
  <PreviewLevel control={control} ko={ko}/>
+ <label className="playback-quality" title={t('재생 전용 · 최종 출력에는 원본 사용','Playback only · export uses originals')}>
+  <select aria-label={t('재생 화질','Playback quality')} value={playback.size} onChange={e=>playback.choose(e.target.value)}>
+   <option value={0}>{t('원본','Original')}</option>
+   {[360,540,720].map(n=><option key={n} value={n}>{n}p</option>)}
+  </select>
+  {playback.status==='building'&&<small>{t('준비 중','Preparing')} {playback.pct??0}%</small>}
+  {playback.status==='fallback'&&<small>{t('원본 재생','Using original')}</small>}
+  {playback.status==='original'&&<small>{t('원본 유지','Already smaller')}</small>}
+ </label>
  {shuttle.speed!==0&&<output className="m-shuttle">{shuttle.speed<0?'◀◀ ':'▶▶ '}{Math.abs(shuttle.speed)}×</output>}
  <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}</>;
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
@@ -950,7 +976,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <ExportDialog peakNormalize={!!draft.peakNormalize} setPeakNormalize={peakNormalize=>change({...draft,peakNormalize})} rangeLabel={region?rangeText(region,output.fps):undefined} whole={whole} setWhole={v=>{setWhole(v);proofUrl('');link([])}} open={exportOpen&&active} onClose={()=>setExportOpen(false)} ko={ko} t={t} view={view} targets={targets} setTargets={check}
   output={output} configure={outputChange} portrait={view!=='none'||(ratio>0&&ratio<1)}
   options={destinations.options} destination={destination} choose={pickDestination} device={pc.state.devices.find(d=>d.online)?.name} serverClips={SERVER_CLIPS}
-  busy={progress} canExport={!!c&&clips.length>0} start={startExport} preview={()=>void render(true)} canPreview={!!c&&!missingLocal.length&&destinations.options.some(o=>(o.id==='local'||o.id==='server')&&o.available)}
+  busy={progress} canExport={!!c&&clips.length>0} start={startExport} preview={size=>destination==='pc'?void renderOnPc(size):void render(size)}
+  canPreview={!!c&&(destination==='pc'||(!missingLocal.length&&(destination==='server'||destination==='local')))}
   recipe={linked.length>0&&!missingLocal.length?exportRecipe:undefined}
   links={links} checks={checks} outputs={outputs} id={id} pc={pc} clips={clips} play={playPc}
   proof={proof} proofCors={proofCors} proofError={proofError} closeProof={()=>proofUrl('')} err={err}/>

@@ -1,0 +1,19 @@
+[Unit]
+Description=Studio private R2 replication (%i)
+After=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/neko/r2-%i.env
+WorkingDirectory=/opt/neko-studio
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/neko-studio/storage/r2_store.py %i ${STUDIO_R2_INPUT}
+TimeoutStartSec=6h
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
