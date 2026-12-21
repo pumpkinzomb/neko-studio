@@ -4,6 +4,7 @@ import {begin,advance} from '../src/productionReview';
 import {reflect} from './pd-memory.mjs';
 import {createProjectTools} from '../project-tools.mjs';
 import {createPdChat} from '../pd-chat.mjs';
+import {createKnowledge} from '../knowledge.mjs';
 
 const plan={title:'One',goal:'punchline',scenes:[{id:'s1',seconds:4,intent:'reaction'}]};
 const attach=x=>({type:'attach',print:{hash:x.repeat(64),edit:x.repeat(64),name:'private.mp4',seconds:4}});
@@ -69,6 +70,30 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
   expect(prompt).toContain('자막 강조 creator');
   expect(prompt).not.toContain('private.mp4');
   expect(prompt).not.toContain('자막 강조 channel');
+  const requests=[];
+  const phrase='중요한 한마디는 화면 한가운데 크게 띄워줘';
+  const vec=[1,0,0,0,0,0,0,0],other=[0,1,0,0,0,0,0,0];
+  const knowledge=createKnowledge({embedder:async()=>({model:'fixture',embed:async texts=>{
+    requests.push(texts);
+    return texts.map(t=>t==='unrelated'?other:vec);
+  }})});
+  const lookup=(text,allowed)=>knowledge.recallLessons(m,'p2',text,allowed);
+  await change({type:'approve',scope:'creator',id:r.lessons.find(x=>x.state==='approved').id,rule:'핵심 대사는 중앙에 자막으로 강조한다'});
+  await change({type:'semantic',enabled:true});
+  expect(await lookup(phrase)).toEqual([]);
+  expect(requests).toHaveLength(0);
+  await m.change('p2',{type:'semantic',enabled:true,revision:1});
+  expect(await lookup(phrase,['p2'])).toEqual([]);
+  expect(requests).toHaveLength(0);
+  expect(await lookup(phrase)).toHaveLength(1);
+  expect(requests[0]).toEqual([phrase,'핵심 대사는 중앙에 자막으로 강조한다']);
+  expect(await lookup('unrelated')).toEqual([]);
+  expect(requests[1]).toEqual(['unrelated']);
+  const down=createKnowledge({embedder:async()=>({model:'fixture',embed:async()=>{throw Error('offline')}})});
+  expect(await down.recallLessons(m,'p2','중앙 자막 강조')).toHaveLength(1);
+  await change({type:'semantic',enabled:false});
+  expect(await lookup(phrase)).toEqual([]);
+  expect((await pg.db.query('SELECT * FROM pd_vectors')).rows).toEqual([]);
   await change({type:'settings',channel:'show',paused:true});
   expect(await recall()).toEqual([]);
   await change({type:'forget'});

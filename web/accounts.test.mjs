@@ -111,7 +111,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await B('/api/sessions')).json().sessions).toEqual([]);
     const memory='/api/pd-memory?session='+id;
     expect((await B(memory)).status).toBe(404);
-    expect((await A(memory)).json()).toMatchObject({revision:0,book:null});
+    expect((await A(memory)).json()).toMatchObject({revision:0,book:null,embeddingConfigured:false});
     const settings={type:'settings',revision:0,channel:'series',paused:true};
     expect((await A(memory,'POST',settings,'https://other.example')).status).toBe(403);
     expect((await A(memory,'POST',settings)).json()).toMatchObject({revision:1,channel:'series',paused:true});

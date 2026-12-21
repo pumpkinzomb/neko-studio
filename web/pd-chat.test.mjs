@@ -8,6 +8,7 @@ import {createEditStore} from './edit-store.mjs';
 import {createConversationStore} from './conversation-store.mjs';
 import {createPdChat, parsePdAnswer} from './pd-chat.mjs';
 
+import {createLocalStores} from './local-stores.mjs';
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
@@ -26,6 +27,37 @@ async function project() {
   db.close();
   return home;
 }
+
+it('isolates role memories and allows the PD to synthesize but never edit in team review',async()=>{
+  const home=await project();
+  const stores=createLocalStores(home);
+  cleanup.push(()=>stores.close());
+  const lessons=['text','cut','sound','direction'].map(role=>({role,id:role,source:'p1',scene:'s1',seconds:1,rule:role+'-only'}));
+  stores.pdMemory=()=>({recall:async()=>lessons});
+  const bad={tool:'timeline_edit',arguments:{revision:1,operation:'caption',clip_id:'c1',cue_index:0,text:'wrong'}};
+  const model=scriptedModel([
+    {reply:'edit feedback',used:['cut','text','fake'],actions:[bad]},
+    {reply:'design feedback',used:['text','sound'],actions:[bad]},
+    {reply:'decision',used:['direction'],actions:[bad],memory:'unauthorized'}
+  ]);
+  const usage=[];
+  const chat=createPdChat({home,stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,usageStore:{record:(...a)=>usage.push(a)}});
+  expect(await chat.runTurn('p1','review',{team:true,revision:9})).toMatchObject({code:'timeline_changed'});
+  const turn=await chat.runTurn('p1','review',{team:true,revision:1,locale:'ko'});
+  expect(turn.revision).toBe(1);
+  expect(usage).toHaveLength(3);
+  const [edit,design,pd]=model.requests.map(r=>JSON.stringify(r.body));
+  expect(edit).toContain('cut-only');
+  expect(edit).not.toContain('text-only');
+  expect(design).toContain('text-only');
+  expect(design).not.toContain('sound-only');
+  expect(design).not.toContain('edit feedback');
+  expect(pd).toContain('edit feedback');
+  expect(pd).toContain('design feedback');
+  expect(turn.messages[1].meta.reviews.map(r=>r.used)).toEqual([['cut'],['text'],['direction']]);
+  expect(turn.messages[1].text).toContain('PD 종합');
+  expect((await stores.conversations().summary('p1')).text).not.toContain('unauthorized');
+});
 
 /** Fake OpenAI-compatible endpoint answering from a script. Records request bodies. */
 function scriptedModel(answers) {

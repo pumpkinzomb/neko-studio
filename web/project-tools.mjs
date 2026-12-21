@@ -405,7 +405,9 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if (!knowledge) return {status: 'unavailable', reason: 'Project knowledge needs the account server.'};
       const kinds = {files: ['file'], conversation: ['conversation']}[args.source] ?? undefined;
       const found = await knowledge.search(id, args.query, {k: args.limit ?? 6, kinds, before: ctx.memoryBefore});
-      const lessons = !kinds && stores.pdMemory ? await stores.pdMemory().recall(id, args.query, ctx.projects ?? null) : [];
+      const lessons = !kinds && stores.pdMemory ? (knowledge.recallLessons
+        ? await knowledge.recallLessons(stores.pdMemory(), id, args.query, ctx.projects ?? null)
+        : await stores.pdMemory().recall(id, args.query, ctx.projects ?? null)) : [];
       return {status: 'ok', note: DATA_NOTE, mode: found.mode, results: found.results, ...(lessons.length ? {lessons} : {})};
     },
     async conversation_read(args, ctx, {sessionId: id}) {

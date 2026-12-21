@@ -3,7 +3,7 @@ import {stable} from './editCompare'
 import {reviewRoles,type Book,type ReviewRole} from './productionReview'
 
 type Lesson={id:string;state:'candidate'|'approved'|'superseded';rule:string;scope:string;channel:string;evidence:{before:number;after:number;role:ReviewRole;scene:string;oldAt:number;at:number;version:number}}
-type Memory={revision:number;channel:string;paused:boolean;book:Book|null;lessons:Lesson[]}
+type Memory={embeddingConfigured?:boolean;semantic:boolean;revision:number;channel:string;paused:boolean;book:Book|null;lessons:Lesson[]}
 type Send=(a:Record<string,unknown>)=>void
 function Rule({lesson:l,ko,send,channel,book}:{book:Book|null;lesson:Lesson;ko:boolean;send:Send;channel:string}){
  const t=(k:string,e:string)=>ko?k:e
@@ -48,7 +48,7 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
    if(!r.ok)throw Error(String(r.status))
    const result=await r.json()
    const data:Memory=result.ack&&remote&&offset?{...remote,book,revision:result.revision}:result
-   set(data)
+   set({...data,embeddingConfigured:data.embeddingConfigured??remote?.embeddingConfigured})
    if(!action||action.type==='settings'||action.type==='forget')name(data.channel)
    if(action?.type==='forget'||!data.book)enable(false)
    else if(action?.type==='sync')enable(true)
@@ -76,6 +76,9 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
     <label>{t('채널 이름 (선택)','Channel (optional)')}<input value={channel} maxLength={80} onChange={e=>name(e.target.value)}/></label>
     <footer><button disabled={channel.trim()===remote.channel} onClick={()=>request({type:'settings',channel,paused:remote.paused})}>{t('채널 저장','Save channel')}</button>
     <button onClick={()=>request({type:'settings',channel:remote.channel,paused:!remote.paused})}>{remote.paused?t('기억 사용 재개','Resume recall'):t('기억 사용 중지','Pause recall')}</button></footer>
+    <small>{t('의미 검색은 설정한 임베딩 서비스에 질문과 승인된 원칙만 보냅니다. 공유하려면 양쪽 프로젝트에서 켜세요. 설정이 없거나 연결 실패 시 문구로 검색합니다.','Semantic search sends queries and approved rules to your embedding provider. Enable in both projects for shared rules. Missing or offline provider: text matching only.')}</small>
+    {!remote.embeddingConfigured&&<small>{t('현재 문구 검색만 사용 중 · 설정에서 임베딩 서비스와 키를 먼저 등록하세요.','Text matching only. Configure the embedding service and its key in Settings first.')}</small>}
+    <button disabled={!remote.semantic&&!remote.embeddingConfigured} aria-pressed={remote.semantic} onClick={()=>request({type:'semantic',enabled:!remote.semantic})}>{remote.semantic?t('의미 검색 끄기','Disable semantic search'):t('의미 검색 켜기','Enable semantic search')}</button>
     {lessons.map(l=><Rule key={l.id+':'+l.state} lesson={l} book={remote.book} ko={ko} channel={remote.channel} send={request}/>)}
     {remote.book&&<button onClick={()=>{if(confirm(t('이 프로젝트의 서버 검수 기록과 원칙을 삭제할까요? 브라우저 기록은 유지됩니다.','Forget server reviews and lessons? Local reviews stay.')))void request({type:'forget'})}}>{t('서버 기억 삭제','Forget server memory')}</button>}
    </>}

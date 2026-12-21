@@ -99,6 +99,7 @@ export function createEmbedder(endpoint, {fetchImpl = fetch, timeoutMs = 60_000}
   if (!endpoint?.baseUrl || !endpoint?.model) return null;
   return {
     model: endpoint.model,
+    endpointId: createHash('sha256').update(trimUrl(endpoint.baseUrl)).digest('hex'),
     async embed(texts, {signal} = {}) {
       const payload = await postJson(fetchImpl, trimUrl(endpoint.baseUrl) + '/embeddings', endpoint.apiKey, {model: endpoint.model, input: texts}, timeoutMs, signal);
       const rows = Array.isArray(payload?.data) ? [...payload.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : [];
@@ -143,6 +144,30 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
   }
 
   return {
+    // Keep BYOK credentials in the worker. One bounded provider request per
+    // search, with the query first and only previously unindexed rules after it.
+    async recallLessons(memory,id,text,allowed=null,signal){
+      const q=String(text??'').trim().slice(0,500);
+      if(!q)return [];
+      try{
+        const client=await embedder();
+        if(client){
+          const model=createHash('sha256').update(JSON.stringify([client.endpointId,client.model])).digest('hex');
+          const rows=await memory.pendingRules(id,model,allowed);
+          if(rows.length){
+            const missing=rows.filter(r=>r.missing);
+            const timeout=AbortSignal.timeout(1800);
+            const bound=signal?AbortSignal.any([signal,timeout]):timeout;
+            const [query,...vectors]=await client.embed([q,...missing.map(r=>r.missing)],{signal:bound});
+            const valid=v=>Array.isArray(v)&&v.length>=8&&v.length<=4096&&v.every(Number.isFinite)&&Math.hypot(...v)>0;
+            if(!valid(query)||vectors.length!==missing.length||vectors.some(v=>!valid(v)||v.length!==query.length))throw Error('Invalid vectors');
+            if(missing.length)await memory.indexRules(id,model,missing.map(({id,source},i)=>({id,source,embedding:vectors[i]})),allowed);
+            return await memory.recall(id,q,allowed,{model,embedding:query});
+          }
+        }
+      }catch(e){if(signal?.aborted)throw e}
+      return memory.recall(id,q,allowed);
+    },
     list: (projectId) => store.list(projectId),
     remove: (projectId, id) => store.remove(projectId, id),
 

@@ -7,7 +7,7 @@ const METHODS = {
   edits: ['read', 'readRevision', 'list', 'save'],
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
-  pdMemory: ['read', 'change', 'recall', 'clear'],
+  pdMemory: ['read', 'change', 'recall', 'clear', 'pendingRules', 'indexRules'],
   knowledge: ['list', 'add', 'remove', 'search', 'pending', 'embed', 'conversationIndex', 'appendConversation'],
 };
 const TIMEOUT_MS = 120_000;

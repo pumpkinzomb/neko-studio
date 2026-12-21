@@ -704,7 +704,11 @@ async function handlePdMemory(request,response,url) {
   const id=url.searchParams.get('session');
   if(!stores.pdMemory || !id || !(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))
     return sendJson(response,404,{error:'Project memory unavailable'});
-  if(request.method==='GET')return sendJson(response,200,await stores.pdMemory().read(id));
+  if(request.method==='GET'){
+    const memory=await stores.pdMemory().read(id);
+    const endpoint=await readKnowledgeEndpoints(repoRoot).catch(()=>null);
+    return sendJson(response,200,{...memory,embeddingConfigured:Boolean(endpoint?.embedding)});
+  }
   if(request.method!=='POST')return sendJson(response,405,{error:'Method'});
   if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Origin'});
   try {
