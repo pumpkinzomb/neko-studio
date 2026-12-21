@@ -785,7 +785,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
   <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
-  {!!clips.length&&<ReviewClips clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>}
+  {!!clips.length&&<ReviewClips project={id} clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>}
   {unresolved.length>0&&<div className="review-relink" role="status">
    <span>{linkLabel(issues[unresolved[0]],ko)} · {unresolved.length}</span>
    <button type="button" className="studio-btn" onClick={()=>recheckLinks(x=>x+1)}>{t('다시 확인','Retry')}</button>

@@ -3,13 +3,13 @@ import {checkTimeline} from '../timeline.mjs';
 import {createContext, useEffect, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, UsersRound, X} from 'lucide-react';
+import {ArrowUp, FilePenLine, MessageSquareText, RotateCcw, X} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import type {MessageKey} from './i18n';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
-  meta?: {revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+  meta?: {revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;reviews?:{role:string;reply?:string;unavailable?:boolean}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
 
 const errorKey = (status: number, code: string | undefined): MessageKey =>
   code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
@@ -34,6 +34,16 @@ export function usePdChat(projectId: string) {
   }
   const [messages, setMessages] = useState<PdMessage[]>([]);
   const [busy, setBusy] = useState(false);
+  const [reviewing,showRoles]=useState<string[]>([])
+  useEffect(()=>{
+    showRoles([])
+    function update(e:Event){
+      const d=(e as CustomEvent).detail
+      if(d.id===projectId&&Array.isArray(d.roles))showRoles(d.roles)
+    }
+    window.addEventListener('studio-pd-review',update)
+    return ()=>window.removeEventListener('studio-pd-review',update)
+  },[projectId])
   const [pendingText, setPendingText] = useState('');
   const [error, setError] = useState('');
   const history = (id: string, signal?: AbortSignal) => fetch('/api/pd-chat?session=' + encodeURIComponent(id), {signal, cache: 'no-store'})
@@ -49,14 +59,14 @@ export function usePdChat(projectId: string) {
   }, [projectId]);
 
   /** Resolves false when the text should stay in the composer. */
-  async function send(text: string,team=false) {
+  async function send(text: string) {
     if (!text || busy || !projectId) return false;
     setBusy(true); setError(''); setPendingText(text);
     try {
       const revision=await baseRevision();
       if(revision===null){setError(mismatch);return false}
       const r = await fetch('/api/pd-chat', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
-        body: JSON.stringify({session: projectId, text, revision, team, locale})});
+        body: JSON.stringify({session: projectId, text, revision})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         if(data.code==='timeline_changed'){setError(mismatch);return false}
@@ -71,7 +81,7 @@ export function usePdChat(projectId: string) {
     } catch {
       setError(t('pdChat.offline'));
       return false;
-    } finally { setBusy(false); setPendingText(''); }
+    } finally { showRoles([]); setBusy(false); setPendingText(''); }
   }
   async function restore(message: PdMessage) {
     if (busy || !confirm(t('pdChat.restore.confirm', {revision: message.meta?.revisionBefore ?? ''}))) return;
@@ -86,7 +96,7 @@ export function usePdChat(projectId: string) {
     } catch { setError(t('pdChat.restore.failed')); }
     finally { setBusy(false); }
   }
-  return {projectId, messages, busy, pendingText, error, clearError: () => setError(''), send, restore,
+  return {projectId, messages, busy, pendingText, reviewing, error, clearError: () => setError(''), send, restore,
     hasConversation: messages.length > 0 || !!pendingText};
 }
 export type PdChat = ReturnType<typeof usePdChat>;
@@ -95,12 +105,19 @@ export const PdChatContext = createContext<PdChat | null>(null);
 
 /** Messages in the conversation area, with the same rows as the local chat. */
 export function PdChatStream({chat}: {chat: PdChat}) {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
+  const ko=locale==='ko'
+  const label=(role:string)=>role==='editor'?(ko?'편집자':'Editor'):(ko?'디자이너':'Designer')
   return <>
     {chat.messages.map(m => {
       if (m.role === 'user' || m.role === 'assistant') return <div key={m.id}>
         <article className={'message-row role-' + m.role}>
           <div className="message-body">
+            {m.meta?.kind==='consult'&&m.meta.reviews?.length?<details className="pd-consult">
+              <summary>v{m.meta.reviewRevision} · {m.meta.reviews.map(r=>label(r.role)+(r.unavailable?(ko?' 응답 없음':' unavailable'):'')).join(' · ')}</summary>
+              {m.meta.reviews.map(r=><p key={r.role}><strong>{label(r.role)}</strong> · {r.reply||(ko?'검토 응답 없음':'Unavailable')}</p>)}
+              {m.meta.references?.map(x=><small key={x.id}>{x.source} / {x.scene} @ {x.seconds}s </small>)}
+            </details>:null}
             {m.meta?.kind==='team'&&<small>v{m.meta.reviewRevision} · {m.meta.references?.map(x=>x.source+' / '+x.scene+' @ '+x.seconds+'s').join(' · ')||'PD + Editor + Designer'}</small>}
             {m.role === 'assistant'
               ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{a: (props) => <a {...props} target="_blank" rel="noreferrer"/>}}>{m.text}</ReactMarkdown>
@@ -121,26 +138,24 @@ export function PdChatStream({chat}: {chat: PdChat}) {
       </div>;
     })}
     {chat.pendingText && <article className="message-row role-user"><div className="message-body"><p>{chat.pendingText}</p></div></article>}
-    {chat.busy && chat.pendingText && <div className="thinking-row"><span className="thinking-mark"><i/><i/><i/></span><span>{t('activity.thinking')}</span></div>}
+    {chat.busy && chat.pendingText && <div className="thinking-row"><span className="thinking-mark"><i/><i/><i/></span><span role="status">{chat.reviewing.length?chat.reviewing.map(label).join(' · ')+(ko?' 검토 중…':' reviewing…'):t('activity.thinking')}</span></div>}
   </>;
 }
 
 /** The standard composer, sending to the AI PD. */
 export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string; n: number}}) {
-  const {t,locale} = useI18n();
-  const ko=locale==='ko'
+  const {t} = useI18n();
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const knowledge = useProjectKnowledge(chat.projectId);
   useEffect(() => { setDraft(''); }, [chat.projectId]);
   // A scene reference from the editor ("Discuss scene") is appended to the draft.
   useEffect(() => { if (seed?.text) { setDraft(d => d + (d ? '\n' : '') + seed.text + ' '); input.current?.focus({preventScroll: true}); } }, [seed?.n]);
-  async function submit(team=false) {
+  async function submit() {
     const text = draft.trim();
     if (!text || text.length>2000 || chat.busy) return;
-    if(team&&!confirm(ko?'편집자와 디자이너가 각각 검토하고 PD가 종합합니다. 설정한 모델을 최대 3회 호출하며 편집본은 변경하지 않아요.':'Editor and Designer review independently, then PD synthesizes. Up to 3 calls to your model. No timeline changes.'))return
     setDraft('');
-    if (!await chat.send(text,team)) setDraft(text);
+    if (!await chat.send(text)) setDraft(text);
     input.current?.focus();
   }
   return <>
@@ -160,11 +175,6 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
       <KnowledgeFiles knowledge={knowledge}/>
       <div className="composer-controls">
         <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
-        <button type="button" className="composer-add composer-team" aria-label={ko?'팀 검토':'Team review'}
-          title={ko?'편집자·디자이너와 함께 검토':'Review with the editor and designer'}
-          disabled={chat.busy||!chat.projectId||!draft.trim()||draft.trim().length>2000} onClick={()=>void submit(true)}>
-          <UsersRound size={17} strokeWidth={1.8} aria-hidden="true"/><span>{ko?'팀 검토':'Team review'}</span>
-        </button>
         <div className="composer-spacer"/>
         <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId}
           aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>

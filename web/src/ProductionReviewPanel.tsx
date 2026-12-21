@@ -59,7 +59,13 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
     const hash=content.slice(6,70)
     const existing=book.print?.hash===hash&&book.print.edit===digest&&current==='screening'
     if(!existing&&!save({type:'attach',print:{hash,name:file.name,seconds:v.duration,edit:digest}})){URL.revokeObjectURL(u);return}
-    preview(u);if(!existing||!rows.length)find(book.plan.scenes.map(s=>({id:s.id,at:0,note:'',verdict:'hold'})));fail('')
+    preview(u)
+    if(!existing||!rows.length){
+      const prior=book.log.slice().reverse().find(l=>l.version===book.version&&l.findings)?.findings
+      const focus=new Map(prior?.filter(f=>f.verdict==='revise').map(f=>[f.id,f.role]))
+      find(book.plan.scenes.map(s=>({id:s.id,role:focus.get(s.id),at:0,note:'',verdict:'hold'})))
+    }
+    fail('')
    }catch{URL.revokeObjectURL(u);fail(t('출력 파일 또는 편집본을 확인하세요','Check output file and edit'))}finally{wait(false)}
  }
  const patch=(i:number,p:Partial<Finding>)=>find(rows.map((r,j)=>i===j?{...r,...p}:r))

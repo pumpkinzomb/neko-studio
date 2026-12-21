@@ -16,6 +16,9 @@ it('requires distinct cuts, final signoff and immutable evidence',()=>{
   expect(reflect(book)).toHaveLength(1);
   expect(reflect({...book,phase:'verified',log:book.log.slice(0,-1)})).toEqual([]);
   expect(reflect(book,book)).toEqual([]);
+  const differentFocus=structuredClone(book);
+  differentFocus.log[5].findings[0].role='sound';
+  expect(reflect(differentFocus)).toEqual([]);
   const fake=structuredClone(book);
   fake.log[4].print.hash='a'.repeat(64);
   expect(()=>reflect(fake)).toThrow();
@@ -57,6 +60,8 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
   expect(await m.recall('p2','자막',['p2'])).toEqual([]);
   await approve('creator');
   expect(await m.recall('p3','자막')).toHaveLength(1);
+  expect(await m.recall('p3','자막',null,null,'editor')).toEqual([]);
+  expect(await m.recall('p3','자막',null,null,'designer')).toMatchObject([{role:'text',support:[{source:'p1',scene:'s1',seconds:2}]}]);
   expect(await pg.stores.forAccount('bob').pdMemory().recall('p2','자막')).toEqual([]);
   const common={stores,home:'.',readProjects:async()=>({sessions:[{sessionId:'p2',projectName:'P'}]}),knowledge:{search:async()=>({results:[],mode:'keyword'})}};
   const tools=createProjectTools(common);

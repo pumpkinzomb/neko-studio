@@ -84,7 +84,8 @@ const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
 const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 // Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
 // The chat reads model settings (redacted in project-tools.mjs) and the storyboard state in this process.
-const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,loadEndpoint:()=>readLlmEndpoint(repoRoot),
+const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,
+  onReview:(id,roles)=>broadcast({type:"pd_review",roles},id),loadEndpoint:()=>readLlmEndpoint(repoRoot),
   services:{readSettings:()=>readAgentConfig(repoRoot),
     storyboardStatus:(id)=>productions.serialize(()=>runStoryboard({repoRoot,pythonCommand,env:storyboardEnv(process.env,pythonPath),sessionId:id,operation:'status'}))},
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});

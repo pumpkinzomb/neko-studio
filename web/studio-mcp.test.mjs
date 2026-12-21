@@ -51,6 +51,9 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect(await tools.call('project_read', {project_id: 'p1'}, limited)).toEqual({status: 'not_found'});
     expect(await tools.call('timeline_read', {project_id: 'p2'}, limited)).toEqual({status: 'not_shared', revision: 0});
     const timeline = await tools.call('timeline_read', {project_id: 'p1'}, reader);
+    expect(timeline.review_brief).toBeUndefined();
+    expect(await tools.call('timeline_read',{project_id:'p1',review_role:'designer',review_query:'type'},{...reader,source:'mcp'}))
+      .toMatchObject({review_brief:{role:'designer',execution:'client_only',read_only:true,revision:timeline.revision}});
     expect(timeline).toMatchObject({status: 'ok', revision: 1, heading: 'First cut'});
     expect(JSON.stringify(timeline)).not.toContain('uploads/');
 

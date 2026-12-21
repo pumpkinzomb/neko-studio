@@ -226,6 +226,9 @@ export default function App() {
     if (!selectedSessionId) return;
     return subscribeToEvents(selectedSessionId, (event) => {
       if (selectedRef.current !== selectedSessionId) return;
+      if(event.type==='pd_review'){
+        window.dispatchEvent(new CustomEvent('studio-pd-review',{detail:{id:selectedSessionId,roles:event.roles}}));return
+      }
       if(event.type==='generated_media'){void refreshArtifacts(selectedSessionId);return}
       if(event.type==='render_stage'||event.type==='workspace_snapshot'){
         setRenderStage({id:selectedSessionId,value:event.stage});

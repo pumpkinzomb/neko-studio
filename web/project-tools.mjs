@@ -109,8 +109,8 @@ const DEFINITIONS = [
     description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet.',
     inputSchema: schema(projectArg, ['project_id'])},
   {name: 'timeline_read', title: 'Read timeline', scope: 'read', hints: READ,
-    description: 'Read the saved timeline: clip IDs, source times in ms, framing and captions. detail=full adds overlay layers (with layer_index), keyframes, masks, transitions, markers, tracks and output start times. Media appears as media_id, never as a path.',
-    inputSchema: schema({...projectArg, ...detailArg}, ['project_id'])},
+    description: 'Read the saved timeline: clip IDs, source times in ms, framing and captions. detail=full adds overlay layers (with layer_index), keyframes, masks, transitions, markers, tracks and output start times. Media appears as media_id, never as a path. Only if independent expertise is useful and your client can delegate, pass review_role and review_query for a read-only brief. Delegate locally, not on the Studio account.',
+    inputSchema: schema({...projectArg, ...detailArg, review_role:{type:'string',enum:['editor','designer']},review_query:{type:'string',minLength:1,maxLength:500}}, ['project_id'])},
   {name: 'knowledge_list', title: 'List knowledge files', scope: 'read', hints: READ,
     description: 'List the reference files uploaded to the project (scripts, notes, PDFs, subtitles) with their size in chunks.',
     inputSchema: schema(projectArg, ['project_id'])},
@@ -332,6 +332,12 @@ const renderView = (job) => ({id: job.id, label: job.label, status: job.status, 
  * Every call takes an access context:
  *   {scopes: ['read','edit'], projects: null | string[], author: 'Claude Desktop', source: 'mcp' | 'pd'}
  */
+export function reviewBrief(role,lessons=[]){
+  const editor=role==='editor';
+  return {role,focus:editor?'Review pacing, reaction time, cuts and dialogue clarity. Give one change or justify holding.':'Review caption hierarchy, typography, framing and faces. Center a phrase only if warranted.',
+    lessons:lessons.filter(l=>editor?['direction','cut','sound'].includes(l.role):['direction','text'].includes(l.role))};
+}
+
 export function createProjectTools({home, stores = createLocalStores(home), readProjects = () => readSessionState(home),
   knowledge = stores.knowledge ? createKeywordKnowledge(stores.knowledge()) : null, services = {}}) {
   const timeline = async (work) => work(stores.edits('timeline'));
@@ -365,7 +371,12 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return timeline(async (db) => {
         const {revision, data} = await db.read(id);
         if (!revision) return {status: 'not_shared', revision: 0};
-        return {status: 'ok', note: DATA_NOTE, revision, ...timelineView(checkTimeline(data), id, args.detail)};
+        const view=timelineView(checkTimeline(data), id, args.review_role?'full':args.detail);
+        if(ctx.source==='mcp'&&args.review_role){
+          const lessons=args.review_query&&stores.pdMemory?await stores.pdMemory().recall(id,args.review_query,ctx.projects??null,null,args.review_role):[];
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...reviewBrief(args.review_role,lessons),revision,execution:'client_only',read_only:true}};
+        }
+        return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });
     },
     async timeline_history(args, ctx, {sessionId: id}) {

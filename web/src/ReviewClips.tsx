@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ChevronLeft,ChevronRight} from 'lucide-react'
+import {cacheThumbs,readThumbs,sampleMs,thumbKey} from './reviewThumbs'
 import {decodeExport} from './cut/exportFrames'
 import type {Clip} from './manualModel'
 import type {Artifact} from './types'
@@ -15,7 +16,7 @@ export function linkLabel(state:LinkState|undefined,ko:boolean){
 }
 
 const size=8
-export function ReviewClips({clips,assets,starts,index,issues,ko,clock,jump}:{clips:Clip[];assets:Artifact[];starts:number[];index:number;issues:Record<string,LinkState>;ko:boolean;clock:(ms:number)=>string;jump:(ms:number)=>void}){
+export function ReviewClips({project='',clips,assets,starts,index,issues,ko,clock,jump}:{project?:string;clips:Clip[];assets:Artifact[];starts:number[];index:number;issues:Record<string,LinkState>;ko:boolean;clock:(ms:number)=>string;jump:(ms:number)=>void}){
  const [page,setPage]=useState(Math.floor(index/size))
  const rail=useRef<HTMLDivElement>(null)
  useEffect(()=>{setPage(Math.floor(index/size))},[index])
@@ -26,23 +27,31 @@ export function ReviewClips({clips,assets,starts,index,issues,ko,clock,jump}:{cl
  },[index,page])
  const items=useMemo(()=>{
   const media=new Map(assets.map(f=>[f.path,f]))
-  return clips.slice(page*size,page*size+size).map((c,n)=>({c,i:page*size+n,file:media.get(c.path)}))
- },[page,clips,assets])
+  const cached=readThumbs()
+  return clips.slice(page*size,page*size+size).map((c,n)=>{
+   const key=thumbKey(project,c)
+   return {c,i:page*size+n,file:media.get(c.path),key,thumbnail:key?cached[key]:undefined}
+  })
+ },[page,clips,assets,project])
  const [frames,setFrames]=useState<Record<number,string>>({})
  // Group by original and decode serially. No player per clip and no seeking the monitor.
  useEffect(()=>{
   setFrames({})
-  const urls=[...new Set(items.flatMap(({file})=>file?.kind==='video'?[file.url]:[]))]
+  const needed=items.filter(item=>!item.thumbnail)
+  const urls=[...new Set(needed.flatMap(({file})=>file?.kind==='video'?[file.url]:[]))]
   let cancel:(()=>void)|undefined,stopped=false
   function next(){
    const url=urls.shift()
    if(!url||stopped)return
-   const group=items.filter(x=>x.file?.url===url)
-   const times=group.map(({c})=>(c.startMs+Math.min(450,c.durationMs*(c.rate??1)/2))/1000)
+   const group=needed.filter(x=>x.file?.url===url)
+   const times=group.map(({c})=>sampleMs(c)/1000)
    cancel=decodeExport(url,times,(images,pending)=>{
     if(stopped)return
     setFrames(old=>({...old,...Object.fromEntries(images.map((src,i)=>[group[i].i,src]))}))
-    if(!pending)queueMicrotask(next)
+    if(!pending){
+     cacheThumbs(images.map((src,i)=>[group[i].key,src]))
+     queueMicrotask(next)
+    }
    })
   }
   next()
@@ -54,10 +63,12 @@ export function ReviewClips({clips,assets,starts,index,issues,ko,clock,jump}:{cl
    <span>{page+1} / {Math.ceil(clips.length/size)}</span>
    <button type="button" aria-label={ko?'다음 클립 목록':'More clips'} disabled={(page+1)*size>=clips.length} onClick={()=>setPage(page+1)}><ChevronRight size={14}/></button></>}
   </header>
-  <div ref={rail}>{items.map(({c,i,file})=>{
-   const src=file?.kind==='image'?file.url:frames[i]
+  <div ref={rail}>{items.map(({c,i,file,thumbnail})=>{
+   const state=issues[c.path]
+   const pending=!file&&(!state||state==='checking')
+   const src=file?.kind==='image'?file.url:file?(thumbnail||frames[i]):pending?thumbnail:undefined
    return <button key={c.id} type="button" aria-current={index===i} onClick={()=>jump(starts[i])}>
-    {src?<img alt="" src={src}/>:<span>{file?'…':c.path.startsWith('local/')?linkLabel(issues[c.path],ko):ko?'미디어 없음':'No media'}</span>}
+    {src?<img alt="" src={src} title={pending?linkLabel('checking',ko):undefined}/>:<span>{file?'…':c.path.startsWith('local/')?linkLabel(issues[c.path],ko):ko?'미디어 없음':'No media'}</span>}
     <strong>{i+1}. {c.name||file?.name||c.id}</strong>
     <small>{clock(starts[i])}</small>
    </button>

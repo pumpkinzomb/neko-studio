@@ -23,6 +23,7 @@ const INSTRUCTIONS = 'Neko Studio projects of the account that approved this con
   'Tools run as soon as the connection has their scope; each carries readOnly/destructive/idempotent hints for your client\'s approval settings. ' +
   'Timeline edits are versioned: read the timeline first, edit at its exact revision, re-read after a conflict, and use timeline_history and timeline_restore to undo. ' +
   'To build or rebuild a whole edit (clips, zoom, grade, clip audio, captions, music track, markers, end fade), send it with timeline_import (dry_run=true first); use timeline_edit for single changes. ' +
+  'Act as PD. Handle ordinary work alone. When a creative trade-off warrants it and your client supports authorized subagents, request timeline_read with review_query and review_role editor (timing/sound) or designer (captions/layout). Delegate only the relevant roles, read-only, once per role. Synthesize the findings; skip delegation if unavailable. Never claim an unperformed review. A brief is not an executed review or edit permission. ' +
   'Paid generation, rendering and publishing are not available here.';
 const PUBLIC_PATHS = new Set(['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
   '/.well-known/oauth-authorization-server', '/oauth/token', '/oauth/revoke', '/oauth/register']);

@@ -146,7 +146,7 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
   return {
     // Keep BYOK credentials in the worker. One bounded provider request per
     // search, with the query first and only previously unindexed rules after it.
-    async recallLessons(memory,id,text,allowed=null,signal){
+    async recallLessons(memory,id,text,allowed=null,signal,rememberQuery){
       const q=String(text??'').trim().slice(0,500);
       if(!q)return [];
       try{
@@ -162,7 +162,10 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
             const valid=v=>Array.isArray(v)&&v.length>=8&&v.length<=4096&&v.every(Number.isFinite)&&Math.hypot(...v)>0;
             if(!valid(query)||vectors.length!==missing.length||vectors.some(v=>!valid(v)||v.length!==query.length))throw Error('Invalid vectors');
             if(missing.length)await memory.indexRules(id,model,missing.map(({id,source},i)=>({id,source,embedding:vectors[i]})),allowed);
-            return await memory.recall(id,q,allowed,{model,embedding:query});
+            const semantic={model,embedding:query};
+            const found=await memory.recall(id,q,allowed,semantic);
+            rememberQuery?.(semantic);
+            return found;
           }
         }
       }catch(e){if(signal?.aborted)throw e}

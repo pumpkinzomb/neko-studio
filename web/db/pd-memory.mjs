@@ -43,7 +43,8 @@ export function reflect(book,previous){
       check(phase==='verified');
       for(const f of book.log[passed].findings){
         const old=pending.get(f.id);
-        if(!old||old.hash===print.hash||i<start)continue;
+        // A pass in sound does not verify a proposed typography change.
+        if(!old||old.hash===print.hash||i<start||(old.f.role??'direction')!==(f.role??'direction'))continue;
         out.push({rule:old.f.note.slice(0,380)+' → '+f.note.slice(0,380),
           evidence:{version,scene:f.id,role:old.f.role??'direction',before:old.i,after:passed,oldAt:old.f.at,at:f.at,signoff:i}});
       }
@@ -69,16 +70,21 @@ export function createPdMemory(db,account){
     check(Array.isArray(xs)&&xs.length>=8&&xs.length<=4096&&xs.every(Number.isFinite)&&Math.hypot(...xs)>0);
     return '['+xs.join(',')+']';
   }
-    async function keyword(id,query,allowed=null){
-      if(!string(query))return [];
-      return (await db.query(`SELECT l.id,l.project_id AS source,l.rule,l.scope,evidence->>'role' AS role,
-        evidence->>'scene' AS scene,evidence->'at' AS seconds
-        FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id)
-        WHERE ${visible}
-        AND greatest(word_similarity($3,l.rule),word_similarity(l.rule,$3))>0.08
-        ORDER BY greatest(word_similarity($3,l.rule),word_similarity(l.rule,$3)) DESC,(l.project_id=$2) DESC,created_at DESC LIMIT 4`,
-        [account,id,query.slice(0,500),allowed])).rows;
+  // Only merge evidence that is visible now and belongs to exactly the same
+  // knowledge scope. Rebuilding from live rows makes supersession reversible
+  // without keeping a second, potentially stale, copy of the rule.
+  function consolidate(rows){
+    const groups=new Map();
+    for(const {channel,...r} of rows){
+      const scope=r.scope==='channel'?channel:r.scope==='project'?r.source:'';
+      const key=JSON.stringify([r.scope,scope,r.role,r.rule.normalize('NFC').trim().replace(/\s+/g,' ')]);
+      const group=groups.get(key);
+      const proof={id:r.id,source:r.source,scene:r.scene,seconds:r.seconds};
+      if(group)group.support.push(proof);
+      else groups.set(key,{...r,support:[proof]});
     }
+    return [...groups.values()].slice(0,4);
+  }
   async function read(id,q=db){
     const {rows}=await q.query(`SELECT revision,channel,paused,semantic,book,
       (SELECT coalesce(jsonb_agg(to_jsonb(l)-'account_id'-'project_id' ORDER BY created_at DESC,id),'[]')
@@ -159,26 +165,37 @@ export function createPdMemory(db,account){
         ON CONFLICT(account_id,project_id,id) DO UPDATE SET model=excluded.model,embedding=excluded.embedding`,
         [account,id,model,allowed,JSON.stringify(values)]);
     },
-    async recall(id,query,allowed=null,semantic=null){
+    async recall(id,query,allowed=null,semantic=null,role=null){
       if(!string(query))return [];
-      if(!semantic)return keyword(id,query,allowed);
+      check([null,'editor','designer'].includes(role));
+      const filter=role==='editor'?"AND evidence->>'role' IN ('direction','sound','cut')":
+        role==='designer'?"AND evidence->>'role' IN ('direction','text')":'';
       const args=[account,id,query.slice(0,500),allowed];
-      args.push(semantic.model,vector(semantic.embedding));
+      if(semantic)args.push(semantic.model,vector(semantic.embedding));
+      const join=semantic?`LEFT JOIN pd_vectors v ON v.account_id=l.account_id AND v.project_id=l.project_id
+        AND v.id=l.id AND v.model=$5`:'';
+      const sim=semantic?`CASE WHEN ${opted} AND vector_dims(v.embedding)=vector_dims($6::vector)
+        THEN 1-(v.embedding <=> $6::vector) ELSE 0 END`:'0';
+      // Restrict candidates BEFORE top-k. Fuse ranks, not incompatible cosine
+      // and trigram scores. The lexical-only path performs no vector joins.
       const lexical='greatest(word_similarity($3,l.rule),word_similarity(l.rule,$3))';
-      const join=`LEFT JOIN pd_vectors v ON v.account_id=l.account_id AND v.project_id=l.project_id
-        AND v.id=l.id AND v.model=$5`;
-      const score=`CASE WHEN ${opted} AND vector_dims(v.embedding)=vector_dims($6::vector)
-        THEN 1-(v.embedding <=> $6::vector) ELSE 0 END`;
-      return (await db.query(`WITH ranked AS MATERIALIZED (
-        SELECT l.id,l.project_id AS source,l.rule,l.scope,evidence->>'role' AS role,
-          evidence->>'scene' AS scene,evidence->'at' AS seconds,l.created_at,
-          ${lexical} AS lex,${score} AS sim
+      const base=`SELECT l.id,l.project_id AS source,l.rule,l.scope,l.channel,evidence->>'role' AS role,
+        evidence->>'scene' AS scene,evidence->'at' AS seconds,l.created_at,
+        ${lexical} AS lex,${sim} AS sim
         FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) ${join}
-        WHERE ${visible}
-      ) SELECT id,source,rule,scope,role,scene,seconds FROM ranked
-        WHERE lex>0.08 OR sim>=0.55
-        ORDER BY greatest(lex,CASE WHEN sim>=0.55 THEN sim ELSE 0 END) DESC,
-          lex DESC,(source=$2) DESC,created_at DESC LIMIT 4`,args)).rows;
+        WHERE ${visible} ${filter}`;
+      const fields='id,source,rule,scope,channel,role,scene,seconds';
+      const order='(source=$2) DESC,created_at DESC,id';
+      const sql=semantic?`WITH candidates AS MATERIALIZED (${base}),
+        words AS (SELECT * FROM candidates WHERE lex>0.08 ORDER BY lex DESC,${order} LIMIT 24),
+        meanings AS (SELECT * FROM candidates WHERE sim>=0.55 ORDER BY sim DESC,${order} LIMIT 24),
+        ranks AS (
+          SELECT id,source,1.0/(60+row_number() OVER(ORDER BY lex DESC,${order})) AS weight FROM words
+          UNION ALL SELECT id,source,1.0/(60+row_number() OVER(ORDER BY sim DESC,${order})) FROM meanings
+        ), scores AS (SELECT id,source,sum(weight) AS score FROM ranks GROUP BY id,source)
+        SELECT ${fields} FROM candidates JOIN scores USING(id,source) ORDER BY score DESC,${order} LIMIT 24`:
+        `SELECT ${fields} FROM (${base} AND ${lexical}>0.08) hits ORDER BY lex DESC,${order} LIMIT 24`;
+      return consolidate((await db.query(sql,args)).rows);
     }
   };
 }

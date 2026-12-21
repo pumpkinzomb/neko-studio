@@ -36,17 +36,19 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
   stores.pdMemory=()=>({recall:async()=>lessons});
   const bad={tool:'timeline_edit',arguments:{revision:1,operation:'caption',clip_id:'c1',cue_index:0,text:'wrong'}};
   const model=scriptedModel([
+    {reply:'',actions:[{tool:'consult',arguments:{roles:['editor','designer','editor','invented']}},bad]},
     {reply:'edit feedback',used:['cut','text','fake'],actions:[bad]},
     {reply:'design feedback',used:['text','sound'],actions:[bad]},
-    {reply:'decision',used:['direction'],actions:[bad],memory:'unauthorized'}
+    {reply:'decision',actions:[]}
   ]);
-  const usage=[];
-  const chat=createPdChat({home,stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,usageStore:{record:(...a)=>usage.push(a)}});
-  expect(await chat.runTurn('p1','review',{team:true,revision:9})).toMatchObject({code:'timeline_changed'});
-  const turn=await chat.runTurn('p1','review',{team:true,revision:1,locale:'ko'});
+  const usage=[],progress=[];
+  const chat=createPdChat({home,stores,onReview:(_,roles)=>progress.push(roles),loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,usageStore:{record:(...a)=>usage.push(a)}});
+  expect(await chat.runTurn('p1','review',{revision:9})).toMatchObject({code:'timeline_changed'});
+  const turn=await chat.runTurn('p1','review',{revision:1});
   expect(turn.revision).toBe(1);
-  expect(usage).toHaveLength(3);
-  const [edit,design,pd]=model.requests.map(r=>JSON.stringify(r.body));
+  expect(usage).toHaveLength(4);
+  expect(progress[0]).toEqual(['editor','designer']);expect(progress.at(-1)).toEqual([]);
+  const [,edit,design,pd]=model.requests.map(r=>JSON.stringify(r.body));
   expect(edit).toContain('cut-only');
   expect(edit).not.toContain('text-only');
   expect(design).toContain('text-only');
@@ -54,8 +56,8 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
   expect(design).not.toContain('edit feedback');
   expect(pd).toContain('edit feedback');
   expect(pd).toContain('design feedback');
-  expect(turn.messages[1].meta.reviews.map(r=>r.used)).toEqual([['cut'],['text'],['direction']]);
-  expect(turn.messages[1].text).toContain('PD 종합');
+  expect(turn.messages[1].meta.reviews.map(r=>r.used)).toEqual([['cut'],['text']]);
+  expect(turn.messages[1].text).toBe('decision');
   expect((await stores.conversations().summary('p1')).text).not.toContain('unauthorized');
 });
 
@@ -184,4 +186,15 @@ it('offers the parity edit tools without forcing confirmation, and only host-pro
 it('parses model answers defensively', () => {
   expect(parsePdAnswer('plain words')).toEqual({reply: 'plain words', actions: [], memory: undefined});
   expect(parsePdAnswer('```json\n{"reply":"a","actions":[{"tool":"x","arguments":[]},{"tool":"y"}]}\n```').actions).toEqual([{tool: 'y'}]);
+});
+
+it('consults one requested specialist once and never dispatches their actions',async()=>{
+  const home=await project();
+  const consult={reply:'',actions:[{tool:'consult',arguments:{roles:['designer','designer']}}]};
+  const model=scriptedModel([consult,{reply:'layout',used:['invented'],actions:[{tool:'timeline_edit'}]},consult,{reply:'result',actions:[]}]);
+  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+  const turn=await chat.runTurn('p1','review typography',{revision:1});
+  expect(turn.messages[1].meta.reviews).toEqual([{role:'designer',reply:'layout',used:[]}]);
+  expect(model.requests).toHaveLength(4);
+  expect(turn.revision).toBe(1);
 });

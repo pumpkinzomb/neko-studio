@@ -60,6 +60,7 @@ export type Message = {
 };
 
 export type AgentEvent = {
+  roles?:string[];
   stage?:import('./EditMonitor').RenderStage|null;
   shotAction?: {shot: string; action: 'edit' | 'video' | 'image'} | null;
   id?: string;
