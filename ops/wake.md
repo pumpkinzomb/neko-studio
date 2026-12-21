@@ -5,7 +5,7 @@ key, release verification still works. The receiver only signals the normal
 sync unit; it never selects an image, runs shell input or changes opt-in.
 
 Provision once on the Studio VM after reviewing the release:
-1. Install wake.py at /opt/neko-studio/ops/wake.py and the matching
+1. Install wake.py as root:root mode 0644 (the service uses DynamicUser) at /opt/neko-studio/ops/wake.py and the matching
    neko-wake.service and neko-wake.path in /etc/systemd/system.
 2. Store a random single-line ASCII key (at least 32 random bytes, encoded
    as hex) in /etc/neko/wake.key, root-only mode 0600. Set the matching

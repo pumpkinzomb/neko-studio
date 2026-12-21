@@ -13,6 +13,7 @@
 //   Access answer `Access-Control-Allow-Private-Network: true`.
 // - Tokens and the last port are kept in a 0600 file, so a restart (LaunchAgent
 //   KeepAlive) keeps unexpired links working when the port is still free.
+import {pipeline} from 'node:stream/promises';
 import {originals} from './originals.mjs';
 import {randomBytes} from 'node:crypto';
 import {createReadStream} from 'node:fs';
@@ -88,11 +89,11 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
       const item = await sources.get(source[1], 'local/' + source[2]);
       if (!item) return deny(404);
       if (item.status) return deny(item.status);
-      const headers = cors(req, {...base, 'Content-Length':item.bytes.length, 'Content-Type':'application/octet-stream'});
+      const headers = cors(req, {...base, 'Content-Length':item.size, 'Content-Type':'application/octet-stream'});
       headers['Access-Control-Expose-Headers'] = 'X-Source-Name, Content-Length';
       headers['X-Source-Name'] = encodeURIComponent(item.name);
       res.writeHead(200, headers);
-      return res.end(item.bytes);
+      return pipeline(item.chunks(),res).catch(()=>res.destroy());
     }
     const entry = match && entries.get(match[1]);
     if (!entry || entry.expiresAt <= now()) return deny(404);

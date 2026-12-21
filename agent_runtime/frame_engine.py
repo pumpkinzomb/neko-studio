@@ -220,3 +220,34 @@ class _CaptionPen:
             if not self.paint(buffer, len(tile), coverage, len(coverage), int.from_bytes(bytes(color),'big')):
                 raise ValueError('Invalid caption tile')
         self.image.paste(Image.frombytes('RGBA', size, bytes(tile)), box)
+
+
+@lru_cache(maxsize=1)
+def _motion_builder():
+    fn = getattr(_library(), 'neko_motion_v1', None)
+    if fn:
+        fn.argtypes = [ct.POINTER(ct.c_int32), ct.c_size_t, ct.c_uint32, ct.c_uint32,
+                       ct.c_void_p, ct.c_size_t]
+        fn.restype = ct.c_size_t
+    return fn
+
+
+def motion_curves(keys, start, fps):
+    mode = os.environ.get('NEKO_FRAME_ENGINE', 'auto')
+    fn = None if mode == 'python' else _motion_builder()
+    if not fn:
+        if mode == 'rust':
+            raise RuntimeError('Rebuild render-core for native motion')
+        return None
+    if not 1 <= len(keys) <= 32 or not 0 <= start < 2**32:
+        raise ValueError('Invalid motion parameters')
+    rows = (ct.c_int32 * (8*len(keys)))()
+    for i, k in enumerate(keys):
+        ease = 4 if 'curve' in k else ('linear','in','out','smooth').index(k.get('ease','linear'))
+        rows[8*i:8*i+8] = (k['ms'], k['x'], k['y'], k['size'], k['opacity'], ease,
+                            *k.get('curve', (0,0)))
+    buf = ct.create_string_buffer(2048 + 1600*len(keys))
+    size = fn(rows,len(keys),start,fps,buf,len(buf))
+    if not size or size > len(buf):
+        raise ValueError('Invalid native motion curves')
+    return buf.value.decode('ascii').splitlines()

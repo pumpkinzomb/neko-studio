@@ -170,7 +170,13 @@ jobs:
           fi
           body="$(date +%s):$GITHUB_SHA"
           sig=$(printf %s "$body" | python3 -c 'import os,sys,hmac; print(hmac.digest(os.environ["WAKE_KEY"].strip().encode(),sys.stdin.buffer.read(),"sha256").hex())')
-          curl -fs --max-time 8 --retry 1 -H "X-Studio-Signature: $sig" --data-binary "$body" https://nekostudio.app/ops/studio-wake -o /dev/null || echo "::warning::Wake failed; waiting for VM timer"
+          code=$(curl -sS --max-time 8 --retry 1 -H "X-Studio-Signature: $sig" --data-binary "$body" https://nekostudio.app/ops/studio-wake -o /dev/null -w '%{http_code}') || code=000
+          if [[ "$code" == 202 ]]; then
+            echo "Studio wake accepted (202)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Studio wake accepted (202)"
+          else
+            echo "::warning::Wake returned $code; waiting for VM timer"
+          fi
       - name: Confirm live Studio revision after VM sync
         id: live
         run: |

@@ -3,7 +3,7 @@ import {playbackSize,ProxyCache,type PlaybackSize} from './proxySize';
 
 const pref='studio.playbackSize';
 type State={key:string;url?:string;status:'ready'|'building'|'original'|'fallback';pct?:number};
-const limit=256*1024**2;
+const limit=256*1024**2,localLimit=512*1024**2;
 
 export function usePlaybackProxy(src:string|undefined,active:boolean){
   const [size,set]=useState<PlaybackSize>(()=>{try{return playbackSize(localStorage.getItem(pref))}catch{return 0}});
@@ -29,12 +29,13 @@ export function usePlaybackProxy(src:string|undefined,active:boolean){
         if(parsed.protocol!=='blob:' && parsed.origin!==location.origin)return fallback();
         const r=await fetch(source,{signal:controller.signal});
         const bytes=Number(r.headers.get('content-length'));
-        if(!r.ok||bytes>limit||(!bytes&&parsed.protocol!=='blob:')){
+        const local=parsed.protocol==='blob:';
+        if(!r.ok||(local?bytes>localLimit:!bytes||bytes>limit)){
           await r.body?.cancel();return fallback();
         }
         const file=await r.blob();
         if(stopped)return;
-        if(!file.size||file.size>limit)return fallback();
+        if(!file.size||file.size>(local?localLimit:limit))return fallback();
         const w=worker=new Worker(new URL('./previewProxy.worker.ts',import.meta.url),{type:'module'});
         w.onerror=fallback;
         w.onmessage=({data})=>{

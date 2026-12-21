@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile} from 'node:fs/promises';
+import {chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -438,4 +438,29 @@ describe('LaunchAgent (install-agent)', () => {
     await assert.rejects(stat(plist), {code: 'ENOENT'});
     await assert.rejects(installAgent({script: '/s/r.mjs', studioRoot: '/s', home, platform: 'linux', exec}), /macOS/);
   });
+});
+
+it('resolves moved content after restart, invalidates same-size replacements and reports loss',async()=>{
+ const d=await sub('reconnect');
+ const a=path.join(d,'take.mp4'), b=path.join(d,'renamed.mp4'), index=path.join(d,'.lookup');
+ const origin='https://studio.example', token='e'.repeat(64);
+ const time=new Date('2025-02-01T00:00:00Z');
+ await writeFile(a,'take-one');await utimes(a,time,time);
+ const id=await mediaId(a);
+ async function reopen(code){
+  const srv=createResultServer({origin});
+  try{
+   await srv.start();srv.grantSources({token,ids:[id]},[d],index);
+   const res=await fetch('http://127.0.0.1:'+srv.port+'/source/'+token+'/'+id.slice(6),{headers:{origin}});
+   assert.equal(res.status,code);
+   if(code===200)assert.equal(await res.text(),'take-one');
+  }finally{await srv.close()}
+ }
+ await reopen(200);
+ await rename(a,b); await reopen(200);
+ await rename(b,a);await writeFile(b,'take-two');await utimes(b,time,time);
+ assert.equal((await findInFolders([d],new Set([id]),{indexFile:index})).get(id),a);
+ await reopen(200);await writeFile(a,'take-two');await utimes(a,time,time);
+ assert.equal((await findInFolders([d],new Set([id]),{indexFile:index})).size,0);
+ await reopen(409);await rm(a);await reopen(410);
 });

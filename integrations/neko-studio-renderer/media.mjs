@@ -95,12 +95,12 @@ export async function findInFolders(folders, wanted, {indexFile} = {}) {
       let info;
       try { info = await stat(file); } catch { continue; }
       if (!info.size) continue;
-      let id = cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs ? cached.id : null;
+      let id = cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs && cached.ino === info.ino && cached.dev === info.dev ? cached.id : null;
       if (!id && exts.has(ext)) {
         try { id = await mediaId(file); } catch { continue; }
       }
       if (id) {
-        next[file] = {size: info.size, mtimeMs: info.mtimeMs, id};
+        next[file] = {size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, dev: info.dev, id};
         if (wanted.has(id) && !found.has(id)) found.set(id, file);
       }
     }

@@ -1,7 +1,7 @@
 """Render shot-relative graphics and short generated audio accents."""
 from pathlib import Path
 import re
-from .frame_engine import caption_pen, layer_filter
+from .frame_engine import caption_pen, layer_filter, motion_curves
 
 class _LinkedAudio(dict):
     # Only the local video probe can supply a trusted input index.
@@ -187,16 +187,20 @@ def _animated_layer(i, idx, v, label, plan, start, end, fps):
     mask = _mask_factor(v)
     local = f'n*1000/{fps}'
     main = f'(t*{fps}-{start})*1000/{fps}'
-    x,y = (_curve(keys,k,main) for k in ('x','y'))
-    size = _curve(keys,'size',local)
-    opacity = _curve(keys,'opacity',f'N*1000/{fps}')
+    curves = motion_curves(keys,start,fps) if v.get('keyframes') else None
+    if curves:
+        x,y,size,opacity,box = curves
+    else:
+        x,y = (_curve(keys,k,main) for k in ('x','y'))
+        size = _curve(keys,'size',local)
+        opacity = _curve(keys,'opacity',f'N*1000/{fps}')
+        box = _curve(keys,'size',main)
     title = v['kind']=='title'
     base = max(k['size'] for k in keys) if title else 100
     width,height = (f'max(2,2*round({d}*{size}/{2*base}))' for d in (plan.width,plan.height))
     if title:
         ox,oy = f'W*{x}/100-w/2',f'H*{y}/100-h/2'
     else:
-        box = _curve(keys,'size',main)
         ox = f'(W-W*{box}/100)*{x}/100+(W*{box}/100-w)/2'
         oy = f'(H-H*{box}/100)*{y}/100+(H*{box}/100-h)/2'
     chain = (f';[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},format=yuva420p,'

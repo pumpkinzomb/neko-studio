@@ -110,3 +110,21 @@ class LayerMotion(unittest.TestCase):
                 samples=np.frombuffer(raw,np.float32)[4800:43200]
                 hz=np.argmax(abs(np.fft.rfft(samples)))*48000/len(samples)
                 self.assertAlmostEqual(hz,440,delta=3)
+
+
+def test_native_curves_match_reference(monkeypatch):
+    from agent_runtime.frame_engine import motion_curves, _motion_builder
+    from agent_runtime.edit_layers import _curve
+    import pytest
+    if not _motion_builder():
+        pytest.skip('Build render-core')
+    monkeypatch.setenv('NEKO_FRAME_ENGINE','rust')
+    for fps in (24,25,30,50,60):
+        keys=[dict(ms=i*137-21,x=i*3,y=99-i,size=30+i,opacity=100-i,
+                   ease=['linear','in','out','smooth'][i%4]) for i in range(32)]
+        for i in range(0,28,5):
+            keys[i]['curve']=[i,100-i]
+        main=f'(t*{fps}-138)*1000/{fps}'
+        clocks=[main,main,f'n*1000/{fps}',f'N*1000/{fps}',main]
+        expected=[_curve(keys,k,t) for k,t in zip(['x','y','size','opacity','size'],clocks)]
+        assert motion_curves(keys,138,fps)==expected

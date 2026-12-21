@@ -4,6 +4,7 @@ mod captions;
 mod filters;
 mod layers;
 mod pieces;
+mod motion;
 #[cfg(unix)]
 mod process;
 mod schedule;

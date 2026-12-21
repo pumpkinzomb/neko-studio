@@ -50,19 +50,41 @@ export function originals(now) {
       const fd = await open(file, 'r');
       try {
         const stat = await fd.stat();
-        if (!stat.isFile() || stat.size > 256 * 1024 ** 2 || !stat.size) return {status:503};
-        const bytes = Buffer.alloc(stat.size);
+        if (!stat.isFile() || stat.size > 512 * 1024 ** 2 || !stat.size) return {status:503};
+        const block = 4 * 1024 ** 2, leaves = [];
         const hash = createHash('sha256');
-        const block = 4 * 1024 ** 2;
-        for (let i = 0; i < bytes.length; i += block) {
-          const part = bytes.subarray(i, i + block);
-          if ((await fd.read(part)).bytesRead !== part.length) return;
-          hash.update(createHash('sha256').update(part).digest());
+        async function readPart(handle, offset) {
+          const buf=Buffer.allocUnsafe(Math.min(block,stat.size-offset));
+          for(let n=0;n<buf.length;){
+            const {bytesRead}=await handle.read(buf,n,buf.length-n,offset+n);
+            if(!bytesRead)throw Error('Original changed during read');
+            n+=bytesRead;
+          }
+          return buf;
         }
-        if (hash.digest('hex') !== id.slice(6,70)) return {status:409};
-        if (g.until <= now()) return;
+        const digest=part=>createHash('sha256').update(part).digest();
+        for(let offset=0;offset<stat.size;offset+=block){
+          const leaf=digest(await readPart(fd,offset));
+          hash.update(leaf);leaves.push(leaf);
+        }
+        if(hash.digest('hex')!==id.slice(6,70))return {status:409};
+        if(g.until<=now())return;
         g.wanted.delete(id);
-        return {bytes, name:path.basename(file)};
+        // Re-check each block before releasing bytes. Do not retain a whole movie in RAM.
+        async function* chunks(){
+          if(await realpath(file)!==file)throw Error('Original moved');
+          const source=await open(file,'r');
+          try{
+            const current=await source.stat();
+            if(!current.isFile()||current.size!==stat.size||current.ino!==stat.ino||current.dev!==stat.dev)throw Error('Changed original');
+            for(let i=0;i<leaves.length;i++){
+              const part=await readPart(source,i*block);
+              if(!digest(part).equals(leaves[i]))throw Error('Changed original');
+              yield part;
+            }
+          }finally{await source.close()}
+        }
+        return {chunks,size:stat.size,name:path.basename(file)};
       } finally { await fd.close(); }
     } catch (e) { return {status:e.code==='ENOENT'?410:503}; } finally { busy = false; }
   }
