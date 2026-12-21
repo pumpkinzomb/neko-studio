@@ -16,26 +16,26 @@ import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
 import {canPlace,isSound,isStill,type Track} from './tracks';
 
-function TimedMedia({src,at,playing,audio,gain,mask,rate=1}:{rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
+function TimedMedia({src,at,playing,audio,gain,mask,level,rate=1}:{level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
  useEffect(()=>{
    const v=ref.current;if(!v)return;
    v.preservesPitch=true;v.playbackRate=rate;
-   v.volume=audio?gain/200:0;
+   v.volume=audio?Math.min(1,level*gain/100):0;
    if(!playing||Math.abs(v.currentTime-at)>.16)v.currentTime=at;
    if(!playing)v.pause();
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
- },[at,playing,src,gain,audio,rate]);
+ },[at,playing,src,gain,audio,rate,level]);
  return <video className="insert-preview" ref={ref} src={src} muted={!audio} playsInline
    onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)v.style.setProperty('--media-ratio',String(v.videoWidth/v.videoHeight))}}
    style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...maskStyle(mask)}}/>;
 }
-export function InsertPreview({item:base,src,time,playing,track,pause,put}:{
+export function InsertPreview({item:base,src,time,playing,track,pause,put,level=.5}:{level?:number;
  item:Insert;src?:string;time:number;playing:boolean;track:Track;pause:()=>void;put:(item:Insert)=>void;
 }){
  const ms=Math.round(time-base.at);
  const v={...base,...poseAt(base,ms)};
- const media=src&&<TimedMedia mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} gain={v.gain??100}/>;
+ const media=src&&<TimedMedia level={level} mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;

@@ -26,6 +26,7 @@ export function clipLookIssue(c:object):string;
 export function draftLookIssue(d:object):string;
 export function makeClip(v:ClipFields,n?:number):import('./src/manualModel').Clip;
 export function timelineIssues(d:unknown):string[];
+export function parseSubtitles(input:string,duration:number,limit?:number):Array<{text:string;startMs:number;endMs:number}>;
 export function checkTimeline(d:unknown):Draft;
 export function arrangeTimeline(clips:Draft['clips']):{starts:number[];total:number;transitions:{type:string;durationMs:number}[]};
 export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:string;cues:number};

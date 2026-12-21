@@ -14,7 +14,8 @@ export function pdRequest(d:Draft,target:Target,intent:string,ko:boolean,story=f
     captions:c.cues.map(q=>[q.startMs,q.endMs,q.text.slice(0,120),!!q.styleLocked])}))};
 }
 type Note={cue:number;tone:'preserve'|'plain'|'quiet'|'aside'|'punch'|'breath';place:'upper'|'keep'|'lower'|'picture'|'middle';reason:string};
-type Edit={notes?:Note[];id:number;from:number;to:number;join:Transition['type'];accent:string;why:string};
+export type Beat={focus:'person'|'line'|'pause'|'turn';evidence:string;check:string;atMs:number};
+type Edit={beat?:Beat;notes?:Note[];id:number;from:number;to:number;join:Transition['type'];accent:string;why:string};
 type Proposal={closingTitle?:string;intent:string;hook:string;ending:string;cuts:Edit[]};
 const valid=(s:unknown,n=250)=>typeof s==='string'&&s.length<=n;
 export type PDOptions={split?:boolean;energy?:(path:string)=>number[]|undefined;sample?:ReturnType<typeof captionStyle>};
@@ -30,6 +31,12 @@ export function pdCandidate(d:Draft,p:Proposal,story=false,options:PDOptions={})
  const clips=p.cuts.map((cut,i)=>{
    const {id,from,to,join,accent,why}=cut;
    const c=d.clips[id-1];
+   const beat=cut.beat;
+   if(beat!==undefined&&(!beat||!['person','line','pause','turn'].includes(beat.focus)||
+      !valid(beat.evidence)||!beat.evidence.trim()||!valid(beat.check)||!beat.check.trim()||
+      !Number.isInteger(beat.atMs)||beat.atMs<from||beat.atMs>=to))throw Error('Invalid directing beat');
+   // A performance-led moment is a deliberate edit, not a request for decoration.
+   const hold=beat?.focus==='person'||beat?.focus==='pause';
    if(!c||seen.has(id)||![id,from,to].every(Number.isInteger)||from<0||to>c.durationMs||to-from<100||
      !['cut','dissolve','black','wipeleft','slideright'].includes(join)||!valid(why)||!valid(accent,60))throw Error('Invalid cut');
    seen.add(id);
@@ -54,7 +61,7 @@ export function pdCandidate(d:Draft,p:Proposal,story=false,options:PDOptions={})
    const emphasized=new Set<number>();
    let marked=false;
    x.cues=x.cues.map((q,j)=>{
-     if(q.styleLocked)return q;
+     if(q.styleLocked||hold)return q;
      const n=byCue.get(kept[j]);
      if(n){
        directions.push({id,line:q.text,note:n});
@@ -84,6 +91,7 @@ export function pdCandidate(d:Draft,p:Proposal,story=false,options:PDOptions={})
    });
    // Keep the model's original cue numbers until after trimming and direction.
    const eligible=(j:number)=>{
+     if(hold)return false;
      const tone=byCue.get(kept[j])?.tone;
      if(emphasized.has(j)&&/\s/.test(accent)&&original[j].text.includes(accent))return false;
      return tone!=='preserve'&&tone!=='quiet'&&tone!=='aside';
@@ -110,8 +118,30 @@ export function pdCandidate(d:Draft,p:Proposal,story=false,options:PDOptions={})
    });
    return x;
  });
- const main=arrangement(clips).total;
- return {plan:p,directions,pacing,pauses,accents,next:{...d,clips,...(d.storyLayout&&p.closingTitle?.trim()?{endingTitle:p.closingTitle}: {})},main,overhang:d.overlays?.some(v=>v.at+v.duration>main)};
+ const {total:main,starts}=arrangement(clips);
+ const screening=p.cuts.flatMap((cut,i)=>cut.beat?[{...cut.beat,clip:clips[i].id,
+   sourceId:cut.id,outputMs:starts[i]+cut.beat.atMs-cut.from,
+   sourceMs:d.clips[cut.id-1].startMs+Math.round(cut.beat.atMs*(clips[i].rate??1))}]:[]);
+ return {plan:p,screening,directions,pacing,pauses,accents,next:{...d,clips,...(d.storyLayout&&p.closingTitle?.trim()?{endingTitle:p.closingTitle}: {})},main,overhang:d.overlays?.some(v=>v.at+v.duration>main)};
+}
+
+// Review questions travel with the timeline, but never replace a creator's markers.
+export function withReviewMarks(candidate:ReturnType<typeof pdCandidate>):Draft{
+ const {next,screening}=candidate;
+ if(!screening.length)return next;
+ const markers=[...(next.markers??[])];
+ const ids=new Set(markers.map(m=>m.id));
+ for(const b of screening){
+   if(markers.length>=500)break;
+   const label=b.check.length<=100?b.check:b.check.slice(0,99).replace(/[\uD800-\uDBFF]$/,'')+'…';
+   if(markers.some(m=>m.at===b.outputMs&&m.label===label))continue;
+   const base='pd-review:'+b.sourceId+':'+b.outputMs;
+   let id=base,n=0;
+   while(ids.has(id))id=base+':'+(++n);
+   ids.add(id);
+   markers.push({id,label,at:b.outputMs,color:({person:1,line:0,pause:3,turn:2})[b.focus]});
+ }
+ return {...next,markers:markers.sort((a,b)=>a.at-b.at)};
 }
 
 export async function reviewOutput(session:string,name:string,ko:boolean){

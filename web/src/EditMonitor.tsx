@@ -30,7 +30,8 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   const ref=useRef<HTMLVideoElement>(null);
   const [play,setPlay]=useState({url:'',at:0,length:0});
   const rows=shotTimeline(production);
-  const same=clip&&play.url===clip.url&&Math.abs(play.length-(rows.at(-1)?.end??0))<.15;
+  const [preview,showPreview]=useState(false);
+  const same=!preview&&clip&&play.url===clip.url&&Math.abs(play.length-(rows.at(-1)?.end??0))<.15;
   const [editing,edit]=useState(false);
   const [visited,visit]=useState(false);
   const startAt=useRef(0);
@@ -99,6 +100,7 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
         <button type="button" role="tab" className="edit-switch" aria-selected={editing} onClick={()=>{if(!editing)toggle()}}><Scissors size={14} aria-hidden="true"/>{ko?'편집 화면':'Editor'}<Maximize2 size={12} aria-hidden="true"/></button>
       </div>
       <div className="studio-card-actions">
+        {!editing&&<button type="button" className="studio-btn" aria-pressed={preview} onClick={()=>{ref.current?.pause();showPreview(v=>!v)}}>{preview?(ko?'미리보기 닫기':'Close preview'):(ko?'편집본 미리보기':'Preview edit')}</button>}
         {stage&&<span role="status" className="studio-status">{stageText(stage,ko)}</span>}
         {clip&&!editing&&<select className="studio-select" aria-label={ko?'편집 버전':'Cut version'} value={picked===clip.path?picked:''} onChange={e=>{select('');setPicked(e.target.value)}}>
           <option value="">{ko?'최신':'Latest'} · {cuts[0].name.match(/-(shorts|reels|tiktok)\.mp4$/)?.[1] || 'v'+cuts.length}</option>
@@ -109,7 +111,8 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
       </div>
     </div>
     {visited&&<div hidden={!editing}><ManualEditor key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
-    {clip&&<div className="edit-screen">
+    {preview&&!editing&&<ManualEditor key={'preview:'+projectId} reviewOnly id={projectId} title={title} files={files} refresh={refresh} active startAt={0} onPosition={()=>{}}/>}
+    {clip&&!preview&&<div className="edit-screen">
       <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onPlay={()=>select('')} onSeeked={e=>{
           if(!same||editing)return;

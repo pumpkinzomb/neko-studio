@@ -1,5 +1,5 @@
 import type {ImportSource} from './sourceLength';
-import {tracks,addRow,removeRow,patchRow,orderRow,roleName,isStill,isSound,type Track} from './tracks';
+import {timelineRows,addRow,removeRow,patchRow,orderRow,roleName,isStill,isSound,type Track} from './tracks';
 import {Lock,EyeOff,VolumeX,ChevronRight,ChevronDown,Film,Type,Music,MoreHorizontal} from 'lucide-react';
 import {snapMove,snapPoints} from './trimModel';
 import {useEffect,useLayoutEffect,useRef,useState,type DragEvent,type MouseEvent} from 'react';
@@ -29,14 +29,14 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
    window.addEventListener('keydown',clear);
    return ()=>window.removeEventListener('keydown',clear);
  },[selection,items]);
- // Compact unused overlay lanes on phones without changing saved track state.
+ // Also compact unused custom tracks on narrow screens.
  const [narrow,setNarrow]=useState(()=>window.innerWidth<=760);
  useEffect(()=>{
    const mq=window.matchMedia('(max-width:760px)');
    const update=()=>setNarrow(mq.matches);
    mq.addEventListener('change',update);return()=>mq.removeEventListener('change',update);
  },[]);
- const list=tracks(draft).map(t=>narrow&&t.collapsed===undefined&&!items?.some(x=>x.lane===t.id)?{...t,collapsed:true}:t);
+ const list=timelineRows(draft,narrow,hover?.lane);
  const enabled=list.map(t=>t.id);
  const [editing,rename]=useState<number>();
  function finish(row:Track,name:string){

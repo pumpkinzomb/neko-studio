@@ -4,7 +4,7 @@ import type {Artifact} from './types';
 import {PDUsage} from "./PDUsage";
 import {useMemo,useState} from 'react';
 import type {Draft,Target} from './manualModel';
-import {pdCandidate,pdRequest,storyBrief,type PDOptions} from './pdEdit';
+import {withReviewMarks,pdCandidate,pdRequest,storyBrief,type PDOptions} from './pdEdit';
 export function EditPD({projectId,assets,jump,draft,target,ko,apply,sample,energy}:PDOptions & {assets:Artifact[];jump:(id:string,at:number)=>void;projectId:string;draft:Draft;target:Target;ko:boolean;apply:(d:Draft)=>boolean}){
  const [review,show]=useState(false);
  const [split,setSplit]=useState(true),[chosen,setSample]=useState<PDOptions["sample"]>();
@@ -43,6 +43,12 @@ export function EditPD({projectId,assets,jump,draft,target,ko,apply,sample,energ
    {error&&<small role="alert">{error}</small>}
    {c&&<div><p>{c.plan.intent}</p><p>{c.plan.hook} → {c.plan.ending}</p>
     {c.plan.cuts.map(x=><p key={x.id}>#{x.id} · {x.from/1000}–{x.to/1000}s · {x.join} {x.accent}<br/>{x.why}</p>)}
+    {!!c.screening.length&&<details open><summary>{t('연출 시사표 · 편집 후 시점','Direction review · proposed cut')}</summary>
+     {c.screening.map(b=><div key={b.clip}>
+      <button type="button" onClick={()=>jump(b.clip,b.atMs)} title={t('원본 편집에서 확인','Inspect original edit')}>#{b.sourceId} · {(b.outputMs/1000).toFixed(2)}s · {ko?({person:'인물',line:'대사',pause:'여백',turn:'반전'})[b.focus]:b.focus}</button>
+      <p>{b.evidence}<br/><strong>{b.check}</strong></p>
+     </div>)}
+    </details>}
     {c.plan.closingTitle&&<p>{t('엔딩 제목','Closing title')} · {c.plan.closingTitle} {(!draft.storyLayout||target==='none')&&t('· 제안만','· suggestion only')}</p>}
     {c.directions.map(({id,line,note:n})=><p key={id+':'+n.cue}>#{id} 「{line}」 · {ko?({preserve:'서식 유지',plain:'기본',quiet:'차분하게',aside:'여운',punch:'강조',breath:'담백하게'})[n.tone]:n.tone} / {ko?({upper:'화면 위 · 가림 확인',keep:'위치 유지',lower:'아래',picture:'화면 안',middle:'중앙'})[n.place]:n.place}<br/>{n.reason}</p>)}
     {split&&<small>{t('문장 길이로 시점 추정 · 파형의 쉼 반영','Estimated from text · waveform-assisted breaks')}: {c.pauses}</small>}
@@ -55,6 +61,7 @@ export function EditPD({projectId,assets,jump,draft,target,ko,apply,sample,energ
     <small>{t('메인 컷만 대체합니다. 보조 트랙 시간은 그대로예요.','Replaces the main cut. Overlay timing is fixed.')}{c.overhang&&t(' 메인 뒤에 보조 클립이 남아요.',' Overlays extend past the edit.')}</small>
     {!!changes.length&&<button type="button" onClick={()=>show(true)}>{t('변경 비교','Compare edits')} · {changes.length}</button>}
     {review&&!!changes.length&&<EditComparison local={draft} remote={c.next} proposal changes={changes} ko={ko} assets={assets} jump={jump} close={()=>show(false)} apply={next=>{if(apply(next)){show(false);offer(undefined)}}}/>}
+    {!!c.screening.length&&<button type="button" disabled={(c.next.markers?.length??0)+c.screening.length>500} onClick={()=>{if(apply(withReviewMarks(c)))offer(undefined)}}>{t('시사 질문을 마커로 남기고 적용','Apply with review markers')}</button>}
     <button type="button" onClick={()=>{if(apply(c.next))offer(undefined)}}>{t('편집안 적용','Apply edit')}</button></div>}
  </details>
 }

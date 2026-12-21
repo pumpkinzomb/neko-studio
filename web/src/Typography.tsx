@@ -1,9 +1,20 @@
 import type {CSSProperties} from 'react';
-export type Typography={marks?:import('./TextSelection').Marks;keyword?:string;accent?:string;intro?:'pop'|'rise'|'off';exit?:boolean;face?:'bold'|'regular'|'serif';ink?:string;outline?:number;edge?:string;shadow?:boolean;plate?:boolean;leading?:number;size?:number};
+import './studioFonts.css';
+
+export const studioFaces={
+ gowunbatang:['고운바탕 · 감성 제목','Gowun Batang · Film'],
+ gowundodum:['고운돋움 · 대화','Gowun Dodum · Dialogue'],
+ dohyeon:['도현 · 포인트','Do Hyeon · Accent'],
+ blackhansans:['검은고딕 · 큰 제목','Black Han Sans · Display'],
+ jua:['주아 · 예능','Jua · Variety'],
+ gaegu:['개구 · 손글씨','Gaegu · Handwriting'],
+} as const;
+const family=(id:string)=>'"Neko-'+id+'", "Neko-gowundodum", "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif';
+export type Typography={marks?:import('./TextSelection').Marks;keyword?:string;accent?:string;intro?:'pop'|'rise'|'off';exit?:boolean;exitMs?:number;face?:'bold'|'regular'|'serif'|keyof typeof studioFaces;ink?:string;outline?:number;edge?:string;shadow?:boolean;plate?:boolean;leading?:number;size?:number};
 export function typeStyle(s?:Typography):CSSProperties{
  if(!s)return {};
  return {
-  ...(s.face?{fontFamily:s.face==='serif'?'AppleMyungjo, "Noto Serif CJK KR", serif':'"Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif',fontWeight:s.face==='bold'?700:400}:{}),
+  ...(s.face?{fontFamily:Object.hasOwn(studioFaces,s.face)?family(s.face):s.face==='serif'?'AppleMyungjo, "Noto Serif CJK KR", serif':'"Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif',fontWeight:s.face==='bold'?700:400}:{}),
   ...(s.ink?{color:s.ink}:{}),
   ...(s.outline!=null?{WebkitTextStroke:'calc(var(--frame-width)*'+s.outline/1000+') '+(s.edge??'#101017'),paintOrder:'stroke fill'}:{}),
   ...(s.shadow!=null?{textShadow:s.shadow?'0 .06em .1em #000':'none'}:{}),
@@ -27,9 +38,12 @@ export function TypePanel({caption=false,value,put,ko,disabled=false,size,resize
  <label>{t('강조색','Accent')}<input type="color" value={s.accent??'#ffd448'} onChange={e=>set({accent:e.target.value})}/></label>
  {caption&&<><select aria-label={t('등장','Entrance')} value={s.intro??'off'} onChange={e=>set({intro:e.target.value as Typography['intro']})}>
  <option value="off">{t('등장 효과 없음','No entrance')}</option><option value="pop">Pop</option><option value="rise">Rise</option></select>
- <label><input type="checkbox" checked={!!s.exit} onChange={e=>set({exit:e.target.checked})}/>{t('퇴장 페이드','Fade out')}</label></>}
+ <label><input type="checkbox" checked={!!s.exit} onChange={e=>set({exit:e.target.checked})}/>{t('퇴장 페이드','Fade out')}</label>
+ {s.exit&&<label>{t('퇴장 길이','Fade length')}<select value={s.exitMs??120} onChange={e=>set({exitMs:Number(e.target.value)})}>{[120,240,400,600].map(ms=><option key={ms} value={ms}>{ms} ms</option>)}</select></label>}</>}
  <select aria-label={t('서체','Font')} value={s.face??'bold'} onChange={e=>set({face:e.target.value as Typography['face']})}>
- <option value="bold">{t('고딕 · 굵게','Gothic · Bold')}</option><option value="regular">{t('고딕 · 보통','Gothic · Regular')}</option><option value="serif">{t('명조','Serif')}</option></select>
+ <option value="bold">{t('고딕 · 굵게','Gothic · Bold')}</option><option value="regular">{t('고딕 · 보통','Gothic · Regular')}</option><option value="serif">{t('명조','Serif')}</option>
+ <optgroup label="Google Fonts · OFL">{Object.entries(studioFaces).map(([id,names])=><option key={id} value={id}>{names[ko?0:1]}</option>)}</optgroup></select>
+ {s.face&&Object.hasOwn(studioFaces,s.face)&&<output style={{gridColumn:'1 / -1',fontFamily:family(s.face),fontSize:'21px',lineHeight:1.5,padding:'6px 0'}}>{t('다시, 한 번 더','One more time · 다시')}</output>}
  <label>{t('크기','Size')} {size}<input type="range" min={30} max={100} value={size} onChange={e=>resize(+e.target.value)}/></label>
  <label>{t('글자색','Color')}<input type="color" value={s.ink??'#ffffff'} onChange={e=>set({ink:e.target.value})}/></label>
  <label>{t('외곽선','Outline')} {s.outline??0}<input type="range" min={0} max={10} value={s.outline??0} onChange={e=>set({outline:+e.target.value})}/></label>
@@ -43,7 +57,9 @@ export function TypePanel({caption=false,value,put,ko,disabled=false,size,resize
 
 export function captionMotion(s:Typography|undefined,elapsed:number,length:number,playing:boolean):CSSProperties {
  if(!playing||!s||length<300)return {};
- const out=s.exit&&length-elapsed<120?Math.max(.1,(length-elapsed)/120):1;
+ const duration=Math.min(s.exitMs??120,Math.max(1,length-(s.intro==='rise'||s.intro==='pop'?195:0)-33));
+ const x=Math.min(1,Math.max(0,(length-elapsed)/duration));
+ const out=!s.exit?1:s.exitMs?x*x*(3-2*x):Math.max(.1,x);
  const step=Math.min(3,Math.floor(Math.max(0,elapsed)/65));
  if(s.intro==='pop')return {scale:[.82,1.055,1.015,1][step],opacity:out};
  if(s.intro==='rise')return {translate:'0 calc(var(--frame-width)*'+[.042,.018,.005,0][step]+')',opacity:out*[.4,.67,.94,1][step]};

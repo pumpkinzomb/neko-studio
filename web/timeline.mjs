@@ -131,7 +131,7 @@ export function applyTimeline(d,op){
 }
 
 // Times in imported SRT/VTT are relative to the selected scene, not the source file.
-export function parseSubtitles(input,duration){
+export function parseSubtitles(input,duration,limit=100){
   if(!text(input,262144)||!int(duration))fail();
   const blocks=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim().split(/\n[ \t]*\n+/);
   if(/^WEBVTT(?:[ \t\n]|$)/.test(blocks[0])&&!blocks[0].includes('-->'))blocks.shift();
@@ -150,7 +150,7 @@ export function parseSubtitles(input,duration){
     const startMs=time(m[1]),endMs=time(m[2]);
     const value=lines.join('\n').replace(/<\/?(?:b|u|i|c|ruby|rt|v|lang)(?:[ .][^>]*)?>/gi,'')
       .replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&').trim();
-    if(!value||value.length>500||value.includes('-->')||startMs<(cues.at(-1)?.endMs??0)||endMs<=startMs||endMs>duration||cues.length>=100)fail();
+    if(!value||value.length>500||value.includes('-->')||startMs<(cues.at(-1)?.endMs??0)||endMs<=startMs||endMs>duration||cues.length>=limit)fail();
     cues.push({text:value,startMs,endMs});
   }
   if(!cues.length)fail();

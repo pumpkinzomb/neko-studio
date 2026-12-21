@@ -9,6 +9,14 @@ export function tracks(d:Draft):Track[]{
  const used=new Set(d.clips.flatMap(c=>c.inserts?.map(v=>v.lane)??[]));
  return [3,2].filter(id=>!d.lanes||d.lanes.some(n=>n===id)||used.has(id)).map((id):Track=>({id,name:'V'+id,type:'visual',role:'overlay'}));
 }
+// A display hint only. Never write automatic folding into a timeline or export.
+export function timelineRows(d:Draft,narrow:boolean,hover?:number){
+ const occupied=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
+ return tracks(d).map(t=>{
+   const automatic=narrow||(t.type==='visual'&&(t.id===2||t.id===3));
+   return automatic&&t.collapsed===undefined&&t.id!==hover&&!occupied.has(t.id)?{...t,collapsed:true}:t;
+ });
+}
 export function roleName(type:Kind,ko:boolean){
  return type==='visual'?(ko?'비주얼':'Visual'):type==='text'?(ko?'텍스트':'Text'):(ko?'오디오':'Audio');
 }

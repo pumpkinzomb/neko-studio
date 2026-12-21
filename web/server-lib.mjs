@@ -292,6 +292,7 @@ export function artifactContentType(filePath) {
     '.svg': 'image/svg+xml',
     '.woff': 'font/woff',
     '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',

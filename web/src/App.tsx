@@ -34,6 +34,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ProjectArtifactsPanel, type LibraryTab} from './ArtifactViews';
+import {ManualEditor} from './ManualEditor';
 import {ProjectPlan, type PlanState} from './ProjectPlan';
 import {RegisterProduction} from './ProductionPanel';
 import {readProduction, type Production} from './production';
@@ -98,6 +99,8 @@ export default function App() {
   const [pendingDelete, setPendingDelete] = useState<SessionSummary>();
   const [deleting, setDeleting] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [directEdit,setDirectEdit]=useState<string>();
+  useEffect(()=>setDirectEdit(undefined),[selectedSessionId,workspaceView]);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
   const [plannerShot, setPlannerShot] = useState<string>();
   // The selected project's saved production plan, fetched from the server.
@@ -520,6 +523,7 @@ export default function App() {
               </label>
             </div>
             <div className="workspace-utility-actions">
+              {selectedSessionId&&!planLoading&&!plan?.production&&<button type="button" className="planner-toggle" onClick={()=>setDirectEdit(selectedSessionId)}>{t('production.videoEdit')}</button>}
               <button type="button" className="planner-toggle" onClick={() => openPlanner('shot')} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
                 <Clapperboard size={16} aria-hidden="true" /><span>{t('planner.open')}</span>
               </button>
@@ -549,6 +553,7 @@ export default function App() {
 
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
+            {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
               <ProjectPlan
                 key={plan.sessionId}

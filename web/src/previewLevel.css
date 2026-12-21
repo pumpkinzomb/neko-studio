@@ -1,0 +1,9 @@
+.manual.nle .m-transport{flex-wrap:wrap}
+.manual.nle .monitor-level{display:flex;gap:6px;align-items:center;flex:none}
+.manual.nle .monitor-level input{width:clamp(54px,6vw,88px);flex:none;margin:0;accent-color:var(--ink)}
+.monitor-level output{font-size:11px;min-width:4ch;color:var(--muted);text-align:right}
+.manual.nle.review-monitor{display:flex;position:relative;inset:auto;z-index:auto;width:100%;height:auto;min-height:0;flex-direction:column;overflow:hidden;border-radius:10px}
+.manual.nle.review-monitor .m-monitor{flex:none;height:clamp(180px,35vh,440px);padding:8px}
+.manual.nle.review-monitor .m-frame{pointer-events:none}
+.manual.nle.review-monitor .m-transport{padding:8px;gap:6px}
+.manual.nle.review-monitor>small{padding:12px}

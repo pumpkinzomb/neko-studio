@@ -1,0 +1,8 @@
+.nle .pd-review{margin:12px;padding:14px;border:1px solid var(--line);border-radius:12px;line-height:1.5;overflow-wrap:anywhere}
+.nle .pd-review summary{font-weight:600;cursor:pointer}
+.nle .pd-review :is(small,strong,label,video,textarea,input,select,button,details){display:block;margin:10px 0 0;max-width:100%;box-sizing:border-box}
+.nle .pd-review :is(video,textarea,input,select){width:100%}
+.nle .pd-review textarea{min-height:76px;resize:vertical;padding:8px}
+.nle .pd-review div{margin:14px 0;padding:10px;border:1px solid var(--line);border-radius:8px}
+.nle .pd-review small{color:var(--muted)}
+.nle .pd-review [role=alert]{color:#e77866}

@@ -250,12 +250,12 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             from .portrait_layout import balanced_lines
             text=v.get('label')
             if not isinstance(text,str) or not text.strip() or len(text)>100: raise ValueError('Invalid text')
-            from .social_frame import draw_styled,style_options,styled_font,inline_runs,draw_runs
+            from .social_frame import draw_styled,style_options,styled_font,inline_runs,draw_runs,text_width
             style=style_options(v.get('typography'))
             if v.get('keyframes'):
                 v=dict(v,x=50,y=50,size=max(k['size'] for k in v['keyframes']))
             font=styled_font(_font,round(plan.width*v['size']/1000),style)
-            lines=balanced_lines(text,font.getlength,plan.width*.66)
+            lines=balanced_lines(text,lambda s: text_width(font,style,s),plan.width*.66)
             img=Image.new('RGBA',(plan.width,plan.height))
             pen=caption_pen(img)
             offset_text=0

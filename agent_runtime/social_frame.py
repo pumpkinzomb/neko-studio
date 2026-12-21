@@ -1,6 +1,47 @@
 """Platform-aware portrait titles and editorial captions. No platform UI baked in."""
 from PIL import Image
 from functools import lru_cache
+from pathlib import Path
+
+# Unmodified Google Fonts, shipped together with each family's OFL.txt.
+STUDIO_FONTS = {
+    "gowunbatang": "GowunBatang-Bold",
+    "gowundodum": "GowunDodum-Regular",
+    "dohyeon": "DoHyeon-Regular",
+    "blackhansans": "BlackHanSans-Regular",
+    "jua": "Jua-Regular",
+    "gaegu": "Gaegu-Bold"
+}
+FONT_DIR = Path(__file__).resolve().parents[1] / 'web' / 'public' / 'fonts'
+
+
+@lru_cache(maxsize=64)
+def studio_font(face, size):
+    from PIL import ImageFont
+    return ImageFont.truetype(str(FONT_DIR / face / (STUDIO_FONTS[face] + '.ttf')), size)
+
+
+@lru_cache(maxsize=8192)
+def missing_syllable(face, char):
+    # The two Gowun families cover the entire modern Hangul syllable block.
+    if face in ('gowundodum', 'gowunbatang') or not '가' <= char <= '힣':
+        return False
+    f = studio_font(face, 48)
+    return bytes(f.getmask(char)) == bytes(f.getmask('\U0010ffff'))
+
+
+def fallback_runs(value, font, face, ink=None):
+    from itertools import groupby
+    for missing, chars in groupby(value, lambda c: missing_syllable(face, c)):
+        yield ''.join(chars), studio_font('gowundodum', font.size) if missing else font, ink
+
+
+def text_width(font, style, text):
+    face = style.get('face')
+    if face not in STUDIO_FONTS:
+        return font.getlength(text)
+    return sum(f.getlength(s) for s, f, _ in fallback_runs(text, font, face))
+
 from .frame_engine import caption_pen
 from .portrait_layout import balanced_lines, centered_width
 
@@ -76,7 +117,7 @@ def social_layer(size, look, text, font, direction=("dialogue","lower"),point=No
         leading=style.get('leading',119)/100
         scale=font_scale(point,style.get('size',scale*1000)/1000)
         f=styled_font(font,round(scale*w),style)
-        lines=balanced_lines(text,f.getlength,limit)
+        lines=balanced_lines(text,lambda s: text_width(f,style,s),limit)
         bottom=h*{'lower':1-safe['bottom'],'picture':.561,'middle':.47}[placement]-.04*w
         cp=xy(point)
         if cp:bottom=cp[1]+(len(lines)-1)*scale*leading*w/2
@@ -91,7 +132,7 @@ def social_layer(size, look, text, font, direction=("dialogue","lower"),point=No
 def style_options(value):
     import re
     if value is None: return {}
-    if not isinstance(value,dict) or value.get('face','bold') not in ('regular','bold','serif'):
+    if not isinstance(value,dict) or value.get('face','bold') not in ('regular','bold','serif',*STUDIO_FONTS):
         raise ValueError('Invalid font')
     if not isinstance(value.get('keyword',''),str) or len(value.get('keyword',''))>60: raise ValueError('Invalid highlight')
     if value.get('intro','off') not in ('off','pop','rise'): raise ValueError('Invalid motion')
@@ -137,6 +178,8 @@ def _style_face(path, size, face):
 def styled_font(default, size, style):
     from .cut_render import FONT_PATH
     face = style.get('face', 'bold')
+    if face in STUDIO_FONTS:
+        return studio_font(face, size)
     if face in ('regular', 'serif'):
         font = _style_face(FONT_PATH, size, face)
         if font is not None:
@@ -166,6 +209,15 @@ def draw_styled(pen,xy,text,font,color,width,style,anchor=None):
 
 
 def inline_runs(text, line, offset, style, font):
+    runs = _marked_runs(text, line, offset, style, font)
+    face = style.get('face')
+    if face not in STUDIO_FONTS or not any(missing_syllable(face, c) for c in line):
+        return runs
+    return [part for value, f, ink in (runs or [(line, font, None)])
+            for part in fallback_runs(value, f, face, ink)]
+
+
+def _marked_runs(text, line, offset, style, font):
     """Offsets in Unicode code points, not UTF-16 units."""
     marks=style.get('marks')
     if not marks or marks['text']!=text or offset<0:return []

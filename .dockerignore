@@ -101,3 +101,8 @@ render-core/**
 !render-core/Cargo.lock
 !render-core/src/
 !render-core/src/*.rs
+
+!web/public/fonts/
+!web/public/fonts/*/
+!web/public/fonts/*/*.ttf
+!web/public/fonts/*/OFL.txt

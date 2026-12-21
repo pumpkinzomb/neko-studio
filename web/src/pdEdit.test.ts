@@ -1,8 +1,24 @@
 import {it,expect} from 'vitest';
-import {pdCandidate,pdRequest} from './pdEdit';
+import {pdCandidate,pdRequest,withReviewMarks} from './pdEdit';
 import type {Draft} from './manualModel';
 const draft:Draft={version:1,heading:'a',overlays:[],clips:[{id:'x',name:'X',path:'uploads/private.mp4',startMs:300,durationMs:5000,fit:true,focusX:.5,cues:[{startMs:200,endMs:700,text:'단어'},{startMs:800,endMs:2000,text:'단어',styleLocked:true}]}]};
 const plan={intent:'a',hook:'h',ending:'e',cuts:[{id:1,from:100,to:2600,accent:'단어',join:'cut' as const,why:'x'}]};
+it('directs attention without restyling reactions and maps review times after reorder and trim',()=>{
+ const beat={focus:'person' as const,atMs:350,evidence:'spoken line',check:'Is the response readable?'};
+ const d={...draft,clips:[draft.clips[0],{...draft.clips[0],id:'y',rate:2}]};
+ const cut={id:1,from:100,to:2600,accent:'단어',join:'cut' as const,why:'reaction',beat};
+ const p={intent:'i',hook:'h',ending:'e',cuts:[{...cut,id:2},cut]};
+ const r=pdCandidate(d,p,false,{split:true});
+ expect(r.screening.map(x=>[x.clip,x.outputMs,x.sourceMs])).toEqual([['y',250,1000],['x',2750,650]]);
+ expect(r.next.clips[0].cues[0].typography).toBeUndefined();
+ expect(r.accents).toHaveLength(0);
+ const marked=withReviewMarks(r);
+ expect(marked.markers?.map(m=>m.at)).toEqual([250,2750]);
+ expect(marked.markers?.[0].label).toBe(beat.check);
+ expect(r.next.markers).toBeUndefined();
+ expect(withReviewMarks({...r,next:marked}).markers).toEqual(marked.markers);
+ expect(()=>pdCandidate(d,{...p,cuts:[{...cut,beat:{...beat,atMs:2600}}]})).toThrow();
+});
 it('only sends text, respects locks, keeps overlays and rejects invalid AI cuts',()=>{
  expect(JSON.stringify(pdRequest(draft,'none','go',true))).not.toContain('private.mp4');
  const {next}=pdCandidate(draft,plan);

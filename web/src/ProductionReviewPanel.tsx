@@ -1,0 +1,96 @@
+import {useEffect,useRef,useState,useMemo} from 'react'
+import {advance,begin,canProduce,editDigest,type Book,type Finding,type Brief} from './productionReview'
+import type {Production} from './production'
+import {localId} from './localMedia'
+import './productionReview.css'
+
+const name=(id:string)=>'neko.review.v1.'+id
+export function permitted(id:string){
+ try{const raw=localStorage.getItem(name(id));return !raw||canProduce(JSON.parse(raw))}catch{return false}
+}
+const phases={draft:['기획 작성','Draft'],review:['승인 대기','Awaiting approval'],approved:['제작 승인','Approved'],screening:['시사 중','Screening'],revise:['수정 필요','Revise'],verified:['최종 확인 대기','Awaiting sign-off'],complete:['완료','Complete']}
+export function ProductionReview({id,title,production,ko,edit}:{id:string;title?:string;production?:Production;ko:boolean;edit:string}){
+ const t=(k:string,e:string)=>ko?k:e
+ const questions=useMemo(()=>{
+  try{
+   const markers=JSON.parse(edit).draft?.markers??[];
+   return (markers as {id:string;label:string;at:number}[]).filter(m=>m.id.startsWith('pd-review:'));
+  }catch{return []}
+ },[edit]);
+ const key=name(id),video=useRef<HTMLVideoElement>(null)
+ const [raw,store]=useState(()=>localStorage.getItem(key))
+ const [book,set]=useState<Book>(()=>raw?JSON.parse(raw):begin({title:production?.title||title||'',goal:production?.idea||'',scenes:production?.scenes?.length?production.scenes.map(s=>({id:s.id,seconds:Math.ceil(production.targetSeconds/production.scenes.length),intent:s.title+' · '+s.summary})):[{id:'s1',seconds:10,intent:''}]}))
+ const work=key+'.draft'
+ const [saved]=useState(()=>{try{const d=JSON.parse(localStorage.getItem(work)||'null');return d?.revision===book.log.length?d:null}catch{return null}})
+ const [plan,update]=useState<Brief>(saved?.plan??book.plan),[note,say]=useState<string>(saved?.note??''),[error,fail]=useState(''),[url,preview]=useState(''),[digest,stamp]=useState('')
+ const [rows,find]=useState<Finding[]>(saved?.rows??[]),[busy,wait]=useState(false)
+ const [editing,open]=useState(book.phase==='draft')
+ const active=!!raw,current=book.phase
+ useEffect(()=>{
+  try{
+   if(localStorage.getItem(key)===raw&&(note||rows.length||plan!==book.plan)){
+    localStorage.setItem(work,JSON.stringify({revision:book.log.length,plan,note,rows}))
+   }
+  }catch{fail(t('초안을 저장할 수 없어요.','Draft could not be saved.'))}
+ },[note,rows,plan,book,raw,key,work,ko])
+ const stale=!!book.print&&book.print.edit!==digest
+ const save=(action:Parameters<typeof advance>[1])=>{
+   try{
+    if(localStorage.getItem(key)!==raw){fail(t('다른 창에서 변경됨 · 다시 열어주세요','Changed in another tab. Reopen first.'));return false}
+    const next=advance(book,action),json=JSON.stringify(next)
+    localStorage.setItem(key,json);store(json);set(next);say('');fail('');return true
+   }catch{fail(t('빈 항목·시간·저장 공간을 확인하세요.','Check required fields, timing and storage.'));return false}
+ }
+ useEffect(()=>{let live=true;stamp('');if(active)void editDigest(edit).then(v=>{if(live)stamp(v)});return()=>{live=false}},[edit,active])
+ useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url])
+ const live=useRef(edit);live.current=edit
+ async function attach(file:File){
+   const u=URL.createObjectURL(file)
+   wait(true)
+   try{
+    const v=document.createElement('video');v.preload='metadata'
+    const ready=new Promise<void>((resolve,reject)=>{v.onloadedmetadata=()=>resolve();v.onerror=reject})
+    v.src=u
+    const [content]=await Promise.all([localId(file),ready])
+    if(live.current!==edit||!digest)throw Error()
+    const hash=content.slice(6,70)
+    const existing=book.print?.hash===hash&&book.print.edit===digest&&current==='screening'
+    if(!existing&&!save({type:'attach',print:{hash,name:file.name,seconds:v.duration,edit:digest}})){URL.revokeObjectURL(u);return}
+    preview(u);if(!existing||!rows.length)find(book.plan.scenes.map(s=>({id:s.id,at:0,note:'',verdict:'hold'})));fail('')
+   }catch{URL.revokeObjectURL(u);fail(t('출력 파일 또는 편집본을 확인하세요','Check output file and edit'))}finally{wait(false)}
+ }
+ const patch=(i:number,p:Partial<Finding>)=>find(rows.map((r,j)=>i===j?{...r,...p}:r))
+ const put=(i:number,p:Partial<Brief['scenes'][number]>)=>update({...plan,scenes:plan.scenes.map((s,j)=>i===j?{...s,...p}:s)})
+ const can=canProduce(book)
+ return <details className="pd-review">
+ <summary>{t('제작 검토','Production review')} · {active?'v'+book.version+' '+phases[current][ko?0:1]:t('시작','Start')}</summary>
+ <small>{t('이 브라우저에 저장 · 기획 검토를 요청하면 승인 전까지 편집기 출력이 보류됩니다.','Saved in this browser. Submitting a plan holds editor exports until approved.')}</small>
+ {editing?<><input aria-label={t('제목','Title')} value={plan.title} onChange={e=>update({...plan,title:e.target.value})}/>
+ <textarea placeholder={t('관객에게 남길 감정과 마지막 장면','Audience, intent and ending')} value={plan.goal} onChange={e=>update({...plan,goal:e.target.value})}/>
+ {plan.scenes.map((s,i)=><div key={s.id}><label>#{i+1} · {t('초','seconds')} <input type="number" min="1" value={s.seconds} onChange={e=>put(i,{seconds:+e.target.value})}/></label>
+ <textarea value={s.intent} placeholder={t('장면 목적 · 화면 · 소리 · 검수 기준','Purpose · picture · sound · checks')} onChange={e=>put(i,{intent:e.target.value})}/>
+ <button disabled={plan.scenes.length===1} onClick={()=>update({...plan,scenes:plan.scenes.filter(x=>x!==s)})}>{t('씬 삭제','Remove scene')}</button></div>)}
+ <button onClick={()=>update({...plan,scenes:[...plan.scenes,{id:crypto.randomUUID(),seconds:10,intent:''}]})}>+ {t('씬','Scene')}</button></>:<>
+ <strong>{book.plan.title}</strong><p>{book.plan.goal}</p>
+ {book.plan.scenes.map((s,i)=><p key={s.id}>#{i+1} · {s.seconds}s　{s.intent}</p>)}</>}
+ <small>{plan.scenes.length} {t('씬','scenes')} · {plan.scenes.reduce((n,s)=>n+s.seconds,0)}s</small>
+ {can&&book.print&&<small>{book.print.name} · {book.print.seconds.toFixed(1)}s {stale&&t('· 편집 변경 · 재검수 필요','· Edit changed · review again')}</small>}
+ {can&&<label>{t('현재 편집본의 출력 영상 연결 (로컬)','Attach this edit’s render (local)')}<input type="file" disabled={busy||!digest} accept="video/*" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void attach(f)}}/></label>}
+ {url&&current==='screening'&&!stale&&<>
+ <video src={url} ref={video} controls playsInline/>
+ {!!questions.length&&<details open><summary>{t('연출 시사 질문','Direction checks')}</summary>
+ {questions.map(m=><button key={m.id} type="button" disabled={m.at>=book.print!.seconds*1000} onClick={()=>{const v=video.current;if(v){v.pause();v.currentTime=m.at/1000}}}>{(m.at/1000).toFixed(2)}s · {m.label}</button>)}</details>}
+ {rows.map((r,i)=><div key={r.id}><strong>#{i+1} {plan.scenes[i].intent}</strong>
+ <button onClick={()=>patch(i,{at:video.current?.currentTime??0})}>{t('시점 기록','Mark time')} · {r.at.toFixed(2)}s</button>
+ <select value={r.verdict} onChange={e=>patch(i,{verdict:e.target.value as Finding['verdict']})}><option value="hold">{t('보류','Hold')}</option><option value="revise">{t('수정','Revise')}</option><option value="pass">{t('통과','Pass')}</option></select>
+ <textarea placeholder={t('근거 · 수정점','Evidence · fixes')} value={r.note} onChange={e=>patch(i,{note:e.target.value})}/></div>)}</>}
+ <textarea value={note} onChange={e=>say(e.target.value)} placeholder={editing?t('PD 사전 검토 · 도입, 전환, 결말과 위험 요소','PD review: opening, turn, ending, risks'):t('판정 이유 · 합의 내용','Decision and rationale')}/>
+ {editing?<button onClick={()=>{if(save({type:'submit',plan,note}))open(false)}}>{t('검토안 제출','Submit for approval')}</button>:<>
+ {current==='review'&&<button onClick={()=>save({type:'approve',note})}>{t('이 기획 승인','Approve this plan')}</button>}
+ {can&&current==='screening'&&url&&!stale&&<button onClick={()=>save({type:'review',findings:rows,note})}>{t('시사 판정 기록','Record review')}</button>}
+ {current==='verified'&&!stale&&<button onClick={()=>save({type:'finish',note})}>{t('최종 승인','Sign off')}</button>}
+ <button disabled={busy} onClick={()=>{if(save({type:'return',note})){open(true);find([]);preview('')}}}>{t('기획 수정으로 되돌리기','Reopen planning')}</button></>}
+ {!!error&&<small role="alert">{error}</small>}
+ {active&&<details><summary>{t('판정 이력','Review history')}</summary>{book.log.slice().reverse().map((l,i)=><div key={i}><b>v{l.version} · {phases[l.phase][ko?0:1]}</b><small>{new Date(l.date).toLocaleString()}</small>{l.plan&&<details><summary>{l.plan.title}</summary><p>{l.plan.goal}</p>{l.plan.scenes.map(s=><p key={s.id}>{s.seconds}s · {s.intent}</p>)}</details>}<p>{l.note}</p>{l.findings?.map(r=><small key={r.id}>{r.at.toFixed(2)}s · {r.verdict} · {r.note}</small>)}</div>)}</details>}
+ </details>
+}

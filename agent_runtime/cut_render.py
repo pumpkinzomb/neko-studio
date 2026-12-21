@@ -539,7 +539,10 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
         animate=end-start>=round(.30*plan.fps)
         step_frames=max(1,round(.065*plan.fps))
         intro=3*step_frames if motion in ('pop','rise') and animate else 0
-        outro=min(max(0,end-start-intro-1),round(.12*plan.fps)) if animate and typography.get('exit') else 0
+        exit_ms=typography.get('exitMs',120)
+        if type(exit_ms) is not int or exit_ms not in (120,240,400,600):
+            raise ValueError('Invalid caption fade length')
+        outro=min(max(0,end-start-intro-1),round(exit_ms*plan.fps/1000)) if animate and typography.get('exit') else 0
         if intro or outro:
             if reused and not social:
                 with Image.open(work / name) as saved:
@@ -568,7 +571,10 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
         for step in range(outro):
             anim=base.copy()
             p=patch.copy()
-            p.putalpha(p.getchannel('A').point(lambda a:int(a*(outro-step)/(outro+1))))
+            fraction=(outro-step)/(outro+1)
+            if 'exitMs' in typography:
+                fraction=fraction*fraction*(3-2*fraction)
+            p.putalpha(p.getchannel('A').point(lambda a:int(a*fraction)))
             anim.alpha_composite(p,(left,top))
             part=f'out_{n}_{step}.png'
             anim.save(work/part,compress_level=2)
