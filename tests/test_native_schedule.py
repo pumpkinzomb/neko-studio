@@ -11,7 +11,8 @@ pytestmark = pytest.mark.skipif(not ns._scheduler() or not ns._piece_builder(), 
 
 
 @pytest.mark.parametrize("fps", [24, 25, 30, 50, 60])
-def test_range(tmp_path, monkeypatch, fps):
+@pytest.mark.parametrize("captioned", [False, True])
+def test_range(tmp_path, monkeypatch, fps, captioned):
     if not shutil.which("ffmpeg"):
         pytest.skip("Needs FFmpeg")
     src = tmp_path / "source.mov"
@@ -22,8 +23,13 @@ def test_range(tmp_path, monkeypatch, fps):
     monkeypatch.delenv("NEKO_PREVIEW_ENCODER", raising=False)
     key = local_render.media_id(src)
     shots = [dict(path=key, startMs=i*250, durationMs=250, gain=80+i) for i in range(16)]
+    for i in ((0, 4, 6, 14) if captioned else ()):
+        shots[i]['cues'] = [dict(startMs=0, endMs=240, text=f"질문 {i}")]
     look = dict(output=dict(fps=fps), timelineMs=4000, style="plain", layers=[], framing=[None]*16,
                 renderRange=dict(startFrame=fps+1, endFrame=fps*2-1))
+    look["safe"] = dict(top=.05, bottom=.05, left=.04, right=.04)
+    if captioned:
+        look["framing"][6] = {"x": .5, "y": .45}
     job = dict(shots=shots, transitions=[dict(type="cut")]*15, look=look)
     calls = []
     encode = cut._shot_pieces
@@ -35,19 +41,26 @@ def test_range(tmp_path, monkeypatch, fps):
     monkeypatch.setattr(cut, "_shot_pieces", record)
     outputs = []
     window = ns.window
+    write_track = cut._write_caption_track
     def full(plan, bounds):
         return plan, bounds, 0
     for mode in ["python", "full", "rust"]:
         # Full native render without window pruning: control for batching and parallelism.
         monkeypatch.setattr(ns, "window", full if mode == "full" else window)
         monkeypatch.setenv("NEKO_FRAME_ENGINE", "rust" if mode == "full" else mode)
+        def track(plan, work, settings, region):
+            result = write_track(plan, work, settings, region if mode == "rust" else None)
+            if mode == "rust" and captioned:
+                assert len(region) == 4
+            return result
+        monkeypatch.setattr(cut, "_write_caption_track", track)
         calls.clear()
         dest = tmp_path / (mode + ".mp4")
         start = time.monotonic()
         info = local_render.run_payload(dict(version=2, job=job), [src], dest, preview=True)
         print(f"{fps}fps {mode} {time.monotonic()-start:.3f}s shots={len(calls)}")
         assert len(calls) == (4 if mode == "rust" else 16)
-        outputs.append((info["durationMs"], hashlib.sha256(dest.read_bytes()).digest()))
+        outputs.append((info["cues"], info["durationMs"], hashlib.sha256(dest.read_bytes()).digest()))
     assert outputs[0] == outputs[1] == outputs[2]
 
 
@@ -95,3 +108,12 @@ def test_batch_boundaries_and_fallback(monkeypatch):
         ns.schedule(plan, sources, False)
     monkeypatch.setenv("NEKO_FRAME_ENGINE", "auto")
     assert list(ns.encoder_groups(plan, sources, False, cut._groups)) == expected
+
+
+def test_disk_budget_keeps_reserve(monkeypatch):
+    from agent_runtime.piece_cache import cache_budget
+    from types import SimpleNamespace
+    gib = 1024**3
+    for free, budget in [(5, 0), (48, 4), (120, 8)]:
+        monkeypatch.setattr(shutil, 'disk_usage', lambda root: SimpleNamespace(total=460*gib, free=free*gib))
+        assert cache_budget('.') == budget*gib

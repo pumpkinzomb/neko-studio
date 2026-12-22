@@ -415,3 +415,42 @@ export function timelineIssues(d){
   if(!out.length&&arrangeTimeline(d.clips).total>3600000)out.push('the main track is longer than one hour');
   return out;
 }
+
+// Advisory only: time without text is not evidence of missing speech.
+// Measure in output time, including overlaps at transitions. Never retime
+// or rewrite a speaker's words based on these heuristics.
+export function captionAudit(d){
+  const {starts,total}=arrangeTimeline(d.clips);
+  const normalize=t=>t.replace(/\s+/gu,'');
+  const heading=normalize(d.heading||'');
+  const findings=[],gaps=[];
+  let count=0,covered=0,end=0,issues=0;
+  function gap(a,b){
+    if(b-a<8000)return;
+    gaps.push({startMs:a,endMs:b});
+    gaps.sort((x,y)=>(y.endMs-y.startMs)-(x.endMs-x.startMs));
+    if(gaps.length>6)gaps.pop();
+  }
+  function flag(q,reason){
+    issues++;
+    if(findings.length<24)findings.push({clip_id:q.id,cue_index:q.index,atMs:q.start,reason});
+  }
+  const cues=d.clips.flatMap((c,i)=>c.cues.map((q,index)=>({
+    id:c.id,index,start:starts[i]+q.startMs,end:starts[i]+q.endMs,text:q.text
+  }))).sort((a,b)=>a.start-b.start);
+  for(const q of cues){
+    const text=normalize(q.text),ms=q.end-q.start;
+    if(heading&&heading===text)flag(q,'repeats_persistent_heading');
+    if(q.start<end)flag(q,'overlap');
+    else if(count&&q.start>end&&q.start-end<120)flag(q,'brief_blank');
+    if(ms<800||Array.from(text).length*1000>ms*14)flag(q,'short_read');
+    gap(end,q.start);
+    covered+=Math.max(0,q.end-Math.max(end,q.start));
+    end=Math.max(end,q.end);
+    count++;
+  }
+  gap(end,total);
+  return {cueCount:count,visibleMs:covered,totalMs:total,persistentHeading:!!heading,
+    issueCount:issues,findings,longestUncaptioned:gaps,
+    guidance:'Check gaps against speech before adding dialogue. Verify timing, titles and placement on actual frames. Advisory only.'};
+}

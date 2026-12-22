@@ -64,7 +64,15 @@ def window(plan, bounds):
     delta = plan.shots[begin].start_frame
     shots = tuple(replace(s, index=i, start_frame=s.start_frame-delta)
                   for i, s in enumerate(plan.shots[begin:end]))
-    sub = replace(plan, shots=shots, transitions=plan.transitions[begin:end-1],
+    # Keep complete shots so captions crossing the requested range retain
+    # their animation phase. Shift on the frame grid, not rounded ms.
+    from .cut_render import _ms_to_frames, _frames_to_ms
+    def shift(ms):
+        return _frames_to_ms(_ms_to_frames(ms, plan.fps) - delta, plan.fps)
+    limit = shots[-1].start_frame + shots[-1].frames
+    cues = tuple(replace(c, start_ms=shift(c.start_ms), end_ms=shift(c.end_ms))
+                 for c in plan.cues if delta <= _ms_to_frames(c.start_ms, plan.fps) < delta + limit)
+    sub = replace(plan, shots=shots, cues=cues, transitions=plan.transitions[begin:end-1],
                   total_frames=shots[-1].start_frame + shots[-1].frames)
     return sub, (bounds[0]-delta, bounds[1]-delta), begin
 

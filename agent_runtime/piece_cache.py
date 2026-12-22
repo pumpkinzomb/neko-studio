@@ -9,7 +9,19 @@ import shutil
 import tempfile
 
 
-_LIMIT = 2 * 1024**3
+_GIB = 1024**3
+
+
+def cache_budget(root):
+    # Leave headroom for the active render and OS. A full disk must not
+    # trigger a fallback copy of a multi-GB intermediate.
+    try:
+        usage = shutil.disk_usage(root)
+    except OSError:
+        return 0
+    reserve = min(8 * _GIB, usage.total // 10)
+    return min(8 * _GIB, max(0, usage.free - reserve) // 10)
+
 _ENTRY = re.compile(r'[0-9a-f]{64}-[0-9a-f]{64}\.mov')
 
 
@@ -24,6 +36,7 @@ class PieceCache:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.root.is_symlink():
             raise OSError('Unsafe cache')
+        self.limit = cache_budget(self.root)
         self.media = {str(path): key for key, path in media.items()}
         info = Path(binary).stat()
         self.profile = (binary, info.st_size, info.st_mtime_ns, plan.width, plan.height,
@@ -63,7 +76,7 @@ class PieceCache:
         if not key:
             return
         try:
-            if src.stat().st_size > _LIMIT:
+            if src.stat().st_size > min(self.limit, cache_budget(self.root)):
                 return
             dest = self.root / (key + '-' + _digest(src) + '.mov')
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
@@ -83,7 +96,7 @@ class PieceCache:
                 if _ENTRY.fullmatch(path.name) and not path.is_symlink() and path.is_file():
                     info = path.stat()
                     entries.append((info.st_mtime_ns, info.st_size, path))
-            for path in expired(entries, _LIMIT):
+            for path in expired(entries, min(self.limit, cache_budget(self.root))):
                 path.unlink(missing_ok=True)
         except OSError:
             pass

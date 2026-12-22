@@ -1,3 +1,4 @@
+import {hasCutFrame,waitForCutFrame} from './cutHandoff';
 import {usePlaybackProxy} from './usePlaybackProxy';
 import {useLayoutEffect as useStageLayout} from 'react';
 import {ProductionReview} from './ProductionReviewPanel';
@@ -117,12 +118,39 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        if(!item)return;
        if(stopped||urls.current.has(path))URL.revokeObjectURL(item.url);
        else {sessionFiles?.set(path,file);urls.current.set(path,item);setLocal([...urls.current.values()])}
-     },report).catch(()=>{/* Keep manual relinking available. */});
+     },report,item=>{
+       if(stopped||urls.current.has(item.path))return;
+       urls.current.set(item.path,item);setLocal([...urls.current.values()]);
+     }).catch(()=>{/* Keep manual relinking available. */});
      if(!stopped)setIssues(prev=>Object.fromEntries(Object.entries(prev).map(([k,v])=>[k,v==='checking'?'unknown':v])));
    }
    void reconnect();
    return()=>{stopped=true;controller.abort()};
  },[active,ready,grantKey,linkRetry]);
+ // Keep leases alive only for a visible editor. On wake, re-acquire
+ // expired leases without replacing files linked manually in the meantime.
+ useEffect(()=>{
+   const streams=local.filter(a=>a.url.startsWith('http://127.0.0.1:')&&linked.includes(a.path));
+   if(!active||!streams.length)return;
+   const controller=new AbortController();
+   const refresh=async()=>{
+     if(document.hidden)return;
+     for(const item of streams){
+       let status=0;
+       try{
+         status=(await fetch(item.url,{method:'HEAD',signal:controller.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'})).status;
+       }catch{/* renderer may have restarted */}
+       if(controller.signal.aborted)return;
+       if((status===0||[404,409,410].includes(status))&&urls.current.get(item.path)===item){
+         urls.current.delete(item.path);
+         setLocal([...urls.current.values()]);recheckLinks(n=>n+1);
+       }
+     }
+   };
+   const timer=setInterval(refresh,10*60_000);
+   document.addEventListener('visibilitychange',refresh);
+   return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',refresh)};
+ },[active,local,grantKey]);
  async function replaceOriginal(path:string,file:File){
    if(progress||reading.current||!missingLocal.includes(path))return;
    const [item]=await linkLocal([file]);
@@ -163,7 +191,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [progress,status]=useState(''),[err,fail]=useState(''),[links,link]=useState<{label:string;url:string}[]>([]);
  const [snapGrid,gridOn]=useState(()=>localStorage.getItem('neko.stage.snap')!=='off');
  const [guide,guideOn]=useState(true);
- const pauseStage=()=>{run(false);video.current?.pause()};
+ const waitingCut=useRef<null|(()=>void)>(null);
+ const cancelCut=()=>{waitingCut.current?.();waitingCut.current=null};
+ const pauseStage=()=>{cancelCut();run(false);video.current?.pause()};
  const [view,show]=useState<Target>('none');
  const [dimensions,setDimensions]=useState<{url:string;ratio:number;edge:number}>();
  const first=media.find(f=>f.path===draft.clips[0]?.path)?.url;
@@ -177,6 +207,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    };
    if(el instanceof HTMLImageElement)el.onload=measure;
    else{el.preload='metadata';el.onloadedmetadata=measure}
+   if(first.startsWith('http://127.0.0.1:'))el.crossOrigin='anonymous';
    el.src=first;
    return()=>{live=false;el.removeAttribute('src');if(el instanceof HTMLVideoElement)el.load()};
  },[first]);
@@ -213,6 +244,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [audioMaps,setAudioMaps]=useState<Record<string,import('./musicMap').MusicMap|null>>({});
  const current=assets.find(f=>f.path===c?.path);
  const playback=usePlaybackProxy(current?.kind==='video'?current.url:undefined,active);
+ const standby=useRef<HTMLVideoElement>(null);
+ const upcoming=clips[index+1];
+ const nextAsset=active&&upcoming?assets.find(f=>f.path===upcoming.path&&f.kind==='video'):undefined;
+ const nextUrl=nextAsset&&nextAsset.path===current?.path?playback.url:nextAsset?.url;
  const control=usePreviewLevel(active);
  const [choice,offer]=useState<{local:Draft;server:Draft;revision:number;showServer:boolean}>();
  const [reviewStatus,reportReview]=useState('');
@@ -475,6 +510,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    if(i>=0)jump(layout.starts[i]+offset);
  }
  function jump(ms:number,play=false,next=clips,limit=total){
+   cancelCut();
    if(!next.length)return;
    selectSource(undefined);setFocus('clip');
    const {starts}=arrangement(next);
@@ -505,35 +541,61 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    // Publish the same actions to both the node canvas and the order list.
    return publish({id,clips,index,pick:i=>jump(starts[i]),move:(a,b)=>{if(!progress)move(a,b)},join});
  },[active,ready,id,draft,index,progress]);
+ useStageLayout(()=>cancelCut,[active,playAll,index,c?.id,c?.startMs,c?.durationMs,upcoming?.id,upcoming?.startMs,nextUrl,playback.url,tail]);
  function advance(){
-   if(playAll&&index+1<clips.length){pending.current=0;seek(0);pick(index+1)}
+   if(waitingCut.current)return;
+   if(playAll&&index+1<clips.length){
+     const commit=()=>{waitingCut.current=null;pending.current=0;seek(0);pick(index+1)};
+     const next=standby.current;
+     if(video.current&&next&&upcoming&&nextUrl&&!hasCutFrame(next,upcoming.startMs/1000)){
+       // Freeze the outgoing decoder, including its audio. Do not replace
+       // it with a blank element while the next source is still seeking.
+       video.current.pause();
+       if(next.error){run(false);fail(t('다음 클립을 불러올 수 없어요.','Cannot load the next clip.'));return}
+       waitingCut.current=waitForCutFrame(next,upcoming.startMs/1000,commit,()=>{
+         waitingCut.current=null;run(false);
+         fail(t('다음 클립을 준비하지 못했어요. 원본 연결을 확인해 주세요.','Next frame unavailable. Check the source connection.'));
+       });
+       return;
+     }
+     commit();
+   }
    else if(playAll&&total>mainEnd)seek(mainEnd-before);
    else run(false)
  }
- useEffect(()=>{
+ // The second decoder stays paused and muted at the next in-point.
+ // It becomes the first child on advance; never seek a primed frame twice.
+ useStageLayout(()=>{
+   const el=standby.current;
+   if(!el||!upcoming||!nextUrl)return;
+   el.pause();
+   el.muted=true;
+   const target=upcoming.startMs/1000;
+   const prime=()=>{if(Math.abs(el.currentTime-target)>.001)el.currentTime=target};
+   if(el.readyState>=1)prime();
+   else el.addEventListener('loadedmetadata',prime,{once:true});
+   return()=>el.removeEventListener('loadedmetadata',prime);
+ },[index,upcoming?.startMs,nextUrl,current?.url,tail]);
+ const previousSource=useRef('');
+ useStageLayout(()=>{
+   const sourceKey=JSON.stringify([index,c?.id,c?.startMs,c?.rate,current?.url]);
+   const sameSource=previousSource.current===sourceKey;
+   previousSource.current=sourceKey;
    // A local file may arrive after the viewer has already scrubbed into this clip.
    if(reviewOnly&&c?.path.startsWith('local/')&&!current)return;
-   const offset=reviewOnly?time:pending.current;pending.current=0;
+   const offset=reviewOnly||sameSource?time:pending.current;pending.current=0;
    if(!reviewOnly)seek(offset);
    if(c&&video.current){
      video.current.preservesPitch=true;
      video.current.playbackRate=c.rate??1;
-     video.current.currentTime=(c.startMs+offset*(c.rate??1))/1000;
+     const target=(c.startMs+offset*(c.rate??1))/1000;
+     if(Math.abs(video.current.currentTime-target)>.001)video.current.currentTime=target;
    }
- },[c?.id,c?.startMs,c?.rate,current?.url]);
+ },[c?.id,c?.startMs,c?.rate,current?.url,index,playback.url,tail]);
  // NLE keys (timelineKeys.ts). Undo/redo stay with the history hotkey above; zoom lives in TrackStack.
  const [shuttleRate,setShuttleRate]=useState(1);
- // A proxy is a different encoding of the same source, not a new timeline clip.
- useStageLayout(()=>{
-   const el=video.current;
-   if(!el||!playback.url||el.getAttribute('src')===playback.url)return;
-   const position=el.currentTime;
-   el.src=playback.url;
-   el.currentTime=position;
-   el.playbackRate=(c?.rate??1)*shuttleRate;
-   el.volume=loudness;
- },[playback.url,c?.id,tail]);
- useEffect(()=>{if(video.current)video.current.playbackRate=(c?.rate??1)*shuttleRate},[shuttleRate,c?.id,c?.rate,current?.url]);
+ // A proxy change preserves the clip-relative playhead above.
+ useEffect(()=>{if(video.current)video.current.playbackRate=(c?.rate??1)*shuttleRate},[shuttleRate,c?.id,c?.rate,current?.url,playback.url]);
  const [help,setHelp]=useState(false);
  const {message:spoken,announce}=useTimeAnnouncer(output.fps);
  const go=(ms:number)=>{jump(ms);announce(Math.max(0,Math.min(ms,total)))};
@@ -576,16 +638,29 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    }
    if(v){
      v.play().catch(e=>{if(e.name!=='AbortError')run(false)});
-     if(!draft.overlays?.some(x=>x.keyframes?.length)&&!c.cues.some(q=>q.typography?.intro||q.typography?.exit)&&!(draft.fadeOutMs&&index===clips.length-1))return;
-     let id=0;
-     const tick=()=>{if(!v.paused)seek(Math.max(0,Math.min(c.durationMs,(v.currentTime*1000-c.startMs)/(c.rate??1))));id=requestAnimationFrame(tick)};
+     const animated=draft.overlays?.some(x=>x.keyframes?.length)||c.cues.some(q=>q.typography?.intro||q.typography?.exit)||(draft.fadeOutMs&&index===clips.length-1);
+     const cut=c.durationMs-(transitions[index]?.durationMs||0);
+     // timeupdate may arrive a quarter second late. Check the media clock
+     // every paint but only rerender animated tracks and cue boundaries.
+     let id=0,last=time;
+     const edges=c.cues.flatMap(q=>[q.startMs,q.endMs]);
+     const tick=()=>{
+       if(v!==video.current)return;
+       if(!v.paused&&!v.seeking){
+         const ms=Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1));
+         if(ms>=cut){v.pause();seek(cut);advance();return}
+         if(animated||edges.some(t=>last<t&&ms>=t))seek(ms);
+         last=ms;
+       }
+       id=requestAnimationFrame(tick);
+     };
      id=requestAnimationFrame(tick);
      return ()=>cancelAnimationFrame(id);
    }
    const origin=performance.now()-time;
    const timer=setInterval(()=>{const elapsed=performance.now()-origin;if(elapsed>=c.durationMs-(transitions[index]?.durationMs||0))advance();else seek(elapsed)},50);
    return()=>clearInterval(timer);
- },[active,playAll,c?.id,c?.rate,current?.url,playback.url,tail,total]);
+ },[active,playAll,c?.id,c?.rate,current?.url,playback.url,tail,total,c?.startMs,c?.durationMs,c?.cues,transitions[index]?.durationMs]);
  useEffect(()=>{if(active)pool(files)},[active,files]);
  const [checks,review]=useState<string[]>([]);
  const [proof,proofUrl]=useState('');
@@ -837,7 +912,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?<video key={c.id} ref={video} src={current.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={advance} onTimeUpdate={e=>{const v=e.currentTarget;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:current?<img src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
+ {current?.kind==='video'?[<video key={index%2} ref={video} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={playback.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={e=>{if(e.currentTarget===video.current)advance()}} onTimeUpdate={e=>{const v=e.currentTarget;if(v!==video.current||v.seeking)return;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>,
+ nextUrl&&<video key={1-index%2} ref={standby} aria-hidden="true" tabIndex={-1} muted playsInline preload="auto"
+   crossOrigin={nextUrl.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={nextUrl}
+   style={{position:'absolute',opacity:0,pointerEvents:'none',width:'100%',height:'100%',top:0,left:0}}/>]:current?<img crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
@@ -845,7 +923,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      level={control.level} track={track} playing={playAll&&active} pause={pauseStage}
      put={next=>updateLayer({inserts:layer.inserts?.map((item,j)=>i===j?next:item)})}/>:null;
  })}
- {c?.fx?.map((f,i)=>f.kind==='image'&&time>=f.at&&time<Math.min(c.durationMs,f.at+f.duration)?<img key={i} className="mx-sticker" src={assets.find(a=>a.path===f.path)?.url} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'center']}}/>:null)}
+ {c?.fx?.map((f,i)=>f.kind==='image'&&time>=f.at&&time<Math.min(c.durationMs,f.at+f.duration)?<img key={i} crossOrigin="anonymous" className="mx-sticker" src={assets.find(a=>a.path===f.path)?.url} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'center']}}/>:null)}
  {c?.fx?.map((f,i)=>f.kind==='badge'&&time>=f.at&&time<f.at+f.duration?<span className="mx-badge" key={i} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'bottom']}}>{f.label}</span>:null)}
  {cue&&<StageItem typography={cue.typography} key={c.id+':'+cue.startMs} label={t('대사','Dialogue')} pause={pauseStage} point={cue.point}
  style={{...captionStyle(cue,safe),...typeStyle(cue.typography),...captionMotion(cue.typography,time-cue.startMs,cue.endMs-cue.startMs,playAll),left:'50%',right:'auto',transform:'translateX(-50%)'}} text={cue.text}

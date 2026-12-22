@@ -272,6 +272,41 @@ describe('serve', () => {
 });
 
 describe('play links (results.mjs)', () => {
+  it('streams verified ranges above 512 MiB without reusing the grant',async()=>{
+    const d=await sub('source-stream'), origin='https://studio.test';
+    let time=0;
+    const server=createResultServer({origin,now:()=>time});
+    const file=path.join(d,'long.mp4'),token='b'.repeat(64),boundary=512*1024**2;
+    const fd=await (await import('node:fs/promises')).open(file,'w');
+    try{await fd.write(Buffer.from('abcdef'),0,6,boundary-2)}finally{await fd.close()}
+    const id=await mediaId(file);
+    try{
+      await server.start();
+      server.grantSources({token,ids:[id]},[d]);
+      const base='http://127.0.0.1:'+server.port;
+      const grant=()=>fetch(base+'/source/'+token+'/'+id.slice(6)+'?stream=1',{headers:{origin}});
+      const r=await grant();
+      assert.equal(r.status,204);
+      assert.equal(Number(r.headers.get('x-source-size')),boundary+4);
+      assert.equal((await grant()).status,404);
+      const url=base+'/stream/'+r.headers.get('x-source-stream')+'/'+id.slice(6);
+      const get=range=>fetch(url,{headers:{origin,range}});
+      assert.equal((await fetch(url,{headers:{origin:'https://other.test'}})).status,403);
+      const part=await get('bytes='+(boundary-1)+'-'+(boundary+1));
+      assert.equal(part.status,206);
+      assert.equal(part.headers.get('content-type'),'video/mp4');
+      assert.equal(await part.text(),'bcd');
+      assert.equal(await (await get('bytes=-2')).text(),'ef');
+      assert.equal((await get('bytes='+(boundary+4)+'-')).status,416);
+      assert.equal((await fetch(url,{method:'HEAD',headers:{origin}})).status,200);
+      await writeFile(file,'other');
+      assert.equal((await get('bytes=0-1')).status,409);
+      await rm(file);
+      assert.equal((await get('bytes=0-1')).status,410);
+      time+=31*60000;
+      assert.equal((await get('bytes=0-1')).status,404);
+    }finally{await server.close()}
+  });
   it('limits local originals to the Studio origin, a single read, exact bytes and expiry',async()=>{
     const d=await sub('originals'), origin='https://studio.test';
     let time=0;
@@ -463,4 +498,23 @@ it('resolves moved content after restart, invalidates same-size replacements and
  await reopen(200);await writeFile(a,'take-two');await utimes(a,time,time);
  assert.equal((await findInFolders([d],new Set([id]),{indexFile:index})).size,0);
  await reopen(409);await rm(a);await reopen(410);
+});
+
+it('reuses playback fingerprints only for the unchanged file identity',async()=>{
+  const {fingerprint}=await import('../media.mjs');
+  const {open}=await import('node:fs/promises');
+  const d=await sub('fingerprints'), file=path.join(d,'movie.mp4');
+  await writeFile(file,'original');
+  const id=await mediaId(file);
+  const fd=await open(file,'r');
+  try{
+    let reads=0;
+    const counted={stat:opts=>fd.stat(opts),read(...args){reads++;return fd.read(...args)}};
+    assert.equal('local/'+(await fingerprint(counted,true)).hex+'.mp4',id);
+    assert.equal(reads,0);
+    await writeFile(file,'modified');
+    const changed=await fingerprint(counted,true);
+    assert.notEqual('local/'+changed.hex+'.mp4',id);
+    assert.ok(reads>0);
+  }finally{await fd.close()}
 });

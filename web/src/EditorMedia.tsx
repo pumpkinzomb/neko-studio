@@ -86,8 +86,8 @@ function ImportMenu({t, onLink, onUpload, onTimeline}: {t: T; onTimeline:(file:F
 export function SourcePreview({source,t,add,close}:{source:Artifact;t:T;add:(file:Artifact)=>void;close:()=>void}){
   return <section className="nle-preview">
     <div><strong>{t('원본 미리보기','Source preview')}</strong><button type="button" aria-label={t('미리보기 닫기','Close preview')} onClick={close}>×</button></div>
-    {source.kind==='video'?<video controls playsInline src={source.url} preload="metadata"/>:
-      source.kind==='image'?<img src={source.url} alt={source.name}/>:<audio controls src={source.url} preload="metadata"/>}
+    {source.kind==='video'?<video controls playsInline crossOrigin={source.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={source.url} preload="metadata"/>:
+      source.kind==='image'?<img crossOrigin={source.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={source.url} alt={source.name}/>:<audio controls crossOrigin={source.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={source.url} preload="metadata"/>}
     <small title={source.name}>{source.name}</small>
     {!isSound(source.path)&&<button type="button" onClick={()=>add(source)}><Plus size={14}/>{t('타임라인에 추가','Add to timeline')}</button>}
   </section>;
@@ -173,10 +173,10 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
               onClick={() => select({project, path: f.path})}
               onDoubleClick={() => { if (!sound) add(f); }}>
               <span className="nle-thumb">
-                {f.kind === 'image' ? <img src={f.url} alt="" draggable={false} loading="lazy"/>
+                {f.kind === 'image' ? <img crossOrigin={f.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={f.url} alt="" draggable={false} loading="lazy"/>
                   : sound ? <Music size={22} aria-hidden="true"/>
                     : f.previewUrl ? <img src={f.previewUrl} alt="" draggable={false} loading="lazy"/>
-                      : <video src={f.url + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true"/>}
+                      : <video crossOrigin={f.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={f.url + '#t=0.1'} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true"/>}
                 {isGenerated(f) && <i className="nle-badge"><Sparkles size={10} aria-hidden="true"/>AI</i>}
                 {f.path.startsWith('local/') && <i className="nle-badge is-local" title={t('이 PC의 파일', 'File on this PC')}><HardDrive size={10} aria-hidden="true"/></i>}
                 {f.kind === 'video' && !isGenerated(f) && <Film className="nle-kind" size={12} aria-hidden="true"/>}

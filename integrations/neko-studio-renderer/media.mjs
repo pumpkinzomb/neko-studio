@@ -21,24 +21,57 @@ export class MediaError extends Error {
   constructor(code, message, missing = []) { super(message); this.code = code; this.missing = missing; }
 }
 
+// Keep only leaf digests in memory. This is a hint for playback, never
+// authority for export: each emitted block and final render are verified.
+const fingerprints = new Map();
+let leafCount = 0;
+const maxLeaves = 32768;
+function stamp(s) {
+  return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':');
+}
+export async function fingerprint(handle, reuse=false) {
+  const key=stamp(await handle.stat({bigint:true}));
+  const cached=fingerprints.get(key);
+  if(reuse && cached){
+    fingerprints.delete(key);fingerprints.set(key,cached);
+    return cached;
+  }
+  const outer=createHash('sha256'), leaves=[];
+  const buffer=Buffer.allocUnsafe(BLOCK);
+  let pos=0;
+  for(;;){
+    let filled=0;
+    while(filled<BLOCK){
+      const {bytesRead}=await handle.read(buffer,filled,BLOCK-filled,pos+filled);
+      if(!bytesRead)break;
+      filled+=bytesRead;
+    }
+    if(!filled)break;
+    const leaf=createHash('sha256').update(buffer.subarray(0,filled)).digest();
+    outer.update(leaf);leaves.push(leaf);pos+=filled;
+    if(filled<BLOCK)break;
+  }
+  const after=await handle.stat({bigint:true});
+  if(stamp(after)!==key||BigInt(pos)!==after.size)throw Error('Original changed during scan');
+  const result={hex:outer.digest('hex'),leaves};
+  if(leaves.length && leaves.length<=maxLeaves){
+    leafCount-=fingerprints.get(key)?.leaves.length??0;
+    fingerprints.delete(key);
+    fingerprints.set(key,result);leafCount+=leaves.length;
+    while(leafCount>maxLeaves||fingerprints.size>128){
+      const oldest=fingerprints.keys().next().value;
+      leafCount-=fingerprints.get(oldest).leaves.length;
+      fingerprints.delete(oldest);
+    }
+  }
+  return result;
+}
+
 /** Content id of `file`. `ext` defaults to the file's own extension, lowercased. */
 export async function mediaId(file, ext = path.extname(file)) {
   const handle = await open(file, 'r');
   try {
-    const outer = createHash('sha256');
-    const buffer = Buffer.allocUnsafe(BLOCK);
-    for (;;) {
-      let filled = 0;
-      while (filled < BLOCK) {
-        const {bytesRead} = await handle.read(buffer, filled, BLOCK - filled, null);
-        if (!bytesRead) break;
-        filled += bytesRead;
-      }
-      if (!filled) break;
-      outer.update(createHash('sha256').update(buffer.subarray(0, filled)).digest());
-      if (filled < BLOCK) break;
-    }
-    return 'local/' + outer.digest('hex') + ext.toLowerCase();
+    return 'local/' + (await fingerprint(handle)).hex + ext.toLowerCase();
   } finally {
     await handle.close();
   }

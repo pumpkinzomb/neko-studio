@@ -26,7 +26,7 @@ function TimedMedia({src,at,playing,audio,linked=false,gain,mask,level,rate=1}:{
    if(!playing)v.pause();
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
  },[at,playing,src,gain,audio,linked,rate,level]);
- return <video className="insert-preview" ref={ref} src={src} muted={!audio&&!linked} playsInline
+ return <video crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} className="insert-preview" ref={ref} src={src} muted={!audio&&!linked} playsInline
    onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)v.style.setProperty('--media-ratio',String(v.videoWidth/v.videoHeight))}}
    style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...maskStyle(mask)}}/>;
 }
@@ -45,7 +45,7 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put,level=
    style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask?'size':undefined})}}
    save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:text?Math.round(p.x*100):pos(p.x),y:text?Math.round(p.y*100):pos(p.y)}))}
    text={v.label} limit={100} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
-   {text?v.label:isStill(v.path)?<img draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight)img.style.setProperty('--media-ratio',String(img.naturalWidth/img.naturalHeight))}} style={{objectFit:'contain',pointerEvents:'none',...maskStyle(v.mask)}} alt=""/>:media}
+   {text?v.label:isStill(v.path)?<img crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight)img.style.setProperty('--media-ratio',String(img.naturalWidth/img.naturalHeight))}} style={{objectFit:'contain',pointerEvents:'none',...maskStyle(v.mask)}} alt=""/>:media}
  </StageItem>
 }
 

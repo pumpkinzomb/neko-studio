@@ -28,7 +28,6 @@ import {analyzeInBackground} from './audioAnalysis';
 import {arrangement,type Clip,type Fx} from './manualModel';
 import type {Artifact} from './types';
 export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,energyByUrl,ripple,toggleRipple,importSource,project,fps,pause,draft,commit,busy,clips,assets,at,selected,jump,move,ko,openCaptions}:LaneProps & RangeProps & {dropLayer:(e:React.DragEvent,lane:number,ms:number)=>void;onMaps:(maps:Record<string,MusicMap|null>)=>void;insertion?:number;setFps:(fps:OutputSettings["fps"])=>void;energyByUrl:{current:Record<string,MusicMap|null>};ripple:boolean;toggleRipple:()=>void;importSource:ImportSource;project:string;fps:number;pause:()=>void;clips:Clip[];assets:Artifact[];at:number;selected:number;openCaptions?:()=>void;jump:(n:number)=>void;move:(i:number,j:number)=>void;ko:boolean}){
- const posters=useClipPosters(clips,assets,selected);
  const layers=useMemo(()=>trackView(draft),[draft]);
  const saveLayers:LaneProps['commit']=(view,ms)=>commit(applyTrackView(draft,view),ms);
  const trim=useTrim({fps,draft,commit,busy,ko,at,pause,layers,saveLayers});
@@ -40,7 +39,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    const paths=new Set([...(draft.overlays??[]).map(v=>v.path),...clips.map(c=>c.path)]);
    return JSON.stringify([...new Set(Array.from(paths,path=>{
      const file=byPath.get(path);
-     return file?.kind!=='image'?file?.url:undefined;
+     return file&&file.kind!=='image'&&file.size<=240*1024*1024?file.url:undefined;
    }).filter(Boolean))]);
  },[draft.overlays,clips,byPath]);
  useEffect(()=>{
@@ -66,6 +65,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
  const {starts,transitions,total:mainEnd}=useMemo(()=>arrangement(clips),[clips]);
  const total=layers.clips[0].durationMs;
  const {zoom,width,set:scaleZoom}=useZoom(scroll,at,total);
+ const posters=useClipPosters(clips,assets,selected,scroll,starts,total,zoom,width);
  function clipWave(path:string,sourceMs:number,durationMs:number,muted=true,rate=1,gain=100){
    const file=byPath.get(path);
    const url=file?.kind!=='image'?file?.url:undefined;

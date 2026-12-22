@@ -496,7 +496,7 @@ def _story_entries(entries,plan,work,look):
     return result
 
 
-def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
+def _write_caption_track(plan: CutPlan, work: Path, look=None, region=None) -> Path | None:
     from .social_frame import social_layer
     social = isinstance(look, dict) and look.get("style") in ("social","plain")
     story = look.get("story") if social and look.get("style")=="social" else None
@@ -515,6 +515,10 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
         look={**look,"heading":""}
     base = social_layer(size, look, "", _font) if social else Image.new("RGBA", size)
     base.save(blank, optimize=True)
+    # FFmpeg's concat input must keep a fixed canvas. Determine a single
+    # even-aligned overlay rectangle before expanding sparse PNGs to fps.
+    crop = region is not None and not story and not look.get('heading')
+    x0, y0, x1, y1 = plan.width, plan.height, 0, 0
     if social:
         effect = None
     entries: list[tuple[str, int]] = []  # (file, frames)
@@ -534,6 +538,9 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
             frame = social_layer(size, look, cue.text, _font, cue.direction, cue.point, cue.typography) if social else render_caption_image(cue.text, plan.width, plan.height, portrait=plan.portrait, style=style, safe=look.get("safe"))
             frame.save(work / name, compress_level=2)
             rendered[key] = name
+            if crop and (box := frame.getbbox()):
+                x0, y0 = min(x0, box[0]), min(y0, box[1])
+                x1, y1 = max(x1, box[2]), max(y1, box[3])
         typography=cue.typography or {}
         motion=typography.get('intro') if social else effect
         animate=end-start>=round(.30*plan.fps)
@@ -544,6 +551,7 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
             raise ValueError('Invalid caption fade length')
         outro=min(max(0,end-start-intro-1),round(exit_ms*plan.fps/1000)) if animate and typography.get('exit') else 0
         if intro or outro:
+            crop = False  # moving outlines and shadows can exceed the static box
             if reused and not social:
                 with Image.open(work / name) as saved:
                     frame = saved.copy()
@@ -585,6 +593,11 @@ def _write_caption_track(plan: CutPlan, work: Path, look=None) -> Path | None:
     if story:
         entries=_story_entries(entries,plan,work,original)
     entries.append((blank.name, 1))  # the concat demuxer ignores the last entry's duration
+    if crop and x0 < x1 and y0 < y1:
+        x0, y0 = x0 & ~1, y0 & ~1
+        x1, y1 = (x1 + 1) & ~1, (y1 + 1) & ~1
+        if (x1-x0)*(y1-y0) < plan.width * plan.height * .8:
+            region.extend((x0, y0, x1-x0, y1-y0))
     listing = work / "captions.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(
         # image2 defaults to a 1/25 timebase, which would round cue edges off the output frame grid.
@@ -798,7 +811,7 @@ def _gain_for_mix(ffmpeg: str, inputs: list[str], audio: str, timeout: float) ->
 
 
 def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path | None, out: Path,
-                timeout: float, music=None, normalize=False, layers=None, project=None, end_fade=(0, False), bounds=None) -> None:
+                timeout: float, music=None, normalize=False, layers=None, project=None, end_fade=(0, False), bounds=None, caption_region=()) -> None:
     listing = out.parent / "pieces.ffconcat"
     listing.write_text("ffconcat version 1.0\n" + "".join(f"file '{p.name}'\n" for p in pieces))
     inputs = ["-f", "concat", "-i", str(listing)]
@@ -828,8 +841,13 @@ def _final_pass(ffmpeg: str, plan: CutPlan, pieces: list[Path], captions: Path |
                                      lambda file: _probe(_binary(FFPROBE, "ffprobe"), file))
     graph = f"{video}[maincut]{stack}"
     if captions is not None:
-        graph += (f";[1:v]fps={plan.fps},format=rgba[cap];"
-                  f"{top}[cap]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]")
+        x = y = 0
+        crop = ""
+        if caption_region:
+            x, y, width, height = caption_region
+            crop = f"crop={width}:{height}:{x}:{y},"
+        graph += (f";[1:v]{crop}fps={plan.fps},format=rgba[cap];"
+                  f"{top}[cap]overlay={x}:{y}:eof_action=pass:format=auto,format=yuv420p[v]")
     else:
         graph += f";{top}null[v]"
     if music and out.suffix != ".mov" and not normalize and not layers and not end_fade[0] and not bounds:
@@ -980,10 +998,12 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         raise ValueError("Invalid framing")
     from .native_schedule import encoder_groups, window
     skipped = 0
+    # Preserve public cue timestamps exactly, including fractional-frame rounding.
+    original_cues, original_bounds = plan.cues, bounds
     # Keep absolute composition for time-dependent effects, end padding, or
     # whole-program gain analysis. Plain cuts can omit off-range encodes.
     if (bounds and local_media is not None and native_enabled() and not music
-            and not normalize and not plan.cues and not end_fade[0] and all(p is None for p in framing or [])
+            and not normalize and not peak and not end_fade[0]
             and not any(t.frames for t in plan.transitions)
             and not any(look.get(k) for k in ('layers', 'story', 'heading'))
             and plan.total_frames == sum(s.frames for s in plan.shots)):
@@ -1000,7 +1020,8 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
 
     with tempfile.TemporaryDirectory(prefix=".cut-render-", dir=output.parent) as tmp:
         work = Path(tmp)
-        captions = _write_caption_track(plan, work, look)
+        caption_region = []
+        captions = _write_caption_track(plan, work, look, caption_region)
         pieces: list[Path] = []
         previous_tail: Path | None = None
         social = portrait and isinstance(look, dict) and look.get("style") == "social"
@@ -1079,13 +1100,13 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         if progress:
             progress(0)
         mix = work / "mix.mov" if peak else result
-        _final_pass(ffmpeg, plan, pieces, captions, mix, final_timeout, music, normalize and not peak, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade, bounds)
+        _final_pass(ffmpeg, plan, pieces, captions, mix, final_timeout, music, normalize and not peak, look.get("layers") if isinstance(look,dict) else None, local_media if local_media is not None else output.parent.parent.resolve(), end_fade, bounds, caption_region)
         if peak:
             from .peak_mix import normalize_mix
             levels = normalize_mix(ffmpeg, mix, result, "192k" if preview else "320k", _run, final_timeout)
         _publish(result, output)
 
-    offset, end = (_frames_to_ms(n, plan.fps) for n in bounds) if bounds else (0, plan.duration_ms)
+    offset, end = (_frames_to_ms(n, plan.fps) for n in original_bounds) if original_bounds else (0, plan.duration_ms)
     duration = _frames_to_ms(bounds[1] - bounds[0], plan.fps) if bounds else plan.duration_ms
     return {
         **({"peak": levels} if peak else {}),
@@ -1096,5 +1117,5 @@ def render_cut(shots: list[dict], transitions: list[dict], output: Path, *, port
         "quality": plan.quality,
         "durationMs": duration,
         "cues": [{"startMs": max(0, c.start_ms - offset), "endMs": min(duration, c.end_ms - offset), "text": c.text}
-                 for c in plan.cues if c.end_ms > offset and c.start_ms < end],
+                 for c in original_cues if c.end_ms > offset and c.start_ms < end],
     }

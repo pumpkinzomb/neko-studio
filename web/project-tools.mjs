@@ -19,7 +19,7 @@ import {createLocalStores} from './local-stores.mjs';
 import {createKeywordKnowledge} from './knowledge.mjs';
 import {readSavedProduction} from './production-projects.mjs';
 import {settingsView} from './settings-summary.mjs';
-import {applyTimeline, arrangeTimeline, checkTimeline, formatCaptions, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, timelineIssues} from './timeline.mjs';
+import {applyTimeline, captionAudit, arrangeTimeline, checkTimeline, formatCaptions, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, timelineIssues} from './timeline.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
@@ -462,7 +462,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const view=timelineView(checkTimeline(data), id, args.review_role?'full':args.detail);
         if(ctx.source==='mcp'&&args.review_role){
           const lessons=args.review_query&&stores.pdMemory?await stores.pdMemory().recall(id,args.review_query,ctx.projects??null,null,args.review_role):[];
-          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...reviewBrief(args.review_role,lessons),skills:resolveSkills(await skillLayers(ctx,id),{role:args.review_role,intent:args.review_query}),revision,execution:'client_only',read_only:true}};
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),skills:resolveSkills(await skillLayers(ctx,id),{role:args.review_role,intent:args.review_query}),revision,execution:'client_only',read_only:true}};
         }
         return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });
@@ -595,7 +595,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           if(args.operation==='caption_direct'){
             next=checkTimeline(directBatch(data,args.lines));
             if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
-            if(args.dry_run)return {status:'valid',dry_run:true,revision,lines:args.lines.length};
+            if(args.dry_run)return {status:'valid',dry_run:true,revision,lines:args.lines.length,captionAudit:captionAudit(next)};
             if(JSON.stringify(data)===JSON.stringify(next))return {status:'unchanged',revision};
           }else{
             const sources = await sourceResolver(id, data);
@@ -623,7 +623,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const summary = draft && !issues.length ? {clips: draft.clips.length, totalMs: arrangeTimeline(draft.clips).total, overlays: (draft.overlays ?? []).length,
           tracks: (draft.tracks ?? []).length, markers: (draft.markers ?? []).length} : undefined;
         if (args.dry_run) return {status: issues.length ? 'invalid' : 'valid', dry_run: true, revision, issues: issues.slice(0, 50),
-          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary} : {})};
+          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary,captionAudit:captionAudit(draft)} : {})};
         if (issues.length) return {status: 'invalid', reason: issues[0], issues: issues.slice(0, 50)};
         if (args.revision !== revision) return {status: 'conflict', revision};
         const result = await save(db, id, revision, draft, {...summary, warnings});

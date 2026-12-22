@@ -153,7 +153,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const lines=[{clip_id:'c1',cue_index:0,text:'사실은…',end_ms:1200,profile:'dialogue'},
       {clip_id:'c1',text:'내가 했어',start_ms:1650,end_ms:3000,profile:'beat',spans:[{from:0,to:2,scale:125}]}];
     const edit={revision:brief.revision,operation:'caption_direct',lines};
-    expect(await a('timeline_edit',{...edit,dry_run:true})).toMatchObject({status:'valid'});
+    expect(await a('timeline_edit',{...edit,dry_run:true})).toMatchObject({status:'valid',captionAudit:{cueCount:expect.any(Number)}});
     expect(await a('timeline_edit',edit)).toMatchObject({revision:2,status:'saved'});
     await a('conversation_append',{kind:'decision',text:'첫 고백은 한 호흡 뒤에'});
     const b=await client('Second editor');
@@ -788,4 +788,17 @@ it('keeps Studio fields that a payload schema marks as open', () => {
   expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, zoom: 5}]}})).toBe('timeline.clips[0].zoom is too large');
   expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, grade: 'peach'}]}})).toMatch(/grade must be one of warm, lift/);
   expect(checkArguments(imp, {project_id: 'p1', revision: 0, timeline: {clips: [{durationMs: 1000, pan: {x: 0.5, y: 0.5, z: 1}}]}})).toBe('unknown argument timeline.clips[0].pan.z');
+});
+
+it('audits visible intervals, title duplication and gaps without modifying cues',async()=>{
+  const {captionAudit}=await import('./timeline.mjs');
+  const draft={heading:'첫 질문',clips:[{id:'a',durationMs:12000,cues:[
+    {startMs:0,endMs:1500,text:'첫\n질문'},{startMs:1550,endMs:2000,text:'네'}
+  ]},{id:'b',durationMs:4000,cues:[{startMs:0,endMs:4000,text:'다음'}]}]};
+  const before=structuredClone(draft);
+  const audit=captionAudit(draft);
+  expect(audit.visibleMs).toBe(5950);
+  expect(audit.longestUncaptioned).toEqual([{startMs:2000,endMs:12000}]);
+  expect(audit.findings.map(x=>x.reason)).toEqual(['repeats_persistent_heading','brief_blank','short_read']);
+  expect(draft).toEqual(before);
 });

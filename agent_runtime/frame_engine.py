@@ -91,6 +91,28 @@ def native_enabled():
     return os.environ.get('NEKO_FRAME_ENGINE') != 'python' and _native() is not None
 
 
+def available_memory():
+    """Best-effort snapshot, once per job. Unknown hosts keep CPU policy."""
+    try:
+        if sys.platform == 'darwin':
+            import subprocess
+            import re
+            try:
+                report = subprocess.check_output(['/usr/bin/vm_stat'], text=True, timeout=1, stderr=subprocess.DEVNULL)
+            except subprocess.SubprocessError:
+                return None
+            page = int(re.search(r'page size of (\d+)', report)[1])
+            counts = re.findall(r'Pages (?:free|inactive|speculative):\s+(\d+)', report)
+            return sum(map(int, counts)) * page if counts else None
+        if sys.platform.startswith('linux'):
+            for line in Path('/proc/meminfo').read_text().splitlines():
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, TypeError, TimeoutError):
+        return None
+    return None
+
+
 def parallel_enabled():
     """Use parallel FFmpeg only with a loaded native runner on a capable host."""
     if (os.environ.get('NEKO_FRAME_ENGINE') == 'python'
@@ -98,7 +120,10 @@ def parallel_enabled():
             or (os.cpu_count() or 1) < 4):
         return False
     engine = _native()
-    return bool(engine and engine[2])
+    if not engine or not engine[2]:
+        return False
+    available = available_memory()
+    return available is None or available >= 3 * 1024**3
 
 
 def run_encoder(args, stdout, stderr, timeout):

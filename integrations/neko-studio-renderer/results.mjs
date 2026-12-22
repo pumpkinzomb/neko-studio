@@ -51,6 +51,10 @@ export function parseRange(header, size) {
 export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, now = Date.now, log = () => {}} = {}) {
   const entries = new Map(); // token -> {file, expiresAt}
   const sources = originals(now);
+  // Per-file, origin-bound leases. Never include these in persisted exports.
+  const streams = new Map();
+  const idle = 30 * 60_000;
+  let readers = 0;
   let server = null, port = 0;
   const save = () => file ? writePrivateJson(file, {version: 1, port, entries: [...entries].map(([token, e]) => ({token, ...e}))}).catch((e) => log('could not save play links: ' + e.message)) : Promise.resolve();
   const prune = () => {
@@ -72,9 +76,10 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
     if (req.headers.origin !== origin) return deny(403);
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
     const source = /^\/source\/([a-f0-9]{64})\/([a-f0-9]{64}\.[a-z0-9]+)$/.exec(url.pathname);
+    const sourceStream = /^\/stream\/([a-f0-9]{64})\/([a-f0-9]{64}\.[a-z0-9]+)$/.exec(url.pathname);
     const match = TOKEN.exec(url.pathname);
     if (req.method === 'OPTIONS') {
-      if (!match && !source) return deny(403);
+      if (!match && !source && !sourceStream) return deny(403);
       const headers = cors(req, {...base, 'Access-Control-Allow-Methods': 'GET, HEAD', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Max-Age': '600'});
       // Chrome Private Network Access / Local Network Access preflight.
       if (req.headers['access-control-request-private-network'] === 'true' || req.headers['access-control-request-local-network'] === 'true') {
@@ -85,6 +90,30 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
       return res.end();
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, cors(req, {...base, Allow: 'GET, HEAD, OPTIONS'})); return res.end(); }
+    if (sourceStream) {
+      const lease=streams.get(sourceStream[1]);
+      if(!lease||lease.id!==sourceStream[2]||lease.until<=now())return deny(404);
+      const {item}=lease;
+      const range=parseRange(req.headers.range,item.size);
+      const headers=cors(req,{...base,'Accept-Ranges':'bytes','Content-Type':lease.type});
+      if(range==='invalid'){
+        res.writeHead(416,{...headers,'Content-Range':'bytes */'+item.size});return res.end();
+      }
+      if(readers>=12)return deny(503);
+      readers++;
+      try{
+        const status=await item.check();
+        if(status!==200)return deny(status);
+        lease.until=now()+idle;
+        const start=range?.start??0,end=range?.end??item.size-1;
+        headers['Content-Length']=end-start+1;
+        if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+item.size;
+        res.writeHead(range?206:200,headers);
+        if(req.method==='HEAD')return res.end();
+        await pipeline(item.chunks(start,end),res).catch(()=>res.destroy());
+        return;
+      }finally{readers--}
+    }
     if (source && req.method === 'GET') {
       const item = await sources.get(source[1], 'local/' + source[2]);
       if (!item) return deny(404);
@@ -92,6 +121,20 @@ export function createResultServer({origin, file = null, ttlMs = RESULT_TTL_MS, 
       const headers = cors(req, {...base, 'Content-Length':item.size, 'Content-Type':'application/octet-stream'});
       headers['Access-Control-Expose-Headers'] = 'X-Source-Name, Content-Length';
       headers['X-Source-Name'] = encodeURIComponent(item.name);
+      if(url.searchParams.get('stream')==='1'){
+        for(const [key,v] of streams)if(v.until<=now())streams.delete(key);
+        if(streams.size>=256)return deny(503);
+        const token=randomBytes(32).toString('hex');
+        const type=({mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/mp4',
+          mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',aac:'audio/aac',flac:'audio/flac',
+          png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'})[source[2].split('.')[1]]||'application/octet-stream';
+        streams.set(token,{id:source[2],item,type,until:now()+idle});
+        delete headers['Content-Length'];
+        headers['X-Source-Stream']=token;
+        headers['X-Source-Size']=String(item.size);
+        headers['Access-Control-Expose-Headers']='X-Source-Name, X-Source-Stream, X-Source-Size';
+        res.writeHead(204,headers);return res.end();
+      }
       res.writeHead(200, headers);
       return pipeline(item.chunks(),res).catch(()=>res.destroy());
     }

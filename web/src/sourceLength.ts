@@ -15,6 +15,6 @@ export function sourceLength(file:Artifact):Promise<number>{
    };
    const timer=setTimeout(()=>done(false),15000);
    el.preload='metadata';el.muted=true;
-   el.onloadedmetadata=()=>done(true);el.onerror=()=>done(false);el.src=file.url;
+   el.onloadedmetadata=()=>done(true);el.onerror=()=>done(false);if(file.url.startsWith('http://127.0.0.1:'))el.crossOrigin='anonymous';el.src=file.url;
  });
 }

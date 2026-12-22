@@ -114,11 +114,15 @@ def test_native_filters_match_ffmpeg_arguments(monkeypatch, tmp_path):
 
 
 def test_parallel_render_limits(monkeypatch):
+    monkeypatch.setattr(engine, 'available_memory', lambda: 5 * 1024**3)
     monkeypatch.setattr(engine, '_native', lambda: (None, None, object()))
     monkeypatch.setattr(engine.os, 'cpu_count', lambda: 8)
     monkeypatch.setenv('NEKO_FRAME_ENGINE', 'auto')
     monkeypatch.delenv('NEKO_RENDER_WORKERS', raising=False)
     assert engine.parallel_enabled()
+    monkeypatch.setattr(engine, 'available_memory', lambda: 512 * 1024**2)
+    assert not engine.parallel_enabled()
+    monkeypatch.setattr(engine, 'available_memory', lambda: None)
     monkeypatch.setenv('NEKO_RENDER_WORKERS', '1')
     assert not engine.parallel_enabled()
     monkeypatch.delenv('NEKO_RENDER_WORKERS')

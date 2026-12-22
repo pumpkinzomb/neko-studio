@@ -1,7 +1,7 @@
-import {open, realpath, readFile, readdir} from 'node:fs/promises';
+import {stat as info, open, realpath, readFile, readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
-import {findInFolders, MEDIA_ID, writePrivateJson} from './media.mjs';
+import {fingerprint, findInFolders, MEDIA_ID, writePrivateJson} from './media.mjs';
 
 // Short-lived grants never enter results.json. Verify the actual returned
 // bytes even on an index hit: a file may have changed since discovery.
@@ -50,9 +50,9 @@ export function originals(now) {
       const fd = await open(file, 'r');
       try {
         const stat = await fd.stat();
-        if (!stat.isFile() || stat.size > 512 * 1024 ** 2 || !stat.size) return {status:503};
-        const block = 4 * 1024 ** 2, leaves = [];
-        const hash = createHash('sha256');
+        if (!stat.isFile() || !Number.isSafeInteger(stat.size) || !stat.size) return {status:503};
+        const block = 4 * 1024 ** 2;
+        const {hex,leaves}=await fingerprint(fd,true);
         async function readPart(handle, offset) {
           const buf=Buffer.allocUnsafe(Math.min(block,stat.size-offset));
           for(let n=0;n<buf.length;){
@@ -63,28 +63,33 @@ export function originals(now) {
           return buf;
         }
         const digest=part=>createHash('sha256').update(part).digest();
-        for(let offset=0;offset<stat.size;offset+=block){
-          const leaf=digest(await readPart(fd,offset));
-          hash.update(leaf);leaves.push(leaf);
-        }
-        if(hash.digest('hex')!==id.slice(6,70))return {status:409};
-        if(g.until<=now())return;
+        if(hex!==id.slice(6,70))return {status:409};
+        // Admission was checked before hashing. A long scan must not expire
+        // this request, but a replaced grant cannot authorize it.
+        if(grants.get(token)!==g)return;
         g.wanted.delete(id);
         // Re-check each block before releasing bytes. Do not retain a whole movie in RAM.
-        async function* chunks(){
+        async function check(){
+          try{
+            if(await realpath(file)!==file)return 410;
+            const current=await info(file);
+            return ['ino','dev','size','mtimeMs','ctimeMs'].every(k=>current[k]===stat[k])?200:409;
+          }catch(e){return e.code==='ENOENT'?410:503}
+        }
+        async function* chunks(start=0,end=stat.size-1){
           if(await realpath(file)!==file)throw Error('Original moved');
           const source=await open(file,'r');
           try{
             const current=await source.stat();
             if(!current.isFile()||current.size!==stat.size||current.ino!==stat.ino||current.dev!==stat.dev)throw Error('Changed original');
-            for(let i=0;i<leaves.length;i++){
+            for(let i=Math.floor(start/block);i*block<=end;i++){
               const part=await readPart(source,i*block);
               if(!digest(part).equals(leaves[i]))throw Error('Changed original');
-              yield part;
+              yield part.subarray(Math.max(0,start-i*block),end-i*block+1);
             }
           }finally{await source.close()}
         }
-        return {chunks,size:stat.size,name:path.basename(file)};
+        return {check,chunks,size:stat.size,name:path.basename(file)};
       } finally { await fd.close(); }
     } catch (e) { return {status:e.code==='ENOENT'?410:503}; } finally { busy = false; }
   }

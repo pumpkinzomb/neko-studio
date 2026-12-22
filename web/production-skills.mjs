@@ -18,7 +18,7 @@ export const core={
  'Inspect start, peak and end for clipped faces, jitter and loss of resolution.','timeline_read timeline_edit'),
  dialogue:skill('대사 · 분절','editor','대사 자막 말투 받아쓰기 caption subtitle transcript dialogue','For dialogue-heavy edits',
  'Cover all intelligible speech using verified timing. Preserve meaningful hesitation. Split setup from reversal at breaths, not character counts. Delay punchlines; leave expression-only gaps intentional. Use caption_direct dry_run then save with the same revision.',
- 'Compare transcript to cues for omissions, overlapping speakers, premature reveals and unreadable short holds.','timeline_read captions_export timeline_edit'),
+ 'Read timeline_read with review_role=editor. Check review_brief.captionAudit against the audio; never equate a text gap with speech. Use timed cues for opening titles, not the persistent heading. Compare transcript to cues for omissions, overlapping speakers, premature reveals and unreadable short holds.','timeline_read captions_export timeline_edit'),
  typography:skill('자막 · 타이포그래피','designer','자막 글씨 폰트 서체 강조 텍스트 타이틀 caption type font title text','When dressing dialogue or titles',
  'Pick a consistent base face. Distinguish off-camera prompts, asides and lyrics. Use caption_direct profile dialogue/question/aside/beat/note/lyric and Unicode spans for one focus word. Do not force fades. Put a simultaneous aside on a separate text layer.',
  'Check contrast on bright and dark frames, glyphs, line breaks, timing and separation of secondary text.','timeline_read timeline_edit'),
