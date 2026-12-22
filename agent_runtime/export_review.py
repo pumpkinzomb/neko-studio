@@ -293,6 +293,19 @@ def transient_banners(hits, fps, frames):
     return issues
 
 
+def analyze_frame(frame, size, keep):
+    import cv2
+    from agent_runtime.frame_engine import review_frame
+
+    native = review_frame(frame)
+    if native is not None and not native[0] and not keep:
+        return False, native[1], None
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    dark = small.mean() < 9 and np.count_nonzero(small > 32) < small.size * .035
+    return dark, native[1] if native else banner_edge(gray), small
+
+
 def decode(path, start=0):
     import cv2
 
@@ -335,9 +348,9 @@ def decode(path, start=0):
                 full_height, w = frame.shape[:2]
                 width = min(WORK_WIDTH, w)
                 size = (width, max(1, round(full_height * width / w)))
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
-            if small.mean() < 9 and np.count_nonzero(small > 32) < small.size * .035:
+            keep_tail = not reported or count >= reported - tail.maxlen
+            black, edge, small = analyze_frame(frame, size, keep_tail or count in wanted)
+            if black:
                 if dark is None:
                     dark = count
             else:
@@ -345,10 +358,10 @@ def decode(path, start=0):
                     flashes.append(_issue("black_flash", dark/fps, count/fps,
                                           "Brief black frames between visible images. Check this cut."))
                 dark = None
-            edge = banner_edge(gray)
             if edge is not None:
                 banner_hits.append((count,edge))
-            tail.append(small)
+            if keep_tail:
+                tail.append(small)
             if count in wanted:
                 samples.append((count, small))
             count += 1

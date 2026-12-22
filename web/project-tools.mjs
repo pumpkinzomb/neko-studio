@@ -729,7 +729,7 @@ function withPath(item, sources, at, optional = false) {
 function importTimeline(payload, sources) {
   const issues = [];
   // The envelope and computed fields of a timeline_read reply are dropped, so that reply can be sent back as is.
-  const {clips = [], overlays, tracks, totalMs, transitions, heading = '', version, status, note, revision, createdAt, ...rest} = payload;
+  const {clips = [], overlays, tracks, totalMs, transitions, heading = '', version, status, note, revision, createdAt, continuityChecks, captionComparison, review_brief, ...rest} = payload;
   const fix = (item, at, optional) => { try { return withPath(item, sources, at, optional); } catch (e) { issues.push(e.source ?? at + ' is invalid'); return null; } };
   const draft = {...rest, version: 1, heading, clips: clips.map((c, i) => {
     const clip = fix(c, 'clips[' + i + ']');

@@ -91,6 +91,32 @@ def native_enabled():
     return os.environ.get('NEKO_FRAME_ENGINE') != 'python' and _native() is not None
 
 
+@lru_cache(maxsize=1)
+def _review_fn():
+    fn = getattr(_library(), 'neko_review_v1', None)
+    if fn:
+        fn.argtypes = [ct.c_void_p] + [ct.c_size_t] * 5
+        fn.restype = ct.c_int32
+    return fn
+
+
+def review_frame(frame):
+    mode = os.environ.get('NEKO_FRAME_ENGINE', 'auto')
+    fn = None if mode == 'python' else _review_fn()
+    if not fn:
+        if mode == 'rust':
+            raise RuntimeError('Rebuild render-core for native frame checks')
+        return None
+    if frame.dtype.name != 'uint8' or not frame.flags.c_contiguous or frame.shape[2:] != (3,):
+        return None
+    h, w = frame.shape[:2]
+    result = fn(frame.ctypes.data, frame.nbytes, w, h, int(.67*h), max(2, round(.007*h)))
+    if result < 0:
+        return None
+    row = result >> 1
+    return bool(result & 1), row/h if row else None
+
+
 def available_memory():
     """Best-effort snapshot, once per job. Unknown hosts keep CPU policy."""
     try:

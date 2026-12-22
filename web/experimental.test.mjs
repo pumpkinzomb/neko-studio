@@ -43,7 +43,7 @@ it.runIf(piAvailable).each(['source', 'installed'])('uses project tools and resu
   const client = layout === 'installed' ? path.join(root, '.vimax/clients/test/web') : source;
   if (layout === 'installed') {
     await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'motion.mjs', 'server-lib.mjs', 'config-store.mjs', 'settings-summary.mjs', 'experimental.mjs', 'director.mjs','pd-usage.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs', 'cut-route.mjs', 'trends.mjs','studio-tools.mjs','timeline.mjs','edit-store.mjs','pd-chat.mjs','project-tools.mjs','cueDirection.mjs','production-skills.mjs','screening.mjs','viewer-check.mjs','conversation-store.mjs','sqlite-file.mjs','local-stores.mjs','worker-stores.mjs','knowledge.mjs']) {
+    for (const file of ['server.mjs', 'motion.mjs', 'server-lib.mjs', 'config-store.mjs', 'settings-summary.mjs', 'experimental.mjs', 'director.mjs','pd-usage.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs', 'cut-route.mjs', 'trends.mjs','studio-tools.mjs','timeline.mjs','edit-store.mjs','pd-chat.mjs','project-tools.mjs','cueDirection.mjs','production-skills.mjs','editorial-review.mjs','production-director.mjs','pd-collaboration.mjs','screening.mjs','viewer-check.mjs','conversation-store.mjs','sqlite-file.mjs','local-stores.mjs','worker-stores.mjs','knowledge.mjs']) {
       await copyFile(path.join(source, file), path.join(client, file));
     }
     await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});

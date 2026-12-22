@@ -214,6 +214,25 @@ class EndToEndTest(unittest.TestCase):
         code = er.main(io.StringIO(json.dumps(payload)), out)
         return code, json.loads(out.getvalue())
 
+    def test_native_review_matches_reference(self):
+        from agent_runtime.frame_engine import _review_fn
+        from unittest.mock import patch
+        import os
+        if not _review_fn():
+            self.skipTest('no native review library')
+        rng = np.random.default_rng(19)
+        for level in (0, 8, 9, 32, 190):
+            frame = np.full((180, 320, 3), level, dtype=np.uint8)
+            frame[150:152] = 255
+            frame[155:] = rng.integers(0, 25, frame[155:].shape, dtype=np.uint8)
+            with patch.dict(os.environ, NEKO_FRAME_ENGINE='python'):
+                expected = er.analyze_frame(frame, (160, 90), False)
+            with patch.dict(os.environ, NEKO_FRAME_ENGINE='rust'):
+                actual = er.analyze_frame(frame, (160, 90), False)
+            self.assertEqual(expected[:2], actual[:2])
+            if level == 190:
+                self.assertIsNone(actual[2])
+
     def test_flash_across_pages(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d, patch.object(er, "PAGE_SECONDS", 1):
