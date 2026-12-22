@@ -725,11 +725,16 @@ function withPath(item, sources, at, optional = false) {
   return {...rest, path: found};
 }
 
+export const DRAFT_OPTIONS = Object.freeze(['peakNormalize','fadeOutMs','fadeOutAudio','markers',
+  'storyLayout','endingTitle','headingStyle','nextTrack','headingPoint','lanes']);
+
 /** Turns an MCP timeline payload into a draft: sources resolved, computed fields dropped, clips completed. */
 function importTimeline(payload, sources) {
   const issues = [];
   // The envelope and computed fields of a timeline_read reply are dropped, so that reply can be sent back as is.
-  const {clips = [], overlays, tracks, totalMs, transitions, heading = '', version, status, note, revision, createdAt, continuityChecks, captionComparison, review_brief, ...rest} = payload;
+  const {clips = [], overlays, tracks, heading = ''} = payload;
+  // Persist Draft fields only. New read-side diagnostics never become editing state.
+  const rest = Object.fromEntries(DRAFT_OPTIONS.filter(key=>Object.hasOwn(payload,key)).map(key=>[key,payload[key]]));
   const fix = (item, at, optional) => { try { return withPath(item, sources, at, optional); } catch (e) { issues.push(e.source ?? at + ' is invalid'); return null; } };
   const draft = {...rest, version: 1, heading, clips: clips.map((c, i) => {
     const clip = fix(c, 'clips[' + i + ']');

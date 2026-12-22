@@ -2,7 +2,8 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {existsSync} from 'node:fs';
-import {cp, copyFile, mkdir, mkdtemp, readFile, rm, symlink} from 'node:fs/promises';
+import {installRuntime} from './test/installed-layout.mjs';
+import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -42,12 +43,7 @@ it.runIf(piAvailable).each(['source', 'installed'])('uses project tools and resu
   const source = path.dirname(fileURLToPath(import.meta.url));
   const client = layout === 'installed' ? path.join(root, '.vimax/clients/test/web') : source;
   if (layout === 'installed') {
-    await mkdir(client, {recursive: true});
-    for (const file of ['server.mjs', 'motion.mjs', 'server-lib.mjs', 'config-store.mjs', 'settings-summary.mjs', 'experimental.mjs', 'director.mjs','pd-usage.mjs', 'director-core.mjs', 'production-core.mjs', 'production-projects.mjs', 'production-storyboard.mjs', 'cut-route.mjs', 'trends.mjs','studio-tools.mjs','timeline.mjs','edit-store.mjs','pd-chat.mjs','project-tools.mjs','cueDirection.mjs','production-skills.mjs','editorial-review.mjs','production-director.mjs','pd-collaboration.mjs','screening.mjs','viewer-check.mjs','conversation-store.mjs','sqlite-file.mjs','local-stores.mjs','worker-stores.mjs','knowledge.mjs']) {
-      await copyFile(path.join(source, file), path.join(client, file));
-    }
-    await cp(path.join(source, 'publishing'), path.join(client, 'publishing'), {recursive: true});
-    await symlink(path.join(source, 'node_modules'), path.join(client, 'node_modules'), 'junction');
+    await installRuntime(source, client);
   }
   const server = spawn(process.execPath, [path.join(client, 'server.mjs')], {
     env: {...process.env, VIMAX_WORKSPACE_ROOT: root, VIMAX_WEB_PORT: '0', VIMAX_WEB_HOST: '127.0.0.1',

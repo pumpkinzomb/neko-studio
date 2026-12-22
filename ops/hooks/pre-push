@@ -1,0 +1,22 @@
+#!/bin/sh
+# Only Studio production pushes. CI independently repeats these contracts on clean runners.
+set -eu
+[ "$1" = origin ] || exit 0
+while read -r src sha dst old; do
+  [ "$dst" = refs/heads/main ] || continue
+  [ "$sha" != 0000000000000000000000000000000000000000 ] || exit 1
+  git diff --quiet "$sha" -- web agent_runtime pyproject.toml uv.lock || {
+    echo 'Release code differs from local checkout; verify the exact tree first.' >&2
+    exit 1
+  }
+  if [ -n "$(git ls-files --others --exclude-standard -- web agent_runtime)" ]; then
+    echo 'Untracked release sources; check before publishing.' >&2
+    exit 1
+  fi
+  if [ -x /opt/homebrew/opt/node@24/bin/node ]; then
+    export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+  fi
+  export VIMAX_PYTHON_CMD="$PWD/.venv/bin/python"
+  test -x "$VIMAX_PYTHON_CMD"
+  (cd web && node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=2 test/roundtrip.test.mjs production-projects.test.mjs editorial-review.test.mjs </dev/null)
+done
