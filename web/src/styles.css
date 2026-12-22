@@ -376,6 +376,27 @@ html[data-theme='dark'] .workspace-main:has(.composer.is-busy) .chat-dot-field {
   margin: 14px 14px 0;
 }
 
+.workspace-utility-bar.is-pd {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.pd-project-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+}
+.pd-project-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 650;
+}
+.pd-project-title span { color: var(--muted); font-size: 12px; }
+@container chat-toolbar (max-width: 440px) {
+  .pd-project-title span { display: none; }
+}
+
 .is-welcome .workspace-utility-bar {
   position: absolute;
   inset: 0 0 auto;
@@ -458,7 +479,8 @@ html[data-theme='dark'] .creation-mode {
    mode switch takes its own row rather than squeezing its labels away. */
 @container chat-toolbar (max-width: 840px) {
   .planner-toggle span { display: none; }
-  .planner-toggle { width: 32px; padding: 0; }
+  .workspace-utility-actions .planner-toggle { width: 32px; padding: 0; }
+  .workspace-utility-actions .planner-toggle svg { flex: none; }
 }
 
 @container chat-toolbar (max-width: 600px) {
@@ -1129,6 +1151,7 @@ html[data-theme='dark'] .creation-mode {
   flex: 1;
 }
 
+.pd-brief-label { display: block; margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .pd-consult { margin-bottom: 8px; font-size: 13px; line-height: 1.55; }
 .pd-consult summary { cursor: pointer; color: var(--muted); }
 .pd-consult[open] { padding-bottom: 10px; border-bottom: 1px solid var(--line); }

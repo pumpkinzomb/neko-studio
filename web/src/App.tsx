@@ -75,7 +75,9 @@ export default function App() {
   const [shotAction, setShotAction] = useState<{shot: string; action: string} | null>(null);
   const [providerFocus,focusProvider]=useState<string>();
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
-  const [mode, setMode] = useState<CreationMode>('chat');
+  const [localMode, setMode] = useState<CreationMode>('chat');
+  // Account projects always use AI PD, including older projects with a saved local mode.
+  const mode: CreationMode = accountChat ? 'chat' : localMode;
   const experimental = mode === 'experimental';
   const [connecting, setConnecting] = useState(false);
   const selectedRef = useRef('');
@@ -128,6 +130,7 @@ export default function App() {
   const showSlashCommands = !experimental && shouldShowSlashCommands(draft, chat.busy);
 
   function chooseMode(next: CreationMode, id = selectedSessionId) {
+    if (accountChat) return;
     setMode(next);
     setLoadError('');
     try { window.localStorage.setItem('vimax.mode.' + id, next); } catch { /* private browsing */ }
@@ -186,14 +189,14 @@ export default function App() {
     ++artifactRequest.current;
     try { window.sessionStorage.setItem('vimax.project', id); } catch { /* storage unavailable */ }
     setSelectedSessionId(id);
-    try { setMode(window.localStorage.getItem('vimax.mode.' + id) === 'experimental' ? 'experimental' : 'chat'); }
+    try { setMode(!accountChat && window.localStorage.getItem('vimax.mode.' + id) === 'experimental' ? 'experimental' : 'chat'); }
     catch { setMode('chat'); }
     setDraftRatio(undefined);
     setArtifacts(EMPTY_ARTIFACTS);
     setShotAction(null);
     setChat(createChatState());
     setLoadError('');
-  }, []);
+  }, [accountChat]);
 
   useEffect(() => {
     if (!ratioLocked || !draftRatio || chat.busy) return;
@@ -204,13 +207,13 @@ export default function App() {
 
   useEffect(() => {
     // On a new browser, reopen a code-only project in the viewer that produced it.
-    if (!selectedSessionId || chat.busy || connecting || experimental ||
+    if (accountChat || !selectedSessionId || chat.busy || connecting || experimental ||
         !artifacts.some(f => f.path.startsWith('experimental/')) ||
         artifacts.some(f => /^(idea2video|script2video|novel2video)\//.test(f.path))) return;
     try {
       if (!window.localStorage.getItem('vimax.mode.' + selectedSessionId)) setMode('experimental');
     } catch { /* Respect the current mode when storage is unavailable. */ }
-  }, [artifacts, selectedSessionId, chat.busy, connecting, experimental]);
+  }, [accountChat, artifacts, selectedSessionId, chat.busy, connecting, experimental]);
 
   useEffect(() => {
     let cancelled = false;
@@ -498,7 +501,7 @@ export default function App() {
       <main className={`workspace-main${workspaceView === 'workspace' && welcome ? ' is-welcome' : ''}`}>
         {workspaceView === 'workspace' && <DotField mode={mode} className={'chat-dot-field' + (!welcome ? ' is-reading' : '')}/>}
         {workspaceView === 'workspace' ? (
-          <div className="workspace-utility-bar">
+          <div className={'workspace-utility-bar' + (accountChat ? ' is-pd' : '')}>
             <div className="workspace-utility-nav">
               <button className="icon-button mobile-only" onClick={() => setMobileSidebarOpen(true)} aria-label={t('nav.open')}>
                 <Menu size={19} />
@@ -509,7 +512,12 @@ export default function App() {
                 </button>
               )}
             </div>
-            <div className="creation-mode" role="radiogroup" aria-label={t('mode.label')}>
+            {accountChat ? (
+              <div className="pd-project-title">
+                <strong title={selectedTitle}>{selectedTitle || t('session.newVideo')}</strong>
+                <span>AI PD</span>
+              </div>
+            ) : <div className="creation-mode" role="radiogroup" aria-label={t('mode.label')}>
               <label>
                 <input type="radio" name="creation-mode" value="chat" checked={!experimental}
                   disabled={chat.busy || connecting || !!shotAction} onChange={() => chooseMode('chat')}/>
@@ -525,9 +533,11 @@ export default function App() {
                 <span><Lock size={11} aria-hidden="true"/>{t('mode.experimental')}</span>
                 <span className="visually-hidden">{t('mode.reserved')}</span>
               </label>
-            </div>
+            </div>}
             <div className="workspace-utility-actions">
-              {selectedSessionId&&!planLoading&&!plan?.production&&<button type="button" className="planner-toggle" onClick={()=>setDirectEdit(selectedSessionId)}>{t('production.videoEdit')}</button>}
+              {selectedSessionId&&!planLoading&&!plan?.production&&<button type="button" className="planner-toggle" onClick={()=>setDirectEdit(selectedSessionId)} aria-label={t('production.videoEdit')} title={t('production.videoEdit')}>
+                <Film size={16} aria-hidden="true" /><span>{t('production.videoEdit')}</span>
+              </button>}
               <button type="button" className="planner-toggle" onClick={() => openPlanner('shot')} aria-haspopup="dialog" aria-label={t('planner.open')} title={t('planner.openHint')}>
                 <Clapperboard size={16} aria-hidden="true" /><span>{t('planner.open')}</span>
               </button>

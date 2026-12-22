@@ -214,6 +214,20 @@ class EndToEndTest(unittest.TestCase):
         code = er.main(io.StringIO(json.dumps(payload)), out)
         return code, json.loads(out.getvalue())
 
+    def test_flash_across_pages(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d, patch.object(er, "PAGE_SECONDS", 1):
+            frame = portrait("gradient")
+            path = self.write(d, [frame] * 90)
+            _, page = self.run_main({"path": path})
+            n = page["nextFrame"]
+            self.assertGreater(n, 1)
+            path = self.write(d, [frame]*(n-1)+[np.zeros_like(frame)]*2+[frame]*80)
+            code, page = self.run_main({"path": path, "startFrame": n})
+            self.assertEqual(code, 0)
+            self.assertIn("black_flash", [i["code"] for i in page["issues"]])
+            self.assertNotIn("ending_transition", page["checks"])
+
     def test_clean_and_blurred_exports(self):
         with tempfile.TemporaryDirectory() as d:
             clean = self.write(d, [portrait("gradient")] * 60)
@@ -221,7 +235,7 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(result["frames"], 60)
             self.assertEqual(result["issues"], [])
-            self.assertEqual(result["checks"], ["decode", "ending_transition", "transient_banner", "blurred_fill"])
+            self.assertEqual(result["checks"], ["decode", "black_flash", "ending_transition", "transient_banner", "blurred_fill"])
         with tempfile.TemporaryDirectory() as d:
             code, result = self.run_main({"path": self.write(d, [portrait("blur")] * 60)})
             self.assertEqual([i["code"] for i in result["issues"]], ["blurred_fill"])

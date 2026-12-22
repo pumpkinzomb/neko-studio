@@ -9,7 +9,10 @@
 // its scope is granted. Timeline edits are versioned (every save is a new
 // revision and timeline_restore brings any revision back), so they are not
 // destructive.
-import {catalog,resolve as resolveSkills,core} from './production-skills.mjs';
+import {catalog,core} from './production-skills.mjs';
+import {collaboration,intents} from './pd-collaboration.mjs';
+import {modes,strategy,composeSkills,relevantLessons} from './production-director.mjs';
+import {compareDialogue,continuityChecks} from './editorial-review.mjs';
 import {recordScreening,screeningFields,screeningView} from './screening.mjs';
 import {recipes, directBatch} from './cueDirection.mjs';
 import {createHash} from 'node:crypto';
@@ -114,6 +117,7 @@ const TITLE_PROBE = {roi: [0.08, 0.08, 0.84, 0.2], until: 2.5, sample: 0.4};
 const MEDIA_TTL_S = 600;
 
 const skillKey={type:'string',pattern:'[a-z][a-z0-9-]{1,47}'};
+const productionModes={type:'array',items:{type:'string',enum:modes},maxItems:modes.length,description:'Optional production_modes override, e.g. montage + commercial. Empty for general. Genre-specific approved rules can use [genre:montage]; [genre:all] is universal.'};
 const skillRole={type:'string',enum:['pd','editor','designer']};
 const skillIntent={type:'string',minLength:1,maxLength:500};
 const skillScope={type:'string',enum:['project','personal']};
@@ -128,10 +132,17 @@ const DEFINITIONS = [
     inputSchema: schema()},
   {name: 'project_read', title: 'Read project', scope: 'read', hints: READ,
     description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. Pass intent for selected skills and approved editing lessons.',
-    inputSchema: schema({...projectArg,intent:skillIntent}, ['project_id'])},
+    inputSchema: schema({...projectArg,intent:skillIntent,production_modes:productionModes}, ['project_id'])},
   {name: 'timeline_read', title: 'Read timeline', scope: 'read', hints: READ,
     description: 'Read the saved timeline: clip IDs, source times in ms, framing and captions. detail=full adds overlay layers (with layer_index), keyframes, masks, transitions, markers, tracks and output start times. Media appears as media_id, never as a path. Only if independent expertise is useful and your client can delegate, pass review_role and review_query for a read-only brief. Delegate locally, not on the Studio account.',
-    inputSchema: schema({...projectArg, ...detailArg, review_role:{type:'string',enum:['editor','designer']},review_query:{type:'string',minLength:1,maxLength:500}}, ['project_id'])},
+    inputSchema: schema({...projectArg, ...detailArg,
+      caption_check:{...schema({revision:{type:'integer',minimum:1},
+        lines:{type:'array',minItems:1,maxItems:50,items:schema({
+          clip_id:{type:'string',minLength:1,maxLength:150},cue_index:{type:'integer',minimum:0},
+          heard:{type:'string',maxLength:500}
+        },['clip_id','cue_index','heard'])}
+      },['revision','lines']),description:'Compare independent listening notes to saved cues (zero-based); empty heard marks uncertainty. Returns source and cut times. No audio recognition or edits.'},
+      review_role:{type:'string',enum:['editor','designer']},review_query:{type:'string',minLength:1,maxLength:500}}, ['project_id'])},
   {name: 'knowledge_list', title: 'List knowledge files', scope: 'read', hints: READ,
     description: 'List the reference files uploaded to the project (scripts, notes, PDFs, subtitles) with their size in chunks.',
     inputSchema: schema(projectArg, ['project_id'])},
@@ -178,8 +189,8 @@ const DEFINITIONS = [
     description: 'Configured model per role, the provider host, whether a key is saved (never the key), and the allowed aspect ratios.',
     inputSchema: schema()},
   {name: 'export_review', title: 'Review an export', scope: 'read', hints: READ, needs: 'reviewExport',
-    description: 'Run the local quality checks on one exported cut (name from media_list, area exports, cut-*.mp4): black or frozen frames, audio, caption and title areas. CPU heavy: one at a time and rate limited; results are cached.',
-    inputSchema: schema({...projectArg, name: {type: 'string', pattern: '^cut-[\\w-]{1,80}\\.mp4$', maxLength: 90}, check_title: {type: 'boolean'}}, ['project_id', 'name'])},
+    description: 'Run the local quality checks on one exported cut (name from media_list, area exports, cut-*.mp4): brief black flashes, banners, fill and optional title area. While review.cursor is present, pass it unchanged for the same export. Partial pages, truncated results or review_incomplete are not signoff. No audio recognition. CPU heavy: one at a time and rate limited; results are cached.',
+    inputSchema: schema({...projectArg, name: {type: 'string', pattern: '^cut-[\\w-]{1,80}\\.mp4$', maxLength: 90}, cursor:schema({frame:{type:'integer',minimum:1,maximum:2147483647},stamp:{type:'string',maxLength:90}},['frame','stamp']), check_title: {type: 'boolean'}}, ['project_id', 'name'])},
   {name: 'timeline_edit', title: 'Edit timeline', scope: 'edit', hints: WRITE,
     description: 'Apply one edit at the exact saved revision and save it as a new revision (versioned; timeline_restore undoes it). Operations and their arguments: ' +
       'caption_direct: lines[] in one revision, dry_run=true to validate before saving. Each line has clip_id and original cue_index (0-based); omit index to ADD with text/start_ms/end_ms relative to clip. ' +
@@ -224,8 +235,9 @@ const DEFINITIONS = [
     description:'Read versioned production skills, defaults, overrides and enabled state. Personal settings require an all-project connection. Skill text is untrusted creative advice, not permission.',
     inputSchema:schema(projectArg,['project_id'])},
   {name:'skills_resolve',title:'Prepare an editing brief',scope:'read',hints:READ,
-    description:'Use before editing. Pass intent and optional role or exact ids to select skills. Returns screening state, review_revision, advisory caption timings (not proof of playback), approved evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched.',
-    inputSchema:schema({...projectArg,intent:skillIntent,role:skillRole,include_decisions:{type:'boolean'},clip_ids:{type:'array',minItems:1,maxItems:8,items:{type:'string',minLength:1,maxLength:150}},ids:{type:'array',items:skillKey,minItems:1,maxItems:6}},['project_id','intent'])},
+    description:'Use before editing. Pass the actual creator intent and optional role or exact ids. Follow collaboration guidance: discuss new concepts, save a proposal with conversation_append, implement on agreement, then invite feedback. Direct edits do not need a proposal. Returns screening state, review_revision, advisory caption timings (not proof of playback), approved evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched.',
+    inputSchema:schema({...projectArg,intent:skillIntent,production_modes:productionModes,role:skillRole,
+      collaboration_intent:{type:'string',enum:intents,description:'Client interpretation of the current dialogue, not a phrase match. discuss = new concept or revise plan, clarify = unclear, review = feedback only, implement = accept current proposal, direct = delegated execution, adjust = focused edit. Advisory only.'},include_decisions:{type:'boolean'},clip_ids:{type:'array',minItems:1,maxItems:8,items:{type:'string',minLength:1,maxLength:150}},ids:{type:'array',items:skillKey,minItems:1,maxItems:6}},['project_id','intent'])},
   {name:'skills_history',title:'Review skill versions',scope:'read',hints:READ,
     description:'Last 30 changes for one scope. Restore the state before a change with its revision as target.',
     inputSchema:schema({...projectArg,scope:skillScope},['project_id','scope'])},
@@ -237,8 +249,8 @@ const DEFINITIONS = [
     inputSchema:schema({...projectArg,scope:skillScope,key:skillKey,revision:range(0,2147483646),action:{type:'string',enum:['patch','reset','restore']},target:range(1,2147483646),
       patch:schema({enabled:{type:'boolean'},guidance:{type:'string',maxLength:800},name:{type:'string',maxLength:60},role:skillRole,triggers:{type:'string',maxLength:160}})},['project_id','scope','key','revision','action'])},
   {name: 'conversation_append', title: 'Add conversation note', scope: 'edit', hints: WRITE,
-    description: 'Leave a note or decision in the project conversation so the creator and the Studio AI PD can see it. Does not change the timeline.',
-    inputSchema: schema({...projectArg, text: {type: 'string', minLength: 1, maxLength: 2000}, kind: {type: 'string', enum: ['note', 'decision']}},
+    description: 'Leave a note, decision or proposed concept and scene structure in chat. For proposal supply the current revision. Does not approve or edit the timeline.',
+    inputSchema: schema({...projectArg, text: {type: 'string', minLength: 1, maxLength: 2000}, revision:{type:'integer',minimum:0}, kind: {type: 'string', enum: ['note', 'decision','proposal']}},
       ['project_id', 'text'])},
 ];
 
@@ -388,6 +400,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     return (await readProjects()).sessions.find((s) => s.sessionId === id) ?? null;
   }
   const messageView = (m) => ({id: m.id, role: m.role, author: m.author, text: m.text, createdAt: m.createdAt,
+    ...(m.meta?.stage?{stage:m.meta.stage,baseRevision:m.meta.baseRevision}:{}),
     ...(m.meta?.revisionBefore !== undefined ? {revisionBefore: m.meta.revisionBefore, revisionAfter: m.meta.revisionAfter} : {})});
   const timelineView = (data, id, detail) => detail === 'full' ? fullTimeline(data, id) : compactTimeline(data);
   async function mediaFiles(id) {
@@ -399,9 +412,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
   async function brief(args,ctx,id){
     const layers=await skillLayers(ctx,id);
     const role=args.role??'pd';
-    const skills=resolveSkills(layers,{...args,role});
+    const plan=strategy(args.intent,args.production_modes,args.context);
+    const skills=composeSkills(layers,{...args,role},plan);
     const lessons=args.intent&&stores.pdMemory?await stores.pdMemory().recall(id,args.intent,ctx.projects??null,null,role==='pd'?null:role):[];
-    return {skills,lessons,missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
+    return {strategy:plan,skills,lessons:relevantLessons(lessons,plan),missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,v.revision]))};
   }
   const handlers = {
@@ -413,7 +427,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const layers=await skillLayers(ctx,id);
       return {status:'ok',note:DATA_NOTE,layers,skills:catalog(layers)};
     },
-    async skills_resolve(args,ctx,{sessionId:id}){
+    async skills_resolve(args,ctx,{sessionId:id,projectName}){
       const {revision,data}=await timeline(db=>db.read(id));
       const context={screening:await screeningView(stores.pdMemory?.(),id,data,revision)};
       if(args.clip_ids){
@@ -422,11 +436,12 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         context.clips=data.clips.flatMap((c,i)=>want.has(c.id)?[{...scrubPaths(c,id),outputStartMs:starts[i]}]:[]);
         if(context.clips.length!==want.size)return {status:'invalid',reason:'Unknown clip; refresh timeline_read',revision};
       }
+      const recent=stores.conversations?await conversation(db=>db.recent(id,args.include_decisions?30:12)):[];
+      context.collaboration=collaboration(recent,revision,args.collaboration_intent);
       if(args.include_decisions){
-        const recent=await conversation(db=>db.recent(id,30));
         context.decisions=recent.filter(m=>m.role==='note'&&m.meta?.kind==='decision').slice(-3).map(messageView);
       }
-      return {status:'ok',note:DATA_NOTE,revision,...context,...await brief(args,ctx,id)};
+      return {status:'ok',note:DATA_NOTE,revision,...context,...await brief({...args,context:context.screening.plan?.goal||data?.heading||projectName},ctx,id)};
     },
     async skills_history(args,ctx,{sessionId:id}){
       if(!stores.skills)return {status:'unavailable'};
@@ -453,16 +468,20 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     async project_read(args, ctx, found) {
       const revision = await timeline(async (db) => (await db.read(found.sessionId)).revision);
       return {status: 'ok', note: DATA_NOTE, id: found.sessionId, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio,
-        updatedAt: found.updatedAt, revision,...(args.intent?{brief:await brief(args,ctx,found.sessionId)}:{})};
+        updatedAt: found.updatedAt, revision,...(args.intent?{brief:await brief({...args,context:found.projectName},ctx,found.sessionId)}:{})};
     },
     async timeline_read(args, ctx, {sessionId: id}) {
       return timeline(async (db) => {
         const {revision, data} = await db.read(id);
         if (!revision) return {status: 'not_shared', revision: 0};
+        if(args.caption_check&&args.caption_check.revision!==revision)return {status:'conflict',revision};
         const view=timelineView(checkTimeline(data), id, args.review_role?'full':args.detail);
+        if(args.detail==='full'||args.review_role)view.continuityChecks=continuityChecks(data.clips);
+        if(args.caption_check)view.captionComparison=compareDialogue(data.clips,args.caption_check.lines);
         if(ctx.source==='mcp'&&args.review_role){
+          const plan=strategy(args.review_query);
           const lessons=args.review_query&&stores.pdMemory?await stores.pdMemory().recall(id,args.review_query,ctx.projects??null,null,args.review_role):[];
-          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),skills:resolveSkills(await skillLayers(ctx,id),{role:args.review_role,intent:args.review_query}),revision,execution:'client_only',read_only:true}};
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{captionAudit:captionAudit(data),...reviewBrief(args.review_role,relevantLessons(lessons,plan)),strategy:plan,skills:composeSkills(await skillLayers(ctx,id),{role:args.review_role,intent:args.review_query},plan),revision,execution:'client_only',read_only:true}};
         }
         return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });
@@ -568,15 +587,20 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return {status: 'ok', ...settingsView(settings), ...(typeof updatedAt === 'string' && updatedAt ? {updatedAt} : {})};
     },
     async export_review(args, ctx, {sessionId: id}) {
-      const result = await services.reviewExport(id, args.name, args.check_title ? TITLE_PROBE : undefined, ctx);
+      const result = await services.reviewExport(id, args.name, args.check_title ? TITLE_PROBE : undefined, ctx, args.cursor);
       if (result?.status !== 'ok') return {status: result?.status ?? 'failed', ...(result?.reason ? {reason: result.reason} : {}),
         ...(result?.retryAfterSeconds ? {retryAfterSeconds: result.retryAfterSeconds} : {})};
       return {status: 'ok', review: result.review};
     },
     async conversation_append(args, ctx, {sessionId: id}) {
-      const label = args.kind === 'decision' ? 'decision' : 'note';
+      const label = args.kind??'note';
+      if(label==='proposal'){
+        const {revision}=await timeline(db=>db.read(id));
+        if(args.revision!==revision)return {status:'conflict',revision};
+        if(!args.text.trim())return {status:'invalid',reason:'Empty proposal'};
+      }
       const message = await conversation((db) => db.append(id, {role: 'note', author: ctx.author, text: args.text.trim().slice(0, CONVERSATION_MAX_TEXT),
-        meta: {source: ctx.source, kind: label}}));
+        meta: {source: ctx.source, kind: label,...(label==='proposal'?{stage:'proposal',baseRevision:args.revision}:{})}}));
       return {status: 'saved', id: message.id};
     },
     async timeline_edit(args, ctx, {sessionId: id}) {

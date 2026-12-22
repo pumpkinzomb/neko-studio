@@ -62,6 +62,45 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
 });
 
 /** Fake OpenAI-compatible endpoint answering from a script. Records request bodies. */
+it('passes the same production strategy and filtered evidence to the PD and optional editor',async()=>{
+ const home=await project(),stores=createLocalStores(home);
+ cleanup.push(()=>stores.close());
+ stores.pdMemory=()=>({recall:async()=>[
+  {id:'a',role:'cut',rule:'[genre:commercial] show-brand-only'},
+  {id:'b',role:'cut',rule:'[genre:streamer] keep-chat-beat'}
+ ]});
+ const model=scriptedModel([{reply:'',actions:[{tool:'consult',arguments:{roles:['editor']}}]},
+  {reply:'ok',used:['b']},{reply:'done',actions:[]}]);
+ const chat=createPdChat({home,stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ await chat.runTurn('p1','스트리머 편집 검수',{revision:1});
+ expect(model.requests).toHaveLength(3);
+ for(const r of model.requests.slice(0,2)){
+  const context=r.body.messages[1].content;
+  expect(context).toContain('keep-chat-beat');
+  expect(context).not.toContain('show-brand-only');
+  expect(context).toContain('rule change');
+ }
+});
+
+it('keeps a proposal read-only, applies the accepted cut and then edits a referenced cue',async()=>{
+ const home=await project();
+ const set=(revision,text)=>({tool:'timeline_edit',arguments:{operation:'caption',clip_id:'c1',cue_index:0,revision,text}});
+ const model=scriptedModel([
+  {collaboration_intent:'discuss',actions:[set(1,'premature')]},
+  {stage:'proposal',reply:'첫 장면에 인사 자막을 넣고 반응으로 마무리해요.'},
+  {collaboration_intent:'implement',actions:[set(1,'안녕')]},{reply:'첫 자막 적용'},
+  {collaboration_intent:'adjust',actions:[set(2,'안녕하세요')]},{reply:'수정 완료'}
+ ]);
+ const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ expect((await chat.runTurn('p1','새 영상 만들어줘')).revision).toBe(1);
+ const applied=await chat.runTurn('p1','좋아, 그렇게 해보자');
+ expect(applied.revision).toBe(2);
+ expect(applied.messages[1].meta.stage).toBe('review');
+ expect((await chat.runTurn('p1','[1 · 인사 · 0:00.300] 여기 자막만 고쳐줘')).revision).toBe(3);
+ const store=createEditStore(home,'timeline');
+ try{expect(store.read('p1').data.clips[0].cues[0].text).toBe('안녕하세요')}finally{store.close()}
+});
+
 function scriptedModel(answers) {
   const requests = [];
   const fetchImpl = async (url, init) => {
@@ -77,7 +116,7 @@ it('runs a chat turn that edits through the shared tools, bumps the revision, pe
   const home = await project();
   const usage = [];
   const model = scriptedModel([
-    {reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'caption', clip_id: 'c1', cue_index: 0, text: '안녕하세요'}},
+    {collaboration_intent:'adjust',reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'caption', clip_id: 'c1', cue_index: 0, text: '안녕하세요'}},
       {tool: 'projects_list', arguments: {}}], memory: ''},
     {reply: '첫 자막을 바꿨어요.', actions: [], memory: '사용자는 한국어 자막을 선호'},
   ]);
@@ -160,9 +199,9 @@ it('serves the chat over HTTP with origin, funding and busy checks', async () =>
 it('offers the parity edit tools without forcing confirmation, and only host-provided capabilities', async () => {
   const home = await project();
   const model = scriptedModel([
-    {reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'speed', clip_id: 'c1', rate: 2}},
+    {collaboration_intent:'adjust',reply: '', actions: [{tool: 'timeline_edit', arguments: {revision: 1, operation: 'speed', clip_id: 'c1', rate: 2}},
       {tool: 'settings_read', arguments: {}}, {tool: 'media_link', arguments: {media_id: 'm_' + '0'.repeat(24)}}]},
-    {reply: '되돌릴게요', actions: [{tool: 'timeline_restore', arguments: {revision: 1}}]},
+    {collaboration_intent:'adjust',reply: '되돌릴게요', actions: [{tool: 'timeline_restore', arguments: {revision: 1}}]},
     {reply: '빠르게 했다가 되돌렸어요.', actions: []},
   ]);
   const chat = createPdChat({home, loadEndpoint: async () => endpoint, fetchImpl: model.fetchImpl, timeoutMs: 5000,

@@ -48,7 +48,7 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
         return send(res,200,result);
       }catch(e){return e.statusCode===409?fail(409,'conflict'):fail(500,'storage')}
     }
-    const result=await reviewer.review(root,id,body.name,body.title);
+    const result=await reviewer.review(root,id,body.name,body.title,body.cursor);
     if(result.status==='ok')return send(res,200,result.review);
     return fail({invalid:400,not_found:404,busy:409}[result.status]??422,result.reason);
   };
@@ -65,7 +65,9 @@ const checkTitleProbe=title=>!title||(Array.isArray(title.roi)&&title.roi.length
 export function createExportReviewer({appRoot,python,env}){
   let scanning=false;
   const cache=new Map();
-  async function review(root,id,name,title){
+  async function review(root,id,name,title,cursor){
+    const startFrame=cursor?.frame??0;
+    if(cursor!=null&&(!Number.isSafeInteger(startFrame)||startFrame<1||startFrame>2147483647))return {status:'invalid',reason:'cursor'};
     if(typeof name!=='string'||!EXPORT_NAME.test(name))return {status:'invalid',reason:'file'};
     if(!checkTitleProbe(title))return {status:'invalid',reason:'title'};
     let file,stat;
@@ -74,20 +76,24 @@ export function createExportReviewer({appRoot,python,env}){
       stat=await lstat(file);
       if(!stat.isFile()||await realpath(file)!==file||stat.size>2000000000)return {status:'invalid',reason:'file'};
     }catch{return {status:'not_found',reason:'file'}}
-    const key=JSON.stringify([file,stat.size,stat.mtimeMs,title??null]);
+    const stamp=String(stat.size)+':'+stat.mtimeMs;
+    if(cursor!=null&&cursor.stamp!==stamp)return {status:'invalid',reason:'changed'};
+    const key=JSON.stringify([file,stamp,title??null,startFrame]);
     if(cache.has(key))return {status:'ok',review:cache.get(key)};
     if(scanning)return {status:'busy',reason:'busy'};
     scanning=true;
     try{
       const options={cwd:root,env};
       const py=python();
-      const local=await run(py.command,[...py.args,'-m','agent_runtime.export_review'],options,{path:file,...(title?{title}:{})});
+      const local=await run(py.command,[...py.args,'-m','agent_runtime.export_review'],options,{path:file,startFrame,...(title?{title}:{})});
       if(!Array.isArray(local?.issues)||!Array.isArray(local?.checks)||!local.frames||!local.fps)return {status:'failed',reason:'scan'};
       let boxes=null;
-      if(process.platform==='darwin')try{
+      if(!startFrame&&process.platform==='darwin')try{
         boxes=await run('/usr/bin/swift',['-suppress-warnings',path.join(appRoot,'agent_runtime/screen_review.swift'),file],options,{});
       }catch{ /* Still report the independent video checks. */ }
-      const result={...local,boxes};
+      const after=await lstat(file);
+      if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)return {status:"failed",reason:"changed"};
+      const result={...local,boxes,cursor:local.nextFrame?{frame:local.nextFrame,stamp}:null};
       if(boxes){if(cache.size>=8)cache.delete(cache.keys().next().value);cache.set(key,result)}
       return {status:'ok',review:result};
     }catch{return {status:'failed',reason:'scan'}}

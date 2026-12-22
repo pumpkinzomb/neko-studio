@@ -9,7 +9,7 @@ import type {MessageKey} from './i18n';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
-  meta?: {revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;reviews?:{role:string;reply?:string;unavailable?:boolean}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+  meta?: {stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;reviews?:{role:string;reply?:string;unavailable?:boolean}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
 
 const errorKey = (status: number, code: string | undefined): MessageKey =>
   code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
@@ -113,6 +113,8 @@ export function PdChatStream({chat}: {chat: PdChat}) {
       if (m.role === 'user' || m.role === 'assistant') return <div key={m.id}>
         <article className={'message-row role-' + m.role}>
           <div className="message-body">
+            {m.meta?.stage==='proposal'&&<small className="pd-brief-label">{ko?'구성 제안 · 대화로 수정하거나 진행해요':'Proposed cut · refine or proceed in chat'}</small>}
+            {m.meta?.stage==='review'&&<small className="pd-brief-label">{ko?'편집 반영 · 재생하며 확인해요':'Edit applied · review in playback'}</small>}
             {m.meta?.kind==='consult'&&m.meta.reviews?.length?<details className="pd-consult">
               <summary>v{m.meta.reviewRevision} · {m.meta.reviews.map(r=>label(r.role)+(r.unavailable?(ko?' 응답 없음':' unavailable'):'')).join(' · ')}</summary>
               {m.meta.reviews.map(r=><p key={r.role}><strong>{label(r.role)}</strong> · {r.reply||(ko?'검토 응답 없음':'Unavailable')}</p>)}
@@ -134,7 +136,7 @@ export function PdChatStream({chat}: {chat: PdChat}) {
       </div>;
       return <div key={m.id} className="activity-row status-done pd-note">
         <span className="activity-indicator"><MessageSquareText size={13} strokeWidth={1.8}/></span>
-        <div><strong>{m.meta?.source === 'mcp' ? m.author : t('pdChat.note')}</strong><span>{m.text}</span></div>
+        <div><strong>{m.meta?.stage==='proposal'?(ko?'구성 제안':'Proposed cut'):m.meta?.source === 'mcp' ? m.author : t('pdChat.note')}</strong><span>{m.text}</span></div>
       </div>;
     })}
     {chat.pendingText && <article className="message-row role-user"><div className="message-body"><p>{chat.pendingText}</p></div></article>}

@@ -4,6 +4,9 @@
 .mx-marker-list :is(header,div){display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
 .mx-marker-list :is(button,input){background:var(--canvas);color:inherit;font:inherit;border:1px solid var(--line);border-radius:6px;padding:8px}
 .mx-marker-list button{cursor:pointer}
+.mx-marker-list .marker-actions{margin:12px 0 0}
+.mx-marker-list .marker-actions button:first-child{display:inline-flex;align-items:center;gap:6px;color:#ef928e}
+.manual .mx-lanes .mx-ruler .mx-pin:focus-visible{outline:1px solid currentColor;outline-offset:-1px}
 .mx-marker-list button:hover,.mx-marker-list button[aria-pressed=true]{border-color:var(--blue)}
 .mx-marker-list>div>button:nth-child(2){flex:1;text-align:left;overflow-wrap:anywhere}
 .mx-marker-list input{width:100%;margin-bottom:10px}

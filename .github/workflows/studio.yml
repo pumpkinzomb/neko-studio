@@ -64,6 +64,7 @@ jobs:
           NEKO_DOMAIN=studio.example.test NEKO_MEDIA_ORIGIN=https://media.example.test STUDIO_VOLUME=neko-test STUDIO_DB_VOLUME=neko-test-db STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml config --quiet
           NEKO_DOMAIN=studio.example.test NEKO_MEDIA_ORIGIN=https://media.example.test STUDIO_VOLUME=neko-test STUDIO_DB_VOLUME=neko-test-db STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml -f ops/compose.login.yaml config --quiet
           python3 -m unittest discover -s tests -p test_release_ops.py
+          python3 -m unittest discover -s tests -p test_studio_tag.py
       - name: Project Python runtime (same lockfile and uv as the Dockerfile)
         run: |
           # The storyboard tests import OpenCV, which needs the same system libraries the image installs.
@@ -71,19 +72,19 @@ jobs:
           pipx install uv==0.9.18
           UV_PYTHON_DOWNLOADS=never "$(command -v uv)" sync --frozen --no-dev --no-install-project --python python3.12
           .venv/bin/python -c "import cv2; from agent_runtime import studio_board; import agents.camera_image_generator"
-          .venv/bin/python -m unittest tests/test_studio_board.py
+          .venv/bin/python -m unittest tests/test_studio_board.py tests/test_export_review.py tests/test_dialogue_review.py
       - working-directory: web
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run src/ accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
+          ./node_modules/.bin/vitest run src/ editorial-review.test.mjs production-director.test.mjs pd-collaboration.test.mjs accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
       - name: Neko Studio MCP bridge
         working-directory: integrations/neko-studio-mcp-bridge
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
-        run: node --test test/bridge.test.mjs
+        run: node --test test/bridge.test.mjs test/local-review.test.mjs
       - name: Neko Studio renderer
         working-directory: integrations/neko-studio-renderer
         env:
@@ -217,6 +218,29 @@ jobs:
         run: node web/scripts/search-release.mjs notify
     outputs:
       state: ${{ steps.live.outputs.state }}
+  tag-live:
+    needs: verify-live
+    if: needs.verify-live.outputs.state == 'live' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - name: Tag the verified revision without moving existing tags
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tag=$(python3 ops/studio_tag.py)
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com tag -a "$tag" "$GITHUB_SHA" -m "Neko Studio ${tag#v} · live $GITHUB_SHA"
+            git push origin "refs/tags/$tag:refs/tags/$tag"
+          fi
+          echo "Neko Studio $tag · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
   notify:
     needs: [test, image, release, verify-live]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio' && needs.test.outputs.publish == 'enabled'

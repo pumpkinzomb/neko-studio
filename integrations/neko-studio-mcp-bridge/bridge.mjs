@@ -426,6 +426,16 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       let creds = await validCredentials(file);
       const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
         creds.scope?.split(/\s+/).includes('edit')&&await localEnabled(file);
+      if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_screening'){
+        const args=msg.params.arguments??{};
+        const [read]=await forward({...msg,params:{name:'timeline_read',arguments:{project_id:args.project_id,detail:'full'}}});
+        if(!read?.result||read.result.isError)return fail(-32602,'Timeline unavailable');
+        const {screening}=await import('./local-review.mjs');
+        try{
+          const content=await screening(args,read.result.structuredContent);
+          return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
+        }catch{return fail(-32602,'Check revision, selection, clip size and offline dependencies. No review confirmed.')}
+      }
       if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_project_media'){
         const args=msg.params.arguments??{};
         const [check]=await forward({...msg,params:{name:'project_read',arguments:{project_id:args.project_id}}});
@@ -452,7 +462,7 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       const messages = parseResponse(res);
       if(local&&msg.method==='tools/list'&&!msg.params?.cursor){
         const list=messages.find(m=>m.id===msg.id)?.result?.tools;
-        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool);
+        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool,(await import('./local-review.mjs')).reviewTool);
       }
       if (res.status >= 400 && !messages.length) return fail(-32603, `Neko Studio returned HTTP ${res.status}.`);
       if (msg.method === 'initialize') {

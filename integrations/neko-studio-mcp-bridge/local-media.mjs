@@ -8,7 +8,7 @@ export const tool={name:'local_project_media',description:'Mac only. Requires a 
     action:{type:'string',enum:['bind','init','link','copy','move']}}},
   annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:false}};
 
-async function select(id,action){
+export async function select(id,action){
   const folder=['init','bind'].includes(action);
   const prompt='Neko Studio — '+id+' / '+action;
   const cmd='POSIX path of (choose '+(folder?'folder':'file')+' with prompt "'+prompt+'")';

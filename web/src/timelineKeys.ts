@@ -16,7 +16,7 @@ export type TimelineAction =
  | {type:'help'};
 export type ActionType=TimelineAction['type'];
 
-type KeyLike=Pick<KeyboardEvent,'key'|'code'|'metaKey'|'ctrlKey'|'altKey'|'shiftKey'|'isComposing'|'defaultPrevented'> & {keyCode?:number};
+type KeyLike=Pick<KeyboardEvent,'key'|'code'|'metaKey'|'ctrlKey'|'altKey'|'shiftKey'|'isComposing'|'defaultPrevented'> & {keyCode?:number;repeat?:boolean};
 type ElementLike={closest:(selector:string)=>unknown};
 
 /** Places where a key is text input or a native control that owns the key. */
@@ -63,7 +63,7 @@ export function timelineAction(e:KeyLike,target?:ElementLike|null):TimelineActio
    case 'ArrowUp':case 'ArrowDown':return {type:'boundary',dir:e.key==='ArrowUp'?-1:1};
    case 'Home':return {type:'start'};
    case 'End':return {type:'end'};
-   case 'Delete':case 'Backspace':return {type:'delete'};
+   case 'Delete':case 'Backspace':return e.repeat?undefined:{type:'delete'};
    case '+':case '=':return {type:'zoom',dir:1};
    case '-':case '_':return {type:'zoom',dir:-1};
  }

@@ -7,6 +7,25 @@ the one-hour access token and stores the credentials, so clients that only run
 stdio servers (Neko Agent / Paseo `daemon.commonMcpServers`, Claude Code, Codex)
 can use Studio. Node 22 or newer, no dependencies, no build step.
 
+## Local screening (optional, macOS)
+
+With local projects enabled, edit scope and a restarted bridge, local_screening reads
+the current timeline revision before opening a native file picker. Frame mode returns
+up to six stills from the chosen composite to the connected agent. Check that it is
+the right render; selecting a file is not revision proof. Requires ffmpeg on PATH.
+
+Dialogue mode requires uv, Python 3.12, ffmpeg and a one-time local model download:
+```sh
+uv run --no-project --python 3.12 --with faster-whisper python -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'
+```
+Inference runs offline against the selected matching original. Pass the returned
+caption_check to timeline_read. Empty heard means unresolved, not silence. Never
+auto-rewrite speech. For bulk work pipe timeline_read full JSON to
+`uv run --offline --no-project --python 3.12 --with faster-whisper python -m agent_runtime.dialogue_review original.mp4`
+from the repository root; each output line is a separate comparison batch.
+Originals stay local. Selected frames and transcripts are visible to the calling
+agent; comparison sends the selected transcript to Studio.
+
 ## 한국어
 
 ### 연결

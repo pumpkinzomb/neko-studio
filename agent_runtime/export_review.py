@@ -20,13 +20,14 @@ from __future__ import annotations
 import json
 import math
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
 import numpy as np
 
 WORK_WIDTH = 360  # analysis width; 1080x1920 becomes 360x640
-MAX_SECONDS = 20 * 60  # bound decode work
+PAGE_SECONDS = 300  # bounded work per request, not a duration limit
 FILL_SAMPLES = 12
 TAIL_SECONDS = 0.5
 BASE_SECONDS = 1.0
@@ -68,7 +69,10 @@ def parse_request(data):
             "until": _number(title.get("until"), "title.until"),
             "sample": _number(title.get("sample", 0), "title.sample"),
         }
-    return {"path": str(p), "title": title}
+    start = data.get("startFrame", 0)
+    if type(start) is not int or not 0 <= start <= 2**31 - 1:
+        raise ReviewError("Invalid start frame")
+    return {"path": str(p), "title": title if not start else None, "startFrame": start}
 
 
 # ---------------------------------------------------------------- helpers
@@ -289,7 +293,7 @@ def transient_banners(hits, fps, frames):
     return issues
 
 
-def decode(path):
+def decode(path, start=0):
     import cv2
 
     cap = cv2.VideoCapture(path)
@@ -300,29 +304,47 @@ def decode(path):
         reported = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if not 0 < fps <= 240:
             raise ReviewError("Unknown frame rate")
-        cap_frames = int(MAX_SECONDS * fps)
-        if reported > cap_frames:
-            raise ReviewError(f"Video longer than {MAX_SECONDS // 60} minutes")
+        # Include the previous cut, even when a flash straddles pages.
+        first = max(0, start - round(2 * fps))
+        if start and (not reported or start >= reported):
+            raise ReviewError("Invalid frame cursor")
+        if first and (not cap.set(cv2.CAP_PROP_POS_FRAMES, first) or abs(cap.get(cv2.CAP_PROP_POS_FRAMES)-first) > .5):
+            raise ReviewError("Cannot seek to review cursor")
+        deadline = time.monotonic() + 75
         n_tail = max(3, round(TAIL_SECONDS * fps))
         tail = deque(maxlen=n_tail + max(n_tail, round(BASE_SECONDS * fps)) + 1)
         margin = round(TAIL_SECONDS * fps)
         wanted = set()
-        if reported > 2 * margin:
-            wanted = {int(v) for v in np.linspace(margin, reported - 1 - margin, FILL_SAMPLES)}
+        limit = start + int(PAGE_SECONDS * fps)
+        stop = min(reported, limit)
+        if stop - start > 2 * margin:
+            wanted = {int(v) for v in np.linspace(start + margin, stop - 1 - margin, FILL_SAMPLES)}
+        count, dark, flashes, more = first, None, [], False
         banner_hits = []
-        samples, count, full_height, size = [], 0, 0, None
+        samples, full_height, size = [], 0, None
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            if count >= cap_frames:
-                raise ReviewError(f"Video longer than {MAX_SECONDS // 60} minutes")
+            if count >= limit or (count > start and time.monotonic() >= deadline):
+                if not reported:
+                    raise ReviewError("Unknown frame count, cannot resume")
+                more = True
+                break
             if size is None:
                 full_height, w = frame.shape[:2]
                 width = min(WORK_WIDTH, w)
                 size = (width, max(1, round(full_height * width / w)))
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+            if small.mean() < 9 and np.count_nonzero(small > 32) < small.size * .035:
+                if dark is None:
+                    dark = count
+            else:
+                if dark is not None and dark > first and count >= start and count-dark <= max(2, round(.25*fps)):
+                    flashes.append(_issue("black_flash", dark/fps, count/fps,
+                                          "Brief black frames between visible images. Check this cut."))
+                dark = None
             edge = banner_edge(gray)
             if edge is not None:
                 banner_hits.append((count,edge))
@@ -330,19 +352,20 @@ def decode(path):
             if count in wanted:
                 samples.append((count, small))
             count += 1
-        if not count:
+        if count <= start:
             raise ReviewError("No decodable frames")
-        return {"fps": fps, "frames": count, "reported": reported,
+        return {"fps": fps, "frames": count, "reported": reported, "more": more, "flashes": flashes,
                 "banners": transient_banners(banner_hits, fps, count), "tail": list(tail), "samples": samples, "height": full_height}
     finally:
         cap.release()
 
 
 def review(request):
-    video = decode(request["path"])
+    start = request.get("startFrame", 0)
+    video = decode(request["path"], start)
     fps, frames = video["fps"], video["frames"]
-    issues, checks = [], ["decode"]
-    if video["reported"] and abs(video["reported"] - frames) > 2:  # container counts drift by a frame or two
+    issues, checks = video["flashes"], ["decode", "black_flash"]
+    if not video["more"] and video["reported"] and abs(video["reported"] - frames) > 2:  # container counts drift by a frame or two
         issues.append(_issue("review_incomplete", frames / fps, video["reported"] / fps,
                              f"Decoded {frames} of {video['reported']} reported frames."))
     for name, found in (
@@ -350,8 +373,10 @@ def review(request):
         ("transient_banner", video["banners"]),
         ("blurred_fill", blurred_fill(video["samples"], fps, video["height"])),
     ):
+        if name == "ending_transition" and video["more"]:
+            continue
         if found is None:
-            issues.append(_issue("review_incomplete", 0, frames / fps, f"{name} skipped: video too short."))
+            issues.append(_issue("review_incomplete", start / fps, frames / fps, f"{name} skipped: video too short."))
         else:
             checks.append(name)
             issues.extend(found)
@@ -366,7 +391,9 @@ def review(request):
         except (ValueError, OSError, cv2.error) as exc:
             issues.append(_issue("review_incomplete", 0, 0, f"Title check not run: {exc}"))
     issues.sort(key=lambda i: (i["start"], i["code"]))
-    return {"frames": frames, "fps": round(fps, 3), "issues": issues, "checks": checks}
+    return {"frames": frames, "fps": round(fps, 3), "issues": issues[:300], "checks": checks,
+            "startFrame": start, "reportedFrames": video["reported"], "truncated": len(issues)>300,
+            "nextFrame": frames if video["more"] else None}
 
 
 def main(stdin=None, stdout=None):
