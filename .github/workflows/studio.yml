@@ -130,8 +130,16 @@ jobs:
         if: needs.test.outputs.publish == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
         run: |
           ref="$IMAGE:ci-$GITHUB_RUN_ID-${{ matrix.arch }}"
-          docker tag studio:check "$ref"
-          docker push "$ref"
+          # Send the tested daemon image without Docker's cross-repository layer mounts.
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+          expected=$(docker image inspect --format '{{.Id}}' studio:check)
+          skopeo copy --dest-authfile "$HOME/.docker/config.json" docker-daemon:studio:check "docker://$ref"
+          actual=$(skopeo inspect --authfile "$HOME/.docker/config.json" --raw "docker://$ref" | jq -er '.config.digest')
+          test "$actual" = "$expected"
   release:
     needs: [test, image]
     if: needs.test.outputs.publish == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pumpkinzomb/neko-studio'
