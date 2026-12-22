@@ -1,6 +1,6 @@
 import {usePlaybackProxy} from './usePlaybackProxy';
 import {useLayoutEffect as useStageLayout} from 'react';
-import {ProductionReview,permitted} from './ProductionReviewPanel';
+import {ProductionReview} from './ProductionReviewPanel';
 import {regionAt,rangeText,type Region} from './RenderRange';
 import {LayerPanel} from './LayerPanel';
 import {useEffects} from './EffectClipboard';
@@ -15,7 +15,7 @@ import {comicTitle,storyCue,storyTitle,endingAt} from './storyStyle';
 import {EditPD} from './EditPD';
 import {reviewOutput} from './pdEdit';
 import {GridSnap} from './GridSnap';
-import {Magnet} from 'lucide-react';
+import {Magnet,MonitorPlay,ArrowDownToLine} from 'lucide-react';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel,captionMotion} from './Typography';
 import {sourceLength} from './sourceLength';
@@ -42,7 +42,7 @@ import {useContext,useEffect,useMemo,useRef,useState,type CSSProperties} from 'r
 import {createPortal} from 'react-dom';
 import {PdChatComposer,PdChatContext,PdChatStream} from './PdChat';
 import {ExportDialog} from './ExportDialog';
-import {DropZone,EditorMedia,droppedFiles} from './EditorMedia';
+import {EditorMedia,SourcePreview,droppedFiles} from './EditorMedia';
 import {exportDestinations,fitSizes,readSizes,viewLabel,type Destination,type PanelSizes} from './editorLayout';
 import {Download,MessageSquare,PanelLeft,PanelRight,Sparkles,X} from 'lucide-react';
 import './editor.css';
@@ -598,11 +598,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  // Render on my PC: the account server queues the job, the user's render PC renders it (web/render-jobs.mjs).
  const pc=useRenderJobs(id,!reviewOnly&&active&&ready);
  const onLocalhost=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
- function held(){
-  if(permitted(id))return false
-  setExportOpen(false);setAiOpen(true);fail(t('AI PD에서 기획안을 먼저 승인하세요.','Approve the plan in AI PD first.'));return true
- }
- async function renderOnPc(previewResolution?:number){if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
+ async function renderOnPc(previewResolution?:number){review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
  try{
    status(t('PC 작업 등록 중','Queuing for your PC'));
    for(const p of previewResolution?[view]:targets){
@@ -615,7 +611,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      try{await pc.create(previewResolution?"preview":p,body)}catch(e){throw Error(createError(e,t))}
    }
  }catch(e){fail(e instanceof Error?e.message:String(e))}finally{status('')}}
- function exportRecipe(){if(held())return;
+ function exportRecipe(){
    try{
      if(view==='none'&&!ratio)throw Error(t('원본 화면비를 확인해 주세요.','Check the source aspect ratio.'));
      const job=jobFor(view);
@@ -627,7 +623,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      fail('');
    }catch(e){fail(String(e))}
  }
- async function render(previewResolution?:number){const preview=previewResolution!==undefined;if(held())return;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
+ async function render(previewResolution?:number){const preview=previewResolution!==undefined;review([]);proofUrl('');fail('');link([]);run(false);video.current?.pause();
  try{
  const local=linked.length>0;
  if(local&&(!['localhost','127.0.0.1','[::1]'].includes(location.hostname)||missingLocal.length))
@@ -878,6 +874,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </label>
  {shuttle.speed!==0&&<output className="m-shuttle">{shuttle.speed<0?'◀◀ ':'▶▶ '}{Math.abs(shuttle.speed)}×</output>}
  <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}</>;
+ const binPreview=active&&!clips.length&&binSelection?.project===id
+   ?assets.find(f=>f.path===binSelection.path&&!f.path.startsWith('exports/')):undefined;
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
   {choice?<div className="review-relink" role="status">
    <span>{choice.showServer?reviewStatus+' · '+t('내 초안 보존됨','Local draft kept'):t('내 초안 · 서버 따라보기 일시 정지','My draft · server follow paused')}</span>
@@ -929,7 +927,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </header>
  <nav className="nle-tabs" aria-label={t('편집 화면','Editor panes')}>{(['media','monitor','clip'] as const).map((x,i)=><button key={x} type="button" aria-pressed={tab===x} onClick={()=>{run(false);switchTab(x)}}>{[t('미디어','Media'),t('화면','Player'),t('속성','Inspector')][i]}</button>)}</nav>
  <fieldset className="nle-body" disabled={!ready||!!progress} data-pane={tab}>
- <EditorMedia onTimeline={openTimeline} outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v)}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
+ <EditorMedia onTimeline={openTimeline} outputs={outputs} active={active} t={t} project={id} assets={assets} selected={binSelection} select={v=>{pauseStage();selectSource(v);if(v&&!clips.length)switchTab('monitor')}} add={f=>void add(f)} linkLocal={f=>void linkLocal(f)} upload={f=>void uploadFiles(f)}
    issues={issues} retry={()=>recheckLinks(x=>x+1)} replace={(path,file)=>void replaceOriginal(path,file)} relink={files=>void linkLocal(files,new Set(missingLocal))} missing={missingLocal} clips={clips} starts={starts} jump={ms=>jump(ms)} clock={clock}/>
  <Splitter axis="x" value={sizes.media} set={v=>resize('media',v)} label={t('미디어 패널 너비','Media panel width')} className="nle-split-media"/>
  <div className="nle-player">
@@ -951,12 +949,13 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </div>
  <div className="m-monitor" ref={monitor} onDragOver={e=>dragVideo(e,true)} onDragLeave={leaveDrop} onDrop={e=>dragVideo(e,true)}>
  {dropAt==='player'&&<div className="nle-drop-feedback">{clips.length?t((index+1)+'번 컷 뒤에 삽입','Insert after clip '+(index+1)):t('영상 트랙에 추가','Add to main video')}</div>}
- {!clips.length?<div className="nle-start">
+ {!clips.length&&binPreview?<SourcePreview key={binPreview.url} source={binPreview} t={t} add={f=>void add(f)} close={()=>{selectSource(undefined);switchTab('media')}}/>:
+ !clips.length?<div className="nle-start">
   {seedPlan&&serverTimeline==='empty'&&<div className="nle-seed">
     {!opening?<button type="button" onClick={()=>{manualSeed.current=true;chooseSource(undefined);tryAgain(n=>n+1)}}>{seedPlan.kind==='export'&&!isReviewCut(seedPlan.source.path)?t('서버에 사본을 만들어 편집','Copy on server and edit'):t('이 컷에서 편집 시작','Start editing from this cut')}</button>:
      <strong>{t('선택한 컷 여는 중…','Opening selected cut…')}</strong>}
   </div>}
-  <DropZone t={t} compact={!!seedPlan&&serverTimeline==='empty'} onFiles={f=>void linkLocal(f).then(items=>{if(liveDraft.current===draft)void insertMedia(items,0)})}>{assets.length>0&&<em>{t('또는 왼쪽 미디어를 아래 타임라인으로 끌어 놓으세요','Or drag media from the left onto the timeline below')}</em>}</DropZone>
+  {!(seedPlan&&serverTimeline==='empty')&&<div className="nle-preview-idle"><MonitorPlay size={26} strokeWidth={1.4} aria-hidden="true"/>{t('미리보기','Preview')}</div>}
  </div>:
  stage}
  </div>
@@ -1067,10 +1066,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   {c&&<button type="button" className="nle-discuss" onClick={discuss} title={t('지금 장면을 AI PD 대화에 붙여요','Quote this scene in the AI PD chat')}><MessageSquare size={14}/><span>{t('이 장면으로 대화','Discuss scene')}</span></button>}
  </div>
  {clips.length>0&&active?<TrackStack region={region} setRegion={setRegion} onMaps={setAudioMaps} dropLayer={dropLayer} insertion={typeof dropAt==='number'?dropAt:undefined} setFps={fps=>outputChange({...output,fps})} openCaptions={openCaptions} energyByUrl={energyByUrl} ripple={ripple} toggleRipple={()=>toggleRipple(v=>!v)} importSource={add} project={id} fps={output.fps} pause={()=>{run(false);video.current?.pause()}} draft={draft} busy={!!progress} commit={timelineCommit} clips={clips} assets={assets} at={before+time} selected={index} jump={jump} move={(a,b)=>{if(!progress)move(a,b)}} ko={ko}/>:
- <section className="nle-tl-empty" aria-label={t('빈 타임라인','Empty timeline')}>
-  <div className="nle-tl-lane"><span>{t('비디오 1','Video 1')}</span><i>{t('미디어를 여기로 끌어 놓으면 편집이 시작돼요','Drag media here to start editing')}</i></div>
-  <div className="nle-tl-lane"><span>{t('텍스트 1','Text 1')}</span><i/></div>
-  <div className="nle-tl-lane"><span>{t('오디오','Audio')}</span><i/></div>
+ <section className="nle-tl-empty" data-over={typeof dropAt==='number'||undefined} aria-label={t('빈 타임라인','Empty timeline')}>
+  <div className="nle-tl-lane"><span>{t('비디오 1','Video 1')}</span><i><ArrowDownToLine size={17} aria-hidden="true"/>{typeof dropAt==='number'?t('여기에 놓기','Drop here'):t('영상이나 사진을 여기에 놓으세요','Drag video or photos here')}</i></div>
  </section>}
  </div>
  {aiOpen&&<aside className="nle-ai" aria-label="AI PD">

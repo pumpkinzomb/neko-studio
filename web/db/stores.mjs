@@ -76,7 +76,7 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline)
         ORDER BY revision DESC LIMIT $5`, [...key, projectId, below, n]);
       return rows.map(historyRow);
     },
-    async save(projectId, expectedRevision, data, agentEdit=false) {
+    async save(projectId, expectedRevision, data) {
       validateProjectId(projectId);
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid('The expected revision must be a non-negative integer.', 'EDIT_STORE_INVALID');
       const text = serializeEditData(data);
@@ -84,10 +84,6 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline)
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['edits/' + key.join('/') + '/' + projectId]);
         const row = (await client.query(`SELECT MAX(revision) AS revision FROM edit_revisions
           WHERE account_id = $1 AND scope = $2 AND project_id = $3`, [...key, projectId])).rows[0];
-        if(agentEdit&&scope==='timeline'){
-          const gate=await client.query("SELECT book->>'phase' AS phase FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND NOT paused FOR UPDATE",[accountId,projectId]);
-          if(['draft','review'].includes(gate.rows[0]?.phase))return {approvalRequired:true};
-        }
         const currentRevision = row.revision ?? 0;
         if (currentRevision !== expectedRevision) {
           throw Object.assign(new Error('The edit was changed elsewhere. Reload and try again.'), {

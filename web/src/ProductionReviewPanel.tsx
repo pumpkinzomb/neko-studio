@@ -16,10 +16,7 @@ const blank:Evidence={title_promise:'',scene_continuity:'',reading_and_placement
 import {PdMemory} from './PdMemory'
 
 const name=(id:string)=>'neko.review.v1.'+id
-export function permitted(id:string){
- try{const raw=localStorage.getItem(name(id));return !raw||canProduce(JSON.parse(raw))}catch{return false}
-}
-const phases={draft:['기획 작성','Draft'],review:['승인 대기','Awaiting approval'],approved:['제작 승인','Approved'],screening:['시사 중','Screening'],revise:['수정 필요','Revise'],verified:['최종 확인 대기','Awaiting sign-off'],complete:['완료','Complete']}
+const phases={draft:['기획 작성','Draft'],review:['기획 검토','Plan review'],approved:['제작 승인','Approved'],screening:['시사 중','Screening'],revise:['수정 필요','Revise'],verified:['최종 확인 대기','Awaiting sign-off'],complete:['완료','Complete']}
 export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?:(text:string)=>void;id:string;title?:string;production?:Production;ko:boolean;edit:string}){
  const t=(k:string,e:string)=>ko?k:e
  const questions=useMemo(()=>{
@@ -97,7 +94,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
  const can=canProduce(book)
  return <details className="pd-review">
  <summary>{t('제작 검토','Production review')} · {active?'v'+book.version+' '+phases[current][ko?0:1]:t('시작','Start')}</summary>
- <small>{t('이 브라우저에 저장 · 기획 검토를 요청하면 승인 전까지 편집기 출력이 보류됩니다.','Saved in this browser. Submitting a plan holds editor exports until approved.')}</small>
+ <small>{t('기획과 검수는 선택 사항입니다. 언제든 편집하고 내보낼 수 있어요.','Planning and review are optional. Edit and export anytime.')}</small>
  {typeof document!=='undefined'&&currentAccount()&&<PdMemory key={id} id={id} ko={ko} book={active?book:null} restore={next=>{
   try{
    if(busy||note||localStorage.getItem(key)!==raw||localStorage.getItem(work)||JSON.stringify(plan)!==JSON.stringify(book.plan))return false
@@ -142,7 +139,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
  <select value={r.verdict} onChange={e=>patch(i,{verdict:e.target.value as Finding['verdict']})}><option value="hold">{t('보류','Hold')}</option><option value="revise">{t('수정','Revise')}</option><option value="pass">{t('통과','Pass')}</option></select>
  <textarea placeholder={t('근거 · 수정점','Evidence · fixes')} value={r.note} onChange={e=>patch(i,{note:e.target.value})}/></div>)}</>}
  <textarea value={note} onChange={e=>say(e.target.value)} placeholder={editing?t('PD 사전 검토 · 도입, 전환, 결말과 위험 요소','PD review: opening, turn, ending, risks'):t('판정 이유 · 합의 내용','Decision and rationale')}/>
- {editing?<button onClick={()=>{if(save({type:'submit',plan,note}))open(false)}}>{t('검토안 제출','Submit for approval')}</button>:<>
+ {editing?<button onClick={()=>{if(save({type:'submit',plan,note}))open(false)}}>{t('기획 저장','Save plan')}</button>:<>
  {current==='review'&&<button onClick={()=>save({type:'approve',note})}>{t('이 기획 승인','Approve this plan')}</button>}
  {can&&current==='screening'&&url&&!stale&&<button disabled={rows.some(r=>r.verdict==='pass')&&Object.values(evidence).some(v=>!v.trim())} onClick={()=>save({type:'review',findings:rows,note,...(rows.some(r=>r.verdict==='pass')?{evidence}:{})})}>{t('시사 판정 기록','Record review')}</button>}
  {current==='verified'&&!stale&&<button onClick={()=>save({type:'finish',note})}>{t('최종 승인','Sign off')}</button>}

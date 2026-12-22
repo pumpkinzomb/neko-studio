@@ -8,7 +8,7 @@ type Log={evidence?:Evidence;phase:Phase;version:number;date:string;note:string;
 export type Book={phase:Phase;version:number;plan:Brief;log:Log[];print?:Print}
 type Action={type:'submit';plan:Brief;note:string}|{type:'approve'|'return'|'finish';note:string}|{type:'attach';print:Print}|{type:'review';findings:Finding[];note:string;evidence?:Evidence}
 export const begin=(plan:Brief):Book=>({phase:'draft',version:0,plan,log:[]})
-export const canProduce=(b:Book)=>['approved','screening','revise','verified','complete'].includes(b.phase)
+export const canProduce=(b:Book)=>b.version>0
 export function advance(b:Book,a:Action):Book{
  const ensure=(valid:unknown)=>{if(!valid)throw Error('invalid review transition')}
  const record=(phase:Phase,note:string,extra:Partial<Log>={}):Book=>{

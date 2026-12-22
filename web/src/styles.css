@@ -766,6 +766,17 @@ html[data-theme='dark'] .creation-mode {
   text-overflow: ellipsis;
 }
 
+.activity-row.pd-note {
+  margin: 0 0 16px;
+  padding-block: 10px;
+  column-gap: 10px;
+}
+
+.activity-row.pd-note > div {
+  row-gap: 7px;
+  line-height: 1.65;
+}
+
 .activity-row.status-error,
 .activity-row.status-error strong {
   color: var(--red);

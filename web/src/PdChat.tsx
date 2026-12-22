@@ -132,7 +132,7 @@ export function PdChatStream({chat}: {chat: PdChat}) {
           </div>
         </div>}
       </div>;
-      return <div key={m.id} className="activity-row status-done">
+      return <div key={m.id} className="activity-row status-done pd-note">
         <span className="activity-indicator"><MessageSquareText size={13} strokeWidth={1.8}/></span>
         <div><strong>{m.meta?.source === 'mcp' ? m.author : t('pdChat.note')}</strong><span>{m.text}</span></div>
       </div>;

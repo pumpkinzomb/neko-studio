@@ -34,26 +34,35 @@ export async function recordScreening(store,id,a,{revision,data}){
  if(ver!==a.review_revision||revision!==a.revision)return {status:'conflict',revision,review_revision:ver};
  const invalid=reason=>({status:'invalid',reason});
  const item={date:new Date().toISOString(),version:book?.version??0,note:a.note};
+ const log=[];
  let plan=book?.plan,print=book?.print;
  if(a.action==='submit'){
-  if(!a.plan||!['draft','review','complete',undefined].includes(book?.phase))return invalid('Reopen planning in Studio before replacing an active plan');
+  if(!a.plan)return invalid('Provide a plan');
   item.phase='review';item.version++;item.plan=plan=a.plan;print=undefined;
  }else if(a.action==='attach'){
-  if(!revision||!a.print||!['approved','revise','screening','verified','complete'].includes(book?.phase))return invalid('Creator plan approval and a rendered timeline required');
-  if(book.phase==='revise'&&print?.timelineRevision===revision)return invalid('Edit the rejected timeline before rescreening');
+  if(!revision||!a.print)return invalid('A rendered timeline is required');
+  if(a.print_hash&&a.print_hash!==a.print.hash)return invalid('Mismatched render hash');
+  if(book?.phase==='revise'&&print?.timelineRevision===revision)return invalid('Edit the rejected timeline before rescreening');
   const {hash,seconds,output}=a.print;
   if(![24,25,30,50,60].includes(output.fps)||![720,1080,1440,2160].includes(output.resolution)||
     Math.abs(seconds*1000-viewerCheck(data).total)>1000/output.fps+2)return invalid('Expected full length native-aspect render');
-  if(book.log.some(x=>x.print?.hash===hash))return invalid('Already seen print; render the revision again');
+  if(book?.log.some(x=>x.print?.hash===hash))return invalid('Already seen print; render the revision again');
+  if(a.plan||!plan){
+   plan=a.plan??{title:data.heading?.trim()||'Timeline',goal:'Full edit playback',scenes:[{id:'full',intent:'Review the entire cut',seconds}]};
+   log.push({...item,phase:'review',version:++item.version,plan});
+  }
   item.phase='screening';
   item.print=print={hash,seconds,edit:digest(data,output),name:'Studio r'+revision+'.mp4',timelineRevision:revision,output};
- }else{
-  if(book?.phase!=='screening'||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings)return invalid('Attach current render through MCP first');
+  if(a.findings){log.push({...item});delete item.print}
+ }else if(a.action!=='review'||book?.phase!=='screening'||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings){
+  return invalid('Attach current render through MCP first');
+ }
+ if(a.action==='review'||(a.action==='attach'&&a.findings)){
   if(a.findings.some(f=>f.verdict==='pass')&&!a.evidence)return invalid('Playback evidence required for passes');
   item.findings=a.findings;item.phase=a.findings.every(f=>f.verdict==='pass')?'verified':a.findings.some(f=>f.verdict==='revise')?'revise':'screening';
   if(a.evidence)item.evidence=a.evidence;
  }
- const next={phase:item.phase,version:item.version,plan,...(print?{print}:{}),log:[item]};
+ const next={phase:item.phase,version:item.version,plan,...(print?{print}:{}),log:[...log,item]};
  try{
   const result=await store.change(id,{type:'sync',revision:ver,expectedTimeline:revision,compact:true,...(book?{offset:book.log.length}:{}),book:next});
   return {status:'saved',phase:item.phase,revision,review_revision:result.revision};

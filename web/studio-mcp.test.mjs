@@ -166,27 +166,28 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     let editRevision=2;
     const record=(review_revision,action,fields={})=>a('screening_record',{revision:editRevision,review_revision,action,note:'screen',...fields});
     expect(await record(0,'submit',{plan})).toMatchObject({status:'saved',phase:'review'});
-    expect(await b('timeline_edit',{operation:'title',text:'New',revision:2})).toMatchObject({status:'approval_required'});
+    const draftEdit=await b('timeline_edit',{operation:'title',text:'Draft',revision:2});
+    expect(draftEdit).toMatchObject({status:'saved',revision:3});
+    editRevision=draftEdit.revision;
+    expect((await b('skills_resolve',{intent:'review'})).screening).toMatchObject({phase:'review',review_revision:1});
+    expect(await b('timeline_edit',{operation:'title',text:'Stale',revision:2})).toMatchObject({status:'conflict',revision:3});
     const print={hash:'a'.repeat(64),seconds:7,output:{fps:30,resolution:1080,quality:'standard'}};
-    expect((await record(1,'attach',{print})).status).toBe('invalid');
-    const memory=account.stores.pdMemory(),pending=(await memory.read('p1')).book;
-    await memory.change('p1',{revision:1,type:'sync',book:{...pending,phase:'approved',log:[...pending.log,{phase:'approved',date:new Date().toISOString(),note:'creator',version:1}]}});
-    expect(await record(2,'attach',{print})).toMatchObject({phase:'screening'});
+    expect(await record(1,'attach',{print})).toMatchObject({phase:'screening'});
     const findings=[{id:'door',verdict:'pass',role:'text',at:1,note:'checked'}];
     const review={print_hash:print.hash,findings};
-    expect((await record(3,'review',review)).status).toBe('invalid');
-    expect(await record(3,'review',{...review,findings:[{...findings[0],verdict:'revise'}]})).toMatchObject({phase:'revise'});
-    expect((await record(4,'attach',{print})).status).toBe('invalid');
+    expect((await record(2,'review',review)).status).toBe('invalid');
+    expect(await record(2,'review',{...review,findings:[{...findings[0],verdict:'revise'}]})).toMatchObject({phase:'revise'});
+    expect((await record(3,'attach',{print})).status).toBe('invalid');
     print.hash='b'.repeat(64);
-    expect((await record(4,'attach',{print})).status).toBe('invalid');
-    const fixed=await b('timeline_edit',{operation:'title',text:'New',revision:2});
+    expect((await record(3,'attach',{print})).status).toBe('invalid');
+    const fixed=await b('timeline_edit',{operation:'title',text:'New',revision:editRevision});
     expect(fixed.status).toBe('saved');
     editRevision=fixed.revision;
-    expect(await record(4,'attach',{print})).toMatchObject({phase:'screening'});
+    expect(await record(3,'attach',{print})).toMatchObject({phase:'screening'});
     const evidence={title_promise:'payoff',scene_continuity:'cut',reading_and_placement:'read',exit_and_reaction:'pause'};
-    expect(await record(5,'review',{...review,print_hash:print.hash,evidence})).toMatchObject({phase:'verified'});
+    expect(await record(4,'review',{...review,print_hash:print.hash,evidence})).toMatchObject({phase:'verified'});
     expect((await b('skills_resolve',{intent:'review'})).screening.phase).toBe('verified');
-    expect((await record(6,'finish')).status).toBe('invalid');
+    expect((await record(5,'finish')).status).toBe('invalid');
     const project=await b('project_read',{intent:'대사'});
     expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
     expect((await b('timeline_read',{detail:'full'})).clips[0].cues[1]).toMatchObject({text:'내가 했어',direction:{placement:'middle'}});
@@ -612,6 +613,40 @@ function builtEdit(count = 77) {
 }
 
 describe.skipIf(!testDatabaseUrl)('building a timeline over MCP', () => {
+  it('screens a saved edit in one call with no planning ceremony', async () => {
+    const {work,stores}=await fakeAccount();
+    const tools=createProjectTools({home:work,stores});
+    const attach={project_id:'p1',action:'attach',revision:1,review_revision:0,note:'playback',
+      print:{hash:'a'.repeat(64),seconds:7,output:{fps:30,resolution:1080,quality:'standard'}},
+      findings:[{id:'full',at:1,role:'cut',note:'observed',verdict:'pass'}]};
+    expect(await tools.call('screening_record',attach,editor)).toMatchObject({status:'invalid'});
+    expect((await stores.pdMemory().read('p1')).revision).toBe(0);
+    const evidence={title_promise:'title',scene_continuity:'cut',reading_and_placement:'text',exit_and_reaction:'ending'};
+    expect(await tools.call('screening_record',{...attach,evidence},editor)).toMatchObject({status:'saved',phase:'verified',review_revision:1});
+    const {book}=await stores.pdMemory().read('p1');
+    expect(book.log.map(x=>x.phase)).toEqual(['review','screening','verified']);
+    expect(book.plan.scenes[0].id).toBe('full');
+  });
+
+  it('allows scoped rough cuts and a one-call screening without fabricating approval', async () => {
+    const {work,stores}=await fakeAccount();
+    const tools=createProjectTools({home:work,stores});
+    const ctx={...editor,projects:['p2']};
+    const call=(name,args,client=ctx)=>tools.call(name,{project_id:'p2',...args},client);
+    const plan={title:'Quiz',goal:'Reversal',scenes:[{id:'q',seconds:25,intent:'reaction'}]};
+    expect(await call('screening_record',{action:'submit',revision:0,review_revision:0,plan,note:'brief'})).toMatchObject({phase:'review'});
+    const args={revision:0,timeline:builtEdit(3)};
+    expect(await call('timeline_import',args,reader)).toMatchObject({status:'forbidden'});
+    expect(await call('timeline_import',{...args,dry_run:true})).toMatchObject({status:'valid'});
+    expect(await call('timeline_import',args)).toMatchObject({status:'saved',revision:1});
+    expect(await call('timeline_restore',{revision:1,current_revision:1})).toMatchObject({status:'saved',revision:2});
+    const print={hash:'d'.repeat(64),seconds:(await call('timeline_import',{...args,dry_run:true})).summary.totalMs/1000,output:{fps:30,resolution:1080,quality:'high'}};
+    const attach={action:'attach',revision:2,review_revision:1,note:'viewed',print,findings:[{id:'q',at:0,role:'cut',note:'watch again',verdict:'hold'}]};
+    expect(await call('screening_record',attach)).toMatchObject({status:'saved',phase:'screening'});
+    expect((await stores.pdMemory().read('p2')).book.log.map(x=>x.phase)).toEqual(['review','screening','screening']);
+    expect(await call('screening_record',attach)).toMatchObject({status:'conflict'});
+  });
+
   it('validates with a dry run, imports, reads back device ids and round-trips the full read', async () => {
     const {work, stores} = await fakeAccount();
     const tools = createProjectTools({home: work, stores});

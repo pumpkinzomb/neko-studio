@@ -2,7 +2,7 @@ import {isReviewCut} from '../timeline.mjs';
 import {sourceName,type LinkState} from './rendererLinks';
 import {offlineSources} from './mediaPlacement';
 import {canPickFolder,pickProjectFolder,canRemember,pickLocalFiles} from './localLinks';
-import {useEffect, useRef, useState, type ChangeEvent, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ChangeEvent} from 'react';
 import {ChevronDown, Download, CloudUpload, Film, HardDrive, Music, Plus, Sparkles} from 'lucide-react';
 import {inFilter, isGenerated, mediaFilters, type MediaFilter} from './editorLayout';
 import {isSound} from './tracks';
@@ -26,7 +26,7 @@ export function droppedFiles(list: FileList | File[] | null | undefined) {
 }
 
 /** The big first step: link files from this PC (no upload). */
-export function DropZone({t, onFiles, compact, children}: {t: T; onFiles: (f: File[]) => void; compact?: boolean; children?: ReactNode}) {
+export function DropZone({t, onFiles, compact}: {t: T; onFiles: (f: File[]) => void; compact?: boolean}) {
   const [over, setOver] = useState(false);
   return <label {...fileButton} onClick={localPicker(onFiles)} className={'nle-drop' + (compact ? ' is-compact' : '')} data-over={over || undefined}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
@@ -34,9 +34,8 @@ export function DropZone({t, onFiles, compact, children}: {t: T; onFiles: (f: Fi
     onDrop={e => { const files = droppedFiles(e.dataTransfer.files); setOver(false); if (files.length) e.preventDefault(); }}>
     <input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={e => { const list = droppedFiles(e.target.files); e.target.value = ''; if (list.length) onFiles(list); }}/>
     <span className="nle-drop-icon" aria-hidden="true"><Plus size={compact ? 18 : 26}/></span>
-    <b>{compact?t('파일 추가 또는 끌어놓기','Add or drop files'):t('영상·사진·음악을 끌어다 놓거나 선택하세요', 'Drop videos, photos and music here, or choose files')}</b>
-    {!compact&&<small><HardDrive size={12} aria-hidden="true"/> {t('파일은 이 PC에 그대로 있어요. 업로드하지 않아요.', 'Files stay on this PC. Nothing is uploaded.')}</small>}
-    {children}
+    <b>{compact?t('파일 추가 또는 끌어놓기','Add or drop files'):t('파일을 놓거나 선택하세요', 'Drop or choose files')}</b>
+    {!compact&&<small><HardDrive size={12} aria-hidden="true"/> {t('이 PC에서만 사용', 'Local files only')}</small>}
   </label>;
 }
 
@@ -82,6 +81,16 @@ function ImportMenu({t, onLink, onUpload, onTimeline}: {t: T; onTimeline:(file:F
         <input type="file" hidden multiple accept={MEDIA_ACCEPT} onChange={pick(onUpload)}/></label>
     </div>}
   </div>;
+}
+
+export function SourcePreview({source,t,add,close}:{source:Artifact;t:T;add:(file:Artifact)=>void;close:()=>void}){
+  return <section className="nle-preview">
+    <div><strong>{t('원본 미리보기','Source preview')}</strong><button type="button" aria-label={t('미리보기 닫기','Close preview')} onClick={close}>×</button></div>
+    {source.kind==='video'?<video controls playsInline src={source.url} preload="metadata"/>:
+      source.kind==='image'?<img src={source.url} alt={source.name}/>:<audio controls src={source.url} preload="metadata"/>}
+    <small title={source.name}>{source.name}</small>
+    {!isSound(source.path)&&<button type="button" onClick={()=>add(source)}><Plus size={14}/>{t('타임라인에 추가','Add to timeline')}</button>}
+  </section>;
 }
 
 export function EditorMedia({t, onTimeline, project, outputs, active: visible, assets, selected, select, add, linkLocal, relink, upload, issues, retry, replace, missing, clips, starts, jump, clock}: {
@@ -178,13 +187,7 @@ export function EditorMedia({t, onTimeline, project, outputs, active: visible, a
           </div>;
         })}
       </div>
-      {source&&<section className="nle-preview" key={source.url}>
-        <div><strong>{t('원본 미리보기','Source preview')}</strong><button type="button" aria-label={t('미리보기 닫기','Close preview')} onClick={()=>select(undefined)}>×</button></div>
-        {source.kind==='video'?<video controls playsInline src={source.url} preload="metadata"/>:
-          source.kind==='image'?<img src={source.url} alt={source.name}/>:<audio controls src={source.url} preload="metadata"/>}
-        <small>{source.name}</small>
-        {!isSound(source.path)&&<button type="button" onClick={()=>add(source)}><Plus size={14}/>{t('타임라인에 추가','Add to timeline')}</button>}
-      </section>}
+      {source&&clips.length>0&&<SourcePreview key={source.url} {...{source,t,add}} close={()=>select(undefined)}/>}
       <DropZone t={t} onFiles={linkLocal} compact/>
     </>}
     </>}

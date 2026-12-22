@@ -230,7 +230,7 @@ const DEFINITIONS = [
     description:'Last 30 changes for one scope. Restore the state before a change with its revision as target.',
     inputSchema:schema({...projectArg,scope:skillScope},['project_id','scope'])},
   {name:'screening_record',title:'Submit a plan or record a screening',scope:'edit',hints:WRITE,
-    description:'Use skills_resolve for review_revision and timeline revision. Submit plan for creator approval. Attach only an actual full original-aspect render (hash = Studio localId hex without local/ or extension, measured seconds and output). Review that print_hash after watching: findings for every plan scene at seconds, evidence for all four checks before passing; hold unknowns. No approval or signoff. Does not upload or edit video.',
+    description:'Use skills_resolve for review_revision and timeline revision. Planning and screening are optional. Attach may include a plan and findings together; with no existing or supplied plan use scene id full. Attach only an actual full original-aspect render (hash = Studio localId hex without local/ or extension, measured seconds and output). Review that print_hash after watching: findings for every plan scene at seconds, evidence for all four checks before passing; hold unknowns. No approval or signoff. Does not upload or edit video.',
     inputSchema:schema({...projectArg,revision:range(0,2147483646),review_revision:range(0,2147483646),...screeningFields},['project_id','revision','review_revision','action','note'])},
   {name:'skills_update',title:'Change production skill',scope:'edit',hints:WRITE,
     description:'Only on explicit creator request. Use scope revision from skills_list, not timeline revision. Patch enabled or guidance, reset one override or restore before target. New custom-* keys require name, role, triggers and guidance. Never store a transient instruction as a preference.',
@@ -645,8 +645,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
 
   async function save(db, id, revision, data, extra = {}) {
     try {
-      const saved = await db.save(id, revision, data, true);
-      if(saved.approvalRequired)return {status:'approval_required',reason:'Approve the active plan in Studio first'};
+      const saved = await db.save(id, revision, data);
       return {status: 'saved', ...extra, revisionBefore: revision, revision: saved.revision};
     } catch (error) {
       if (error?.statusCode === 409) return {status: 'conflict', revision: error.currentRevision};

@@ -6,11 +6,11 @@ const approved=advance(submitted,{type:'approve',note:'yes'})
 const print={name:'a.mp4',hash:'a'.repeat(64),seconds:6,edit:'cut'}
 const screening=advance(approved,{type:'attach',print})
 const finding={id:'a',at:2,note:'OK',verdict:'pass' as const}
-it('blocks production before agreement and after reopening',()=>{
- expect(canProduce(submitted)).toBe(false)
- expect(()=>advance(submitted,{type:'attach',print})).toThrow()
+it('allows screening without a separate approval, including reopened plans',()=>{
+ expect(canProduce(submitted)).toBe(true)
+ expect(advance(submitted,{type:'attach',print}).phase).toBe('screening')
  const draft=advance(approved,{type:'return',note:'rewrite'})
- expect(canProduce(draft)).toBe(false)
+ expect(canProduce(draft)).toBe(true)
  expect(advance(draft,{type:'submit',plan,note:'new'}).version).toBe(2)
 })
 it('requires every scene and a valid screening time',()=>{

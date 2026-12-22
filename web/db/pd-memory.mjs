@@ -26,7 +26,7 @@ export function reflect(book,previous){
       version++; print=undefined; pending.clear();
     }else if(x.print){
       const p=x.print;
-      check(['approved','screening','revise','verified','complete'].includes(phase)&&x.phase==='screening'&&only(p,'name hash seconds edit timelineRevision output')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
+      check(version>0&&x.phase==='screening'&&only(p,'name hash seconds edit timelineRevision output')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
       check((phase!=='revise'||p.hash!==print.hash)&&(!edits.has(p.hash)||edits.get(p.hash)===p.edit));
       if(p.timelineRevision!==undefined){
         check(Number.isSafeInteger(p.timelineRevision)&&p.timelineRevision>0&&only(p.output,'resolution fps quality'));
