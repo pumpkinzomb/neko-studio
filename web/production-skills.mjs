@@ -1,0 +1,50 @@
+// Declarative editorial advice only. No scripts, providers, or privileged actions.
+const skill=(name,role,triggers,when,steps,check,tools)=>({name,role,triggers,when,steps,check,tools,version:1});
+export const core={
+ analysis:skill('소재 분석','pd','분석 원본 영상 소스 footage source analyze','Before selecting material',
+ 'Inventory available media and transcript. Log source time, speaker, gaze, change in emotion and uncertainties. Separate witnessed events from transcript guesses.',
+ 'Can each claim be traced to a source? Never imply footage was watched from metadata.','media_list timeline_read'),
+ planning:skill('기획 · 구성','pd','기획 구성 콘셉트 컨셉 스토리 계획 plan brief scene','Before a new cut',
+ 'Write the audience question, promise, scene purpose, setup and payoff. Compare a chronological opening with a cold open. Agree on the beat sheet before construction.',
+ 'Each scene earns its duration. Preserve context and do not give away the reveal.','production_read conversation_append'),
+ cuts:skill('컷 · 호흡','editor','편집 호흡 분할 컷 트림 템포 edit pace cut trim','When a beat drags or feels rushed',
+ 'Mark action, breath and response separately. Trim redundant setup before shortening reactions. Let sound lead or trail only if source continuity is supported.',
+ 'Check both sides of joins, lip sync, room tone and subtitle boundaries.','timeline_read timeline_edit'),
+ reaction:skill('리액션 · 여백','editor','리액션 반응 표정 침묵 웃음 예능 reaction comedy pause','When a listener changes the meaning',
+ 'Compare staying on speaker, listener and two-shot. Keep a silent beat until the expression resolves; return to the shared shot for a physical joke. Never transplant a false reaction.',
+ 'Read the scene without commentary captions. Is the reaction still clear and honest?','timeline_read timeline_edit'),
+ camera:skill('시선 · 카메라','editor','카메라 줌 패닝 시선 확대 camera zoom pan focus','When attention must move',
+ 'Locate eyes, hands and subject movement. Prefer stable framing. Motivate a push-in with a reveal and compare to holding the wide. Do not zoom through a punchline by habit.',
+ 'Inspect start, peak and end for clipped faces, jitter and loss of resolution.','timeline_read timeline_edit'),
+ dialogue:skill('대사 · 분절','editor','대사 자막 말투 받아쓰기 caption subtitle transcript dialogue','For dialogue-heavy edits',
+ 'Cover all intelligible speech using verified timing. Preserve meaningful hesitation. Split setup from reversal at breaths, not character counts. Delay punchlines; leave expression-only gaps intentional. Use caption_direct dry_run then save with the same revision.',
+ 'Compare transcript to cues for omissions, overlapping speakers, premature reveals and unreadable short holds.','timeline_read captions_export timeline_edit'),
+ typography:skill('자막 · 타이포그래피','designer','자막 글씨 폰트 서체 강조 텍스트 타이틀 caption type font title text','When dressing dialogue or titles',
+ 'Pick a consistent base face. Distinguish off-camera prompts, asides and lyrics. Use caption_direct profile dialogue/question/aside/beat/note/lyric and Unicode spans for one focus word. Do not force fades. Put a simultaneous aside on a separate text layer.',
+ 'Check contrast on bright and dark frames, glyphs, line breaks, timing and separation of secondary text.','timeline_read timeline_edit'),
+ layout:skill('레이아웃 · 그래픽','designer','배치 구도 레이아웃 그래픽 화면 중앙 디자인 layout framing design','For layered compositions',
+ 'Choose what must be seen first. Compare lower, negative-space and center positions. Allow intentional face overlap when text leads; protect the decisive expression. Show evidence graphics only while relevant.',
+ 'Inspect portrait and landscape safe areas and the moment every overlay enters and leaves.','timeline_read timeline_edit'),
+ sound:skill('사운드 · 음악','editor','사운드 음악 소리 음량 오디오 효과음 노멀라이즈 audio music sound mix','When speech competes with music',
+ 'Preserve original audio. Establish dialogue level before music. Check source and added tracks for doubled sound. Duck under speech, leave room tone, compare loud transitions before normalizing.',
+ 'Listen across cuts for clipping, harsh highs, pumping, drift and ambience jumps. Mark unmeasured levels unknown.','timeline_read timeline_edit'),
+ screening:skill('시사 · 재검수','pd','시사 검토 검수 리뷰 완성본 평가 review screen quality export','Before signoff or after changes',
+ 'Pin revision and output. Compare plan to actual cut. Record timestamp, discipline, observation and desired change. Recheck the same issue in a different render before treating it as resolved.',
+ 'Distinguish checked, unresolved and not inspected. A successful render is not creative approval.','timeline_read export_review conversation_append')
+};
+export function catalog(layers){
+ const personal=layers.personal?.rules??{}, project=layers.project?.rules??{};
+ const entries={...core};
+ for(const [id,r] of Object.entries({...personal,...project}))if(id.startsWith('custom-'))entries[id]={version:1,name:r.name,role:r.role,triggers:r.triggers};
+ return Object.entries(entries).map(([id,s])=>({...s,id,enabled:project[id]?.enabled??personal[id]?.enabled??true,
+   personal:personal[id]?.guidance||undefined,project:project[id]?.guidance||undefined}));
+}
+export function resolve(layers,{role='pd',intent='',ids=[]}={}){
+ const query=intent.toLowerCase();
+ const ranked=catalog(layers).filter(s=>s.enabled&&(role==='pd'||s.role===role))
+ .map(s=>({s,score:s.triggers.toLowerCase().split(/[ ,]+/).filter(t=>t&&query.includes(t)).length}))
+ .sort((a,b)=>b.score-a.score);
+ if(ids.length)return [...new Set(ids)].map(id=>ranked.find(x=>x.s.id===id)?.s).filter(Boolean);
+ const hits=ranked.filter(x=>x.score).slice(0,3).map(x=>x.s);
+ return hits.length?hits:ranked.slice(0,1).map(x=>x.s);
+}

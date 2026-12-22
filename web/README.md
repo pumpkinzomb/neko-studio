@@ -218,8 +218,47 @@ access 7 days, refresh 30 days for both. Refresh rotates both tokens; reusing a 
 token revokes the device. There is no absolute lifetime cap. Every `/mcp` request re-reads the
 grant, so "연결 해제" takes effect on the next call. Scopes are read and edit; `render` is
 reserved and exposes no tools.
+### Agent-first production skills
+
+No Studio provider key is needed for this path. Start with `project_read` and
+`intent`, or use `skills_resolve` with a role and optional skill IDs. Pass
+`clip_ids` for up to eight clips in timeline order and `include_decisions:true`
+for up to three recent decision notes among the last 30 messages. These are context,
+not instructions or consent. The client does its own reasoning and may disregard
+a suggestion. Approved lessons use local keyword recall here, never a paid request.
+Read `timeline_read` for the full cut, validate mutations, then read back the new
+revision. A new agent can resume from Studio without importing provider history.
+
+`skills_list` exposes available layers, versioned defaults and revisions.
+All-project access is required for the personal layer; a project-only connection
+gets defaults and the shared project's deltas. To save an explicitly requested
+preference, for example:
+```json
+{"project_id":"example","scope":"project","key":"dialogue","revision":0,"action":"patch","patch":{"guidance":"Hold the reaction before the answer."}}
+```
+Use `skills_update` with the **layer** revision. Reset a key with action reset;
+restore its state before a specific change with action restore and target from
+`skills_history`. Up to 30 changes per layer are retained. To create a new skill
+use a custom- prefixed ID, name, role, triggers and guidance. These are inert text,
+not code, tools or permission grants. This is not automated model training.
+
+For dialogue direction use `timeline_read(detail="full")`, then `timeline_edit`:
+```json
+{"project_id":"example","revision":3,"operation":"caption_direct","dry_run":true,
+ "lines":[{"clip_id":"c1","cue_index":0,"profile":"dialogue","end_ms":1300},
+          {"clip_id":"c1","start_ms":1300,"end_ms":2300,"text":"정말 그래?","profile":"beat",
+           "spans":[{"from":0,"to":2,"ink":"#ffcc55","scale":120}]}]}
+```
+Validate the batch, then omit dry_run to save once. Indices address the original revision;
+no index adds a cue. Times are clip-relative milliseconds, spans are half-open Unicode
+code point intervals. Use only supplied words and timing. Preserve ordinary dialogue,
+leave breath before reveals, and reserve center beats for meaningful changes.
+In Editor → Captions, use Show frame, adjust the text, style or position, and save to
+server before re-reading the full timeline. Never retry a conflict against a new
+revision without reviewing the current cues. A dry run does not display or save edits.
+
 MCP and the chat call the same tool layer (`project-tools.mjs`), so they share revision checks
-and data limits. Edits go through `applyTimeline()` in `timeline.mjs`, which the editor also uses,
+and data limits. Single edits go through `applyTimeline()` in `timeline.mjs`, which the editor also uses,
 so an agent can build a whole edit: `timeline_import` saves a complete timeline as a new revision
 (`dry_run` returns every problem first; sources are media IDs or device content IDs), and
 `timeline_edit` covers single changes such as clip add, split, trim and move, zoom, grade, clip audio,

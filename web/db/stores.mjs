@@ -6,6 +6,7 @@ import {randomBytes} from 'node:crypto';
 import {CONVERSATION_MAX_SUMMARY, CONVERSATION_ROLES, checkMessage} from '../conversation-store.mjs';
 import {historyRow, historyWindow, serializeEditData, validateProjectId} from '../edit-store.mjs';
 import {measure, projectKey} from '../pd-usage.mjs';
+import {createSkills} from './pd-skills.mjs';
 import {createPdMemory} from './pd-memory.mjs';
 import {createPgKnowledgeStore} from './knowledge-store.mjs';
 import {createPgRenderStore} from './render-store.mjs';
@@ -394,6 +395,7 @@ export function createPgStores(db, {now = Date.now} = {}) {
         edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope),
         conversations: () => createPgConversationStore(db, accountId),
         usage: () => createPgUsageStore(db, accountId),
+        skills: () => createSkills(db,accountId),
         pdMemory: () => createPdMemory(db, accountId),
         knowledge: () => createPgKnowledgeStore(db, accountId),
       };

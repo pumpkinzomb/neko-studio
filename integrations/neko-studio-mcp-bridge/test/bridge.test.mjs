@@ -89,6 +89,10 @@ describe('serve', () => {
     const list = await serve.request('tools/list');
     const names = list.result.tools.map((t) => t.name);
     assert.ok(names.includes('projects_list') && names.includes('timeline_edit'), names.join());
+    const edit=list.result.tools.find(t=>t.name==='timeline_edit').inputSchema.properties;
+    assert.ok(edit.operation.enum.includes('caption_direct'));
+    assert.ok(['skills_list','skills_resolve','skills_history','skills_update'].every(name=>names.includes(name)));
+    assert.ok(edit.lines.items.properties.profile.enum.includes('beat'));
     const call = await serve.request('tools/call', {name: 'projects_list', arguments: {}});
     assert.equal(call.result.isError, false);
     assert.deepEqual(call.result.structuredContent.projects.map((p) => p.name), ['Demo short film']);

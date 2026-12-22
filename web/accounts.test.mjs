@@ -109,6 +109,13 @@ it('separates accounts, provider settings, media, edits and project access via H
     const id=created.json().sessionId;
     expect((await A('/api/sessions')).text).toContain(id);
     expect((await B('/api/sessions')).json().sessions).toEqual([]);
+    const sk='/api/pd-skills?scope=project&session='+id;
+    expect((await B(sk)).status).toBe(404);
+    const skillChange={key:'sound',action:'patch',revision:0,patch:{enabled:false}};
+    expect((await A(sk,'POST',skillChange,'https://other.example')).status).toBe(403);
+    expect((await A(sk,'POST',skillChange)).json()).toMatchObject({revision:1});
+    expect((await A(sk)).json().skills.find(s=>s.id==='sound').enabled).toBe(false);
+    expect((await A(sk,'POST',skillChange)).status).toBe(409);
     const memory='/api/pd-memory?session='+id;
     expect((await B(memory)).status).toBe(404);
     expect((await A(memory)).json()).toMatchObject({revision:0,book:null,embeddingConfigured:false});

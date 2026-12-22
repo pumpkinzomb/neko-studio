@@ -16,6 +16,7 @@ import {createTrendSearch,createReleaseSearch} from './trends.mjs';
 import {createLocalStores} from './local-stores.mjs';
 import {createWorkerStores} from './worker-stores.mjs';
 import {createDirectorRoute} from './director.mjs';
+import {catalog,core} from './production-skills.mjs';
 import {createPdChat} from './pd-chat.mjs';
 import {createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, runStoryboard, storyboardEnv} from './production-storyboard.mjs';
@@ -112,6 +113,7 @@ const server = createServer(async (request, response) => {
   try {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
+    if(url.pathname==='/api/pd-skills')return await handlePdSkills(request,response,url);
     if(url.pathname==='/api/pd-memory')return await handlePdMemory(request,response,url);
     if(url.pathname==='/api/knowledge')return await handleKnowledge(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
@@ -234,6 +236,7 @@ const server = createServer(async (request, response) => {
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
       await stores.pdMemory?.().clear(sessionId);
+      await stores.skills?.().clear(sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
       return sendJson(response, 200, state);
     }
@@ -700,6 +703,30 @@ async function serveProductionApp(response, pathname) {
 }
 
 /** GET list, POST upload (raw body, ?name=), DELETE ?id= — project reference files for the AI PD and MCP. */
+async function handlePdSkills(request,response,url){
+  response.setHeader('Cache-Control','private, no-store');
+  const id=url.searchParams.get('session')||'';
+  const scope=url.searchParams.get('scope')||'personal';
+  if(!stores.skills||!['personal','project'].includes(scope)||(!id&&scope==='project')||
+    (id&&!(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)))
+    return sendJson(response,404,{error:'Scope unavailable'});
+  const store=stores.skills(),key=scope==='personal'?'':id;
+  if(request.method==='GET'){
+    if(url.searchParams.has('history'))return sendJson(response,200,await store.history(key));
+    const layers=await store.read(scope==='project'?id:'');
+    return sendJson(response,200,{layers,skills:catalog(layers)});
+  }
+  if(request.method!=='POST')return sendJson(response,405,{error:'Method'});
+  if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Origin'});
+  try{
+    const a=JSON.parse((await readBinaryBody(request,12000)).toString());
+    if(!Object.hasOwn(core,a.key)&&!a.key?.startsWith('custom-'))return sendJson(response,400,{error:'Unknown skill'});
+    return sendJson(response,200,await store.change(key,a));
+  }catch(e){
+    return sendJson(response,e.statusCode===409?409:e instanceof SyntaxError||e.statusCode===400?400:500,{error:'Skill change failed'});
+  }
+}
+
 async function handlePdMemory(request,response,url) {
   response.setHeader('Cache-Control','private, no-store');
   const id=url.searchParams.get('session');

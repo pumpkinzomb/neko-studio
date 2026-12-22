@@ -7,6 +7,7 @@ const METHODS = {
   edits: ['read', 'readRevision', 'list', 'save'],
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
+  skills: ['read','change','history','clear'],
   pdMemory: ['read', 'change', 'recall', 'clear', 'pendingRules', 'indexRules'],
   knowledge: ['list', 'add', 'remove', 'search', 'pending', 'embed', 'conversationIndex', 'appendConversation'],
 };
@@ -52,6 +53,7 @@ export function createWorkerStores(channel = process) {
     edits: (scope = 'snapshot') => proxy('edits', scope),
     conversations: () => proxy('conversations'),
     usage: () => proxy('usage'),
+    skills: () => proxy('skills'),
     pdMemory: () => proxy('pdMemory'),
     knowledge: () => proxy('knowledge'),
     close() {},

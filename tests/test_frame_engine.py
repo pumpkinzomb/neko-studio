@@ -88,7 +88,7 @@ def test_rgba_captions_match_reference(monkeypatch, style):
         if style == 'plain':
             look = {'safe': dict.fromkeys(('top', 'bottom', 'left', 'right'), .08)}
             return social_layer((1280, 720), look, text, cut._font, point={'x': .49, 'y': .61},
-                                typography={'shadow': True, 'plate': True, 'keyword': 'Day'})
+                                typography={'shadow': True, 'shadowBlur': 8, 'shadowOpacity': 78, 'plate': True, 'keyword': 'Day'})
         return cut.render_caption_image(text, 1280, 720, portrait=False, style=style)
     assert render('rust').tobytes() == render('python').tobytes()
 

@@ -1,0 +1,12 @@
+.skill-settings{min-width:0;overflow-wrap:anywhere}
+.skill-settings summary{cursor:pointer;font-weight:600}
+.skill-settings>summary{font-size:15px}
+.skill-settings p,.skill-settings small{color:var(--muted);line-height:1.55}
+.skill-settings fieldset{display:grid;gap:12px;border:0;min-width:0;padding:12px 0;margin:0}
+.skill-settings :is(input:not([type=checkbox]),textarea,select){width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);color:inherit;font:inherit}
+.skill-settings textarea{resize:vertical;line-height:1.55}
+.skill-settings :is(div,label){display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.skill-settings div{justify-content:space-between;padding-top:6px}
+.skill-settings button{min-height:32px;padding:5px 10px;border-radius:8px}
+.skill-settings button:not(.studio-primary){color:inherit;background:transparent;border:1px solid var(--line)}
+.skill-settings button:disabled{opacity:.5}

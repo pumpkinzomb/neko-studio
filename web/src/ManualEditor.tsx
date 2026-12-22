@@ -933,7 +933,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
     </select></label>
     <label>{t('짧은 반응 · 화면 왼쪽 위','Reaction · top left')}<input maxLength={18} value={rawCue.reaction??''} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,reaction:e.target.value}:q)})}/></label>
    </section>}
-   <Layers effects={effects} {...{c,update,time,ko,assets}}/>
+   <Layers effects={effects} previewCue={ms=>jump(before+ms)} {...{c,update,time,ko,assets}}/>
   </>}
   {clipTab==='overlays'&&<>
    <LayerPanel openBase={type=>{pauseStage();setClipTab(type==='visual'?'basic':type==='text'?'captions':'audio')}}

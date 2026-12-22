@@ -50,6 +50,7 @@ import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} 
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
 import {NekoMark, Wordmark} from './Brand';
 import {GeneralSettings} from './GeneralSettings';
+import {SkillSettings} from './SkillSettings';
 import {McpSettings} from './McpSettings';
 import {PdChatComposer, PdChatContext, PdChatStream, usePdChat} from './PdChat';
 import type {MessageKey, Translate} from './i18n';
@@ -594,7 +595,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <SettingsView providerFocus={providerFocus} theme={theme} onTheme={setTheme} />
+          <SettingsView projectId={selectedSessionId} projectTitle={selectedTitle} providerFocus={providerFocus} theme={theme} onTheme={setTheme} />
         )}
 
         {workspaceView === 'workspace' && <div className="composer-zone">
@@ -918,7 +919,7 @@ const CONFIG_SECTIONS: Array<{key: keyof AgentConfig['sections']; title: Message
   {key: 'reranker', title: 'settings.reranker', description: 'settings.reranker.description'},
 ];
 
-function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;theme: Theme; onTheme: (theme: Theme) => void}) {
+function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {projectId:string;projectTitle:string;providerFocus?:string;theme: Theme; onTheme: (theme: Theme) => void}) {
   const {t,locale} = useI18n();
   const ko=locale==='ko';
   const signedIn=location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]');
@@ -980,6 +981,7 @@ function SettingsView({theme, onTheme,providerFocus}: {providerFocus?:string;the
           <PublishPanel title="" settings/>
         </section>
       </div>
+      {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       {signedIn&&<McpSettings/>}
       <div className="settings-subheader">
         <h2>{t('settings.providers')}</h2>

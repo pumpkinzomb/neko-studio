@@ -187,6 +187,8 @@ def caption_pen(image):
 class _CaptionPen:
     def __init__(self, image, pen, paint):
         self.image, self.pen, self.paint = image, pen, paint
+        # Match ImageDraw's canvas interface for translucent/blurred shadows.
+        self._image = image
         self.textbbox = pen.textbbox
         self.rounded_rectangle = pen.rounded_rectangle
 

@@ -39,6 +39,39 @@ export async function fakeAccount(projects = ['p1', 'p2']) {
 }
 
 describe.skipIf(!testDatabaseUrl)('project tools', () => {
+  it('directs dialogue atomically, round-trips editor changes and protects locks', async()=>{
+    const {work,stores}=await fakeAccount();
+    const tools=createProjectTools({home:work,stores});
+    const ctx={scopes:['read','edit'],projects:['p1'],author:'PD',source:'mcp'};
+    const read=()=>tools.call('timeline_read',{project_id:'p1',detail:'full'},ctx);
+    const edit=(lines,revision=1,dry_run=false)=>tools.call('timeline_edit',
+      {project_id:'p1',operation:'caption_direct',lines,revision,dry_run},ctx);
+    const line={clip_id:'c1',cue_index:0,text:'🎞 한마디',profile:'beat',end_ms:900,
+      spans:[{from:2,to:5,scale:125,ink:'#ffcf55'}]};
+    const add={clip_id:'c1',text:'그래?',start_ms:900,end_ms:1600,profile:'question'};
+    for(const bad of [{...add,start_ms:899},{...add,end_ms:4100},{...add,style:{ink:'bad'}},
+      {...add,point:{x:0,y:1.5}},{...add,style:{size:29}},{...add,clip_id:'missing'},
+      {...add,spans:[{from:0,to:4,ink:'#ffffff'}]},line]){
+      expect((await edit([line,bad])).status).toBe('invalid');
+    }
+    expect(await edit([line,add],1,true)).toMatchObject({status:'valid',revision:1});
+    expect((await read()).clips[0].cues[0].text).toBe('hello');
+    expect(await edit([line,add])).toMatchObject({status:'saved',revision:2});
+    const view=await read();
+    expect(view.clips[0].cues).toMatchObject([
+      {direction:{placement:'middle'},typography:{face:'dohyeon',marks:{text:line.text,runs:line.spans}}},
+      {text:'그래?',typography:{ink:'#ffdc79'}}]);
+    const db=stores.edits('timeline'),{data}=await db.read('p1');
+    data.clips[0].cues[0].styleLocked=true;
+    data.clips[0].cues[1].typography.face='gaegu';
+    await db.save('p1',2,data);
+    expect((await edit([line],2)).status).toBe('conflict');
+    const move={clip_id:'c1',cue_index:1,point:{x:.4,y:.7},style:{outline:3}};
+    expect((await edit([move,line],3)).status).toBe('invalid');
+    expect(await edit([move],3)).toMatchObject({status:'saved',revision:4});
+    expect((await read()).clips[0].cues[1]).toMatchObject({point:move.point,typography:{face:'gaegu',outline:3}});
+  });
+
   it('enforces scope and project allowlist, checks revisions and restores as a new save', async () => {
     const {work, stores} = await fakeAccount();
     const tools = createProjectTools({home: work, stores});
@@ -102,6 +135,46 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
   }
   const rpc = (id, method, params) => ({jsonrpc: '2.0', id, method, ...(params ? {params} : {})});
 
+  it('hands off a directed scene between two independent MCP connections without model keys',async()=>{
+    const account=await fakeAccount(),call=await serve(account);
+    async function client(name,projects=null){
+      const {access_token:token}=(await call('/api/mcp-connections',{body:{name,scopes:['read','edit'],projects},headers:{origin:'http://alice.localhost'}})).json;
+      let seq=0;
+      return async(tool,args={})=>(await call('/mcp',{token,body:rpc(++seq,'tools/call',{name:tool,arguments:{project_id:'p1',...args}})})).json.result.structuredContent;
+    }
+    const a=await client('Director');
+    expect((await a('skills_list')).skills).toHaveLength(10);
+    const patch={scope:'personal',action:'patch',key:'dialogue',revision:0,patch:{guidance:'반전은 한 호흡 뒤에'}};
+    expect(await a('skills_update',patch)).toMatchObject({status:'saved',revision:1});
+    expect(await a('skills_update',patch)).toMatchObject({status:'conflict',revision:1});
+    expect(await a('skills_update',{...patch,scope:'project',patch:{guidance:'이 장면은 짧게'}})).toMatchObject({status:'saved'});
+    const brief=await a('skills_resolve',{intent:'대사 자막',ids:['dialogue','typography']});
+    expect(brief.skills[0]).toMatchObject({personal:patch.patch.guidance,project:'이 장면은 짧게'});
+    const lines=[{clip_id:'c1',cue_index:0,text:'사실은…',end_ms:1200,profile:'dialogue'},
+      {clip_id:'c1',text:'내가 했어',start_ms:1650,end_ms:3000,profile:'beat',spans:[{from:0,to:2,scale:125}]}];
+    const edit={revision:brief.revision,operation:'caption_direct',lines};
+    expect(await a('timeline_edit',{...edit,dry_run:true})).toMatchObject({status:'valid'});
+    expect(await a('timeline_edit',edit)).toMatchObject({revision:2,status:'saved'});
+    await a('conversation_append',{kind:'decision',text:'첫 고백은 한 호흡 뒤에'});
+    const b=await client('Second editor');
+    const handoff=await b('skills_resolve',{intent:'자막',clip_ids:['c1'],include_decisions:true});
+    expect(handoff.clips).toMatchObject([{id:'c1',outputStartMs:0}]);
+    expect(JSON.stringify(handoff)).not.toContain('uploads/');
+    expect(handoff.decisions[0].text).toBe('첫 고백은 한 호흡 뒤에');
+    const project=await b('project_read',{intent:'대사'});
+    expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
+    expect((await b('timeline_read',{detail:'full'})).clips[0].cues[1]).toMatchObject({text:'내가 했어',direction:{placement:'middle'}});
+    const limited=await client('Guest',['p1']);
+    expect(JSON.stringify(await limited('skills_list'))).not.toContain(patch.patch.guidance);
+    expect((await limited('skills_update',patch)).status).toBe('forbidden');
+    expect((await limited('skills_history',{scope:'personal'})).status).toBe('forbidden');
+    expect((await limited('skills_list',{project_id:'p2'})).status).toBe('not_found');
+    expect((await b('skills_history',{scope:'project'})).history).toHaveLength(1);
+    expect(await b('skills_update',{scope:'project',key:'dialogue',action:'restore',target:1,revision:1})).toMatchObject({revision:2});
+    expect((await b('skills_resolve',{intent:'대사'})).skills[0].project).toBeUndefined();
+    expect((await account.pg.stores.forAccount('bobby').skills().read('p1')).personal.rules).toEqual({});
+  });
+
   it('handles initialize, tools/list and tools/call per connection scope, and stops after revoke', async () => {
     const call = await serve(await fakeAccount());
     const origin = {origin: 'http://alice.localhost'};
@@ -130,7 +203,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
     expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
-      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary', 'settings_read']);
+      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
@@ -146,6 +219,13 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(edited.json.result).toMatchObject({isError: false, structuredContent: {status: 'saved', revision: 2}});
     const stale = await call('/mcp', {body: rpc(7, 'tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, operation: 'title', text: 'Again'}}), token: editor.token});
     expect(stale.json.result.structuredContent).toEqual({status: 'conflict', revision: 2});
+    const invoke=async (name,args)=>(await call('/mcp',{body:rpc(10,'tools/call',{name,arguments:{project_id:'p1',...args}}),token:editor.token})).json.result;
+    const patch={operation:'caption_direct',revision:2,lines:[{clip_id:'c1',cue_index:0,profile:'beat'}]};
+    expect(await invoke('timeline_edit',{...patch,dry_run:true})).toMatchObject({isError:false,structuredContent:{status:'valid',revision:2}});
+    expect(await invoke('timeline_edit',patch)).toMatchObject({isError:false,structuredContent:{status:'saved',revision:3}});
+    expect((await invoke('timeline_read',{detail:'full'})).structuredContent.clips[0].cues[0])
+      .toMatchObject({text:'hello',direction:{placement:'middle'},typography:{face:'dohyeon'}});
+
     expect((await call('/mcp', {body: rpc(8, 'nope'), token: reader.token})).json.error.code).toBe(-32601);
 
     expect((await call('/api/mcp-connections?id=' + editor.device.id, {method: 'DELETE', headers: origin})).json).toEqual({revoked: 1});
@@ -198,6 +278,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
     storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
+    skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',
     // Versioned edits: never destructive, never open-world.
     timeline_edit: 'edit - - - -', timeline_import: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
   });

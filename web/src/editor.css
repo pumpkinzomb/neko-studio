@@ -371,6 +371,10 @@ html.nle-open,html.nle-open body{overflow:hidden}
 }
 .manual.nle .nle-inspector .mx-props{grid-template-columns:minmax(0,1fr);gap:14px;padding-bottom:16px}
 .manual.nle .mx-props .cue-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 12px 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--sidebar)}
+.manual.nle .cue-card .cue-treatment{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.manual.nle .cue-card .cue-treatment :is(select,button){box-sizing:border-box;height:32px;min-width:0;font-size:12px;padding:0 8px}
+.manual.nle .cue-card .cue-treatment select{flex:1 1 118px;width:auto}
+.manual.nle .cue-card .cue-treatment button{white-space:nowrap}
 .manual.nle .cue-card[data-current]{border-color:color-mix(in srgb,var(--blue) 55%,var(--line))}
 .manual.nle .cue-card header{display:flex;gap:10px;align-items:center;padding:0;background:transparent;border:0}
 .manual.nle .cue-card header strong{font-weight:600;font-size:13px}

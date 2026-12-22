@@ -4,6 +4,7 @@ import {useClipPosters} from './useClipPosters';
 import {SplitPreview} from './SplitPreview';
 import {type EffectProps,EffectButtons,captionStyle,pasteCaption} from './EffectClipboard';
 import {useMarkers} from './MarkerBar';
+import {recipes,recipeOf,styleCue} from '../cueDirection.mjs';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
 import type {ImportSource} from './sourceLength';
@@ -164,10 +165,10 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    aria-label={ko?'재생 위치':'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(playhead)}
    aria-valuetext={Math.round(playhead*fps/1000)+'f'} {...scrubbers}/>{trim.guide}</div></div>{handles}</section>
 }
-export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;update:(x:Partial<Clip>)=>void;time:number;ko:boolean;assets:Artifact[]}){
+export function Layers({effects,c,update,time,ko,assets,previewCue}:EffectProps & {previewCue?:(ms:number)=>void;c:Clip;update:(x:Partial<Clip>)=>void;time:number;ko:boolean;assets:Artifact[]}){
  const t=(a:string,b:string)=>ko?a:b;
  function styleAt(i:number,patch:Partial<Direction>){
-   update({cues:c.cues.map((x,j)=>i===j?direct(x,{...(x.direction??defaultDirection),...patch},'user'):x)});
+   update({cues:c.cues.map((x,j)=>i===j?direct(patch.placement?{...x,point:undefined}:x,{...(x.direction??defaultDirection),...patch},'user'):x)});
  }
  const fx=c.fx||[],at=Math.max(0,Math.min(c.durationMs-100,Math.round(time)));
  const add=(kind:Fx['kind'],path?:string)=>update({fx:[...fx,{kind,path,at,duration:Math.min(c.durationMs-at,kind==='image'?1800:350),position:'center'}]});
@@ -178,12 +179,21 @@ export function Layers({effects,c,update,time,ko,assets}:EffectProps & {c:Clip;u
  <header><strong>{t('자막 ','Caption ')}{i+1}</strong>
  <small>{((q.endMs-q.startMs)/1000).toFixed(3)} s</small>
  <button type="button" aria-label={t('자막 삭제 ','Delete caption ')+(i+1)} onClick={()=>update({cues:c.cues.filter(x=>x!==q)})}>×</button></header>
+ <div className="cue-treatment">
+ <select aria-label={t('대사 연출','Line treatment')+' '+(i+1)} disabled={q.styleLocked} value={recipeOf(q)}
+   onChange={e=>{const k=e.target.value;if(k)update({cues:c.cues.map(x=>x===q?styleCue(q,k):x)})}}>
+   <option value="" disabled>{t('기본 · 사용자 지정','Default / Custom')}</option>
+   {Object.entries(recipes).map(([key,r])=><option key={key} value={key}>{ko?r.ko:r.en}</option>)}
+ </select>
+ {previewCue&&<button type="button" onClick={()=>previewCue(Math.floor((q.startMs+q.endMs)/2))}>{t('장면 보기','Show frame')}</button>}
+ </div>
  <RangeInput label={'CC '+(i+1)} limit={500} value={q.text} style={q.typography} put={(text,typography)=>update({cues:c.cues.map((x,j)=>i===j?{...q,text,typography}:x)})}/>
  <div className="cue-times">{(['startMs','endMs'] as const).map(k=><label key={k}>{k==='startMs'?t('시작 (초)','Start (s)'):t('종료 (초)','End (s)')}<input type="number" min={0} max={c.durationMs/1000} step=".001" value={q[k]/1000} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...q,[k]:Math.round(+e.target.value*1000)}:x)})}/></label>)}</div>
  <div className="caption-direction">
  <select aria-label={t('자막 스타일','Caption style')} value={q.direction?.look??'dialogue'} onChange={e=>styleAt(i,{look:e.target.value as Direction['look']})}>
  <option value="dialogue">{t('대사','Dialogue')}</option><option value="emphasis">{t('강조','Emphasis')}</option><option value="aside">{t('보조','Aside')}</option></select>
- <select aria-label={t('자막 위치','Caption position')} value={q.direction?.placement??'lower'} onChange={e=>styleAt(i,{placement:e.target.value as Direction['placement']})}>
+ <select aria-label={t('자막 위치','Caption position')} value={q.point?'custom':q.direction?.placement??'lower'} onChange={e=>styleAt(i,{placement:e.target.value as Direction['placement']})}>
+ {q.point&&<option disabled value="custom">{t('직접 배치','Custom position')}</option>}
  <option value="lower">{t('하단','Lower')}</option><option value="picture">{t('영상 안','In frame')}</option><option value="middle">{t('중앙','Center')}</option></select>
  </div>
  <label><input type="checkbox" checked={!!q.styleLocked} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...x,styleLocked:e.target.checked}:x)})}/>{t('스타일 보호','Lock style')}</label>

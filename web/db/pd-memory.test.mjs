@@ -68,6 +68,9 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
   const search=projects=>tools.call('knowledge_search',{project_id:'p2',query:'자막'},{projects,scopes:['read'],source:'mcp'});
   expect((await search(['p2'])).lessons).toBeUndefined();
   expect((await search(null)).lessons).toHaveLength(1);
+  const brief=projects=>tools.call('skills_resolve',{project_id:'p2',intent:'자막',role:'designer'},{projects,scopes:['read'],source:'mcp'});
+  expect((await brief(null)).lessons).toHaveLength(1);
+  expect((await brief(['p2'])).lessons).toEqual([]);
   let prompt='';
   const chat=createPdChat({...common,loadEndpoint:async()=>({baseUrl:'https://example.test/v1',apiKey:'mock',model:'test'}),usageStore:{record:()=>{}},
     fetchImpl:async(_,init)=>{prompt=init.body;return Response.json({choices:[{message:{content:JSON.stringify({reply:'ok',actions:[],memory:''})}}]})}});
