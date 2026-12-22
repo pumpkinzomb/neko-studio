@@ -2,7 +2,7 @@ import {compareEdits,stable} from './editCompare';
 import {EditComparison} from './EditComparison';
 import type {Artifact} from './types';
 import {useEffect,useRef,useState,useMemo} from 'react';
-import {canPull} from './timelinePull';
+import {canPull,warnOnUnload,watchTimeline} from './timelinePull';
 import type {Draft} from './manualModel';
 import {checkTimeline} from '../timeline.mjs';
 
@@ -34,13 +34,15 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
  useEffect(()=>{
   if(!active||conflict||busy)return;
   const abort=new AbortController();
-  let pending=false,drag=false;
-  const down=()=>{drag=true},up=()=>{drag=false};
+  let pending=false,drag=false,deferred=false,announced=0;
+  const resume=()=>{if(deferred&&!abort.signal.aborted)void refresh()};
+  const down=()=>{drag=true},up=()=>{drag=false;resume()};
   const paused=()=>document.hidden||drag||document.activeElement?.matches('input,textarea,select,[contenteditable=true]')||
     Array.from(document.querySelectorAll('video,audio')).some(v=>!(v as HTMLMediaElement).paused);
   async function refresh(){
-    if(paused()||pending)return;
-    pending=true;
+    if(abort.signal.aborted)return;
+    if(paused()||pending){deferred=true;return}
+    pending=true;deferred=false;
     const get=async(meta=false)=>{
       const r=await fetch(url+(meta?'&versionOnly=1':''),{signal:abort.signal,cache:'no-store'});
       if(!r.ok)throw Error();
@@ -49,9 +51,10 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
       return result;
     };
     try{
-      if(rev!==undefined&&(await get(true)).revision<=rev)return;
+      if(rev!==undefined&&announced<=rev&&(await get(true)).revision<=rev)return;
       const next=await get();
-      if(abort.signal.aborted||paused())return;
+      if(abort.signal.aborted)return;
+      if(paused()){deferred=true;return}
       if(!next.revision){if(rev===undefined)setRev(0);return}
       const data=checkTimeline(next.data),json=JSON.stringify(data),current=JSON.stringify(live.current);
       if(rev!==undefined&&next.revision<=rev)return;
@@ -70,7 +73,9 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
         }
         const stored=localStorage.getItem('neko.manual.v1.'+id);
         const fresh=rev===undefined&&stored===null&&current===JSON.stringify({version:1,heading:'',clips:[],overlays:[]});
-        if((!fresh&&!canPull(rev,next.revision,baseline.current,current,stored))||!apply.current(data)){
+        const cleanOnOpen=rev===undefined&&stored===current&&prior.current&&
+          prior.current.revision<next.revision&&stable(prior.current.data)===stable(live.current);
+        if((!fresh&&!cleanOnOpen&&!canPull(rev,next.revision,baseline.current,current,stored))||!apply.current(data)){
           setRev(next.revision);remember({revision:next.revision,data});
           block(true);return;
         }
@@ -78,15 +83,22 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
       }else note('');
       mark(next.revision,data);setRev(next.revision);
     }catch{if(!abort.signal.aborted)note(t('서버 연결 대기 · 초안 유지','Offline · draft retained'))}
-    finally{pending=false}
+    finally{pending=false;if(!paused())resume()}
   }
+  const unsubscribe=watchTimeline(id,()=>rev??0,r=>{
+    announced=Math.max(announced,r??0);
+    void refresh();
+  });
+  document.addEventListener('pause',resume,true);
+  document.addEventListener('focusout',resume,true);
+  document.addEventListener('visibilitychange',resume);
   void refresh();
-  const timer=setInterval(refresh,2000);
   window.addEventListener('pointerdown',down,true);
   window.addEventListener('pointerup',up,true);
   window.addEventListener('pointercancel',up,true);
   window.addEventListener('focus',refresh);
-  return()=>{abort.abort();clearInterval(timer);window.removeEventListener('focus',refresh);
+  return()=>{abort.abort();unsubscribe();window.removeEventListener('focus',refresh);
+    document.removeEventListener('pause',resume,true);document.removeEventListener('focusout',resume,true);document.removeEventListener('visibilitychange',resume);
     window.removeEventListener('pointerdown',down,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true)};
  },[active,rev,conflict,busy,url,ko]);
  async function sync(save:boolean){
@@ -120,6 +132,11 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
  let normal=raw;
  try{normal=JSON.stringify(checkTimeline(draft))}catch{/* invalid drafts are refused on save */}
  const dirty=baseline.current?raw!==baseline.current&&normal!==baseline.current:draft.clips.length>0||!!draft.heading;
+ useEffect(()=>{
+   if(provisional||!(busy||dirty||conflict))return;
+   window.addEventListener('beforeunload',warnOnUnload);
+   return()=>window.removeEventListener('beforeunload',warnOnUnload);
+ },[busy,dirty,conflict,provisional]);
  const state=rev===undefined?'connecting':conflict?'conflict':busy?'busy':dirty?'local':'synced';
  const label={connecting:t('연결 중 · 브라우저에 저장됨','Connecting · saved in browser'),conflict:t('서버와 편집본이 달라요','Edits differ from server'),
    busy:t('동기화 중…','Syncing…'),local:t('이 브라우저에 저장됨','Saved in this browser'),synced:t('저장됨 · 서버 동기화','Saved · synced')}[state];

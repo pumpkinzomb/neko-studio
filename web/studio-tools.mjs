@@ -39,6 +39,7 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
           if(!get){try{checkTimeline(body.data)}catch{return fail(400,'timeline')}}
           const timelineDb=stores.edits('timeline');
           res.setHeader?.('Cache-Control','no-store');
+          if(get&&url.searchParams.has('versionOnly')&&timelineDb.version)return send(res,200,{revision:await timelineDb.version(id)});
           const entry=await (get?timelineDb.read(id):timelineDb.save(id,body.revision,body.data));
           return send(res,200,get&&url.searchParams.has('versionOnly')?{revision:entry.revision}:entry);
         }

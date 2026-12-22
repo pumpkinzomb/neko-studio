@@ -30,7 +30,7 @@ export const core={
  'Listen across cuts for clipping, harsh highs, pumping, drift and ambience jumps. Mark unmeasured levels unknown.','timeline_read timeline_edit'),
  screening:skill('시사 · 재검수','pd','시사 검토 검수 리뷰 완성본 평가 review screen quality export','Before signoff or after changes',
  'Pin revision and output. Compare plan to actual cut. Record timestamp, discipline, observation and desired change. Recheck the same issue in a different render before treating it as resolved.',
- 'Distinguish checked, unresolved and not inspected. A successful render is not creative approval.','timeline_read export_review conversation_append')
+ 'Watch at 1× without pausing. Test the title promise, why each cut follows, whether the last word and reaction both register, and collisions with baked-in text. Rewatch after revision. Hold unknowns. Technical metrics are not signoff.','skills_resolve timeline_read export_review screening_record')
 };
 export function catalog(layers){
  const personal=layers.personal?.rules??{}, project=layers.project?.rules??{};

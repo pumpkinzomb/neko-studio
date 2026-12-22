@@ -85,7 +85,13 @@ export function subscribeToEvents(sessionId: string, onEvent: (event: AgentEvent
   source.onerror = () => { onConnection(false); void checkSession(); };
   source.onmessage = (message) => {
     try {
-      onEvent(JSON.parse(message.data) as AgentEvent);
+      const event=JSON.parse(message.data);
+      // One account-authenticated stream. The initial snapshot also closes reconnect gaps.
+      if(event.type==='workspace_snapshot'||event.type==='timeline_changed'){
+        window.dispatchEvent(new CustomEvent('studio-timeline-change',{detail:{id:sessionId,revision:event.revision}}));
+        if(event.type==='timeline_changed')return;
+      }
+      onEvent(event as AgentEvent);
     } catch {
       onEvent({type: 'error', message: 'Received an invalid event from the local bridge'});
     }

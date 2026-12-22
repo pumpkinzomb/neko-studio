@@ -17,7 +17,7 @@ export function reflect(book,previous){
   let phase='draft',version=0,plan,print,passed;
   const pending=new Map(),edits=new Map(),out=[];
   for(const [i,x] of book.log.entries()){
-    check(only(x,'date note version phase plan print findings')&&string(x.note)&&x.note.length<=4000&&string(x.date)&&Number.isFinite(Date.parse(x.date)));
+    check(only(x,'date note version phase plan print findings evidence')&&string(x.note)&&x.note.length<=4000&&string(x.date)&&Number.isFinite(Date.parse(x.date)));
     check([x.plan,x.print,x.findings].filter(v=>v!==undefined).length<=1);
     if(x.plan){
       plan=x.plan;
@@ -26,11 +26,18 @@ export function reflect(book,previous){
       version++; print=undefined; pending.clear();
     }else if(x.print){
       const p=x.print;
-      check(['approved','screening','revise','verified','complete'].includes(phase)&&x.phase==='screening'&&only(p,'name hash seconds edit')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
+      check(['approved','screening','revise','verified','complete'].includes(phase)&&x.phase==='screening'&&only(p,'name hash seconds edit timelineRevision output')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
       check((phase!=='revise'||p.hash!==print.hash)&&(!edits.has(p.hash)||edits.get(p.hash)===p.edit));
+      if(p.timelineRevision!==undefined){
+        check(Number.isSafeInteger(p.timelineRevision)&&p.timelineRevision>0&&only(p.output,'resolution fps quality'));
+        check([720,1080,1440,2160].includes(p.output.resolution)&&[24,25,30,50,60].includes(p.output.fps)&&['compact','standard','high'].includes(p.output.quality));
+      }else check(p.output===undefined);
       edits.set(p.hash,p.edit); print=p;
     }else if(x.findings){
       const rows=x.findings;
+      const keys=['title_promise','scene_continuity','reading_and_placement','exit_and_reaction'];
+      if(x.evidence!==undefined||print?.timelineRevision&&Array.isArray(rows)&&rows.some(f=>f.verdict==='pass'))
+        check(only(x.evidence,keys.join(' '))&&keys.every(k=>string(x.evidence[k])&&x.evidence[k].length<=1000));
       check(phase==='screening'&&print&&Array.isArray(rows)&&rows.length===plan.scenes.length);
       const ids=new Set(plan.scenes.map(s=>s.id));
       for(const f of rows){
@@ -95,6 +102,11 @@ export function createPdMemory(db,account){
     clear:id=>db.query('DELETE FROM pd_reviews WHERE '+where,[account,id]).then(()=>true),
     change:(id,a)=>db.tx(async q=>{
       const key=[account,id];
+      if(a?.expectedTimeline!==undefined){
+        await q.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',['edits/'+account+'/timeline/'+id]);
+        const r=await q.query("SELECT MAX(revision) AS rev FROM edit_revisions WHERE account_id=$1 AND scope='timeline' AND project_id=$2",key);
+        check((r.rows[0].rev??0)===a.expectedTimeline,409);
+      }
       if(a?.revision===0)await q.query('INSERT INTO pd_reviews(account_id,project_id) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
       const fields=a?.type==='sync'?'revision,book':'revision,channel';
       const row=(await q.query('SELECT '+fields+' FROM pd_reviews WHERE '+where+' FOR UPDATE',key)).rows[0];

@@ -96,7 +96,10 @@ await directory('.vimax');await directory(base);
 // Only this process holds the credentials; workers use worker-stores.mjs over IPC.
 const db=openDatabase(databaseConfig());
 await migrate(db);
-const stores=createPgStores(db);
+const stores=createPgStores(db,{onTimeline(account,sessionId,revision){
+  const child=workers.get(account)?.child;
+  if(child?.connected)child.send({type:'timeline_changed',sessionId,revision},()=>{});
+}});
 const sessions=createSessionStore(db);
 await sessions.prune();
 setInterval(()=>sessions.prune().catch(()=>{}),3600_000).unref();

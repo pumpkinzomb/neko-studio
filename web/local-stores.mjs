@@ -5,12 +5,20 @@ import {createConversationStore} from './conversation-store.mjs';
 import {createEditStore} from './edit-store.mjs';
 import {usageStore} from './pd-usage.mjs';
 
-export function createLocalStores(root) {
+export function createLocalStores(root,onTimeline) {
   const open = new Map();
   const once = (key, make) => open.get(key) ?? open.set(key, make()).get(key);
   return {
     accountId: null,
-    edits: (scope = 'snapshot') => once('edits:' + scope, () => createEditStore(root, scope)),
+    edits: (scope = 'snapshot') => once('edits:' + scope, () => {
+      const store=createEditStore(root,scope);
+      if(scope!=='timeline'||!onTimeline)return store;
+      return {...store,save(id,...args){
+        const saved=store.save(id,...args);
+        try{onTimeline(id,saved.revision)}catch{/* already committed */}
+        return saved;
+      }};
+    }),
     conversations: () => once('conversations', () => createConversationStore(root)),
     usage: () => once('usage', () => usageStore(root)),
     close() { for (const store of open.values()) store.close(); open.clear(); },

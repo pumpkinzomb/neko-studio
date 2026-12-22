@@ -161,6 +161,32 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(handoff.clips).toMatchObject([{id:'c1',outputStartMs:0}]);
     expect(JSON.stringify(handoff)).not.toContain('uploads/');
     expect(handoff.decisions[0].text).toBe('첫 고백은 한 호흡 뒤에');
+    expect(handoff.screening).toMatchObject({phase:'unplanned',review_revision:0,audit:{requiresPlayback:true,cueCount:2}});
+    const plan={title:'인사',goal:'어색함',scenes:[{id:'door',seconds:7,intent:'반응'}]};
+    let editRevision=2;
+    const record=(review_revision,action,fields={})=>a('screening_record',{revision:editRevision,review_revision,action,note:'screen',...fields});
+    expect(await record(0,'submit',{plan})).toMatchObject({status:'saved',phase:'review'});
+    expect(await b('timeline_edit',{operation:'title',text:'New',revision:2})).toMatchObject({status:'approval_required'});
+    const print={hash:'a'.repeat(64),seconds:7,output:{fps:30,resolution:1080,quality:'standard'}};
+    expect((await record(1,'attach',{print})).status).toBe('invalid');
+    const memory=account.stores.pdMemory(),pending=(await memory.read('p1')).book;
+    await memory.change('p1',{revision:1,type:'sync',book:{...pending,phase:'approved',log:[...pending.log,{phase:'approved',date:new Date().toISOString(),note:'creator',version:1}]}});
+    expect(await record(2,'attach',{print})).toMatchObject({phase:'screening'});
+    const findings=[{id:'door',verdict:'pass',role:'text',at:1,note:'checked'}];
+    const review={print_hash:print.hash,findings};
+    expect((await record(3,'review',review)).status).toBe('invalid');
+    expect(await record(3,'review',{...review,findings:[{...findings[0],verdict:'revise'}]})).toMatchObject({phase:'revise'});
+    expect((await record(4,'attach',{print})).status).toBe('invalid');
+    print.hash='b'.repeat(64);
+    expect((await record(4,'attach',{print})).status).toBe('invalid');
+    const fixed=await b('timeline_edit',{operation:'title',text:'New',revision:2});
+    expect(fixed.status).toBe('saved');
+    editRevision=fixed.revision;
+    expect(await record(4,'attach',{print})).toMatchObject({phase:'screening'});
+    const evidence={title_promise:'payoff',scene_continuity:'cut',reading_and_placement:'read',exit_and_reaction:'pause'};
+    expect(await record(5,'review',{...review,print_hash:print.hash,evidence})).toMatchObject({phase:'verified'});
+    expect((await b('skills_resolve',{intent:'review'})).screening.phase).toBe('verified');
+    expect((await record(6,'finish')).status).toBe('invalid');
     const project=await b('project_read',{intent:'대사'});
     expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
     expect((await b('timeline_read',{detail:'full'})).clips[0].cues[1]).toMatchObject({text:'내가 했어',direction:{placement:'middle'}});
@@ -278,7 +304,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
     storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
-    skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',
+    screening_record:'edit - - - -',skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',
     // Versioned edits: never destructive, never open-world.
     timeline_edit: 'edit - - - -', timeline_import: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
   });

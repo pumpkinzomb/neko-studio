@@ -1,11 +1,12 @@
 export type SceneBrief={id:string;seconds:number;intent:string}
 export type Brief={title:string;goal:string;scenes:SceneBrief[]}
 export type Finding={id:string;role?:ReviewRole;at:number;note:string;verdict:'pass'|'revise'|'hold'}
-type Print={name:string;hash:string;seconds:number;edit:string}
+export type Evidence=Record<'title_promise'|'scene_continuity'|'reading_and_placement'|'exit_and_reaction',string>
+type Print={timelineRevision?:number;output?:import('./outputSettings').OutputSettings;name:string;hash:string;seconds:number;edit:string}
 export type Phase='draft'|'review'|'approved'|'screening'|'revise'|'verified'|'complete'
-type Log={phase:Phase;version:number;date:string;note:string;plan?:Brief;print?:Print;findings?:Finding[]}
+type Log={evidence?:Evidence;phase:Phase;version:number;date:string;note:string;plan?:Brief;print?:Print;findings?:Finding[]}
 export type Book={phase:Phase;version:number;plan:Brief;log:Log[];print?:Print}
-type Action={type:'submit';plan:Brief;note:string}|{type:'approve'|'return'|'finish';note:string}|{type:'attach';print:Print}|{type:'review';findings:Finding[];note:string}
+type Action={type:'submit';plan:Brief;note:string}|{type:'approve'|'return'|'finish';note:string}|{type:'attach';print:Print}|{type:'review';findings:Finding[];note:string;evidence?:Evidence}
 export const begin=(plan:Brief):Book=>({phase:'draft',version:0,plan,log:[]})
 export const canProduce=(b:Book)=>['approved','screening','revise','verified','complete'].includes(b.phase)
 export function advance(b:Book,a:Action):Book{
@@ -35,9 +36,12 @@ export function advance(b:Book,a:Action):Book{
  case 'review':{
   ensure(b.phase==='screening'&&b.print)
   const list=a.findings
+  if((b.print?.timelineRevision||a.evidence)&&list.some(f=>f.verdict==='pass')){
+   ensure(a.evidence&&(['title_promise','scene_continuity','reading_and_placement','exit_and_reaction'] as const).every(k=>a.evidence?.[k]?.trim()&&a.evidence[k].length<=1000))
+  }
   ensure(list.length===b.plan.scenes.length&&b.plan.scenes.every(s=>list.some(f=>f.id===s.id)))
   ensure(list.every(f=>(f.role===undefined||Object.hasOwn(reviewRoles,f.role))&&Number.isFinite(f.at)&&f.at>=0&&f.at<b.print!.seconds&&f.note.trim()&&['pass','revise','hold'].includes(f.verdict)))
-  return record(list.every(f=>f.verdict==='pass')?'verified':list.some(f=>f.verdict==='revise')?'revise':'screening',a.note,{findings:structuredClone(list)})
+  return record(list.every(f=>f.verdict==='pass')?'verified':list.some(f=>f.verdict==='revise')?'revise':'screening',a.note,{findings:structuredClone(list),...(a.evidence?{evidence:structuredClone(a.evidence)}:{})})
  }
  case 'finish':ensure(b.phase==='verified');return record('complete',a.note)
  }

@@ -44,11 +44,16 @@ export function createAccountStore(db) {
 
 // ---------------------------------------------------------------- edit revisions
 
-export function createPgEditStore(db, accountId, scope = 'snapshot') {
+export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline) {
   checkAccount(accountId);
   if (!['timeline', 'snapshot'].includes(scope)) throw Error('Unknown edit scope');
   const key = [accountId, scope];
   return {
+    async version(projectId) {
+      validateProjectId(projectId);
+      const {rows}=await db.query('SELECT revision FROM edit_revisions WHERE account_id=$1 AND scope=$2 AND project_id=$3 ORDER BY revision DESC LIMIT 1',[...key,projectId]);
+      return rows[0]?.revision??0;
+    },
     async read(projectId) {
       validateProjectId(projectId);
       const row = (await db.query(`SELECT revision, data::text AS data FROM edit_revisions
@@ -71,14 +76,18 @@ export function createPgEditStore(db, accountId, scope = 'snapshot') {
         ORDER BY revision DESC LIMIT $5`, [...key, projectId, below, n]);
       return rows.map(historyRow);
     },
-    async save(projectId, expectedRevision, data) {
+    async save(projectId, expectedRevision, data, agentEdit=false) {
       validateProjectId(projectId);
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid('The expected revision must be a non-negative integer.', 'EDIT_STORE_INVALID');
       const text = serializeEditData(data);
-      return db.tx(async (client) => {
+      const saved = await db.tx(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['edits/' + key.join('/') + '/' + projectId]);
         const row = (await client.query(`SELECT MAX(revision) AS revision FROM edit_revisions
           WHERE account_id = $1 AND scope = $2 AND project_id = $3`, [...key, projectId])).rows[0];
+        if(agentEdit&&scope==='timeline'){
+          const gate=await client.query("SELECT book->>'phase' AS phase FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND NOT paused FOR UPDATE",[accountId,projectId]);
+          if(['draft','review'].includes(gate.rows[0]?.phase))return {approvalRequired:true};
+        }
         const currentRevision = row.revision ?? 0;
         if (currentRevision !== expectedRevision) {
           throw Object.assign(new Error('The edit was changed elsewhere. Reload and try again.'), {
@@ -89,6 +98,11 @@ export function createPgEditStore(db, accountId, scope = 'snapshot') {
           [...key, projectId, revision, text, new Date().toISOString()]);
         return {revision, data: JSON.parse(text)};
       });
+      // Notify only after COMMIT. Losing the transport must not turn a saved edit into a failed write.
+      if(scope==='timeline'&&saved.revision){
+        try{onTimeline?.(accountId,projectId,saved.revision)}catch{/* reconnect reads the latest version */}
+      }
+      return saved;
     },
     close() {},
   };
@@ -382,7 +396,7 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
 // ---------------------------------------------------------------- facade
 
 /** All stores over one database. `forAccount(id)` is what tools and workers use. */
-export function createPgStores(db, {now = Date.now} = {}) {
+export function createPgStores(db, {now = Date.now,onTimeline} = {}) {
   const accounts = createAccountStore(db);
   const auth = createPgAuthStore(db, {now});
   const renders = createPgRenderStore(db, {now});
@@ -392,7 +406,7 @@ export function createPgStores(db, {now = Date.now} = {}) {
       checkAccount(accountId);
       return {
         accountId,
-        edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope),
+        edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope,onTimeline),
         conversations: () => createPgConversationStore(db, accountId),
         usage: () => createPgUsageStore(db, accountId),
         skills: () => createSkills(db,accountId),

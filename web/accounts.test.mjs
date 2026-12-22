@@ -258,6 +258,34 @@ it('keeps account MCP connections across logout and process restart until revoke
       code_challenge:'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',code_challenge_method:'S256',state:'s'});
     expect((await call(authorizeUrl,{origin:false})).text).toContain('먼저 로그인하세요');
     const fresh=await login();
+    // Exercise the actual MCP -> account -> project worker -> browser stream path.
+    const stream=await fetch('http://localhost:'+server.port+'/api/events?session=p1',{
+      headers:{cookie:fresh},signal:AbortSignal.timeout(9000)});
+    expect(stream.status).toBe(200);
+    const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer='';
+    async function nextEvent(){
+      while(!buffer.includes('\n\n')){
+        const chunk=await reader.read();
+        if(chunk.done)throw Error('stream closed');
+        buffer+=chunk.value;
+      }
+      const end=buffer.indexOf('\n\n'),line=buffer.slice(0,end);
+      buffer=buffer.slice(end+2);
+      return JSON.parse(line.slice(6));
+    }
+    try{
+      expect((await nextEvent()).type).toBe('workspace_snapshot');
+      const timeline={clips:[{contentId:'local/'+'a'.repeat(64)+'.mp4',durationMs:1400}]};
+      const write=async revision=>(await call('/mcp',{method:'POST',auth:refreshed.json().access_token,
+        body:rpc(22,'tools/call',{name:'timeline_import',arguments:{project_id:'p1',revision,timeline}})})).json().result.structuredContent;
+      expect(await write(0)).toMatchObject({status:'saved',revision:1});
+      expect(await nextEvent()).toEqual({type:'timeline_changed',revision:1});
+      expect((await call('/api/studio-timeline?session=p1&versionOnly=1',{cookie:fresh})).json()).toEqual({revision:1});
+      expect((await write(0)).status).toBe('conflict');
+      expect((await write(1)).revision).toBe(2);
+      expect(await nextEvent()).toEqual({type:'timeline_changed',revision:2});
+    }finally{await reader.cancel()}
     expect((await call(authorizeUrl,{cookie:fresh,origin:false})).text).toContain('name="csrf"');
     const connection=(await call('/api/mcp-connections',{cookie:fresh})).json().devices.find(d=>d.clientName==='Claude Desktop');
     expect(connection).toMatchObject({clientName:'Claude Desktop',source:'manual',scopes:['read','edit'],revokedAt:null});

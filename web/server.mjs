@@ -76,7 +76,8 @@ const searchReleases = createReleaseSearch();
 // Account workers have no database access of their own: stores go over IPC to
 // the account server, bound to this worker's account. The single-user Studio
 // keeps local SQLite files in its workspace.
-const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot);
+const notifyTimeline=(id,revision)=>broadcast({type:'timeline_changed',revision},id);
+const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot,notifyTimeline);
 const pdUsage=stores.usage();
 // Project knowledge (account mode): chunks in PostgreSQL via IPC; embedding and reranking with this account's own keys.
 const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
@@ -393,6 +394,10 @@ if (process.env.NEKO_SOCKET && process.send) {
     server.listen(process.env.NEKO_SOCKET,()=>process.send?.('ready'));
   };
   process.on('message',unlock);
+  process.on('message',msg=>{
+    if(msg?.type==='timeline_changed'&&typeof msg.sessionId==='string'&&Number.isSafeInteger(msg.revision))
+      notifyTimeline(msg.sessionId,msg.revision);
+  });
 } else server.listen(port, host, () => {
   console.log(`Neko Studio: http://${host}:${server.address().port}`);
 });

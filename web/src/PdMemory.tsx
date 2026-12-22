@@ -58,7 +58,7 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
  }
  useEffect(()=>{void request()},[id])
  const status=useMemo(()=>!remote?'loading':!remote.book?'empty':!book?'restore':stable(remote.book)===stable(book)?'same':
-   stable(remote.book.log)===stable(book.log.slice(0,remote.book.log.length))?'append':'different',[remote?.book,!!remote,book])
+   stable(remote.book.log)===stable(book.log.slice(0,remote.book.log.length))?'append':stable(book.log)===stable(remote.book.log.slice(0,book.log.length))?'newer':'different',[remote?.book,!!remote,book])
  useEffect(()=>{
   if(auto&&!busy&&!error&&status==='append')void request({type:'sync',book})
  },[book,status,auto,busy,error])
@@ -70,9 +70,9 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
    <button onClick={()=>request()}>{t('서버 기록 다시 확인','Refresh server state')}</button>
    {remote&&<>
     <small>{t('동기화하면 기획·검수 메모와 파일명·해시를 계정에 저장합니다. 영상은 제외하며 승인한 원칙만 AI PD가 참고합니다.','Sync saves plans, notes, file names and hashes to your account, not videos. AI PD uses approved lessons only.')}</small>
-    {status==='restore'&&remote.book&&<button onClick={()=>{if(!restore(remote.book!))fail(t('작성 중인 초안이나 다른 창을 확인하세요.','Check local drafts or other tabs.'))}}>{t('검수 기록 불러오기','Restore reviews')}</button>}
+    {(status==='restore'||status==='newer')&&remote.book&&<button onClick={()=>{if(!restore(remote.book!))fail(t('작성 중인 초안이나 다른 창을 확인하세요.','Check local drafts or other tabs.'))}}>{t('검수 기록 불러오기','Restore reviews')}</button>}
     {status==='different'&&<p role="alert">{t('검수 기록이 달라 자동 병합하지 않았어요.','Different histories. Nothing overwritten.')}</p>}
-    {book&&status!=='different'&&<button onClick={()=>auto?enable(false):request({type:'sync',book})}>{auto?t('자동 동기화 끄기','Stop auto-sync'):t('검수 기록 동기화 시작','Start review sync')}</button>}
+    {book&&status!=='different'&&status!=='newer'&&<button onClick={()=>auto?enable(false):request({type:'sync',book})}>{auto?t('자동 동기화 끄기','Stop auto-sync'):t('검수 기록 동기화 시작','Start review sync')}</button>}
     <label>{t('채널 이름 (선택)','Channel (optional)')}<input value={channel} maxLength={80} onChange={e=>name(e.target.value)}/></label>
     <footer><button disabled={channel.trim()===remote.channel} onClick={()=>request({type:'settings',channel,paused:remote.paused})}>{t('채널 저장','Save channel')}</button>
     <button onClick={()=>request({type:'settings',channel:remote.channel,paused:!remote.paused})}>{remote.paused?t('기억 사용 재개','Resume recall'):t('기억 사용 중지','Pause recall')}</button></footer>

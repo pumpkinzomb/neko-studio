@@ -8,7 +8,7 @@ function subscribe(update:()=>void){
  window.addEventListener(event,update);window.addEventListener('storage',update);
  return ()=>{window.removeEventListener(event,update);window.removeEventListener('storage',update)};
 }
-export function useOutput(project:string){
+export function useOutput(project:string,shortEdge?:number){
  const key='neko.output.v1.'+encodeURIComponent(project);
  const value=useSyncExternalStore(subscribe,()=>{
    if(fallback.has(key))return fallback.get(key)!;
@@ -19,7 +19,7 @@ export function useOutput(project:string){
    try{localStorage.setItem(key,json);fallback.delete(key)}catch{fallback.set(key,json)}
    window.dispatchEvent(new Event(event));
  }
- return [parseOutput(value),change] as const;
+ return [parseOutput(value,shortEdge),change] as const;
 }
 export function ExportSettings({output,onChange,ko,busy,portrait}:{output:OutputSettings;onChange:(v:OutputSettings)=>void;ko:boolean;busy:boolean;portrait:boolean}){
  const {resolution,fps,quality}=output;

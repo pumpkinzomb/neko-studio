@@ -54,6 +54,7 @@ import {Scissors,Play,Pause,SkipBack,SkipForward,ArrowLeft,ArrowRight,Trash2} fr
 import {getArtifacts,uploadWorkspaceFile} from './api';
 import type {Artifact} from './types';
 import {useI18n} from './LocaleContext';
+import {reviewSource,warnOnUnload,watchTimeline} from './timelinePull';
 import {checkTimeline as checkedPreview} from '../timeline.mjs';
 import {PreviewLevel,usePreviewLevel} from './PreviewLevel';
 import {safeInsets} from './safeArea/safeModel';
@@ -71,7 +72,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
 }){
  const effects=useEffects();
  const energyByUrl=useRef<Record<string,import('./musicMap').MusicMap|null>>({});
- const [output,configure]=useOutput(id);
+
  const ko=useI18n().locale==='ko';
  const t=(a:string,b:string)=>ko?a:b;
  const key='neko.manual.v1.'+id;
@@ -164,18 +165,24 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [guide,guideOn]=useState(true);
  const pauseStage=()=>{run(false);video.current?.pause()};
  const [view,show]=useState<Target>('none');
- const [ratio,setRatio]=useState(0);
+ const [dimensions,setDimensions]=useState<{url:string;ratio:number;edge:number}>();
  const first=media.find(f=>f.path===draft.clips[0]?.path)?.url;
  useEffect(()=>{
    if(!first)return;
-   let live=true;setRatio(0);
+   let live=true;
    const el=document.createElement(media.find(f=>f.url===first)?.kind==='image'?'img':'video');
-   const measure=()=>{const r=el instanceof HTMLImageElement?el.naturalWidth/el.naturalHeight:el.videoWidth/el.videoHeight;if(live&&Number.isFinite(r)&&r>0)setRatio(r)};
+   const measure=()=>{
+     const [w,h]=el instanceof HTMLImageElement?[el.naturalWidth,el.naturalHeight]:[el.videoWidth,el.videoHeight];
+     if(live&&w>0&&h>0)setDimensions({url:first,ratio:w/h,edge:Math.min(w,h)});
+   };
    if(el instanceof HTMLImageElement)el.onload=measure;
    else{el.preload='metadata';el.onloadedmetadata=measure}
    el.src=first;
    return()=>{live=false;el.removeAttribute('src');if(el instanceof HTMLVideoElement)el.load()};
  },[first]);
+ const currentSource=dimensions?.url===first?dimensions:undefined;
+ const ratio=currentSource?.ratio??0;
+ const [output,configure]=useOutput(id,currentSource?.edge);
  const aspect=view==='none'?ratio||16/9:9/16;
  const monitor=useRef<HTMLDivElement>(null);
  useEffect(()=>{
@@ -207,22 +214,58 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const current=assets.find(f=>f.path===c?.path);
  const playback=usePlaybackProxy(current?.kind==='video'?current.url:undefined,active);
  const control=usePreviewLevel(active);
+ const [choice,offer]=useState<{local:Draft;server:Draft;revision:number;showServer:boolean}>();
+ const [reviewStatus,reportReview]=useState('');
+ const reviewRev=useRef(0);
+ function acceptReview(incoming:Draft,revision:number,local:Draft|null){
+   const both=reviewSource(local,incoming,revision,localStorage.getItem('neko.compare.base.'+id))==='both';
+   offer(both&&local?{local,server:incoming,revision,showServer:true}:undefined);
+   reviewRev.current=revision;
+   reportReview(t('서버 최신본 따라보기','Following server')+' · r'+revision);
+   return both;
+ }
+ useEffect(()=>{
+   if(!reviewOnly||!choice)return;
+   window.addEventListener('beforeunload',warnOnUnload);
+   return()=>window.removeEventListener('beforeunload',warnOnUnload);
+ },[reviewOnly,choice]);
+ function switchReview(){
+   if(!choice)return;
+   const next=independent(choice.showServer?choice.local:choice.server);
+   pauseStage();set(next);
+   if(next.clips.length)jump(0,false,next.clips,timelineLength(next));
+   else{pick(0);seek(0);pending.current=0}
+   offer({...choice,showServer:!choice.showServer});
+ }
  const loudness=Math.min(1,control.level*(c?.gain??100)/100);
  useEffect(()=>{let alive=true;
  (async()=>{const {artifacts}=await getArtifacts(id);
  const seed=artifacts.find(f=>f.path==='production/manual-edit.json');
  const saved=localStorage.getItem(key);
  let data=saved?JSON.parse(saved):seed?await fetch(seed.url).then(r=>r.json()):null;
- if(reviewOnly&&!saved){
-   const response=await fetch('/api/studio-timeline?session='+encodeURIComponent(id),{cache:'no-store'});
-   if(response.ok){
+ let choosing=false;
+ if(reviewOnly){
+   try{
+     const response=await fetch('/api/studio-timeline?session='+encodeURIComponent(id),{cache:'no-store'});
+     if(!response.ok)throw Error();
      const server=await response.json();
-     if(server.revision>0)data=checkedPreview(server.data);
+     if(!alive)return;
+     if(!Number.isSafeInteger(server.revision)||server.revision<0)throw Error();
+     const latest=localStorage.getItem(key);
+     if(latest!==saved&&latest)data=JSON.parse(latest);
+     if(server.revision>0){
+       const incoming=checkedPreview(server.data);
+       choosing=acceptReview(incoming,server.revision,latest?data:null);
+       data=incoming;
+     }
+   }catch{
+     if(!alive)return;
+     reportReview(t('서버 확인 실패 · 로컬 편집본 유지','Server unavailable · local edit retained'));
    }
  }
  if(!alive)return;
  if(data&&(data.version!==1||!Array.isArray(data.clips)))throw Error('Invalid edit');
- if(reviewOnly&&!data?.clips.length)onEmptyReview?.();
+ if(reviewOnly&&!choosing&&!data?.clips.length)onEmptyReview?.();
  const oldView=localStorage.getItem(key+'.template');
  const mode=oldView&&Object.hasOwn(platforms,oldView)?oldView as Target:data?.clips?.length&&!data.clips.some((c:Clip)=>isReviewCut(c.path)||c.path.startsWith('local/'))?'shorts':'none';
  show(mode);check([mode]);pool(artifacts);if(data)set(independent(data));load(true);
@@ -367,6 +410,59 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const before=starts[index]||0;
  const layer=layerView.clips[0],absolute=before+time;
  const tail=absolute>=mainEnd&&total>mainEnd;
+ const followEnabled=reviewOnly&&active&&ready&&!playAll&&choice?.showServer!==false;
+ const followAllowed=useRef(false);followAllowed.current=followEnabled;
+ const updatePreview=useRef<(d:Draft,r:number)=>void>(()=>{});
+ updatePreview.current=(d,r)=>{
+   const saved=localStorage.getItem(key);
+   acceptReview(d,r,saved?JSON.parse(saved):null);
+   const next=independent(d);
+   set(next);
+   const limit=timelineLength(next);
+   if(next.clips.length)jump(Math.min(absolute,Math.max(0,limit-1)),false,next.clips,limit);
+   else{pick(0);seek(0)}
+ };
+ useEffect(()=>{
+   if(!followEnabled)return;
+   const ctrl=new AbortController();
+   const url='/api/studio-timeline?session='+encodeURIComponent(id);
+   let pending=false,again=false,announced=0;
+   const paused=()=>ctrl.signal.aborted||document.hidden||!followAllowed.current||video.current?.paused===false;
+   async function follow(){
+     if(paused())return;
+     if(pending){again=true;return}
+     pending=true;
+     try{
+       const read=async(path:string)=>{
+         const res=await fetch(path,{cache:'no-store',signal:ctrl.signal});
+         if(!res.ok)throw Error();
+         const value=await res.json();
+         if(!Number.isSafeInteger(value.revision)||value.revision<0)throw Error();
+         return value;
+       };
+       const meta=announced>reviewRev.current?{revision:announced}:await read(url+'&versionOnly=1');
+       if(paused())return;
+       if(meta.revision===reviewRev.current){
+         if(meta.revision)reportReview(t('서버 최신본 따라보기','Following server')+' · r'+meta.revision);
+         return;
+       }
+       if(meta.revision<reviewRev.current)throw Error();
+       const full=await read(url);
+       if(!paused()&&full.revision>reviewRev.current)updatePreview.current(checkedPreview(full.data),full.revision);
+     }catch{if(!ctrl.signal.aborted)reportReview(t('연결 대기 · 현재 화면 유지','Offline · keeping current preview'))}
+     finally{pending=false;if(again){again=false;void follow()}}
+   }
+   const unsubscribe=watchTimeline(id,()=>reviewRev.current,r=>{
+     announced=Math.max(announced,r??0);
+     void follow();
+   });
+   void follow();
+   document.addEventListener('pause',resume,true);
+   function resume(e:Event){if(e.target===video.current)void follow()}
+   window.addEventListener('focus',follow);
+   document.addEventListener('visibilitychange',follow);
+   return()=>{ctrl.abort();unsubscribe();document.removeEventListener('pause',resume,true);window.removeEventListener('focus',follow);document.removeEventListener('visibilitychange',follow)};
+ },[id,followEnabled,ko]);
  useEffect(()=>{if(video.current)video.current.volume=loudness},[loudness,c?.id,current?.url,tail]);
  function updateLayer(p:Partial<Clip>){change({...draft,overlays:p.inserts??[]})}
  const clock=(ms:number)=>Math.floor(ms/60000)+':'+(Math.floor(ms/1000)%60).toString().padStart(2,'0')+'.'+String(Math.floor(ms%1000)).padStart(3,'0');
@@ -783,6 +879,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {shuttle.speed!==0&&<output className="m-shuttle">{shuttle.speed<0?'◀◀ ':'▶▶ '}{Math.abs(shuttle.speed)}×</output>}
  <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}</>;
  if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
+  {choice?<div className="review-relink" role="status">
+   <span>{choice.showServer?reviewStatus+' · '+t('내 초안 보존됨','Local draft kept'):t('내 초안 · 서버 따라보기 일시 정지','My draft · server follow paused')}</span>
+   <button type="button" className="studio-btn" onClick={switchReview}>{choice.showServer?t('내 초안 보기','Show my draft'):t('서버 최신본 따라보기','Follow server')}</button>
+  </div>:reviewStatus&&<small role="status">{reviewStatus}</small>}
   <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
   {!!clips.length&&<ReviewClips project={id} clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>}
