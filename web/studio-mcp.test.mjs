@@ -261,9 +261,11 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(init.json.result).toMatchObject({protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'neko-studio'}});
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
+    expect(readTools).toEqual(['source_read', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
       'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
+    expect(readTools).not.toContain('source_record');
+    expect(editTools).toContain('source_record');
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
     expect(editTools).toContain('production_save');
