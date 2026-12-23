@@ -7,6 +7,19 @@ the one-hour access token and stores the credentials, so clients that only run
 stdio servers (Neko Agent / Paseo `daemon.commonMcpServers`, Claude Code, Codex)
 can use Studio. Node 22 or newer, no dependencies, no build step.
 
+## Project sources before the first edit
+
+After enabling local projects, restart the bridge and use the same account as the local renderer.
+Bind or initialize the project folder once. Link, copy or move an explicitly selected source with
+`local_project_media`. The bridge registers only the content ID; it never sends the absolute path
+or video to Studio. Folder binding alone does not import all files. With the renderer running,
+Studio can stream the registered originals locally before the first cut. The browser and MCP
+share the project list via `media_list.linkedSources`, separate from uploaded media.
+
+If `registered` is null, check that list before registering the returned ID with
+`project_source_register`. Do not repeat the file operation. Older projects with no recorded
+IDs need an initial link; an existing timeline continues to work without registration.
+
 ## Local screening (optional, macOS)
 
 With local projects enabled, edit scope and a restarted bridge, local_screening reads

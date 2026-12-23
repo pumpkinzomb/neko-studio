@@ -181,7 +181,7 @@ export function checkResult(value, now = Date.now()) {
  * workHome  -> account work folder
  * signMedia -> (account, project, path) => short-lived URL on the media origin
  */
-export function createRenderJobs({readDraft, renders, auth, workHome, signMedia, now = Date.now, claimPollMs = 5000}) {
+export function createRenderJobs({readDraft, registerSources, readSources=async()=>[], renders, auth, workHome, signMedia, now = Date.now, claimPollMs = 5000}) {
   const deviceLimit = limiter(240, 60_000, now);
   const createLimit = limiter(30, 10 * 60_000, now);
   const hashes = new Map();
@@ -281,6 +281,24 @@ export function createRenderJobs({readDraft, renders, auth, workHome, signMedia,
 
   /** /api/render-jobs* — signed-in browser session for `account`, same-origin already checked by the caller. */
   async function browser(req, res, url, account) {
+    if (url.pathname === '/api/render-jobs/sources' && req.method === 'PUT' && registerSources) {
+      if(req.headers.origin!==url.origin)return reply(res,403);
+      const {value,error}=await readJson(req,DEVICE_BODY_LIMIT);
+      if(error)return reply(res,error);
+      const {project,ids}=value??{};
+      if(typeof project!=='string'||!PROJECT.test(project)||!Array.isArray(ids)||!ids.length||ids.length>MAX_MEDIA||
+        ids.some(x=>typeof x!=='string'||!DEVICE_MEDIA.test(x)))return reply(res,400);
+      if(!(await readSessionState(workHome(account))).sessions.some(s=>s.sessionId===project))return reply(res,404);
+      const added=await registerSources(account,project,[...new Set(ids)]);
+      return reply(res,200,{added});
+    }
+    if (url.pathname === '/api/render-jobs/sources' && req.method === 'GET') {
+      const id=url.searchParams.get('project');
+      res.setHeader('Cache-Control','no-store');
+      if(!id||!PROJECT.test(id))return reply(res,400);
+      if(!(await readSessionState(workHome(account))).sessions.some(s=>s.sessionId===id))return reply(res,404);
+      return reply(res,200,{ids:await readSources(account,id)});
+    }
     if (url.pathname === '/api/render-jobs/sources' && req.method === 'POST') {
       if (req.headers.origin !== url.origin) return reply(res, 403);
       if (sourceLimit(account)) return reply(res, 429);
@@ -292,6 +310,9 @@ export function createRenderJobs({readDraft, renders, auth, workHome, signMedia,
       if (!(await readSessionState(workHome(account))).sessions.some(s => s.sessionId === id)) return reply(res, 404);
       const {data} = await readDraft(account, id);
       const saved = new Set(mediaPaths(data));
+      if(value.ids.some(x=>typeof x==='string'&&DEVICE_MEDIA.test(x)&&!saved.has(x))){
+        for(const path of await readSources(account,id))saved.add(path);
+      }
       const ids = [...new Set(value.ids)].filter(x => typeof x === 'string' && DEVICE_MEDIA.test(x) && saved.has(x)).slice(0, MAX_MEDIA);
       const result = await bridge.request(account, ids, id);
       return result ? reply(res, 200, result) : reply(res, 204);

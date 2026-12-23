@@ -55,6 +55,14 @@ export async function rememberFile(project:string,path:string,file:File){
   const handle=handles.get(file);
   if(handle)await links('readwrite',s=>s.put(handle,[currentAccount()??'',project,path]));
 }
+export async function rememberedVideoPaths(project:string):Promise<string[]>{
+ if(!project||typeof indexedDB==='undefined')return [];
+ const owner=currentAccount()??'';
+ const range=IDBKeyRange.bound([owner,project,'local/'],[owner,project,'local/\uffff']);
+ const keys=await links('readonly',store=>store.getAllKeys(range));
+ return keys.flatMap(k=>Array.isArray(k)&&k[0]===owner&&k[1]===project&&typeof k[2]==='string'&&/^local\/[a-f0-9]{64}\.(mp4|mov|m4v|webm)$/.test(k[2])?[k[2]]:[]);
+}
+
 export async function reopenFile(project:string,path:string):Promise<File|undefined>{
   const handle:Handle|undefined=await links('readonly',s=>s.get([currentAccount()??'',project,path]));
   if(handle && await handle.queryPermission()==='granted')return handle.getFile();

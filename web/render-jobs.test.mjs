@@ -198,7 +198,7 @@ async function setup() {
   const auth = createPgAuthStore(pg.db, {now});
   const renders = createPgRenderStore(pg.db, {now});
   const signed = [];
-  const routes = createRenderJobs({readDraft:async (account,id)=>({data:account==='alice'&&id==='p1'?{clips:[{path:DEVICE}]}:null}), renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
+  const routes = createRenderJobs({registerSources:(account,id,ids)=>pg.stores.forAccount(account).sources.register(id,ids),readSources:(account,id)=>pg.stores.forAccount(account).sources.list(id),readDraft:async (account,id)=>({data:account==='alice'&&id==='p1'?{clips:[{path:DEVICE}]}:null}), renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
     signMedia: (account, project, file) => { signed.push([account, project, file]); return `http://127.0.0.1:9/media/${account}?session=${project}&path=${encodeURIComponent(file)}`; }});
   const server = createServer((req, res) => {
     const url = new URL(req.url, ORIGIN);
@@ -219,10 +219,74 @@ async function setup() {
   const grant = async (accountId, scopes) => (await auth.createGrant({accountId, clientId: 'dcr.test', clientName: 'PC ' + scopes.join('+'), userAgent: 'test',
     scopes, projects: null, resource: ORIGIN + '/mcp', source: 'oauth'}));
   const upload = (account, name, data) => writeFile(path.join(base, account, 'work', '.working_dir/p1/uploads', name), data);
-  return {call, grant, clock, signed, upload, auth, renders};
+  return {call, grant, clock, signed, upload, auth, renders,stores:pg.stores,base};
 }
 
 describe('render job API', () => {
+  it('shares browser links with MCP without names, paths or timeline writes',async()=>{
+    const {call,base,stores}=await setup();
+    const route='/api/render-jobs/sources',account='bobby',method='PUT',body={project:'p1',ids:[DEVICE,DEVICE]};
+    expect((await call(route,{method,account,body,origin:'https://other.test'})).status).toBe(403);
+    expect((await call(route,{method,account,body:{...body,ids:['/Users/x.mp4']}})).status).toBe(400);
+    expect((await call(route,{method,account,body:{...body,project:'p2'}})).status).toBe(404);
+    expect((await call(route,{method,account,body})).json).toEqual({added:true});
+    expect((await call(route,{method,account,body})).json).toEqual({added:false});
+    const {createProjectTools}=await import('./project-tools.mjs');
+    const tools=createProjectTools({home:path.join(base,account,'work'),stores:stores.forAccount(account)});
+    expect(await tools.call('media_list',{project_id:'p1'},{source:'mcp',scopes:['read'],projects:['p1']})).toMatchObject({linkedSources:[DEVICE],total:0});
+  });
+  it('links a local original through MCP and streams it before a first edit without uploading',async()=>{
+    const {call,grant,stores,base}=await setup();
+    const {localMedia,registerLinked}=await import('../integrations/neko-studio-mcp-bridge/local-media.mjs');
+    const {createResultServer}=await import('../integrations/neko-studio-renderer/results.mjs');
+    const {resolveProject}=await import('../integrations/neko-studio-renderer/projects.mjs');
+    const {createProjectTools}=await import('./project-tools.mjs');
+    const p={home:base}, root=path.join(base,'originals'), file=path.join(root,'Sources','clip.mp4');
+    const link=(action,selected)=>localMedia(p,{project_id:'p1',action},async()=>selected);
+    await link('init',root);
+    await writeFile(file,'example-original');
+    const tools=createProjectTools({home:path.join(base,'bobby','work'),stores:stores.forAccount('bobby')});
+    const linked=await link('link',file);
+    const result=await registerLinked(linked,'p1',async msg=>{
+      expect(Object.keys(msg.arguments).sort()).toEqual(['contentId','project_id']);
+      const data=await tools.call(msg.name,msg.arguments,{scopes:['read','edit'],projects:['p1'],source:'mcp'});
+      return [{result:{structuredContent:data}}];
+    });
+    expect(result.registered).toBe(true);
+    const uncertain=await registerLinked(linked,'p1',async()=>{throw Error('connection lost')});
+    expect(uncertain).toMatchObject({registered:null,contentId:linked.contentId});
+    const route='/api/render-jobs/sources',account='bobby';
+    const {ids}=(await call(route+'?project=p1',{account})).json;
+    expect(ids).toEqual([linked.contentId]);
+    const pc=await grant(account,['render']);
+    const srv=createResultServer({origin:ORIGIN});
+    await srv.start();cleanup.push(()=>srv.close());
+    const pending=call(route,{account,method:'POST',body:{project:'p1',ids}});
+    const claim=await call('/api/render-device/claim',{method:'POST',body:{wait:2,sourcePort:srv.port},token:pc.tokens.access_token});
+    const source=claim.json.sources;
+    srv.grantSources(source,(await resolveProject(p,source.projectId,[])).folders);
+    const {token,port}=(await pending).json;
+    const host='http://127.0.0.1:'+port, key=ids[0].slice(6);
+    const lease=await fetch(host+'/source/'+token+'/'+key+'?stream=1',{headers:{origin:ORIGIN}});
+    expect(lease.status).toBe(204);
+    const response=await fetch(host+'/stream/'+lease.headers.get('X-Source-Stream')+'/'+key,{headers:{origin:ORIGIN,range:'bytes=0-6'}});
+    expect(response.status).toBe(206);
+    expect(await response.text()).toBe('example');
+    expect((await stores.forAccount(account).edits('timeline').read('p1')).revision).toBe(0);
+  });
+  it('grants only registered sources before any timeline exists',async()=>{
+    const {call,grant,stores}=await setup();
+    const route='/api/render-jobs/sources';
+    await stores.forAccount('bobby').sources.register('p1',DEVICE);
+    expect((await call(route+'?project=p1',{account:'bobby'})).json.ids).toEqual([DEVICE]);
+    expect((await call(route+'?project=p1',{account:'alice'})).json.ids).toEqual([]);
+    expect((await call(route+'?project=p2',{account:'bobby'})).status).toBe(404);
+    const pc=await grant('bobby',['render']);
+    const pending=call(route,{method:'POST',account:'bobby',body:{project:'p1',ids:[DEVICE,'local/'+'c'.repeat(64)+'.mp4']}});
+    const result=await call('/api/render-device/claim',{method:'POST',body:{wait:2,sourcePort:53210},token:pc.tokens.access_token});
+    expect(result.json.sources.ids).toEqual([DEVICE]);
+    expect((await pending).json.ids).toEqual([DEVICE]);
+  });
   it('rendezvous requires same origin, saved IDs and the matching render account', async () => {
     const {call,grant}=await setup();
     const pc=await grant('alice',['render']), other=await grant('bobby',['render']);

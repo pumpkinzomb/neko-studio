@@ -25,8 +25,9 @@ import {independent,trackView,applyTrackView,timelineLength} from './independent
 import {StagePan,StageItem,PlatformGuide} from './StageTools';
 import {Layers as GuideIcon} from 'lucide-react';
 import {ReviewClips,linkLabel} from './ReviewClips';
-import {fromRenderer,sourceName,type LinkState} from './rendererLinks';
-import {rememberFile,reopenFile,droppedHandles,filesWithHandles} from './localLinks';
+import {fromRenderer,projectSourceIds,registerProjectSources,sourceName,type LinkState} from './rendererLinks';
+import {currentAccount} from './accountStorage';
+import {rememberFile,reopenFile,rememberedVideoPaths,droppedHandles,filesWithHandles} from './localLinks';
 import {insertionPoint} from './mediaPlacement';
 import {ExportSettings,useOutput} from './ExportSettings';
 import {createError,useRenderJobs} from './PcRender';
@@ -86,12 +87,42 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;for(const a of urls.current.values())URL.revokeObjectURL(a.url);urls.current.clear()}},[]);
  const media=useMemo(()=>[...remote,...local],[remote,local]);
  const grant=useRef({key:'',handle:''});
+ const [remembered,restore]=useState<string[]>([]);
+ const beforeCut=!!sessionFiles&&ready&&!draft.clips.length&&!production;
+ useEffect(()=>{
+   if(!beforeCut||!sessionFiles)return;
+   let stopped=false;
+   void rememberedVideoPaths(id).catch(()=>[]).then(paths=>{
+     if(!stopped)restore([...new Set([...sessionFiles.keys(),...paths])].filter(p=>/\.(mp4|mov|m4v|webm)$/i.test(p)));
+   });
+   return()=>{stopped=true};
+ },[beforeCut,sessionFiles,id]);
+ const [registered,setRegistered]=useState<string[]>([]);
+ useEffect(()=>{
+   if(!active||!ready||!currentAccount())return;
+   let controller:AbortController|undefined;
+   function read(event?:Event){
+     if(event?.type==='studio-sources-change'&&(event as CustomEvent).detail?.id!==id)return;
+     controller?.abort();
+     controller=new AbortController();
+     const {signal}=controller;
+     void projectSourceIds(id,signal).then(ids=>{
+       if(!signal.aborted)setRegistered(ids);
+     }).catch(()=>{/* Transient failure: retain previously verified sources. */});
+   }
+   read();
+   window.addEventListener('studio-sources-change',read);
+   window.addEventListener('focus',read);
+   return()=>{controller?.abort();window.removeEventListener('studio-sources-change',read);window.removeEventListener('focus',read)};
+ },[active,ready,id]);
  const linked=useMemo(()=>localPaths(draft),[draft]);
- const grantKey=JSON.stringify([id,...linked.slice().sort()]);
+ const devicePaths=[...new Set([...linked,...registered])];
+ const restorePaths=beforeCut?[...new Set([...devicePaths,...remembered])]:devicePaths;
+ const grantKey=JSON.stringify([id,devicePaths.slice().sort(),restorePaths.slice().sort()]);
  const [issues,setIssues]=useState<Record<string,LinkState>>({});
  const [linkRetry,recheckLinks]=useState(0);
  useEffect(()=>{for(const f of local)sourceName(id,f.path,f.name)},[local,id]);
- const missingLocal=linked.filter(path=>!urls.current.has(path));
+ const missingLocal=restorePaths.filter(path=>!urls.current.has(path));
  const unresolved=missingLocal.filter(path=>issues[path]&&issues[path]!=='checking');
  useEffect(()=>{
    if(!active||!ready||!missingLocal.length)return;
@@ -113,7 +144,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
          else {urls.current.set(path,item);setLocal([...urls.current.values()])}
        }catch(e){if(e instanceof DOMException&&e.name==='NotFoundError')report(path,'missing')}
      }
-     const missing=missingLocal.filter(path=>!urls.current.has(path));
+     const missing=missingLocal.filter(path=>devicePaths.includes(path)&&!urls.current.has(path));
      await fromRenderer(id,missing,controller.signal,async(file,path)=>{
        const item=await connectFile(file,new Set([path]));
        if(!item)return;
@@ -131,7 +162,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  // Keep leases alive only for a visible editor. On wake, re-acquire
  // expired leases without replacing files linked manually in the meantime.
  useEffect(()=>{
-   const streams=local.filter(a=>a.url.startsWith('http://127.0.0.1:')&&linked.includes(a.path));
+   const streams=local.filter(a=>a.url.startsWith('http://127.0.0.1:')&&devicePaths.includes(a.path));
    if(!active||!streams.length)return;
    const controller=new AbortController();
    const refresh=async()=>{
@@ -180,6 +211,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        result.push(urls.current.get(item.path)!);
        sessionFiles?.set(item.path,file);
        try{await rememberFile(id,item.path,file)}catch{fail(t('이번에만 연결됐어요. 파일 권한을 저장하지 못했어요.','Linked for this session. File access could not be saved.'))}
+     }
+     if(result.length&&currentAccount()){
+       try{await registerProjectSources(id,result.map(item=>item.path))}
+       catch{if(mounted.current)fail(t('이 기기에서 열었지만 프로젝트에 연결 정보를 저장하지 못했어요.','Opened locally, but project registration failed.'))}
      }
      if(skipped&&mounted.current)fail(expected
        ?t(`원본과 일치하지 않거나 중복된 파일 ${skipped}개를 건너뛰었어요.`,`Skipped ${skipped} unmatched or duplicate files.`)
@@ -971,7 +1006,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    {onOpenEditor&&<button type="button" className="studio-btn" onClick={onOpenEditor}>{t('편집기에서 원본 연결','Relink in Editor')}</button>}
   </div>}
  </section>;
- return overview?<ProjectOverview actions={overview} files={files} draft={draft} starts={starts} total={total}
+ return overview?<ProjectOverview actions={overview} sources={local.filter(f=>f.kind==='video')}
+   sourceState={missingLocal.some(p=>/\.(mp4|mov|webm|m4v)$/.test(p)&&issues[p]==='checking')?'checking':
+     missingLocal.some(p=>/\.(mp4|mov|webm|m4v)$/.test(p))?'offline':undefined}
+   reconnect={()=>recheckLinks(n=>n+1)} onSource={file=>linkLocal([file])} files={files} draft={draft} starts={starts} total={total}
    clock={clock} jump={ms=>jump(ms)} pause={pauseStage} rail={rail} ready={ready}>{preview}</ProjectOverview>:preview;
  }
  return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}

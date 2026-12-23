@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {bind,projectRoot,ingest} from '../neko-studio-renderer/projects.mjs';
 
-export const tool={name:'local_project_media',description:'Mac only. Requires a native user selection. Link existing project folder, initialize layout, or choose one source to link/copy/move. Never supplies paths to the server.',
+export const tool={name:'local_project_media',description:'Mac only. Requires a native user selection. Link existing project folder, initialize layout, or choose one source to link/copy/move. Linked media automatically registers its contentId for project preview. Never sends disk paths or bytes.',
   inputSchema:{type:'object',additionalProperties:false,required:['project_id','action'],properties:{
     project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$'},
     action:{type:'string',enum:['bind','init','link','copy','move']}}},
@@ -14,6 +14,19 @@ export async function select(id,action){
   const cmd='POSIX path of (choose '+(folder?'folder':'file')+' with prompt "'+prompt+'")';
   const {stdout}=await promisify(execFile)('/usr/bin/osascript',['-e',cmd],{timeout:120000});
   return stdout.replace(/\n$/,'');
+}
+
+// A completed file operation must never be repeated just because registration failed.
+export async function registerLinked(result,projectId,call){
+  if(!result.contentId)return result;
+  const {contentId}=result;
+  try{
+    const [response]=await call({name:'project_source_register',arguments:{project_id:projectId,contentId}});
+    const data=response?.result?.structuredContent;
+    if(!response?.result?.isError&&data?.contentId===contentId&&['saved','unchanged'].includes(data.status))
+      return {...result,registered:true};
+  }catch{/* Keep the successful local operation distinct from an uncertain remote write. */}
+  return {...result,registered:null,note:'Local file linked. Registration unconfirmed: check media_list linkedSources before using project_source_register. Do not repeat the file operation.'};
 }
 
 export async function localMedia(p,args,choose=select){

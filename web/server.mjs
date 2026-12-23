@@ -430,6 +430,7 @@ if (process.env.NEKO_SOCKET && process.send) {
   };
   process.on('message',unlock);
   process.on('message',msg=>{
+    if(msg?.type==='sources_changed'&&typeof msg.sessionId==='string')broadcast({type:'sources_changed'},msg.sessionId);
     if(msg?.type==='timeline_changed'&&typeof msg.sessionId==='string'&&Number.isSafeInteger(msg.revision))
       notifyTimeline(msg.sessionId,msg.revision);
   });

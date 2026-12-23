@@ -10,8 +10,27 @@ export function sourceName(project:string,id:string,name?:string){
     return localStorage.getItem(key);
   }catch{return null}
 }
+export async function registerProjectSources(project:string,ids:string[]){
+  for(let i=0;i<ids.length;i+=100){
+    const response=await fetch('/api/render-jobs/sources',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({project,ids:ids.slice(i,i+100)})});
+    if(!response.ok)throw Error('Project sources not registered');
+  }
+}
+export async function projectSourceIds(project:string,signal:AbortSignal):Promise<string[]>{
+  const response=await fetch('/api/render-jobs/sources?project='+encodeURIComponent(project),{signal,cache:'no-store'});
+  if(!response.ok)throw Error('Project sources unavailable');
+  const {ids}=await response.json();
+  if(!Array.isArray(ids))throw Error('Invalid source list');
+  return [...new Set(ids.filter((id):id is string=>typeof id==='string'&&/^local\/[0-9a-f]{64}\.(mp4|webm|mov|m4v|png|jpe?g|webp|gif|wav|mp3|m4a|aac|ogg|flac)$/.test(id)))];
+}
 export async function fromRenderer(project:string, ids:string[], signal:AbortSignal, attach:(file:File,id:string)=>Promise<void>,report?:(id:string,state:LinkState)=>void,stream?:(item:Artifact)=>void){
   if(!ids.length || signal.aborted)return;
+  let legacyBudget=512*1024**2;
+  for(let offset=0;offset<ids.length&&!signal.aborted;offset+=100){
+    await readBatch(ids.slice(offset,offset+100));
+  }
+  async function readBatch(ids:string[]){
   const response=await fetch('/api/render-jobs/sources',{method:'POST',signal,cache:'no-store',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({project,ids:ids.slice(0,100)})});
   if(response.status!==200)return;
@@ -19,7 +38,7 @@ export async function fromRenderer(project:string, ids:string[], signal:AbortSig
   const {port,token}=grant;
   if(!Number.isInteger(port)||port<1024||port>65535||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!Array.isArray(grant.ids))return;
   const allowed=new Set(grant.ids);
-  let first=true, legacyBudget=512*1024**2;
+  let first=true;
   for(const id of ids.slice(0,100)){
     if(signal.aborted||(!stream&&legacyBudget<=0))return;
     if(!allowed.has(id)||!/^local\/[a-f0-9]{64}\.[a-z0-9]+$/.test(id))continue;
@@ -54,5 +73,6 @@ export async function fromRenderer(project:string, ids:string[], signal:AbortSig
     const type:Record<string,string>={m4a:'audio/mp4',mp3:'audio/mpeg',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
     const data=await r.blob();
     if(!signal.aborted&&data.size===size)await attach(new File([data],name,{type:type[ext]||''}),id);
+  }
   }
 }

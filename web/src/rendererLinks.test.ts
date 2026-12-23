@@ -1,8 +1,17 @@
 import {afterEach,expect,it,vi} from 'vitest';
-import {fromRenderer} from './rendererLinks';
+import {fromRenderer,projectSourceIds,registerProjectSources} from './rendererLinks';
 import {connectFile,localId} from './localMedia';
 
 afterEach(()=>vi.unstubAllGlobals());
+it('shares only device ids and filters invalid or duplicate entries',async()=>{
+  const id='local/'+'1'.repeat(64)+'.mp4';
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({added:true}))
+    .mockResolvedValueOnce(Response.json({ids:[id,id,'/Users/private.mp4',null,'local/invalid.mp4']}));
+  vi.stubGlobal('fetch',fetcher);
+  await registerProjectSources('p1',[id]);
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({project:'p1',ids:[id]});
+  expect(await projectSourceIds('p1',new AbortController().signal)).toEqual([id]);
+});
 it('accepts only missing local files, using ephemeral loopback URLs without credentials',async()=>{
   const file=new File(['sample'],'A.mp4');
   const id=await localId(file), token='a'.repeat(64);

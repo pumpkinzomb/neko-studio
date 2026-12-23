@@ -440,10 +440,11 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
         const args=msg.params.arguments??{};
         const [check]=await forward({...msg,params:{name:'project_read',arguments:{project_id:args.project_id}}});
         if(!check?.result||check.result.isError)return fail(-32602,'Project unavailable');
-        const {localMedia}=await import('./local-media.mjs');
+        const {localMedia,registerLinked}=await import('./local-media.mjs');
         const {paths}=await import('../neko-studio-renderer/renderer.mjs');
         try{
-          const result=await localMedia(paths(),args);
+          const linked=await localMedia(paths(),args);
+          const result=await registerLinked(linked,args.project_id,params=>forward({...msg,params}));
           return [{jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:JSON.stringify(result)}]}}];
         }catch{return fail(-32602,'Local operation cancelled or unavailable; check folder and file conflicts.')}
       }

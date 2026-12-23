@@ -392,7 +392,7 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
 // ---------------------------------------------------------------- facade
 
 /** All stores over one database. `forAccount(id)` is what tools and workers use. */
-export function createPgStores(db, {now = Date.now,onTimeline} = {}) {
+export function createPgStores(db, {now = Date.now,onTimeline,onSources} = {}) {
   const accounts = createAccountStore(db);
   const auth = createPgAuthStore(db, {now});
   const renders = createPgRenderStore(db, {now});
@@ -405,6 +405,22 @@ export function createPgStores(db, {now = Date.now,onTimeline} = {}) {
         edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope,onTimeline),
         conversations: () => createPgConversationStore(db, accountId),
         usage: () => createPgUsageStore(db, accountId),
+        sources: {
+          async list(projectId) {
+            validateProjectId(projectId);
+            const {rows}=await db.query('SELECT content_id FROM project_sources WHERE account_id=$1 AND project_id=$2 ORDER BY linked_at,content_id',[accountId,projectId]);
+            return rows.map(row=>row.content_id);
+          },
+          async register(projectId,contentId) {
+            validateProjectId(projectId);
+            const ids=Array.isArray(contentId)?contentId:[contentId];
+            const {rowCount}=await db.query('INSERT INTO project_sources(account_id,project_id,content_id) SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING',[accountId,projectId,ids]);
+            if(rowCount){
+              try{onSources?.(accountId,projectId)}catch{/* A reconnect reads the committed list. */}
+            }
+            return rowCount>0;
+          }
+        },
         skills: () => createSkills(db,accountId),
         pdMemory: () => createPdMemory(db, accountId),
         knowledge: () => createPgKnowledgeStore(db, accountId),

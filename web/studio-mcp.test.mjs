@@ -40,6 +40,21 @@ export async function fakeAccount(projects = ['p1', 'p2']) {
 }
 
 describe.skipIf(!testDatabaseUrl)('project tools', () => {
+  it('registers a project-scoped device id without a timeline or a server upload',async()=>{
+    const {work,stores,pg}=await fakeAccount();
+    const tools=createProjectTools({home:work,stores});
+    const args={project_id:'p2',contentId:'local/'+'e'.repeat(64)+'.mp4'};
+    const register=(ctx,data=args)=>tools.call('project_source_register',data,ctx);
+    expect((await register(reader)).status).toBe('forbidden');
+    expect((await register({...editor,projects:['p1']})).status).toBe('not_found');
+    expect((await register(editor,{...args,contentId:'/Users/a.mov'})).status).toBe('invalid');
+    expect((await register(editor)).status).toBe('saved');
+    expect((await register(editor)).status).toBe('unchanged');
+    expect(await tools.call('media_list',{project_id:'p2'},reader)).toMatchObject({total:0,linkedSources:[args.contentId]});
+    expect((await tools.call('timeline_read',{project_id:'p2'},reader)).revision).toBe(0);
+    expect(await pg.stores.forAccount('bobby').sources.list('p2')).toEqual([]);
+    expect(await stores.sources.list('p1')).toEqual([]);
+  });
   it('directs dialogue atomically, round-trips editor changes and protects locks', async()=>{
     const {work,stores}=await fakeAccount();
     const tools=createProjectTools({home:work,stores});
@@ -305,6 +320,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     projects_list: 'read readOnly - idempotent -', project_read: 'read readOnly - idempotent -', timeline_read: 'read readOnly - idempotent -',
     knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
+    project_source_register:'edit - - idempotent -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
     thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',
     production_save:'edit - destructive - -', storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',

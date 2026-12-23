@@ -474,6 +474,7 @@ export default function App() {
   const showPlan = !!plan && (!!plan.production || plan.status === 'error');
   const planLoading = plan?.status === 'loading' && !hasConversation;
   const overview = !!selectedSessionId && !experimental && (plan?.status==='ready'||plan?.status==='error') && !plan.production;
+  const projectFiles=useMemo(()=>new Map<string,File>(),[selectedSessionId,mode]);
   const brief=usePlanningBrief(overview?selectedSessionId:'',panelOpen,accountChat?pd.busy:chat.busy);
   const welcome = !hasConversation && !showPlan && !planLoading && !(overview && hasOverview);
   // A plan applied before server projects existed: offer to register it, never migrate it implicitly.
@@ -580,10 +581,10 @@ export default function App() {
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
             {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
-              files={artifacts} active reviewOnly startAt={0} onPosition={()=>{}}
+              files={artifacts} sessionFiles={projectFiles} active reviewOnly startAt={0} onPosition={()=>{}}
               overview={{brief,projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
               refresh={()=>void refreshArtifacts(selectedSessionId)}/>}
-            {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
+            {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} sessionFiles={projectFiles} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
               <ProjectPlan
                 key={plan.sessionId}

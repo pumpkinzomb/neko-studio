@@ -87,6 +87,10 @@ export function subscribeToEvents(sessionId: string, onEvent: (event: AgentEvent
     try {
       const event=JSON.parse(message.data);
       // One account-authenticated stream. The initial snapshot also closes reconnect gaps.
+      if(event.type==='sources_changed'||event.type==='workspace_snapshot'){
+        window.dispatchEvent(new CustomEvent('studio-sources-change',{detail:{id:sessionId}}));
+        if(event.type==='sources_changed')return;
+      }
       if(event.type==='workspace_snapshot'||event.type==='timeline_changed'){
         window.dispatchEvent(new CustomEvent('studio-timeline-change',{detail:{id:sessionId,revision:event.revision}}));
         if(event.type==='timeline_changed')return;

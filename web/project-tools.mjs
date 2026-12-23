@@ -164,8 +164,11 @@ const DEFINITIONS = [
     description: 'Captions as SRT or WebVTT text. With clip_id: that scene only, scene-relative times (what timeline_edit subtitles accepts). Without: the whole cut on output time. Optional revision reads an earlier one.',
     inputSchema: schema({...projectArg, format: {type: 'string', enum: ['srt', 'vtt']}, clip_id: {type: 'string', maxLength: 150},
       revision: {type: 'integer', minimum: 1}}, ['project_id', 'format'])},
+  {name:'project_source_register',title:'Register project source',scope:'edit',hints:{...WRITE,idempotentHint:true},
+    description:'Register a device contentId returned by local_project_media for this project. No upload or timeline change. Do not guess identifiers.',
+    inputSchema:schema({...projectArg,contentId:SOURCE.contentId},['project_id','contentId'])},
   {name: 'media_list', title: 'List media', scope: 'read', hints: READ,
-    description: 'List the project media (uploads, generated shots, exports), newest first: media_id, file name, kind, area, size and whether the current timeline uses it. Use media_link for a viewable URL.',
+    description: 'List the project media (uploads, generated shots, exports), newest first: media_id, file name, kind, area, size and whether the current timeline uses it. Use media_link for a viewable URL. linkedSources lists device contentIds separately, never file paths or download links.',
     inputSchema: schema({...projectArg, kind: {type: 'string', enum: ['image', 'video', 'audio', 'document']}, area: {type: 'string', maxLength: 40},
       offset: {type: 'integer', minimum: 0}, limit: {type: 'integer', minimum: 1, maximum: 100}}, ['project_id'])},
   {name: 'media_link', title: 'Media link', scope: 'read', hints: {...READ, idempotentHint: false}, needs: 'signMedia',
@@ -556,7 +559,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return conversation(async (db) => ({status: 'ok', note: DATA_NOTE, summary: (await db.summary(id)).text,
         messages: (await db.recent(id, args.limit ?? 20)).map(messageView)}));
     },
+    async project_source_register({contentId},ctx,{sessionId:id}){
+      if(ctx.source!=='mcp'||!stores.sources)return {status:'unavailable'};
+      const added=await stores.sources.register(id,contentId);
+      return {status:added?'saved':'unchanged',contentId};
+    },
     async media_list(args, ctx, {sessionId: id}) {
+      const linkedSources=ctx.source==='mcp'&&stores.sources?await stores.sources.list(id):[];
       let files = await mediaFiles(id);
       if (args.kind) files = files.filter((f) => f.kind === args.kind);
       if (args.area !== undefined) files = files.filter((f) => f.area === args.area);
@@ -568,7 +577,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       });
       const offset = args.offset ?? 0, limit = args.limit ?? 30;
       const page = files.slice(offset, offset + limit).map(({file, ...f}) => ({...f, ...(used.has(f.id) ? {inTimeline: true} : {})}));
-      return {status: 'ok', note: DATA_NOTE, total: files.length, media: page, ...(offset + limit < files.length ? {nextOffset: offset + limit} : {})};
+      return {status: 'ok', note: DATA_NOTE, total: files.length, media: page, ...(linkedSources.length?{linkedSources}:{}), ...(offset + limit < files.length ? {nextOffset: offset + limit} : {})};
     },
     async media_link(args, ctx, {sessionId: id}) {
       const file = (await mediaFiles(id)).find((f) => f.id === args.media_id);

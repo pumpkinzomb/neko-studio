@@ -7,7 +7,7 @@ import type {Draft} from './manualModel';
 
 const draft:Draft={version:1,heading:'',clips:[{id:'one',name:'intro',path:'uploads/a.mp4',startMs:0,durationMs:2000,fit:false,focusX:.5,cues:[]}]};
 const file=(path:string,size:number,updatedAt:string):Artifact=>({path,size,updatedAt,name:path,kind:'video',url:'/'+path});
-const render=(files:Artifact[],model=draft,brief?:import('./productionReview').Brief)=>renderToStaticMarkup(<ProjectOverview actions={{brief,projectId:'p1',open:()=>{},report:()=>{}}}
+const render=(files:Artifact[],model=draft,brief?:import('./productionReview').Brief,sources:Artifact[]=[])=>renderToStaticMarkup(<ProjectOverview sources={sources} actions={{brief,projectId:'p1',open:()=>{},report:()=>{}}}
  files={files} draft={model} starts={[0]} total={2000} jump={()=>{}} clock={String} pause={()=>{}}
  ready rail={<span>clip rail</span>}><div>live timeline</div></ProjectOverview>);
 
@@ -36,6 +36,16 @@ it('uses the same brief for empty artifact views without claiming production fil
   else expect(html).toContain('Goal');
   if(tab==='storyboard'||tab==='graph')expect(html).toMatch(/First scene.*Last scene/);
  }
+});
+it('previews a single linked local source before any edit, never guessing between multiple files',()=>{
+ const source={...file('local/a.mp4',10,'2026'),url:'blob:verified'};
+ const empty={...draft,clips:[]};
+ expect(render([],empty,undefined,[source])).toContain('src="blob:verified"');
+ const many=render([],empty,undefined,[source,file('local/b.mp4',20,'2026')]);
+ expect(many).toContain('<select');
+ expect(many).not.toContain('<video');
+ expect(render([],draft,undefined,[source])).not.toContain('blob:verified');
+ expect(render([file('exports/cut.mp4',10,'2026')],empty,undefined,[source])).not.toContain('blob:verified');
 });
 it('selects the newest nonempty export and keeps the timeline distinct',()=>{
  const files=[file('exports/cut-old.mp4',4,'2024'),file('exports/cut-new.mp4',5,'2025'),file('exports/cut-empty.mp4',0,'2026')];
