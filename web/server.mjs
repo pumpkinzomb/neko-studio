@@ -113,6 +113,13 @@ const motion=createMotion({root:repoRoot,readBody:readBinaryBody,send:sendJson,
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
   try {
+    if(url.pathname==='/api/production-progress'&&request.method==='GET'){
+      const id=url.searchParams.get('session');
+      if(!id||!(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))return sendJson(response,404,{error:'project'});
+      response.setHeader('Cache-Control','private, no-store');
+      const {readProgress}=await import('./production-progress.mjs');
+      return sendJson(response,200,await readProgress(repoRoot,id,stores));
+    }
     if(url.pathname==='/api/thumbnail'){
       const id=url.searchParams.get('session');
       if(!id||!(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))return sendJson(response,404,{error:'project'});

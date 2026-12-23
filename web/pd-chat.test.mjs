@@ -9,6 +9,7 @@ import {createConversationStore} from './conversation-store.mjs';
 import {createPdChat, parsePdAnswer} from './pd-chat.mjs';
 
 import {createLocalStores} from './local-stores.mjs';
+import {createProjectTools,mediaIdFor} from './project-tools.mjs';
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
@@ -16,6 +17,30 @@ const TIMELINE = {version: 1, heading: 'First cut', clips: [
   {id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 4000, cues: [{text: 'hello', startMs: 0, endMs: 1000}]},
 ]};
 const endpoint = {baseUrl: 'https://llm.example/v1', apiKey: 'sk-test', model: 'test-model'};
+
+it('shares original evidence between MCP and chat after reopen without advancing the cut',async()=>{
+  const home=await project();
+  const stores=createLocalStores(home);
+  const tools=createProjectTools({home,stores});
+  try{
+    const item={id:'face',kind:'observation',channel:'image',evidence:'frame',
+      source_id:mediaIdFor('p1','uploads/a.mp4'),start_ms:8500,end_ms:9800,text:'laugh-after-the-cut'};
+    const saved=await tools.call('source_record',{project_id:'p1',revision:0,items:[item]},
+      {source:'mcp',projects:['p1'],scopes:['read','edit']});
+    expect(saved).toMatchObject({status:'saved',revision:1});
+  }finally{stores.close();}
+  const reopened=createLocalStores(home);
+  cleanup.push(()=>reopened.close());
+  const model=scriptedModel([
+    {reply:'',actions:[{tool:'source_read',arguments:{query:'laugh'}}]},
+    {reply:'웃는 장면을 확인할 후보가 있어요.',actions:[]}
+  ]);
+  const chat=createPdChat({home,stores:reopened,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,timeoutMs:5000});
+  await chat.runTurn('p1','원본에서 웃는 장면을 찾아줘');
+  expect(JSON.stringify(model.requests.at(-1).body.messages)).toContain('laugh-after-the-cut');
+  expect(reopened.edits('timeline').read('p1').revision).toBe(1);
+  expect(reopened.edits('snapshot').read('p1').revision).toBe(0);
+});
 
 async function project() {
   const home = await mkdtemp(path.join(tmpdir(), 'pd-chat-'));
@@ -39,7 +64,7 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
     {reply:'',actions:[{tool:'consult',arguments:{roles:['editor','designer','editor','invented']}},bad]},
     {reply:'edit feedback',used:['cut','text','fake'],actions:[bad]},
     {reply:'design feedback',used:['text','sound'],actions:[bad]},
-    {reply:'decision',actions:[]}
+    {reply:'decision',used_skills:['invented'],actions:[]}
   ]);
   const usage=[],progress=[];
   const chat=createPdChat({home,stores,onReview:(_,roles)=>progress.push(roles),loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,usageStore:{record:(...a)=>usage.push(a)}});
@@ -58,6 +83,9 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
   expect(pd).toContain('design feedback');
   expect(turn.messages[1].meta.reviews.map(r=>r.used)).toEqual([['cut'],['text']]);
   expect(turn.messages[1].text).toBe('decision');
+  expect(turn.messages[1].meta.skillTrace).toMatchObject({revision:1,reported:[]});
+  expect(turn.messages[1].meta.skillTrace.selected.length).toBeGreaterThan(0);
+  expect(pd).toContain('timeline_only');
   expect((await stores.conversations().summary('p1')).text).not.toContain('unauthorized');
 });
 
@@ -79,6 +107,9 @@ it('passes the same production strategy and filtered evidence to the PD and opti
   expect(context).toContain('keep-chat-beat');
   expect(context).not.toContain('show-brand-only');
   expect(context).toContain('rule change');
+  expect(context).toContain('streamerReview');
+  expect(context).toContain('not ASR alone');
+  expect(context).toContain('listenFirst');
  }
 });
 

@@ -27,6 +27,10 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     await stores.accounts.ensure('bobby');
     const a = stores.forAccount('alice'), b = stores.forAccount('bobby');
     const snap = a.edits('snapshot'), line = a.edits('timeline');
+    await a.edits('source').save('source-project',0,{items:[{id:'take'}]});
+    expect((await a.edits('source').read('source-project')).data.items[0].id).toBe('take');
+    expect((await b.edits('source').read('source-project')).revision).toBe(0);
+    expect((await line.read('source-project')).revision).toBe(0);
     expect(await snap.read('p1')).toEqual({revision: 0, data: {}});
     expect(await snap.save('p1', 0, {b: 1, a: [2]})).toEqual({revision: 1, data: {b: 1, a: [2]}});
     // json, not jsonb: key order and text round-trip unchanged.

@@ -1,7 +1,7 @@
 import {AccountEntry} from './AccountEntry';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
 import {PublishPanel} from './publishing/PublishPanel';
-import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
   ArrowUp,
   Brain,
@@ -33,6 +33,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
+import {ProductionProgress} from './ProductionProgress';
 import {usePlanningBrief} from './PlanningBrief';
 import {ProjectArtifactsPanel, type LibraryTab} from './ArtifactViews';
 import {ManualEditor} from './ManualEditor';
@@ -192,7 +193,6 @@ export default function App() {
   const selectProject = useCallback((id: string) => {
     if (selectedRef.current === id) return;
     selectedRef.current = id;
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     ++artifactRequest.current;
     try { window.sessionStorage.setItem('vimax.project', id); } catch { /* storage unavailable */ }
     reportOverview(false);
@@ -278,16 +278,6 @@ export default function App() {
     const timer = window.setInterval(() => void refreshArtifacts(selectedSessionId), 2_000);
     return () => window.clearInterval(timer);
   }, [refreshArtifacts, chat.busy, selectedSessionId, workspaceView]);
-
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-    const busy = accountChat ? pd.busy : chat.busy;
-    // Empty chat snapshots must not scroll an opened production past its title.
-    // Keep the project overview in sight on initial history load.
-    if (!busy && (element.scrollTop < 1 || !(accountChat ? pd.messages.length : chat.messages.length))) return;
-    element.scrollTo({top: element.scrollHeight, behavior: busy ? 'smooth' : 'auto'});
-  }, [chat.messages, chat.busy, pd.messages, pd.busy, pd.pendingText]);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -477,6 +467,22 @@ export default function App() {
   const projectFiles=useMemo(()=>new Map<string,File>(),[selectedSessionId,mode]);
   const brief=usePlanningBrief(overview?selectedSessionId:'',panelOpen,accountChat?pd.busy:chat.busy);
   const welcome = !hasConversation && !showPlan && !planLoading && !(overview && hasOverview);
+  const splitChat = hasConversation && !directEdit;
+  useLayoutEffect(() => {
+    const pane = scrollRef.current;
+    if (!pane || !splitChat) return;
+    let follow = true;
+    const sync = () => { if (follow) pane.scrollTop = pane.scrollHeight; };
+    const onScroll = () => {
+      follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 32;
+    };
+    sync();
+    pane.addEventListener('scroll', onScroll, {passive:true});
+    const observer = new ResizeObserver(sync);
+    observer.observe(pane);
+    if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+    return () => { observer.disconnect(); pane.removeEventListener('scroll', onScroll); };
+  }, [selectedSessionId, splitChat, workspaceView, accountChat]);
   // A plan applied before server projects existed: offer to register it, never migrate it implicitly.
   const localProduction = useMemo(() => {
     if (!plan || plan.status !== 'ready' || plan.production) return null;
@@ -579,7 +585,9 @@ export default function App() {
         )}
 
         {workspaceView === 'workspace' ? (
-          <div className="conversation" ref={scrollRef}>
+          <div className={splitChat ? 'conversation split-chat' : 'conversation'}>
+            <div className="conversation-review">
+            {selectedSessionId&&!experimental&&!directEdit&&!welcome&&<ProductionProgress key={selectedSessionId} id={selectedSessionId}/>}
             {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
               files={artifacts} sessionFiles={projectFiles} active reviewOnly startAt={0} onPosition={()=>{}}
               overview={{brief,projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
@@ -604,16 +612,19 @@ export default function App() {
                 <RegisterProduction production={localProduction} showTitle onRegister={createProjectFromProduction} />
               </div>
             )}
+            </div>
             {welcome ? (
               <EmptyState experimental={experimental} onPlan={(tab) => openPlanner(tab)}/>
             ) : planLoading ? (
               <p className="project-plan-loading" role="status">{t('projectPlan.loading')}</p>
             ) : hasConversation && (
+              <div className="conversation-history" ref={scrollRef} role="region" aria-label={document.documentElement.lang.startsWith('ko') ? '대화 내역' : 'Chat history'} tabIndex={0}>
               <div className={'message-stream' + (showPlan ? ' follows-plan' : '')}>
                 {accountChat ? <PdChatStream chat={pd}/> : <>
                   {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
                   {chat.busy && <ThinkingRow messages={chat.messages} />}
                 </>}
+              </div>
               </div>
             )}
           </div>

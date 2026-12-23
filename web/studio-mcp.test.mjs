@@ -52,6 +52,10 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect((await register(editor)).status).toBe('unchanged');
     expect(await tools.call('media_list',{project_id:'p2'},reader)).toMatchObject({total:0,linkedSources:[args.contentId]});
     expect((await tools.call('timeline_read',{project_id:'p2'},reader)).revision).toBe(0);
+    for(const source of ['mcp','studio']){
+      const result=await tools.call('project_read',{project_id:'p2',include_progress:true},{...reader,source});
+      expect(result.progress).toMatchObject({flexible:true,sources:'registered',cut:'none',screening:'none'});
+    }
     expect(await pg.stores.forAccount('bobby').sources.list('p2')).toEqual([]);
     expect(await stores.sources.list('p1')).toEqual([]);
   });
@@ -112,7 +116,7 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect((await tools.call('timeline_edit', {...edit, extra: 1}, editor)).status).toBe('invalid');
     expect((await tools.call('timeline_edit', {...edit, cue_index: -1}, editor)).status).toBe('invalid');
     expect((await tools.call('timeline_edit', {...edit, clip_id: 'missing'}, editor)).status).toBe('invalid');
-    expect(await tools.call('timeline_edit', edit, editor)).toEqual({status: 'saved', operation: 'caption', revisionBefore: 1, revision: 2});
+    expect(await tools.call('timeline_edit', edit, editor)).toMatchObject({status: 'saved', operation: 'caption', revisionBefore: 1, revision: 2,checks:{revision:2,scope:'timeline_only',audio:'not_checked'}});
     // `confirmed` is still accepted (and ignored) for older clients.
     expect(await tools.call('timeline_edit', {...edit, confirmed: true}, editor)).toEqual({status: 'conflict', revision: 2});
     expect((await tools.call('timeline_read', {project_id: 'p1'}, reader)).clips[0].cues[0].text).toBe('hi there');
@@ -190,9 +194,13 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const print={hash:'a'.repeat(64),seconds:7,output:{fps:30,resolution:1080,quality:'standard'}};
     expect(await record(1,'attach',{print})).toMatchObject({phase:'screening'});
     const findings=[{id:'door',verdict:'pass',role:'text',at:1,note:'checked'}];
-    const review={print_hash:print.hash,findings};
+    const review={print_hash:print.hash,findings,used_skills:['dialogue']};
+    expect((await record(2,'review',{...review,used_skills:['fake'],findings:[{...findings[0],verdict:'hold'}]})).status).toBe('invalid');
     expect((await record(2,'review',review)).status).toBe('invalid');
     expect(await record(2,'review',{...review,findings:[{...findings[0],verdict:'revise'}]})).toMatchObject({phase:'revise'});
+    const retest=await b('skills_resolve',{intent:'review'});
+    expect(retest.screening.learning.open[0]).toMatchObject({role:'text',revision:3});
+    expect(retest.skillTrace.selected.map(s=>s.id)).toContain('dialogue');
     expect((await record(3,'attach',{print})).status).toBe('invalid');
     print.hash='b'.repeat(64);
     expect((await record(3,'attach',{print})).status).toBe('invalid');
@@ -201,9 +209,17 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     editRevision=fixed.revision;
     expect(await record(3,'attach',{print})).toMatchObject({phase:'screening'});
     const evidence={title_promise:'payoff',scene_continuity:'cut',reading_and_placement:'read',exit_and_reaction:'pause'};
-    expect(await record(4,'review',{...review,print_hash:print.hash,evidence})).toMatchObject({phase:'verified'});
-    expect((await b('skills_resolve',{intent:'review'})).screening.phase).toBe('verified');
-    expect((await record(5,'finish')).status).toBe('invalid');
+    expect(await record(4,'review',{...review,print_hash:print.hash,evidence,findings:[{...findings[0],role:'direction'}]})).toMatchObject({phase:'screening'});
+    const stillOpen=await b('skills_resolve',{intent:'review'});
+    expect(stillOpen.screening).toMatchObject({phase:'screening',learning:{openCount:1,candidates:[]}});
+    expect(await record(5,'review',{...review,print_hash:print.hash,evidence})).toMatchObject({phase:'verified'});
+    const verified=await b('skills_resolve',{intent:'review'});
+    expect(verified.screening.phase).toBe('verified');
+    expect(verified.checks).toMatchObject({revision:editRevision,playback:'not_checked'});
+    expect(verified.skillTrace.revision).toBe(editRevision);
+    expect(verified.screening.learning.reportedHistory.at(-1).reported).toEqual([{id:'dialogue',version:3}]);
+    expect(verified.screening.learning.candidates[0]).toMatchObject({current:true,status:'candidate_only',before:{revision:3},after:{revision:editRevision}});
+    expect((await record(6,'finish')).status).toBe('invalid');
     const project=await b('project_read',{intent:'대사'});
     expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
     expect((await b('timeline_read',{detail:'full'})).clips[0].cues[1]).toMatchObject({text:'내가 했어',direction:{placement:'middle'}});
@@ -320,6 +336,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     projects_list: 'read readOnly - idempotent -', project_read: 'read readOnly - idempotent -', timeline_read: 'read readOnly - idempotent -',
     knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
+    source_read:'read readOnly - idempotent -',source_record:'edit - - - -',
     project_source_register:'edit - - idempotent -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
     thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',
@@ -656,6 +673,8 @@ describe.skipIf(!testDatabaseUrl)('building a timeline over MCP', () => {
     const plan={title:'Quiz',goal:'Reversal',scenes:[{id:'q',seconds:25,intent:'reaction'}]};
     expect(await call('screening_record',{action:'submit',revision:0,review_revision:0,plan,note:'brief'})).toMatchObject({phase:'review'});
     const args={revision:0,timeline:builtEdit(3)};
+    const preview=await call('timeline_import',{...args,dry_run:true,production_modes:['streamer']});
+    expect(preview).toMatchObject({status:'valid',revision:0,strategy:{streamerReview:{listenFirst:expect.any(Array)}}});
     expect(await call('timeline_import',args,reader)).toMatchObject({status:'forbidden'});
     expect(await call('timeline_import',{...args,dry_run:true})).toMatchObject({status:'valid'});
     expect(await call('timeline_import',args)).toMatchObject({status:'saved',revision:1});

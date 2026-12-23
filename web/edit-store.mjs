@@ -15,7 +15,7 @@ const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const SCHEMA_VERSION = 1;
 
 export function createEditStore(root,scope='snapshot') {
-  if(!['timeline','snapshot'].includes(scope))throw Error('Unknown edit scope');
+  if(!['timeline','snapshot','source'].includes(scope))throw Error('Unknown edit scope');
   const db = openDatabase(root);
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const exact = db.prepare('SELECT revision, data, created_at FROM edit_revisions WHERE project_id = ? AND revision = ?');
@@ -32,7 +32,7 @@ export function createEditStore(root,scope='snapshot') {
     read(projectId) {
       ensureOpen();
       validateProjectId(projectId);
-      if(scope==='timeline')projectId='timeline:'+projectId;
+      if(scope!=='snapshot')projectId=scope+':'+projectId;
       const row = latest.get(projectId);
       if (!row) return {revision: 0, data: {}};
       return {revision: Number(row.revision), data: JSON.parse(row.data)};
@@ -42,7 +42,7 @@ export function createEditStore(root,scope='snapshot') {
     readRevision(projectId, revision) {
       ensureOpen();
       validateProjectId(projectId);
-      if(scope==='timeline')projectId='timeline:'+projectId;
+      if(scope!=='snapshot')projectId=scope+':'+projectId;
       if (!Number.isSafeInteger(revision) || revision < 1) return null;
       const row = exact.get(projectId, revision);
       return row ? {revision: Number(row.revision), data: JSON.parse(row.data), createdAt: row.created_at} : null;
@@ -52,14 +52,14 @@ export function createEditStore(root,scope='snapshot') {
     list(projectId, {before = null, limit = 20} = {}) {
       ensureOpen();
       validateProjectId(projectId);
-      if(scope==='timeline')projectId='timeline:'+projectId;
+      if(scope!=='snapshot')projectId=scope+':'+projectId;
       return history.all(projectId, ...historyWindow(before, limit)).map(historyRow);
     },
 
     save(projectId, expectedRevision, data) {
       ensureOpen();
       validateProjectId(projectId);
-      if(scope==='timeline')projectId='timeline:'+projectId;
+      if(scope!=='snapshot')projectId=scope+':'+projectId;
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         throw invalid('The expected revision must be a non-negative integer.');
       }

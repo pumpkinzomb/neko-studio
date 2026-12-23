@@ -45,8 +45,8 @@ export function readLegacyAccount(home, account) {
     provider: existsSync(path.join(dir, 'identity.json')) ? 'password' : account.startsWith('id-') ? 'google' : 'legacy',
     edits: read(path.join(work, 'studio.sqlite3'), (src) => all(src, 'edit_revisions',
       'SELECT project_id, revision, data, created_at FROM edit_revisions ORDER BY project_id, revision').map((r) => {
-      const timeline = r.project_id.startsWith('timeline:');
-      return {scope: timeline ? 'timeline' : 'snapshot', projectId: timeline ? r.project_id.slice(9) : r.project_id,
+      const scope = /^(timeline|source):/.exec(r.project_id)?.[1] ?? 'snapshot';
+      return {scope, projectId: scope === 'snapshot' ? r.project_id : r.project_id.slice(scope.length+1),
         revision: Number(r.revision), data: r.data, createdAt: r.created_at};
     })),
     conversations: read(path.join(work, 'conversations.sqlite3'), (src) => ({
@@ -69,6 +69,7 @@ export function listLegacyAccounts(home) {
 export function sourceCounts(legacy) {
   return {
     snapshotRevisions: legacy.edits?.filter((e) => e.scope === 'snapshot').length ?? 0,
+    sourceRevisions: legacy.edits?.filter((e) => e.scope === 'source').length ?? 0,
     timelineRevisions: legacy.edits?.filter((e) => e.scope === 'timeline').length ?? 0,
     messages: legacy.conversations?.messages.length ?? 0,
     summaries: legacy.conversations?.summaries.length ?? 0,
@@ -81,6 +82,7 @@ export async function databaseCounts(db, account) {
   const one = async (sql) => Number((await db.query(sql, [account])).rows[0].n);
   return {
     snapshotRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'snapshot'"),
+    sourceRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'source'"),
     timelineRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'timeline'"),
     messages: await one('SELECT COUNT(*) n FROM conversation_messages WHERE account_id = $1'),
     summaries: await one('SELECT COUNT(*) n FROM conversation_summaries WHERE account_id = $1'),
@@ -174,7 +176,7 @@ export async function migrateLegacy({home, db, dryRun = false, verifyOnly = fals
 }
 
 function table(report) {
-  const keys = ['snapshotRevisions', 'timelineRevisions', 'messages', 'summaries', 'usageCalls', 'mcpGrants'];
+  const keys = ['sourceRevisions', 'snapshotRevisions', 'timelineRevisions', 'messages', 'summaries', 'usageCalls', 'mcpGrants'];
   const lines = [`${report.dryRun ? 'DRY RUN — nothing written. ' : ''}${report.accounts.length} account(s) under ${report.home}`];
   for (const a of report.accounts) {
     lines.push(`- ${a.account} (${a.provider}) ${Object.entries(a.sources).map(([k, v]) => k.replace('.sqlite3', '') + '=' + v).join(' ')}`);

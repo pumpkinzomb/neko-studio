@@ -18,7 +18,13 @@ it('requires distinct cuts, final signoff and immutable evidence',()=>{
   expect(reflect(book,book)).toEqual([]);
   const differentFocus=structuredClone(book);
   differentFocus.log[5].findings[0].role='sound';
-  expect(reflect(differentFocus)).toEqual([]);
+  expect(()=>reflect(differentFocus)).toThrow();
+  expect(reflect(differentFocus,differentFocus)).toEqual([]);
+  const legacy={...differentFocus,phase:'verified',log:differentFocus.log.slice(0,-1)};
+  expect(()=>reflect(differentFocus,legacy)).toThrow();
+  const reopened=advance(legacy,{type:'review',note:'recheck',findings:review('pass',2,'confirmed').findings});
+  expect(reopened.phase).toBe('verified');
+  expect(reflect(reopened,legacy)).toEqual([]);
   const fake=structuredClone(book);
   fake.log[4].print.hash='a'.repeat(64);
   expect(()=>reflect(fake)).toThrow();

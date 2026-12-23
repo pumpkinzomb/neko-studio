@@ -46,7 +46,7 @@ export function createAccountStore(db) {
 
 export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline) {
   checkAccount(accountId);
-  if (!['timeline', 'snapshot'].includes(scope)) throw Error('Unknown edit scope');
+  if (!['timeline', 'snapshot', 'source'].includes(scope)) throw Error('Unknown edit scope');
   const key = [accountId, scope];
   return {
     async version(projectId) {

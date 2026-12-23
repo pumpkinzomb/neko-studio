@@ -1,3 +1,4 @@
+import {track,retested} from '../review-state.mjs';
 import {isDeepStrictEqual as same} from 'node:util';
 
 function check(ok,statusCode=400){
@@ -15,15 +16,21 @@ export function reflect(book,previous){
   const start=previous?.log.length??0;
   check(same(book.log.slice(0,start),previous?.log??[]),409);
   let phase='draft',version=0,plan,print,passed;
-  const pending=new Map(),edits=new Map(),out=[];
+  const open=new Map(),pending=new Map(),edits=new Map(),out=[];
   for(const [i,x] of book.log.entries()){
-    check(only(x,'date note version phase plan print findings evidence')&&string(x.note)&&x.note.length<=4000&&string(x.date)&&Number.isFinite(Date.parse(x.date)));
+    if((phase==='verified'||phase==='complete')&&open.size&&x.findings)phase='screening';
+    check(only(x,'date note version phase plan print findings evidence skillUse')&&string(x.note)&&x.note.length<=4000&&string(x.date)&&Number.isFinite(Date.parse(x.date)));
     check([x.plan,x.print,x.findings].filter(v=>v!==undefined).length<=1);
+    if(x.skillUse!==undefined){
+      check(x.findings&&Array.isArray(x.skillUse)&&x.skillUse.length>0&&x.skillUse.length<=6);
+      check(x.skillUse.every(s=>only(s,'id version')&&typeof s.id==='string'&&/^[a-z][a-z0-9-]{1,47}$/.test(s.id)&&Number.isSafeInteger(s.version)&&s.version>0));
+      check(new Set(x.skillUse.map(s=>s.id)).size===x.skillUse.length);
+    }
     if(x.plan){
       plan=x.plan;
       check(x.phase==='review'&&only(plan,'title goal scenes')&&string(plan.title)&&string(plan.goal)&&Array.isArray(plan.scenes)&&plan.scenes.length>0&&plan.scenes.length<=200);
       check(plan.scenes.every(s=>only(s,'id intent seconds')&&string(s.id)&&string(s.intent)&&positive(s.seconds))&&new Set(plan.scenes.map(s=>s.id)).size===plan.scenes.length);
-      version++; print=undefined; pending.clear();
+      version++; print=undefined; pending.clear();open.clear();
     }else if(x.print){
       const p=x.print;
       check(version>0&&x.phase==='screening'&&only(p,'name hash seconds edit timelineRevision output')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
@@ -42,21 +49,25 @@ export function reflect(book,previous){
       const ids=new Set(plan.scenes.map(s=>s.id));
       for(const f of rows){
         check(only(f,'id role at verdict note')&&ids.delete(f.id)&&string(f.note)&&['pass','revise','hold'].includes(f.verdict)&&Number.isFinite(f.at)&&f.at>=0&&f.at<print.seconds&&[undefined,'text','direction','cut','sound'].includes(f.role));
-        if(f.verdict==='revise')pending.set(f.id,{i,hash:print.hash,f});
+        if(f.verdict==='revise')pending.set(JSON.stringify([f.id,f.role??'direction']),{i,print,f});
       }
-      check(x.phase===(rows.every(f=>f.verdict==='pass')?'verified':rows.some(f=>f.verdict==='revise')?'revise':'screening'));
+      track(open,x,print);
+      const allPass=rows.every(f=>f.verdict==='pass');
+      const expected=allPass&&!open.size?'verified':rows.some(f=>f.verdict==='revise')?'revise':'screening';
+      // Historical, immutable false positives may be replayed but not newly submitted.
+      check(x.phase===expected||(i<start&&allPass&&x.phase==='verified'));
       passed=i;
     }else if(x.phase==='complete'){
-      check(phase==='verified');
+      check(phase==='verified'&&(i<start||!open.size));
       for(const f of book.log[passed].findings){
-        const old=pending.get(f.id);
+        const old=pending.get(JSON.stringify([f.id,f.role??'direction']));
         // A pass in sound does not verify a proposed typography change.
-        if(!old||old.hash===print.hash||i<start||(old.f.role??'direction')!==(f.role??'direction'))continue;
+        if(!old||i<start||!retested(old.print,print,book.log[passed].evidence))continue;
         out.push({rule:old.f.note.slice(0,380)+' → '+f.note.slice(0,380),
           evidence:{version,scene:f.id,role:old.f.role??'direction',before:old.i,after:passed,oldAt:old.f.at,at:f.at,signoff:i}});
       }
       pending.clear();
-    }else if(x.phase==='draft'){check(version>0);print=undefined;pending.clear()}
+    }else if(x.phase==='draft'){check(version>0);print=undefined;pending.clear();open.clear()}
     else check(x.phase==='approved'&&phase==='review');
     check(x.version===version);
     phase=x.phase;

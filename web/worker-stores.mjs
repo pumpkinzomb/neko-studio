@@ -4,6 +4,7 @@
 // Same shape as createPgStores().forAccount() in db/stores.mjs.
 
 const METHODS = {
+  sources: ['list'],
   edits: ['read', 'version', 'readRevision', 'list', 'save'],
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
@@ -50,6 +51,7 @@ export function createWorkerStores(channel = process) {
     call(store, m, store === 'usage' && m === 'record' ? usageArgs(args) : scope ? [scope, ...args] : args)]), ['close', () => {}]]);
   return {
     accountId: null,
+    sources: proxy('sources'),
     edits: (scope = 'snapshot') => proxy('edits', scope),
     conversations: () => proxy('conversations'),
     usage: () => proxy('usage'),
@@ -72,7 +74,8 @@ export function serveWorkerStores(child, stores) {
       if (!Object.hasOwn(METHODS, msg.store) || !METHODS[msg.store].includes(msg.method) || !Array.isArray(msg.args)) throw Object.assign(new Error('Unknown store call'), {statusCode: 400});
       let args = msg.args;
       let target;
-      if (msg.store === 'edits') {
+      if(msg.store==='sources')target=stores.sources;
+      else if (msg.store === 'edits') {
         const [scope, ...rest] = args;
         target = stores.edits(scope);
         args = rest;

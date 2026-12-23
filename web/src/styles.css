@@ -618,6 +618,32 @@ html[data-theme='dark'] .creation-mode {
   overflow-y: auto;
 }
 
+.conversation-review, .conversation-history { display: contents; }
+.conversation.split-chat {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.split-chat > .conversation-review,
+.split-chat > .conversation-history {
+  display: block;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.split-chat > .conversation-review { flex: 0 1 auto; max-height: 64%; }
+.split-chat > .conversation-history { flex: 1 1 110px; overflow-anchor: auto; }
+.split-chat .conversation-review > :is(.project-plan,.local-plan-notice):last-child { padding-bottom: 12px; }
+.split-chat .message-stream { padding-block: 14px 4px; }
+.split-chat .message-row:last-child { margin-bottom: 8px; }
+.workspace-main > .split-chat + .composer-zone {
+  position: relative;
+  flex: none;
+  padding-block: 8px 14px;
+}
+.split-chat + .composer-zone .slash-command-menu { position: absolute; bottom: 100%; }
+
 .is-welcome .conversation {
   flex: none;
   overflow: visible;

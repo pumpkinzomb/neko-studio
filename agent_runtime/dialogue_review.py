@@ -66,15 +66,32 @@ def compare_inputs(timeline, sources, recognize):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('originals', nargs='+', type=Path)
-    parser.add_argument('--language', default='ko')
+    parser.add_argument('--language', default='auto')
+    parser.add_argument('--speech', action='store_true')
+    parser.add_argument('--offset-ms', type=int, default=0)
     args = parser.parse_args()
     data = json.load(sys.stdin)
     if data.get('status') != 'ok' or not data.get('revision') or not data.get('clips'):
         parser.error('Expected timeline_read detail=full')
+    from .speech_alignment import language_code
+    language = language_code(args.language)
     from faster_whisper import WhisperModel
     files = {media_id(p): p.resolve() for p in args.originals if p.is_file() and not p.is_symlink()}
     if not any(c.get('contentId') in files for c in data['clips']):
         parser.error('No matching local original')
-    model = WhisperModel('small', device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)
-    for batch in compare_inputs(data, files, lambda p, g: listen(model, p, g, args.language)):
+    from .speech_review import decode, model_name, scan
+    name = model_name()
+    model = WhisperModel(name, device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)
+    if args.speech:
+        clip, = data['clips']
+        from .dialogue_timing import review
+        report, evidence = [], []
+        result = scan(clip, args.offset_ms, lambda a,b: decode(
+            model, files[clip['contentId']], a,b,language,report,evidence))
+        result['dialogueReview'] = review(clip, result, evidence)
+        print(json.dumps(dict(speech_review=result, revision=data['revision'], model=name,
+                    timing='clip-relative ms; see windows for alignment method', windows=report,
+                    status='needs_listening', language=args.language),ensure_ascii=False))
+        sys.exit(0)
+    for batch in compare_inputs(data, files, lambda p, g: listen(model, p, g, language)):
         print(json.dumps({'caption_check':batch}, ensure_ascii=False), flush=True)

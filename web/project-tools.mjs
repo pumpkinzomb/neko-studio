@@ -9,11 +9,14 @@
 // its scope is granted. Timeline edits are versioned (every save is a new
 // revision and timeline_restore brings any revision back), so they are not
 // destructive.
+import {sourceTools,readSource,recordSource} from './source-intelligence.mjs';
+import {readProgress} from './production-progress.mjs';
 import {thumbnail,addArt} from './thumbnail.mjs';
 import {catalog,core} from './production-skills.mjs';
 import {collaboration,intents} from './pd-collaboration.mjs';
-import {modes,strategy,composeSkills,relevantLessons} from './production-director.mjs';
+import {modes,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
 import {compareDialogue,continuityChecks} from './editorial-review.mjs';
+import {selection,editChecks} from './skill-review.mjs';
 import {recordScreening,screeningFields,screeningView} from './screening.mjs';
 import {recipes, directBatch} from './cueDirection.mjs';
 import {createHash} from 'node:crypto';
@@ -128,12 +131,13 @@ const WRITE = {readOnlyHint: false, destructiveHint: false, idempotentHint: fals
 // `needs` names the service (createProjectTools({services})) a tool depends on.
 // A tool whose service is missing is left out of tools/list and answers `unavailable`.
 const DEFINITIONS = [
+  ...sourceTools(projectArg,READ,WRITE),
   {name: 'projects_list', title: 'List projects', scope: 'read', hints: READ,
     description: 'List the Studio projects this connection may access, with saved timeline revisions.',
     inputSchema: schema()},
   {name: 'project_read', title: 'Read project', scope: 'read', hints: READ,
-    description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. Pass intent for selected skills and approved editing lessons.',
-    inputSchema: schema({...projectArg,intent:skillIntent,production_modes:productionModes}, ['project_id'])},
+    description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. Pass intent for selected skills and approved editing lessons. Set include_progress for independent project evidence, never prerequisites.',
+    inputSchema: schema({...projectArg,intent:skillIntent,production_modes:productionModes,include_progress:{type:'boolean'}}, ['project_id'])},
   {name: 'timeline_read', title: 'Read timeline', scope: 'read', hints: READ,
     description: 'Read the saved timeline: clip IDs, source times in ms, framing and captions. detail=full adds overlay layers (with layer_index), keyframes, masks, transitions, markers, tracks and output start times. Media appears as media_id, never as a path. Only if independent expertise is useful and your client can delegate, pass review_role and review_query for a read-only brief. Delegate locally, not on the Studio account.',
     inputSchema: schema({...projectArg, ...detailArg,
@@ -247,10 +251,10 @@ const DEFINITIONS = [
   {name: 'timeline_import', title: 'Import timeline', scope: 'edit', hints: WRITE,
     description: 'Create or replace the whole timeline from one structured payload and save it as a new revision (versioned; timeline_restore brings back any earlier one). ' +
       'Use it to build an edit from scratch: clips with sources, in points, lengths, rate, pan, zoom, grade, muted/gain and captions; audio and visual overlay tracks with layers (music on an audio track); markers; an end fade. ' +
-      'Pass revision = the current revision (0 when the project has none). dry_run=true validates and returns every issue without saving. ' +
+      'Pass revision = the current revision (0 when the project has none). dry_run=true validates and returns every issue without saving. For streamer edits, use skills_resolve before choosing material and pass production_modes=["streamer"] for a non-blocking performance review of the proposed cut. ' +
       'Sources: mediaId from media_list, or contentId (local/<sha256>.<ext>) for files linked on the creator\'s device. Up to ' + MAX_CLIPS + ' clips; the saved timeline must stay under ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 0, description: 'Current revision from project_read or timeline_read; 0 when no timeline is saved.'},
-      timeline: TIMELINE, dry_run: {type: 'boolean', description: 'Validate only; nothing is saved.'}}, ['project_id', 'revision', 'timeline'])},
+      timeline: TIMELINE, production_modes:productionModes, dry_run: {type: 'boolean', description: 'Validate only; nothing is saved.'}}, ['project_id', 'revision', 'timeline'])},
   {name: 'timeline_restore', title: 'Restore timeline revision', scope: 'edit', hints: WRITE,
     description: 'Save an earlier revision again as the newest one. History is never rewritten, so the current state stays restorable. Pass current_revision to refuse when someone saved in between.',
     inputSchema: schema({...projectArg, revision: {type: 'integer', minimum: 1}, current_revision: {type: 'integer', minimum: 1}}, ['project_id', 'revision'])},
@@ -266,7 +270,7 @@ const DEFINITIONS = [
     inputSchema:schema({...projectArg,scope:skillScope},['project_id','scope'])},
   {name:'screening_record',title:'Submit a plan or record a screening',scope:'edit',hints:WRITE,
     description:'Use skills_resolve for review_revision and timeline revision. Planning and screening are optional. Attach may include a plan and findings together; with no existing or supplied plan use scene id full. Attach only an actual full original-aspect render (hash = Studio localId hex without local/ or extension, measured seconds and output). Review that print_hash after watching: findings for every plan scene at seconds, evidence for all four checks before passing; hold unknowns. No approval or signoff. Does not upload or edit video.',
-    inputSchema:schema({...projectArg,revision:range(0,2147483646),review_revision:range(0,2147483646),...screeningFields},['project_id','revision','review_revision','action','note'])},
+    inputSchema:schema({...projectArg,revision:range(0,2147483646),review_revision:range(0,2147483646),...screeningFields,used_skills:{type:'array',items:skillKey,minItems:1,maxItems:6,description:'Optional self-report with findings: only enabled IDs actually used. Never count selection alone.'}},['project_id','revision','review_revision','action','note'])},
   {name:'skills_update',title:'Change production skill',scope:'edit',hints:WRITE,
     description:'Only on explicit creator request. Use scope revision from skills_list, not timeline revision. Patch enabled or guidance, reset one override or restore before target. New custom-* keys require name, role, triggers and guidance. Never store a transient instruction as a preference.',
     inputSchema:schema({...projectArg,scope:skillScope,key:skillKey,revision:range(0,2147483646),action:{type:'string',enum:['patch','reset','restore']},target:range(1,2147483646),
@@ -432,19 +436,44 @@ export function createProjectTools({home, stores = createLocalStores(home), read
   }
 
   const skillLayers=(ctx,id)=>stores.skills?.().read(id,ctx.projects===null)??{};
-  async function brief(args,ctx,id){
+  async function brief(args,ctx,id,clips){
     const layers=await skillLayers(ctx,id);
     const role=args.role??'pd';
-    const plan=strategy(args.intent,args.production_modes,args.context);
+    const plan=strategy(args.intent,args.production_modes,args.context,clips);
     const skills=composeSkills(layers,{...args,role},plan);
     const lessons=args.intent&&stores.pdMemory?await stores.pdMemory().recall(id,args.intent,ctx.projects??null,null,role==='pd'?null:role):[];
-    return {strategy:plan,skills,lessons:relevantLessons(lessons,plan),missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
+    return {strategy:plan,skills,skillTrace:selection(skills,args.revision),lessons:relevantLessons(lessons,plan),missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,v.revision]))};
   }
   const handlers = {
+    source_read(args,ctx,{sessionId:id}){
+      return readSource(stores.edits('source'),id,args);
+    },
+    async source_record(args,ctx,{sessionId:id}){
+      const known=new Set(stores.sources?await stores.sources.list(id):[]);
+      if(args.items.some(r=>r.kind==='observation'&&!known.has(r.source_id))){
+        const {data}=await stores.edits('timeline').read(id);
+        for(const clip of data?.clips??[]){
+          if(typeof clip.path!=='string')continue;
+          known.add(DEVICE_ID.test(clip.path)?clip.path:mediaIdFor(id,clip.path));
+        }
+        if(args.items.some(r=>r.source_id?.startsWith('m_')))
+          for(const file of await mediaFiles(id))known.add(file.id);
+      }
+      return recordSource(stores.edits('source'),id,args,known);
+    },
     async screening_record(args,ctx,{sessionId:id}){
       if(ctx.source!=='mcp')return {status:'forbidden'};
-      return recordScreening(stores.pdMemory?.(),id,args,await timeline(db=>db.read(id)));
+      const used=[];
+      if(args.used_skills){
+        const available=catalog(await skillLayers(ctx,id)).filter(s=>s.enabled);
+        for(const key of new Set(args.used_skills)){
+          const skill=available.find(s=>s.id===key);
+          if(!skill||!args.findings||args.action==='submit')return {status:'invalid',reason:'Report enabled skills only with screening findings'};
+          used.push({id:key,version:skill.version});
+        }
+      }
+      return recordScreening(stores.pdMemory?.(),id,args,await timeline(db=>db.read(id)),used);
     },
     async skills_list(args,ctx,{sessionId:id}){
       const layers=await skillLayers(ctx,id);
@@ -468,7 +497,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if(args.include_decisions){
         context.decisions=recent.filter(m=>m.role==='note'&&m.meta?.kind==='decision').slice(-3).map(messageView);
       }
-      return {status:'ok',note:DATA_NOTE,revision,...context,...await brief({...args,context:context.screening.plan?.goal||data?.heading||projectName},ctx,id)};
+      return {status:'ok',note:DATA_NOTE,revision,...context,checks:editChecks(data,revision),...await brief({...args,revision,regression:context.screening.learning,context:creatorContext(recent,context.screening.plan?.goal||data?.heading||projectName)},ctx,id,data?.clips)};
     },
     async skills_history(args,ctx,{sessionId:id}){
       if(!stores.skills)return {status:'unavailable'};
@@ -493,20 +522,24 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         updatedAt: s.updatedAt, revision: (await db.read(s.sessionId)).revision})))}));
     },
     async project_read(args, ctx, found) {
-      const revision = await timeline(async (db) => (await db.read(found.sessionId)).revision);
+      const edit = await timeline(db=>db.read(found.sessionId));
+      const {revision}=edit;
+      const progress=args.include_progress?await readProgress(home,found.sessionId,stores,undefined,edit):undefined;
       return {status: 'ok', note: DATA_NOTE, id: found.sessionId, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio,
-        updatedAt: found.updatedAt, revision,...(args.intent?{brief:await brief({...args,context:found.projectName},ctx,found.sessionId)}:{})};
+        updatedAt: found.updatedAt, revision,...(progress?{progress}:{}),...(args.intent?{brief:await brief({...args,revision,context:found.projectName},ctx,found.sessionId)}:{})};
     },
-    async timeline_read(args, ctx, {sessionId: id}) {
+    async timeline_read(args, ctx, {sessionId: id,projectName}) {
       return timeline(async (db) => {
         const {revision, data} = await db.read(id);
         if (!revision) return {status: 'not_shared', revision: 0};
         if(args.caption_check&&args.caption_check.revision!==revision)return {status:'conflict',revision};
-        const view=timelineView(checkTimeline(data), id, args.review_role?'full':args.detail);
+        const view={...(args.detail==='full'||args.review_role||ctx.source==='pd'?{checks:editChecks(data,revision)}:{}),
+          ...timelineView(checkTimeline(data), id, args.review_role?'full':args.detail)};
         if(args.detail==='full'||args.review_role)view.continuityChecks=continuityChecks(data.clips);
         if(args.caption_check)view.captionComparison=compareDialogue(data.clips,args.caption_check.lines);
         if(ctx.source==='mcp'&&args.review_role){
-          const plan=strategy(args.review_query);
+          const recent=stores.conversations?await conversation(db=>db.recent(id,12)):[];
+          const plan=strategy(args.review_query,undefined,creatorContext(recent,data.heading||projectName),data.clips);
           const lessons=args.review_query&&stores.pdMemory?await stores.pdMemory().recall(id,args.review_query,ctx.projects??null,null,args.review_role):[];
           return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{captionAudit:captionAudit(data),...reviewBrief(args.review_role,relevantLessons(lessons,plan)),strategy:plan,skills:composeSkills(await skillLayers(ctx,id),{role:args.review_role,intent:args.review_query},plan),revision,execution:'client_only',read_only:true}};
         }
@@ -689,7 +722,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         return save(db, id, revision, next, {operation: args.operation, ...created(data, next)});
       });
     },
-    async timeline_import(args, ctx, {sessionId: id}) {
+    async timeline_import(args, ctx, {sessionId: id,projectName}) {
       return timeline(async (db) => {
         const {revision, data: current} = await db.read(id);
         const {draft, issues} = importTimeline(args.timeline, await sourceResolver(id, revision ? current : null));
@@ -704,7 +737,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const summary = draft && !issues.length ? {clips: draft.clips.length, totalMs: arrangeTimeline(draft.clips).total, overlays: (draft.overlays ?? []).length,
           tracks: (draft.tracks ?? []).length, markers: (draft.markers ?? []).length} : undefined;
         if (args.dry_run) return {status: issues.length ? 'invalid' : 'valid', dry_run: true, revision, issues: issues.slice(0, 50),
-          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary,captionAudit:captionAudit(draft)} : {})};
+          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary,captionAudit:captionAudit(draft),
+            ...(args.production_modes||projectName?{strategy:strategy('',args.production_modes,projectName,draft.clips)}:{})} : {})};
         if (issues.length) return {status: 'invalid', reason: issues[0], issues: issues.slice(0, 50)};
         if (args.revision !== revision) return {status: 'conflict', revision};
         const result = await save(db, id, revision, draft, {...summary, warnings});
@@ -726,8 +760,9 @@ export function createProjectTools({home, stores = createLocalStores(home), read
 
   async function save(db, id, revision, data, extra = {}) {
     try {
+      const checks=extra.restoredFrom===undefined?editChecks(data,revision):null;
       const saved = await db.save(id, revision, data);
-      return {status: 'saved', ...extra, revisionBefore: revision, revision: saved.revision};
+      return {status: 'saved', ...extra, ...(checks?{checks:{...checks,revision:saved.revision}}:{}), revisionBefore: revision, revision: saved.revision};
     } catch (error) {
       if (error?.statusCode === 409) return {status: 'conflict', revision: error.currentRevision};
       if (error?.statusCode === 413) return {status: 'invalid', reason: 'The timeline would be larger than ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB.'};

@@ -79,12 +79,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run src/ test/roundtrip.test.mjs editorial-review.test.mjs production-director.test.mjs pd-collaboration.test.mjs accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
+          ./node_modules/.bin/vitest run source-intelligence.test.mjs production-progress.test.mjs src/ test/roundtrip.test.mjs editorial-review.test.mjs production-director.test.mjs pd-collaboration.test.mjs accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
       - name: Neko Studio MCP bridge
         working-directory: integrations/neko-studio-mcp-bridge
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
-        run: node --test test/bridge.test.mjs test/local-review.test.mjs
+        run: node --test test/bridge.test.mjs test/local-review.test.mjs test/local-source.test.mjs
       - name: Neko Studio renderer
         working-directory: integrations/neko-studio-renderer
         env:

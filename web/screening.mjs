@@ -1,3 +1,5 @@
+import {effectivePhase,reviewPhase} from './review-state.mjs';
+import {learning} from './skill-review.mjs';
 import {createHash} from 'node:crypto';
 import {viewerCheck,printKey} from './viewer-check.mjs';
 
@@ -23,11 +25,11 @@ export async function screeningView(store,id,data,revision){
  const current=book?.print;
  const stale=current?.timelineRevision!==undefined&&current.timelineRevision!==revision;
  const last=book?.log.at(-1);
- return {audit,review_revision,phase:stale?'rescreen':book?.phase??'unplanned',
+ return {audit,review_revision,learning:learning(book,revision),phase:stale?'rescreen':effectivePhase(book)??'unplanned',
   plan:book?.plan,print_hash:current?.hash,findings:last?.findings,
   previousFixes:book?.log.slice().reverse().find(l=>l.version===book.version&&l.findings?.some(f=>f.verdict==='revise'))?.findings?.filter(f=>f.verdict==='revise')};
 }
-export async function recordScreening(store,id,a,{revision,data}){
+export async function recordScreening(store,id,a,{revision,data},skillUse=[]){
  if(!store?.read)return {status:'unavailable'};
  const {book,revision:ver,paused}=await store.read(id);
  if(paused)return {status:'forbidden'};
@@ -54,12 +56,13 @@ export async function recordScreening(store,id,a,{revision,data}){
   item.phase='screening';
   item.print=print={hash,seconds,edit:digest(data,output),name:'Studio r'+revision+'.mp4',timelineRevision:revision,output};
   if(a.findings){log.push({...item});delete item.print}
- }else if(a.action!=='review'||book?.phase!=='screening'||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings){
+ }else if(a.action!=='review'||effectivePhase(book)!=='screening'||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings){
   return invalid('Attach current render through MCP first');
  }
  if(a.action==='review'||(a.action==='attach'&&a.findings)){
   if(a.findings.some(f=>f.verdict==='pass')&&!a.evidence)return invalid('Playback evidence required for passes');
-  item.findings=a.findings;item.phase=a.findings.every(f=>f.verdict==='pass')?'verified':a.findings.some(f=>f.verdict==='revise')?'revise':'screening';
+  if(skillUse.length)item.skillUse=skillUse;
+  item.findings=a.findings;item.phase=reviewPhase(a.action==='attach'&&a.plan?null:book,print,a.findings,a.evidence);
   if(a.evidence)item.evidence=a.evidence;
  }
  const next={phase:item.phase,version:item.version,plan,...(print?{print}:{}),log:[...log,item]};

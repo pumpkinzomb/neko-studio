@@ -1,5 +1,14 @@
 import {expect,it,vi} from 'vitest';
-import {waitForCutFrame} from './cutHandoff';
+import {waitForCutFrame,mediaTick,enterNext} from './cutHandoff';
+it('does not carry a 48.07s outgoing timestamp across a 19.04s clip',()=>{
+ const end={index:9,time:48070};
+ const next=enterNext(end,9);
+ expect(next).toEqual({index:10,time:0});
+ expect(mediaTick(next,9,48070)).toBe(next);
+ expect(enterNext(next,9)).toBe(next);
+ expect(mediaTick(next,10,250)).toEqual({index:10,time:250});
+ expect(enterNext(mediaTick(end,9,48080),9)).toEqual(next);
+});
 it('holds across blank frames, wrong position and seeks; commits once',()=>{
  const v=new EventTarget() as HTMLVideoElement,cut=vi.fn(),fail=vi.fn();
  function update(state:object){

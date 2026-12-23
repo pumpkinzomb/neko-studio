@@ -13,6 +13,15 @@ it('allows screening without a separate approval, including reopened plans',()=>
  expect(canProduce(draft)).toBe(true)
  expect(advance(draft,{type:'submit',plan,note:'new'}).version).toBe(2)
 })
+it('keeps a missed role open and lets the same screening resolve it without another edit',()=>{
+ const rejected=advance(screening,{type:'review',note:'cut',findings:[{...finding,role:'cut',verdict:'revise'}]})
+ const revised=advance(rejected,{type:'attach',print:{...print,hash:'b'.repeat(64),edit:'second'}})
+ const partial=advance(revised,{type:'review',note:'other',findings:[finding]})
+ expect(partial.phase).toBe('screening')
+ expect(()=>advance({...partial,phase:'verified'},{type:'finish',note:'stale'})).toThrow()
+ const fixed=advance(partial,{type:'review',note:'verified cut',findings:[{...finding,role:'cut'}]})
+ expect(advance(fixed,{type:'finish',note:'ok'}).phase).toBe('complete')
+})
 it('requires every scene and a valid screening time',()=>{
  for(const findings of [[],[{...finding,at:6}],[{...finding,id:'b'}]])expect(()=>advance(screening,{type:'review',findings,note:'check'})).toThrow()
  const verified=advance(screening,{type:'review',findings:[finding],note:'check'})

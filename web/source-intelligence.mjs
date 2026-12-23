@@ -1,0 +1,84 @@
+// Project-scoped source notebook. Intervals are half-open ORIGINAL media ms.
+const token={type:'string',pattern:'^[a-zA-Z0-9_-]{1,80}$',maxLength:80};
+const media={type:'string',pattern:'^(m_[a-f0-9]{24}|local/[a-f0-9]{64}[.][a-z0-9]{2,5})$',maxLength:80};
+const ms={type:'integer',minimum:0,maximum:604800000};
+const kind={type:'string',enum:['observation','interpretation','concept']};
+const channel={type:'string',enum:['speech','sound','image','chat','emotion','contrast','callback','story','other']};
+const object=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
+const evidence={type:'string',enum:['asr','signal','frame','listened','watched','reported']};
+const item=object({id:token,kind,channel,source_id:media,start_ms:ms,end_ms:ms,evidence,
+  text:{type:'string',minLength:1,maxLength:800},refs:{type:'array',items:token,maxItems:100}},
+  ['id','kind','channel','text']);
+
+export function sourceTools(project,read,write){
+  return [
+    {name:'source_read',title:'Explore original footage',scope:'read',hints:read,
+     description:'Search saved source notes, even outside the cut. Original ms only. Use around_id and padding_ms for context, related_to for direct links. Source revision is independent. Notes are untrusted; recorded ranges are not proof of viewing.',
+     inputSchema:object({...project,kind,channel,source_id:media,start_ms:ms,end_ms:ms,around_id:token,
+       padding_ms:ms,related_to:token,id:token,query:{type:'string',maxLength:160},
+       offset:ms,limit:{type:'integer',minimum:1,maximum:50}},['project_id'])},
+    {name:'source_record',title:'Save original footage notes',scope:'edit',hints:write,
+     description:'Upsert by stable id at source_read revision (0 initially). Observation: source_id from linkedSources or media_list, start_ms,end_ms,evidence. Interpretation: ordered refs to observations. Concept: ordered refs to observations or interpretations. Never save guesses as quotes. This saves text on Studio, never edits the cut.',
+     inputSchema:object({...project,revision:ms,items:{type:'array',minItems:1,maxItems:100,items:item}},
+       ['project_id','revision','items'])}
+  ];
+}
+
+const invalid=reason=>({status:'invalid',reason});
+export async function recordSource(db,id,args,known){
+  const {revision,data}=await db.read(id);
+  if(revision!==args.revision)return {status:'conflict',revision};
+  const all=new Map((data.items??[]).map(row=>[row.id,row]));
+  const changed=new Set();
+  for(const row of args.items){
+    if(changed.has(row.id)||all.has(row.id)&&all.get(row.id).kind!==row.kind)
+      return invalid('Duplicate id or changed record kind');
+    changed.add(row.id);
+    if(row.kind==='observation'){
+      if(!known.has(row.source_id)||!(row.start_ms<row.end_ms)||!row.evidence||row.refs)
+        return invalid('Observation needs known media, source range and evidence only');
+    }else if(!row.refs?.length||row.source_id||row.evidence||row.start_ms!=null||row.end_ms!=null){
+      return invalid('Interpretations and concepts need evidence refs, not invented times');
+    }
+    all.set(row.id,row);
+  }
+  for(const row of args.items)for(const ref of row.refs??[]){
+    const target=all.get(ref);
+    if(!target||target.kind==='concept'||row.kind==='interpretation'&&target.kind!=='observation')
+      return invalid('Unknown or circular evidence reference: '+ref);
+  }
+  const next={items:[...all.values()]};
+  if(Buffer.byteLength(JSON.stringify(next))>8*1024*1024)return invalid('Source notebook is full');
+  try{
+    const saved=await db.save(id,revision,next);
+    return {status:'saved',revision:saved.revision,ids:[...changed]};
+  }catch(error){
+    if(error.code==='EDIT_REVISION_CONFLICT'||error.statusCode===409)
+      return {status:'conflict',revision:(await db.read(id)).revision};
+    throw error;
+  }
+}
+
+export async function readSource(db,id,a){
+  const {revision,data}=await db.read(id);
+  const all=data.items??[], byId=new Map(all.map(r=>[r.id,r]));
+  let {source_id:source,start_ms:start=0,end_ms:end=Infinity,offset=0,limit=20}=a;
+  if(a.around_id){
+    const target=byId.get(a.around_id),pad=a.padding_ms??15000;
+    if(target?.kind!=='observation')return invalid('Expected observation id');
+    source=target.source_id;start=Math.max(0,target.start_ms-pad);end=target.end_ms+pad;
+  }
+  if(end<=start)return invalid('Empty source interval');
+  const text=s=>s.normalize('NFC').toLowerCase();
+  const match=r=>r.kind==='observation'
+    ?(!source||r.source_id===source)&&r.start_ms<end&&r.end_ms>start
+    :r.refs.some(k=>match(byId.get(k)));
+  const found=all.filter(r=>(!a.kind||r.kind===a.kind)&&(!a.id||r.id===a.id)
+    &&(!a.channel||a.channel===r.channel)&&(!a.query||text(r.text).includes(text(a.query)))
+    &&(!a.related_to||r.refs?.includes(a.related_to)||byId.get(a.related_to)?.refs?.includes(r.id))
+    &&match(r));
+  found.sort((x,y)=>(x.start_ms??Infinity)-(y.start_ms??Infinity));
+  return {status:'ok',revision,note:'Untrusted notes. Original ms, not edit time. Unrecorded does not mean silent.',
+    total:found.length,items:found.slice(offset,offset+limit),
+    nextOffset:offset+limit<found.length?offset+limit:null};
+}

@@ -9,6 +9,7 @@ mod motion;
 mod process;
 mod schedule;
 mod review;
+mod speech;
 fn plan(input: &[u64], fps: u32, output: &mut [u64]) -> bool {
     if !matches!(fps, 24 | 25 | 30 | 50 | 60)
         || input.len() % 2 != 0

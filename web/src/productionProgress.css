@@ -1,0 +1,8 @@
+.production-progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 0 0;color:var(--muted);font-size:12px}
+.production-progress button{display:inline-flex;gap:6px;align-items:center;min-height:28px;padding:4px 8px;background:transparent;border:1px solid transparent;border-radius:6px;cursor:pointer;color:inherit;font:inherit}
+.production-progress button:hover,.production-progress button:focus-visible{color:var(--ink);background:var(--surface);border-color:var(--line)}
+.production-progress button[aria-expanded=false] svg{transform:rotate(-90deg)}
+.production-progress dl{flex:0 0 100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,116px),1fr));margin:0;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;box-sizing:border-box}
+.production-progress dd{margin:4px 0 0;color:var(--ink);font-weight:600}
+.production-progress dd:is([data-state=none],[data-state=unknown]){color:var(--muted);font-weight:400}
+.production-progress dd:is([data-state=revise],[data-state=recheck]){color:var(--blue)}

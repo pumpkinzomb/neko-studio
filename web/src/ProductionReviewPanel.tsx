@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,useMemo} from 'react'
+import {effectivePhase,unresolved} from '../review-state.mjs'
 import {previousFixes,revisionDraft,reviewRoles,reviewChecks,type ReviewRole,advance,begin,canProduce,editDigest,type Book,type Finding,type Brief} from './productionReview'
 import type {Production} from './production'
 import {localId} from './localMedia'
@@ -37,7 +38,8 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
  const audit=useMemo(()=>{try{return viewerCheck(JSON.parse(edit).draft)}catch{return null}},[edit])
  const [editing,open]=useState(book.phase==='draft')
  const fixes=useMemo(()=>previousFixes(book),[book])
- const active=!!raw,current=book.phase
+ const active=!!raw,current=effectivePhase(book)
+ const pendingChecks=useMemo(()=>Array.from(unresolved(book).values(),x=>x.finding),[book])
  useEffect(()=>{
   try{
    if(localStorage.getItem(key)===raw&&(note||touched||JSON.stringify(plan)!==JSON.stringify(book.plan))){
@@ -84,6 +86,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
     if(!existing||!rows.length){
       const prior=book.log.slice().reverse().find(l=>l.version===book.version&&l.findings)?.findings
       const focus=new Map(prior?.filter(f=>f.verdict==='revise').map(f=>[f.id,f.role]))
+      for(const f of pendingChecks)focus.set(f.id,f.role??'direction')
       find(book.plan.scenes.map(s=>({id:s.id,role:focus.get(s.id),at:0,note:'',verdict:'hold'})))
     }
     fail('')
@@ -114,6 +117,8 @@ export function ProductionReview({id,title,production,ko,edit,onDraft}:{onDraft?
  {book.plan.scenes.map((s,i)=><p key={s.id}>#{i+1} · {s.seconds}s　{s.intent}</p>)}</>}
  <small>{plan.scenes.length} {t('씬','scenes')} · {plan.scenes.reduce((n,s)=>n+s.seconds,0)}s</small>
  {book.print?.output&&<small>{book.print.output.resolution}p · {book.print.output.fps} fps · {book.print.output.quality} · {t('원본 비율 · 전체 구간','Original ratio · full timeline')}</small>}
+ {current==='screening'&&pendingChecks.length>0&&<details open><summary>{t('재검수 필요','Recheck required')} · {pendingChecks.length}</summary>
+ {pendingChecks.map(f=><p key={JSON.stringify([f.id,f.role])}>{f.id} · {reviewRoles[f.role??'direction'][ko?0:1]} · {f.at.toFixed(2)}s · {f.note}</p>)}</details>}
  {can&&book.print&&<small>{book.print.name} · {book.print.seconds.toFixed(1)}s {stale&&t('· 편집 변경 · 재검수 필요','· Edit changed · review again')}</small>}
  {can&&<label>{t('현재 편집본의 출력 영상 연결 (로컬)','Attach this edit’s render (local)')}<input type="file" disabled={busy||!digest} accept="video/*" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void attach(f)}}/></label>}
  {audit&&audit.total>0&&<details open={current==='screening'}><summary>{t('자막 시사 지점','Caption checkpoints')} · {audit.attentionCount}</summary>

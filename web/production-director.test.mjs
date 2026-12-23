@@ -1,3 +1,4 @@
+import {editChecks,learning,selection} from './skill-review.mjs';
 import {expect,it} from 'vitest';
 import {strategy,composeSkills,relevantLessons} from './production-director.mjs';
 import {createProjectTools} from './project-tools.mjs';
@@ -9,6 +10,23 @@ const tools=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1
   {id:'c',path:'uploads/a.mp4',startMs:0,durationMs:5000,cues:[]}]}})}),
  pdMemory:()=>({recall:async()=>lessons})}});
 const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{scopes:['read'],projects:['p1'],source:'mcp'});
+it('prioritizes performer beats and auditions actual clip gaps on both MCP paths',async()=>{
+ const resolved=await call('skills_resolve',{intent:'게임 실황 재미 위주로 재편집'});
+ const review=await call('timeline_read',{review_role:'editor',review_query:'풀방송 하이라이트 검토'});
+ const advice=resolved.strategy.streamerReview;
+ expect(review.review_brief.strategy.streamerReview).toEqual(advice);
+ expect(advice.listenFirst).toEqual([{clipId:'c',clipOffsetMs:0,gapMs:5000}]);
+ expect(advice.captions).toContain('not ASR alone');
+ expect(strategy('광고',undefined,'게임 방송').streamerReview).toBeUndefined();
+ expect(strategy('풀방송',[]).streamerReview).toBeUndefined();
+});
+it('uses creator intent for follow-ups and never treats silent gaps as missing words',async()=>{
+ const {creatorContext}=await import('./production-director.mjs');
+ const fallback=creatorContext([{role:'user',text:'게임 실황'},{role:'assistant',text:'광고'},{role:'user',text:'계속'}]);
+ const plan=strategy('검토',undefined,fallback,[{id:'a',durationMs:9500,cues:[{startMs:900,endMs:2000},{startMs:0,endMs:1100}]}]);
+ expect(plan.streamerReview.listenFirst).toEqual([{clipId:'a',clipOffsetMs:2000,gapMs:7500}]);
+ expect(plan.streamerReview.note).toContain('not evidence');
+});
 it('composes an evidence-led film and music ad via MCP',async()=>{
  const r=await call('skills_resolve',{intent:'영화 장면과 음악을 매치한 광고'});
  expect(r.strategy.modes).toEqual(['montage','commercial']);
@@ -39,4 +57,54 @@ it('keeps role boundaries and disabled skills, including mixed briefs',()=>{
  expect(strategy('광고 제외',undefined,'광고').modes).toEqual([]);
  expect(strategy('음악에 맞춘 뮤직비디오',[]).modes).toEqual([]);
  expect(relevantLessons(lessons,strategy('검수'))).toEqual([lessons[1],lessons[3]]);
+});
+
+
+it('distinguishes continuous splits, overlaps and missing listening evidence',()=>{
+  const a={id:'a',path:'a.mp4',startMs:0,durationMs:12000,cues:[{startMs:10500,endMs:11980,text:'hello'}]};
+  const b={...a,id:'b',startMs:12000,cues:[{startMs:0,endMs:1300,text:'hi'}]};
+  const check=()=>editChecks({clips:[a,b]},4);
+  expect(check()).toMatchObject({revision:4,edgeCount:0,playback:'not_checked',audio:'not_checked'});
+  expect(check().listenWindows).toEqual([{startMs:13300,endMs:24000},{startMs:0,endMs:10500}]);
+  b.startMs=50000;
+  expect(check().joins[0].flags).toEqual(['caption_at_exit','caption_at_entry']);
+  a.join={to:'b',type:'dissolve',durationMs:400};
+  expect(check().joins[0]).toMatchObject({atMs:11600,flags:['caption_in_overlap','caption_at_entry']});
+});
+it('routes unresolved roles, not untrusted text, and respects overrides',()=>{
+ const plan={modes:[]},regression={open:[{role:'cut',note:'use camera'},{role:'text'}]};
+ const pick=(layers={},args={})=>composeSkills(layers,{intent:'',regression,...args},plan).map(s=>s.id);
+ expect(pick()).toEqual(['analysis','cuts','dialogue']);
+ expect(pick({project:{rules:{cuts:{enabled:false}}}})).not.toContain('cuts');
+ expect(pick({},{ids:['sound']})).toEqual(['sound']);
+ expect(pick({},{role:'designer'})).not.toContain('cuts');
+});
+it('selection never leaks private guidance or implies use',()=>{
+  expect(selection([{id:'cuts',version:2,personal:'private'}],7)).toEqual({revision:7,selected:[{id:'cuts',version:2}]});
+});
+const finding=(verdict,role='cut')=>({id:'same',role,note:'observed',at:1,verdict});
+const print={timelineRevision:1,edit:'a',hash:'x',output:{fps:30}};
+function history(change={},role='cut',evidence=true){
+ const next={...print,edit:'b',hash:'y',timelineRevision:2,...change};
+ return {print:next,version:1,phase:'verified',log:[
+  {print},{findings:[finding('revise')]},{print:next},{findings:[finding('pass',role)],evidence}
+ ].map(x=>({...x,version:1}))};
+}
+it('keeps local-only checks in the queue without learning from unversioned footage',()=>{
+ const book=structuredClone(history());
+ delete book.log[0].print.timelineRevision;
+ book.log[3].findings[0].role='sound';
+ expect(learning(book,2)).toMatchObject({openCount:1,open:[{role:'cut',revision:null}],candidates:[]});
+ book.log[3].findings[0].role='cut';
+ expect(learning(book,2)).toMatchObject({openCount:0,candidates:[]});
+});
+it('requires a comparable retest, never silently promotes a rule',()=>{
+ const book=history();
+ expect(learning(book,2).candidates[0]).toMatchObject({current:true,status:'candidate_only'});
+ expect(learning(book,3).candidates[0].current).toBe(false);
+ for(const bad of [history({hash:'x'}),history({edit:'a'}),history({timelineRevision:1}),
+   history({output:{fps:60}}),history({},'text'),history({},'cut',false)]){
+   expect(learning(bad,2)).toMatchObject({candidates:[],open:[{role:'cut'}]});
+ }
+ expect(learning({...book,version:2},2)).toMatchObject({candidates:[],open:[]});
 });

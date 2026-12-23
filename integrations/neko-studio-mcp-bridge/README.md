@@ -27,6 +27,26 @@ the current timeline revision before opening a native file picker. Frame mode re
 up to six stills from the chosen composite to the connected agent. Check that it is
 the right render; selecting a file is not revision proof. Requires ffmpeg on PATH.
 
+For speech and dialogue, language defaults to auto per recognition window.
+Pass a Whisper code (e.g. ko, en, ja, zh, es) for short clips or known languages.
+This is transcription, not translation or within-sentence language switching.
+Speech windows report sourceStartMs, detected language and alignment method.
+Production uses ASR word estimates; no WhisperX, PyTorch or CTC model is
+required. Developer-only A/B checks use python -m tools.compare_speech
+with a local CTC model and a separate environment, never the MCP process.
+
+Use local_screening mode speech with revision and clip_id even when cues are empty.
+Follow speech_review.nextOffsetMs as offset_ms until null (72 source seconds per page).
+speech_review.dialogueReview includes gaps (including VAD without words),
+textChecks and directionChecks for listening, and optional caption_direct lines
+for timing only. Review each with context; never copy a candidate as a quote.
+Phrases and recheck times are clip-relative milliseconds; set include_words to true
+for detailed estimates. ASR gaps are not proof of silence, and overlapping cues
+do not prove a text match. Listen before editing. Only the agent receives the
+transcript from this tool; it does not upload media or change the timeline.
+Set NEKO_SPEECH_MODEL to a locally cached small (default), medium, large-v3 or
+turbo model. Both speech and dialogue run offline after setup.
+
 Dialogue mode requires uv, Python 3.12, ffmpeg and a one-time local model download:
 ```sh
 uv run --no-project --python 3.12 --with faster-whisper python -c 'from faster_whisper import WhisperModel; WhisperModel("small",device="cpu",compute_type="int8")'

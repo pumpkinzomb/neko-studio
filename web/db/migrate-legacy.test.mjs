@@ -24,7 +24,7 @@ describe.skipIf(!testDatabaseUrl)('legacy SQLite import', () => {
     const dry = await migrateLegacy({home, db: pg.db, dryRun: true});
     expect(dry.accounts.map((a) => a.account)).toEqual(['alice', 'id-0123456789abcdefghijklmnop']);
     expect(dry.accounts[0].sources).toEqual({'studio.sqlite3': 'would-import', 'conversations.sqlite3': 'would-import', 'pd-usage.sqlite3': 'would-import', 'mcp-auth.sqlite3': 'would-import'});
-    expect(dry.accounts[0].source).toEqual({snapshotRevisions: 2, timelineRevisions: 1, messages: 3, summaries: 1, usageCalls: 2, mcpGrants: 2});
+    expect(dry.accounts[0].source).toEqual({snapshotRevisions: 2, sourceRevisions: 0, timelineRevisions: 1, messages: 3, summaries: 1, usageCalls: 2, mcpGrants: 2});
     expect(dry.accounts[1].provider).toBe('google');
     expect(dry.ok).toBe(true);
     expect((await pg.db.query("SELECT to_regclass('accounts') t")).rows[0].t).toBeNull();
