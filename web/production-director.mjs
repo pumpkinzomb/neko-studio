@@ -58,7 +58,7 @@ export function composeSkills(layers,args,plan){
  const role=args.role??'pd';
  const allowed=catalog(layers).filter(s=>s.enabled&&(role==='pd'||s.role===role));
  const want=plan.modes.map(k=>profiles[k][1].split(' '));
- const order=['analysis','planning',...chosen.map(s=>s.id)];
+ const order=['analysis',...(plan.modes.includes('streamer')?['channel']:[]),'planning',...chosen.map(s=>s.id)];
  for(let i=0;i<4;i++)for(const list of want)order.push(list[i]);
  order.push('screening');
  return [...new Set(order)].map(id=>allowed.find(s=>s.id===id)).filter(Boolean);

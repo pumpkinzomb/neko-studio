@@ -216,9 +216,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const ratio=currentSource?.ratio??0;
  const [output,configure]=useOutput(id,currentSource?.edge);
  const aspect=view==='none'?ratio||16/9:9/16;
- const monitor=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-   const el=monitor.current;
+ // A timeline-only review mounts its monitor after the server draft arrives.
+ const [el,monitor]=useState<HTMLDivElement|null>(null);
+ useStageLayout(()=>{
    if(!el)return;
    const toolbar=el.querySelector<HTMLElement>('.stage-platform');
    const observer=new ResizeObserver(entries=>{
@@ -226,12 +226,12 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      const css=getComputedStyle(el);
      const width=entry?.contentRect.width??el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
      const height=entry?.contentRect.height??el.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
-     const available=height-(toolbar?.getBoundingClientRect().height??0)-(parseFloat(css.rowGap)||0);
+     const available=height-(toolbar?toolbar.getBoundingClientRect().height+(parseFloat(css.rowGap)||0):0);
      if(width&&height)el.style.setProperty('--frame-width',Math.max(1,Math.min(width,available*aspect))+'px');
    });
    observer.observe(el);if(toolbar)observer.observe(toolbar);
    return()=>observer.disconnect();
- },[aspect]);
+ },[aspect,el]);
  const video=useRef<HTMLVideoElement>(null),[time,seek]=useState(0);
  const [tab,switchTab]=useState('monitor');
  const [binSelection,selectSource]=useState<{project:string;path:string}>();
@@ -913,10 +913,10 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
  {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?[<video key={index%2} ref={video} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={playback.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={e=>{if(e.currentTarget===video.current)advance()}} onTimeUpdate={e=>{const v=e.currentTarget;if(v!==video.current||v.seeking)return;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>,
+ {current?.kind==='video'?[<video data-cover-source={reviewOnly?id:undefined} key={index%2} ref={video} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={playback.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={e=>{if(e.currentTarget===video.current)advance()}} onTimeUpdate={e=>{const v=e.currentTarget;if(v!==video.current||v.seeking)return;seek(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>,
  nextUrl&&<video key={1-index%2} ref={standby} aria-hidden="true" tabIndex={-1} muted playsInline preload="auto"
    crossOrigin={nextUrl.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={nextUrl}
-   style={{position:'absolute',opacity:0,pointerEvents:'none',width:'100%',height:'100%',top:0,left:0}}/>]:current?<img crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
+   style={{position:'absolute',opacity:0,pointerEvents:'none',width:'100%',height:'100%',top:0,left:0}}/>]:current?<img data-cover-source={reviewOnly?id:undefined} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;

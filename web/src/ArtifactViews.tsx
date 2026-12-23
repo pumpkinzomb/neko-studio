@@ -1,4 +1,5 @@
 import {initPreviewVolume} from './previewVolume';
+import {ThumbnailStudio} from './ThumbnailStudio';
 import {CompareCuts} from './CompareCuts';
 import {useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -23,7 +24,7 @@ type Preview = (artifact: Artifact) => void;
 const sourceFile = /\.(py|cpp|h|glsl|sh|svg)$/i;
 const ShotGraph = lazy(() => import('./ShotGraph'));
 
-export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph';
+export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph' | 'thumbnail';
 
 export function ProjectArtifactsPanel({projectId, open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
   projectId?: string; experimental?: boolean;
@@ -34,7 +35,7 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
   production?: Production | null;
   onEditPlanShot?: (shotId: string) => void;
 }) {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
   const [tab, setPreferred] = useState<LibraryTab>(experimental ? 'storyboard' : 'story');
   const applied = useRef(request?.n);
   useEffect(() => {
@@ -59,7 +60,7 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
   const boards = boardFiles.filter(isStoryboardArtifact);
   const cast = useMemo(() => castGroups(files), [files]);
   const showGraph = !experimental || planBoards;
-  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
+  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
     ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
   const scenes = useMemo(() => boardFiles.filter(isStoryboardArtifact).map(board => ({
     board, shots: extractStoryboardPreviews(docs?.[board.path] ?? null, board.path).map(shot => {
@@ -109,10 +110,11 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
         <button aria-pressed={tab === 'storyboard'} onClick={() => setPreferred('storyboard')}><GalleryHorizontalEnd size={15}/>{t('tab.storyboard')}</button>
         <button aria-pressed={tab === 'files'} onClick={() => setPreferred('files')}><FolderOpen size={15}/>{t('tab.files')}</button>
         {showGraph && <button aria-pressed={tab === 'graph'} onClick={() => setPreferred('graph')}><GitFork size={15}/>{t('tab.graph')}</button>}
+        {projectId&&<button aria-pressed={tab==='thumbnail'} onClick={()=>setPreferred('thumbnail')}><ImageIcon size={15}/>{locale==='ko'?'썸네일':'Thumbnail'}</button>}
       </div>
       {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
-      {tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
+      {tab === 'thumbnail' ? null : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
         <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
           files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
           planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>
@@ -152,6 +154,7 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
       </div>}
       {preview && <MediaPreviewDialog artifact={preview} onClose={() => setPreview(undefined)} />}
     </>}
+    {projectId&&<div className="library-scroll thumbnail-library" hidden={!open||tab!=='thumbnail'}><ThumbnailStudio active={open&&tab==='thumbnail'} key={projectId} projectId={projectId}/></div>}
   </ResizablePanel>;
 }
 

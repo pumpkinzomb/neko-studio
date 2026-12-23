@@ -21,6 +21,7 @@ it('composes an evidence-led film and music ad via MCP',async()=>{
 it('lets a read-only agent override inferred modes, without overriding explicit skill IDs',async()=>{
  const r=await call('project_read',{intent:'광고',production_modes:['streamer']});
  expect(r.brief.strategy.modes).toEqual(['streamer']);
+ expect(r.brief.skills.slice(0,3).map(s=>s.id)).toEqual(['analysis','channel','planning']);
  expect(r.brief.lessons).not.toContainEqual(lessons[2]);
  const b=await call('skills_resolve',{intent:'생성형 영화',ids:['camera']});
  expect(b.skills.map(s=>s.id)).toEqual(['camera']);

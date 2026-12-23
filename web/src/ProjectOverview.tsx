@@ -9,7 +9,7 @@ import {isStoryboardArtifact} from './artifactPresentation';
 import {initPreviewVolume} from './previewVolume';
 import './projectOverview.css';
 
-export type OverviewActions={open:(tab:LibraryTab)=>void;report:(visible:boolean)=>void};
+export type OverviewActions={projectId:string;open:(tab:LibraryTab)=>void;report:(visible:boolean)=>void};
 export function overviewVideo(files:Artifact[]){
  return reviewExport(files.filter(f=>f.size>0));
 }
@@ -59,7 +59,7 @@ export function ProjectOverview({actions,files,draft,starts,total,jump,clock,pau
     {cut&&output&&<button type="button" className="studio-btn" onClick={()=>{if(showExport)review();else{pause();setCompare(true)}}}>
      {showExport?(ko?'편집본 보기':'Current edit'):(ko?'최신 출력본':'Latest export')}</button>}
    </div>
-   {showExport&&output&&<video ref={player} key={output.url} aria-label={output.name} src={output.url} onLoadStart={initPreviewVolume} controls playsInline preload="metadata"/>}
+   {showExport&&output&&<video data-cover-source={actions.projectId} ref={player} key={output.url} aria-label={output.name} src={output.url} onLoadStart={initPreviewVolume} controls playsInline preload="metadata"/>}
    {cut&&<div hidden={showExport}>{children}</div>}
   </section>}
  </section>;

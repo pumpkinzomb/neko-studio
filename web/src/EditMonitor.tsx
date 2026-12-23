@@ -121,7 +121,7 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
     {visited&&<div hidden={!editing}><ManualEditor sessionFiles={sessionFiles} key={projectId} id={projectId} title={title} production={production} onClose={toggle} files={files} refresh={refresh} active={editing} startAt={startAt.current} entry={entry} onPosition={s=>{if(preview)reviewAt.current=s.at;if(ref.current&&Number.isFinite(ref.current.duration)&&Math.abs(ref.current.duration-s.total)<.15)ref.current.currentTime=s.at}}/></div>}
     {preview&&!editing&&<ManualEditor key={'preview:'+projectId+':'+reload} reviewOnly onEmptyReview={()=>{if(autoCompare.current)showPreview(false)}} sessionFiles={sessionFiles} onOpenEditor={()=>toggle()} id={projectId} title={title} files={files} refresh={refresh} active startAt={reviewAt.current} onPosition={s=>{reviewAt.current=s.at}}/>}
     {clip&&!preview&&<div className="edit-screen">
-      <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
+      <SafeArea projectId={projectId} onPlatform={(platform,extra)=>setPrefs({platform,extra})}><video data-cover-source={projectId} onLoadStart={initPreviewVolume} ref={ref} key={clip.url} src={clip.url+'#t=0.05'} playsInline controls preload="metadata"
         onPlay={()=>select('')} onSeeked={e=>{
           if(!same||editing)return;
           const at=e.currentTarget.currentTime;

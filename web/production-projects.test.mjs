@@ -20,6 +20,21 @@ const python = process.env.VIMAX_PYTHON_CMD || (existsSync(repoVenv) ? repoVenv 
 const cleanup = [];
 afterEach(async () => { while (cleanup.length) await cleanup.pop()(); });
 
+it('sends only selected image references to the configured image provider',async()=>{
+ const {generateArt}=await import('./thumbnail.mjs');
+ const endpoint={baseUrl:'https://openrouter.ai/api/v1',model:'test',apiKey:'fixture'};
+ const jpeg=Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(48),Buffer.from([255,217])]).toString('base64');
+ const ref='data:image/jpeg;base64,'+jpeg;
+ const mock=async(url,options)=>{
+  expect(url).toBe('https://openrouter.ai/api/v1/images');
+  expect(JSON.parse(options.body)).toMatchObject({n:1,aspect_ratio:'16:9',input_references:[{type:'image_url',image_url:{url:ref}}]});
+  return Response.json({data:[{b64_json:jpeg}]});
+ };
+ expect(await generateArt(endpoint,'subject on right',[ref],mock)).toBe(ref);
+ await expect(generateArt(endpoint,'brief',['https://example.org'],mock)).rejects.toThrow('invalid');
+ await expect(generateArt({...endpoint,apiKey:''},'brief',[],mock)).rejects.toThrow('configure');
+});
+
 function sample(prefix = 'a') {
   let n = 0;
   const result = checkProductionAnswer(sampleAnswer('en'), sampleRequest('en'), (kind) => `${prefix}${kind}${++n}`);
@@ -86,6 +101,26 @@ it.each(['source', 'installed'])('creates one real project per production, reads
   expect(await (await api.get(sessionId)).json()).toEqual({production});
   expect(await (await api.get('other')).json()).toEqual({production: null});
   expect(await readFile(path.join(project.root, '.working_dir/other/notes.txt'), 'utf8')).toBe('keep');
+
+  // Agent artwork and editable type survive a web edit, including the installed runtime.
+  const {createProjectTools}=await import('./project-tools.mjs');
+  const tools=createProjectTools({home:project.root,stores:{}});
+  const call=(name,args={},scopes=['read','edit'])=>tools.call('thumbnail_'+name,{project_id:sessionId,...args},{scopes,projects:[sessionId],source:'mcp'});
+  const endpoint=api.base+'/api/thumbnail?session='+sessionId;
+  const send=body=>fetch(endpoint,{method:'POST',headers:{origin:api.base,'content-type':'application/json'},body:JSON.stringify(body)});
+  expect((await send({action:'generate',prompt:'test'})).status).toBe(403);
+  expect((await call('asset',{},['read'])).status).toBe('forbidden');
+  const asset=await call('asset',{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z9eYAAAAASUVORK5CYII='});
+  expect(asset.status).toBe('saved');
+  const layers=[{kind:'image',mediaId:asset.mediaId,id:'art',x:50,y:50,opacity:100,size:100},
+    {kind:'text',id:'hero',text:'스무고개',x:50,y:75,opacity:95,size:90}];
+  expect(await call('save',{revision:0,layers,concept:'One question',timeline_revision:3})).toMatchObject({status:'saved',revision:1});
+  expect(await (await fetch(endpoint)).json()).toMatchObject({layers,revision:1,concept:'One question',needs_review:true});
+  layers[1].hidden=true;layers.reverse();
+  expect((await send({action:'save',layers,revision:1})).status).toBe(200);
+  expect((await call('save',{revision:1,layers})).status).toBe('conflict');
+  expect((await call('save',{revision:2,layers:[layers[0],layers[0]]})).status).toBe('invalid');
+  expect(await call('read')).toMatchObject({revision:2,layers,concept:'One question',timeline_revision:3});
 
   // A retry after a restart still finds the same project.
   await api.stop();

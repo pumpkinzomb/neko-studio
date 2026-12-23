@@ -6,7 +6,7 @@ import type {Draft} from './manualModel';
 
 const draft:Draft={version:1,heading:'',clips:[{id:'one',name:'intro',path:'uploads/a.mp4',startMs:0,durationMs:2000,fit:false,focusX:.5,cues:[]}]};
 const file=(path:string,size:number,updatedAt:string):Artifact=>({path,size,updatedAt,name:path,kind:'video',url:'/'+path});
-const render=(files:Artifact[],model=draft)=>renderToStaticMarkup(<ProjectOverview actions={{open:()=>{},report:()=>{}}}
+const render=(files:Artifact[],model=draft)=>renderToStaticMarkup(<ProjectOverview actions={{projectId:'p1',open:()=>{},report:()=>{}}}
  files={files} draft={model} starts={[0]} total={2000} jump={()=>{}} clock={String} pause={()=>{}}
  ready rail={<span>clip rail</span>}><div>live timeline</div></ProjectOverview>);
 

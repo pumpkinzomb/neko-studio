@@ -106,12 +106,47 @@ const storyboards = createProductionStoryboardRoute({
 });
 
 let studioTools;
+let generatingCover=false;
 const motion=createMotion({root:repoRoot,readBody:readBinaryBody,send:sendJson,
   exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id),
   busy:()=>Boolean(savingConfig),notify:id=>broadcast({type:'generated_media'},id)});
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
   try {
+    if(url.pathname==='/api/thumbnail'){
+      const id=url.searchParams.get('session');
+      if(!id||!(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))return sendJson(response,404,{error:'project'});
+      const {createProjectTools,mediaIdFor}=await import('./project-tools.mjs');
+      const tools=createProjectTools({home:repoRoot,stores});
+      const call=(action,args={})=>tools.call('thumbnail_'+action,{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio'});
+      if(request.method==='GET'){
+        response.setHeader('Cache-Control','no-store');
+        const files=(await readSessionArtifacts(repoRoot,id)).artifacts.filter(f=>f.kind==='image');
+        return sendJson(response,200,{...await call('read'),images:files.map(f=>({mediaId:mediaIdFor(id,f.path),url:f.url,name:f.name}))});
+      }
+      const {sameOriginJson}=await import('./director.mjs');
+      if(request.method!=='POST'||!sameOriginJson(request.headers,url.origin)||request.headers.origin!==url.origin)return sendJson(response,403,{error:'origin'});
+      let body;
+      try{body=JSON.parse((await readBinaryBody(request,10000000)).toString())}catch{return sendJson(response,400,{error:'size'})}
+      if(body?.action==='generate'){
+        if(body.consent!==true||request.headers['x-neko-billing']!=='byok')return sendJson(response,403,{error:'billing'});
+        if(generatingCover||savingConfig)return sendJson(response,409,{error:'busy'});
+        generatingCover=true;
+        try{
+          const {resolveModelCall}=await import('./config-store.mjs');
+          const {generateArt}=await import('./thumbnail.mjs');
+          const {endpoint}=await resolveModelCall(repoRoot,'image','byok');
+          const image=await generateArt(endpoint,body.prompt,body.refs);
+          return sendJson(response,200,{image});
+        }catch(e){return sendJson(response,502,{error:e.message==='configure'?'configure':'generation'})}
+        finally{generatingCover=false}
+      }
+      if(!['asset','save'].includes(body?.action))return sendJson(response,400,{error:'action'});
+      const {action,...args}=body;
+      const result=await call(action,args);
+      if(result.status==='saved')broadcast({type:'generated_media'},id);
+      return sendJson(response,result.status==='saved'?200:result.status==='conflict'?409:400,result);
+    }
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
     if(url.pathname==='/api/pd-skills')return await handlePdSkills(request,response,url);

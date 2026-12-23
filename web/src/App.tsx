@@ -579,7 +579,7 @@ export default function App() {
           <div className="conversation" ref={scrollRef}>
             {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
               files={artifacts} active reviewOnly startAt={0} onPosition={()=>{}}
-              overview={{open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
+              overview={{projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
               refresh={()=>void refreshArtifacts(selectedSessionId)}/>}
             {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (

@@ -143,7 +143,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
       return async(tool,args={})=>(await call('/mcp',{token,body:rpc(++seq,'tools/call',{name:tool,arguments:{project_id:'p1',...args}})})).json.result.structuredContent;
     }
     const a=await client('Director');
-    expect((await a('skills_list')).skills).toHaveLength(10);
+    expect((await a('skills_list')).skills).toHaveLength(11);
     const patch={scope:'personal',action:'patch',key:'dialogue',revision:0,patch:{guidance:'반전은 한 호흡 뒤에'}};
     expect(await a('skills_update',patch)).toMatchObject({status:'saved',revision:1});
     expect(await a('skills_update',patch)).toMatchObject({status:'conflict',revision:1});
@@ -230,7 +230,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
     expect(readTools).toEqual(['projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
-      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
+      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
@@ -305,6 +305,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
+    thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',
     production_save:'edit - destructive - -', storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
     screening_record:'edit - - - -',skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',

@@ -9,6 +9,7 @@
 // its scope is granted. Timeline edits are versioned (every save is a new
 // revision and timeline_restore brings any revision back), so they are not
 // destructive.
+import {thumbnail,addArt} from './thumbnail.mjs';
 import {catalog,core} from './production-skills.mjs';
 import {collaboration,intents} from './pd-collaboration.mjs';
 import {modes,strategy,composeSkills,relevantLessons} from './production-director.mjs';
@@ -170,6 +171,20 @@ const DEFINITIONS = [
   {name: 'media_link', title: 'Media link', scope: 'read', hints: {...READ, idempotentHint: false}, needs: 'signMedia',
     description: 'A short-lived (10 minute) signed URL on the separate media origin for one media_id from media_list. Anyone holding the URL can open that file until it expires.',
     inputSchema: schema({...projectArg, media_id: {type: 'string', pattern: '^m_[0-9a-f]{24}$', maxLength: 26}}, ['project_id', 'media_id'])},
+  {name:'thumbnail_read',title:'Read thumbnail layers',scope:'read',hints:READ,
+    description:'Read the editable 1280x720 thumbnail, back to front. Artwork is referenced by project mediaId. Not a timeline edit.',
+    inputSchema:schema(projectArg,['project_id'])},
+  {name:'thumbnail_asset',title:'Add thumbnail artwork',scope:'edit',hints:WRITE,
+    description:'Store agent-created PNG/JPEG/WebP art (bare base64, no URL). Use its mediaId in thumbnail_save. Only send artwork the user wants stored in this project. No provider charges or publication.',
+    inputSchema:schema({...projectArg,base64:{type:'string',minLength:32,maxLength:9500000}},['project_id','base64'])},
+  {name:'thumbnail_save',title:'Save layered thumbnail',scope:'edit',hints:WRITE,
+    description:'Read first. Submit complete layers back to front, retaining IDs for edits. Center x/y and opacity are percentages. Image size is width percent; cover=true fills canvas at 100%. Text size is pixels; color is hex. Use separate title and art layers. No publishing.',
+    inputSchema:schema({...projectArg,revision:{type:'integer',minimum:0},concept:{type:'string',maxLength:600,description:'Shared creative promise, title and supporting moment.'},timeline_revision:{type:'integer',minimum:0,description:'Cut this cover was designed for; verify again after edits.'},layers:{type:'array',maxItems:32,items:schema({
+      id:{type:'string',pattern:'[a-zA-Z0-9_-]{1,64}'},kind:{type:'string',enum:['image','text']},x:percent,y:percent,opacity:percent,
+      size:{type:'integer',minimum:1,maximum:300},hidden:{type:'boolean'},cover:{type:'boolean'},mediaId:SOURCE.mediaId,
+      text:{type:'string',maxLength:160},color:{type:'string',pattern:'#[0-9a-fA-F]{6}'},stroke:{type:'integer',minimum:0,maximum:32},
+      rotation:{type:'integer',minimum:-180,maximum:180}
+    },['id','kind','x','y','size','opacity'])}},['project_id','revision','layers'])},
   {name: 'production_read', title: 'Read production plan', scope: 'read', hints: READ,
     description: 'Read the saved production plan: idea, title, style, scenes and shots. detail=full adds every shot plan and beat.',
     inputSchema: schema({...projectArg, ...detailArg}, ['project_id'])},
@@ -560,6 +575,23 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if (!file) return {status: 'not_found'};
       return {status: 'ok', media_id: file.id, name: file.name, kind: file.kind, url: await services.signMedia(id, file.file),
         expiresInSeconds: MEDIA_TTL_S};
+    },
+    async thumbnail_read(args,ctx,{sessionId:id}){
+      const saved=await thumbnail(home,id);
+      const current=stores.edits?(await timeline(db=>db.read(id))).revision:undefined;
+      return {...saved,note:DATA_NOTE,current_timeline_revision:current,needs_review:saved.timeline_revision!=null&&current!=null&&saved.timeline_revision!==current};
+    },
+    async thumbnail_asset(args,ctx,{sessionId:id}){
+      const file=await addArt(home,id,args.base64);
+      return file?{status:'saved',mediaId:mediaIdFor(id,file.path)}:{status:'invalid'};
+    },
+    async thumbnail_save(args,ctx,{sessionId:id}){
+      const ids=new Set(),images=new Set((await mediaFiles(id)).filter(f=>f.kind==='image').map(f=>f.id));
+      for(const layer of args.layers){
+        if(ids.has(layer.id)||(layer.kind==='image'?!images.has(layer.mediaId):typeof layer.text!=='string'))return {status:'invalid',reason:'Check layer IDs, image references and text.'};
+        ids.add(layer.id);
+      }
+      return thumbnail(home,id,args);
     },
     async production_read(args, ctx, {sessionId: id}) {
       let saved;
