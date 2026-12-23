@@ -12,6 +12,7 @@ import {mediaUrl, useArtifactDocuments} from './useArtifactDocuments';
 import {ResizablePanel} from './ResizablePanel';
 import {RegenerateButton, ShotEditor} from './ShotControls';
 import {narrativeLabel, narrativeSections} from './narrative';
+import {PlanningBrief} from './PlanningBrief';
 import {BookOpen} from 'lucide-react';
 import {extractStoryboardPreviews, formatStructuredValue, friendlyArtifactTitle, friendlyFieldLabel,
   isArtifactPathField, isJsonArtifact, isJsonObject, isJsonPrimitive, isStoryboardArtifact,
@@ -26,8 +27,8 @@ const ShotGraph = lazy(() => import('./ShotGraph'));
 
 export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph' | 'thumbnail';
 
-export function ProjectArtifactsPanel({projectId, open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
-  projectId?: string; experimental?: boolean;
+export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
+  brief?:import('./productionReview').Brief; projectId?: string; experimental?: boolean;
   open: boolean; artifacts: Artifact[]; generating: string[]; onClose: () => void;
   /** Selects a tab when the user opens a board from elsewhere; n changes per click. */
   request?: {tab: LibraryTab; n: number};
@@ -60,6 +61,11 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
   const boards = boardFiles.filter(isStoryboardArtifact);
   const cast = useMemo(() => castGroups(files), [files]);
   const showGraph = !experimental || planBoards;
+  const useBrief=brief&&!experimental&&!production&&(
+    (tab==='story'&&!files.some(f=>narrativeLabel(f)))||
+    (tab==='files'&&!allFiles.length)||
+    (tab==='storyboard'&&!boards.length&&!cast.length)||
+    (tab==='graph'&&!boards.length));
   const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
     ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
   const scenes = useMemo(() => boardFiles.filter(isStoryboardArtifact).map(board => ({
@@ -106,15 +112,18 @@ export function ProjectArtifactsPanel({projectId, open, artifacts, generating, o
         <button className="icon-button" onClick={onClose} aria-label={t('artifacts.close')}><X size={17}/></button>
       </div></header>
       <div className="library-switch" role="group" aria-label={t('artifacts.view')}>
-        <button aria-pressed={tab === 'story'} onClick={() => setPreferred('story')}><BookOpen size={15}/>{t('tab.story')}</button>
-        <button aria-pressed={tab === 'storyboard'} onClick={() => setPreferred('storyboard')}><GalleryHorizontalEnd size={15}/>{t('tab.storyboard')}</button>
-        <button aria-pressed={tab === 'files'} onClick={() => setPreferred('files')}><FolderOpen size={15}/>{t('tab.files')}</button>
-        {showGraph && <button aria-pressed={tab === 'graph'} onClick={() => setPreferred('graph')}><GitFork size={15}/>{t('tab.graph')}</button>}
-        {projectId&&<button aria-pressed={tab==='thumbnail'} onClick={()=>setPreferred('thumbnail')}><ImageIcon size={15}/>{locale==='ko'?'썸네일':'Thumbnail'}</button>}
+        {([
+          ['story',BookOpen,t('tab.story')],['storyboard',GalleryHorizontalEnd,t('tab.storyboard')],
+          ['files',FolderOpen,t('tab.files')],['graph',GitFork,t('tab.graph')],
+          ['thumbnail',ImageIcon,locale==='ko'?'썸네일':'Thumbnail'],
+        ] as const).map(([id,Icon,label])=>(id==='graph'&&!showGraph)||(id==='thumbnail'&&!projectId)?null:
+          <button key={id} title={label} aria-label={label} aria-pressed={tab===id} onClick={()=>setPreferred(id)}>
+            <Icon size={15}/><span>{label}</span>
+          </button>)}
       </div>
       {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
-      {tab === 'thumbnail' ? null : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
+      {tab === 'thumbnail' ? null : useBrief&&brief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} tab={tab}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
         <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
           files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
           planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>

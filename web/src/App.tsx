@@ -33,6 +33,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
+import {usePlanningBrief} from './PlanningBrief';
 import {ProjectArtifactsPanel, type LibraryTab} from './ArtifactViews';
 import {ManualEditor} from './ManualEditor';
 import {ProjectPlan, type PlanState} from './ProjectPlan';
@@ -473,6 +474,7 @@ export default function App() {
   const showPlan = !!plan && (!!plan.production || plan.status === 'error');
   const planLoading = plan?.status === 'loading' && !hasConversation;
   const overview = !!selectedSessionId && !experimental && (plan?.status==='ready'||plan?.status==='error') && !plan.production;
+  const brief=usePlanningBrief(overview?selectedSessionId:'',panelOpen,accountChat?pd.busy:chat.busy);
   const welcome = !hasConversation && !showPlan && !planLoading && !(overview && hasOverview);
   // A plan applied before server projects existed: offer to register it, never migrate it implicitly.
   const localProduction = useMemo(() => {
@@ -579,7 +581,7 @@ export default function App() {
           <div className="conversation" ref={scrollRef}>
             {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
               files={artifacts} active reviewOnly startAt={0} onPosition={()=>{}}
-              overview={{projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
+              overview={{brief,projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
               refresh={()=>void refreshArtifacts(selectedSessionId)}/>}
             {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
@@ -711,7 +713,7 @@ export default function App() {
       <ShotActions.Provider value={{experimental, busy: chat.busy || !!shotAction, run: async (shot, action, details) => {
         await runShotAction(selectedSessionId, shot, action, details);
         await refreshArtifacts(selectedSessionId);
-      }}}><ProjectArtifactsPanel projectId={selectedSessionId}
+      }}}><ProjectArtifactsPanel brief={brief} projectId={selectedSessionId}
         key={selectedSessionId + ':' + mode}
         experimental={experimental}
         open={panelOpen && workspaceView === 'workspace'}

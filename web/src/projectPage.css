@@ -10,9 +10,9 @@
 .studio-card-note{flex-basis:100%;margin:0;color:var(--muted);font-size:11.5px}
 .studio-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;border:1px solid var(--line-strong);color:var(--muted);font-size:10.5px;font-weight:600}
 .studio-status{color:var(--blue);font-size:12px}
-:is(.project-plan,.studio-card) :is(.studio-btn,.studio-select),.project-plan .edit-monitor :is(.studio-btn,.studio-select){display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:5px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;text-decoration:none;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);cursor:pointer}
-.project-plan :is(.studio-btn,.studio-select):hover:not(:disabled):not([aria-disabled]){border-color:var(--muted)}
-.project-plan :is(.studio-btn,.studio-select):disabled,.project-plan .studio-btn[aria-disabled]{opacity:.55;cursor:default}
+:is(.project-plan,.studio-card,.thumbnail-studio) :is(.studio-btn,.studio-select),.project-plan .edit-monitor :is(.studio-btn,.studio-select){display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:5px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;text-decoration:none;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);cursor:pointer}
+:is(.project-plan,.thumbnail-studio) :is(.studio-btn,.studio-select):hover:not(:disabled):not([aria-disabled]){border-color:var(--muted)}
+:is(.project-plan,.thumbnail-studio) :is(.studio-btn,.studio-select):disabled,.project-plan .studio-btn[aria-disabled]{opacity:.55;cursor:default}
 .project-plan .studio-select{padding-right:6px}
 
 /* Collapsed "Advanced" card at the bottom of the page. */

@@ -1,5 +1,11 @@
 .project-overview[hidden],.project-overview [hidden]{display:none}
 .project-overview .overview-stops{display:flex;gap:6px;overflow-x:auto;padding:8px 0;scrollbar-width:thin}
 .overview-stops button{white-space:nowrap;flex:none}
+.scene-brief{padding-top:10px;min-width:0;overflow-wrap:anywhere}
+.scene-brief p{font-size:13px;line-height:1.6;margin:5px 0;color:var(--muted)}
+.scene-brief .studio-btn[aria-pressed=true]{color:var(--blue);border-color:currentColor}
+.preview-source{position:relative;overflow:hidden}
+.preview-source input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.preview-source:focus-within{outline:2px solid var(--blue)}
 .project-overview .edit-monitor>video{display:block;background:black;width:100%;height:clamp(185px,38vh,450px);object-fit:contain}
 .project-overview .board-flow .review-monitor{margin-top:8px;padding:0;border:0;min-width:0}

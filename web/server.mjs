@@ -774,6 +774,7 @@ async function handlePdMemory(request,response,url) {
     return sendJson(response,404,{error:'Project memory unavailable'});
   if(request.method==='GET'){
     const memory=await stores.pdMemory().read(id);
+    if(url.searchParams.get('view')==='plan')return sendJson(response,200,{book:!memory.paused&&memory.book?.plan?{plan:memory.book.plan}:null});
     const endpoint=await readKnowledgeEndpoints(repoRoot).catch(()=>null);
     return sendJson(response,200,{...memory,embeddingConfigured:Boolean(endpoint?.embedding)});
   }

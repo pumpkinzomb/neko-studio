@@ -3436,16 +3436,27 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 .graph-inspector { max-height: 32%; overflow: auto; padding: 8px 14px; border-top: 1px solid var(--line); }
 .graph-inspector header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .graph-inspector small { display: block; color: var(--muted); }
+.planning-brief{display:grid;gap:10px;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
+.planning-brief :is(p,small){margin:0;color:var(--muted)}
+.planning-brief ol{display:grid;list-style:none;gap:8px;padding:0;margin:4px 0}
+.planning-brief li>div,.planning-brief a{display:flex;align-items:baseline;gap:10px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.planning-brief b,.planning-brief a{color:var(--blue)}
+.planning-brief a{align-items:center}
+.planning-brief li>svg{display:block;margin:0 auto 8px;color:var(--muted)}
 .library-switch {
-  display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 4px; padding: 6px 12px 11px;
+  display: flex; flex-wrap: nowrap; align-items: center; flex: none; gap: 4px; padding: 6px 12px 11px;
   border-bottom: 1px solid var(--line);
 }
 .library-switch button { height: 28px; padding: 0 9px; }
-@container artifacts (max-width: 394px) {
-  /* Equal shrinkable cells: three or four tabs never push past the panel edge. */
-  .library-switch { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .library-switch button { min-width: 0; padding-inline: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .library-switch svg { display: none; }
+.library-switch button {white-space:nowrap;min-width:0}
+@container artifacts (max-width: 540px) {
+  .library-switch button { flex:1; padding-inline:4px; min-width:0 }
+  .library-switch button:not([aria-pressed=true]) span {display:none}
+  .library-switch button[aria-pressed=true] {flex:0 1 auto;padding-inline:10px}
+}
+@container artifacts (max-width: 310px) {
+  .library-switch button span {display:none}
+  .library-switch button[aria-pressed=true] {flex:1;padding-inline:4px}
 }
 .library-switch button[aria-pressed='true'] { color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .library-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px; scrollbar-width: thin;
