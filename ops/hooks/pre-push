@@ -18,5 +18,5 @@ while read -r src sha dst old; do
   fi
   export VIMAX_PYTHON_CMD="$PWD/.venv/bin/python"
   test -x "$VIMAX_PYTHON_CMD"
-  (cd web && node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=2 test/roundtrip.test.mjs production-projects.test.mjs editorial-review.test.mjs </dev/null)
+  (cd web && node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=2 test/roundtrip.test.mjs production-projects.test.mjs editorial-review.test.mjs db/skills.test.mjs production-director.test.mjs studio-mcp.test.mjs </dev/null)
 done

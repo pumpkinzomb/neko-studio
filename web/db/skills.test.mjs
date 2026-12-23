@@ -7,7 +7,9 @@ it('matches the task, honors exclusions and never assigns unrelated work to a sp
  expect(resolve(layers,{intent:'자막',role:'designer'}).map(s=>s.id)).toEqual(['typography']);
  expect(resolve(layers,{role:'editor',ids:['layout']})).toEqual([]);
  expect(resolve({personal:layers.personal},{ids:['dialogue']})).toEqual([]);
- expect(catalog({})).toHaveLength(10);
+ const ids=catalog({}).map(s=>s.id);
+ expect(ids).toEqual(expect.arrayContaining(['analysis','channel','planning','cuts','reaction','camera','dialogue','typography','layout','sound','screening']));
+ expect(new Set(ids).size).toBe(ids.length);
 });
 it.skipIf(!testDatabaseUrl)('persists custom skills and serializes simultaneous changes without sharing history',async()=>{
  const pg=await freshDatabase();

@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createConversationStore} from './conversation-store.mjs';
+import {core as coreSkills} from './production-skills.mjs';
 import {checkArguments, createProjectTools, mediaIdFor, TOOL_DEFINITIONS} from './project-tools.mjs';
 import {createStudioMcp} from './studio-mcp.mjs';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
@@ -143,7 +144,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
       return async(tool,args={})=>(await call('/mcp',{token,body:rpc(++seq,'tools/call',{name:tool,arguments:{project_id:'p1',...args}})})).json.result.structuredContent;
     }
     const a=await client('Director');
-    expect((await a('skills_list')).skills).toHaveLength(11);
+    expect((await a('skills_list')).skills.map(s=>s.id).sort()).toEqual(Object.keys(coreSkills).sort());
     const patch={scope:'personal',action:'patch',key:'dialogue',revision:0,patch:{guidance:'반전은 한 호흡 뒤에'}};
     expect(await a('skills_update',patch)).toMatchObject({status:'saved',revision:1});
     expect(await a('skills_update',patch)).toMatchObject({status:'conflict',revision:1});
