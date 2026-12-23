@@ -20,7 +20,7 @@ import {readSessionArtifacts, readSessionState} from './server-lib.mjs';
 import {CONVERSATION_MAX_TEXT} from './conversation-store.mjs';
 import {createLocalStores} from './local-stores.mjs';
 import {createKeywordKnowledge} from './knowledge.mjs';
-import {readSavedProduction} from './production-projects.mjs';
+import {readSavedProduction,planRevision,saveProduction} from './production-projects.mjs';
 import {settingsView} from './settings-summary.mjs';
 import {applyTimeline, captionAudit, arrangeTimeline, checkTimeline, formatCaptions, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, timelineIssues} from './timeline.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
@@ -173,6 +173,11 @@ const DEFINITIONS = [
   {name: 'production_read', title: 'Read production plan', scope: 'read', hints: READ,
     description: 'Read the saved production plan: idea, title, style, scenes and shots. detail=full adds every shot plan and beat.',
     inputSchema: schema({...projectArg, ...detailArg}, ['project_id'])},
+  {name:'production_save',title:'Save production plan',scope:'edit',hints:{...WRITE,destructiveHint:true},
+    description:'Attach a Studio plan to this existing project or replace it without changing the edit. Use revision "new" only when no plan exists. Otherwise read production_read detail=full, keep the first scene id and pass the returned revision and plan fields (omit status, note and revision). Does not render or rebuild the storyboard.',
+    inputSchema:schema({...projectArg,revision:{type:'string',pattern:'new|[a-f0-9]{64}'},
+      production:{type:'object',additionalProperties:true,properties:{},description:'Studio v1: version 1, preset film/anime/ad, language ko/en, targetSeconds 5–300, idea/title/synopsis/style/continuity/avoid strings, scenes [{id,title,setting,summary,shots:[{id,plan:{version:1,preset,duration,scene,style,subject,background,sound,avoid,beats:[{start,end,camera,action}]}}]}]. Unique IDs, max 12 scenes/40 shots. For longer edits use timeline markers instead of truncating.'}},
+      ['project_id','revision','production'])},
   {name: 'storyboard_status', title: 'Storyboard status', scope: 'read', hints: READ, needs: 'storyboardStatus',
     description: 'State of the offline storyboard built from the production plan (missing, ready, stale or conflict) with scene, shot and changed-shot counts. Builds nothing.',
     inputSchema: schema(projectArg, ['project_id'])},
@@ -438,6 +443,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       }
       const recent=stores.conversations?await conversation(db=>db.recent(id,args.include_decisions?30:12)):[];
       context.collaboration=collaboration(recent,revision,args.collaboration_intent);
+      if(ctx.source==='mcp' && ctx.scopes.includes('edit') && ['implement','direct'].includes(context.collaboration.phase)){
+        context.collaboration.planTools={read:'production_read',save:'production_save',
+          guidance:'Read full before saving a shot plan, then verify by reading again. For long edits keep markers and screening notes instead of shortening the cut. Review the actual result and re-edit as needed.'};
+      }
       if(args.include_decisions){
         context.decisions=recent.filter(m=>m.role==='note'&&m.meta?.kind==='decision').slice(-3).map(messageView);
       }
@@ -557,7 +566,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       try { saved = await readSavedProduction(home, id); }
       catch { return {status: 'unreadable', reason: 'The saved production could not be read.'}; }
       if (!saved) return {status: 'no_production'};
-      return {status: 'ok', note: DATA_NOTE, ...productionView(saved.production, args.detail)};
+      return {status: 'ok', note: DATA_NOTE, version:1, revision:planRevision(saved.production), ...productionView(saved.production, args.detail)};
+    },
+    async production_save(args, ctx, {sessionId:id}) {
+      try { return await saveProduction(home,id,args.production,args.revision); }
+      catch (error) {
+        if ([409,422].includes(error.statusCode)) return {status:'unreadable'};
+        throw error;
+      }
     },
     async storyboard_status(args, ctx, {sessionId: id}) {
       try { if (!await readSavedProduction(home, id)) return {status: 'no_production'}; }

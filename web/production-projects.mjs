@@ -4,8 +4,8 @@
 // shot plans of the same production. Requests run one at a time, together with
 // the storyboard route (production-storyboard.mjs).
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
-import {lstat, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {createHash, randomUUID} from 'node:crypto';
+import {mkdir, lstat, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {DIRECTOR_LANGUAGES, DIRECTOR_PRESETS} from './director-core.mjs';
 import {
@@ -131,27 +131,13 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
       if (!saved || saved.key !== production.scenes[0].id || !sameProduction(saved.production, production)) {
         return send(response, 409, {error: 'This project holds a different production. Reload it before saving.'});
       }
-      await writeSaved(sessionId, {version: 1, key: saved.key, production});
+      const result = await saveProduction(repoRoot, sessionId, production, planRevision(saved.production));
+      if (result.status !== 'saved') return send(response, 409, {error: 'Plan changed. Reload before saving.'});
       return send(response, 200, {sessionId});
     });
   }
 
-  const productionDir = (sessionId) => productionPaths(repoRoot, sessionId);
-  const assertNoLinks = assertNoLinksIn;
   const readSaved = (sessionId) => readSavedProduction(repoRoot, sessionId);
-
-  async function writeSaved(sessionId, payload) {
-    const {workingRoot, sessionRoot, dir} = productionDir(sessionId);
-    const file = path.join(dir, 'production.json');
-    await assertNoLinks([workingRoot, sessionRoot, dir, file]);
-    const temporary = path.join(dir, `.production-${randomUUID()}.tmp`);
-    try {
-      await writeFile(temporary, JSON.stringify(payload, null, 2) + '\n', {flag: 'wx', mode: 0o600});
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, {force: true});
-    }
-  }
 
   function createProject(production) {
     const {command, args} = pythonCommand();
@@ -182,6 +168,39 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
     handle, serialize, busy: () => running > 0,
     hasProduction: async (sessionId) => (await readSaved(sessionId)) !== null,
   };
+}
+
+export const planRevision = plan => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+
+// The account MCP and web worker can be separate processes. Serialize the
+// comparison and atomic replacement on disk, not just in the route queue.
+export async function saveProduction(root, id, value, expected) {
+  const production = checkProduction(value);
+  if (!production || !SESSION_ID.test(id)) return {status:'invalid'};
+  const key = production.scenes[0].id;
+  const body = JSON.stringify({version:1,key,production}, null, 2) + '\n';
+  if (Buffer.byteLength(body) > MAX_BODY) return {status:'invalid',reason:'Plan too large'};
+  const {workingRoot,sessionRoot,dir} = productionPaths(root,id);
+  const file = path.join(dir,'production.json');
+  await assertNoLinksIn([workingRoot,sessionRoot,dir,file]);
+  await mkdir(dir,{recursive:true,mode:0o700});
+  await assertNoLinksIn([workingRoot,sessionRoot,dir,file]);
+  const lock = path.join(dir,'.production.lock');
+  const temp = path.join(dir,'.production-'+randomUUID()+'.tmp');
+  try { await mkdir(lock,{mode:0o700}); }
+  catch (e) { if (e.code==='EEXIST') return {status:'conflict'}; throw e; }
+  try {
+    const saved = await readSavedProduction(root,id);
+    const current = saved ? planRevision(saved.production) : 'new';
+    const revision = planRevision(production);
+    if (current === revision) return {status:'saved',revision};
+    if (expected !== current || (saved && key !== saved.key)) return {status:'conflict',revision:current};
+    await writeFile(temp,body,{flag:'wx',mode:0o600});
+    await rename(temp,file);
+    return {status:'saved',revision};
+  } finally {
+    await Promise.all([rm(temp,{force:true}),rm(lock,{recursive:true,force:true})]);
+  }
 }
 
 function productionPaths(repoRoot, sessionId) {

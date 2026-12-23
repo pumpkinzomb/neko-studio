@@ -1,0 +1,66 @@
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {Clapperboard,Film} from 'lucide-react';
+import type {Artifact} from './types';
+import type {LibraryTab} from './ArtifactViews';
+import type {Draft} from './manualModel';
+import {useI18n} from './LocaleContext';
+import {reviewExport} from './cutSeed';
+import {isStoryboardArtifact} from './artifactPresentation';
+import {initPreviewVolume} from './previewVolume';
+import './projectOverview.css';
+
+export type OverviewActions={open:(tab:LibraryTab)=>void;report:(visible:boolean)=>void};
+export function overviewVideo(files:Artifact[]){
+ return reviewExport(files.filter(f=>f.size>0));
+}
+export function sceneStops(draft:Draft,starts:number[],total:number){
+ const markers=draft.markers?.filter(m=>m.at>=0&&m.at<total).sort((a,b)=>a.at-b.at);
+ return markers?.length?markers.map(m=>({at:m.at,label:m.label||m.id})):
+  draft.clips.map((c,i)=>({at:starts[i],label:c.name||String(i+1)}));
+}
+
+export function ProjectOverview({actions,files,draft,starts,total,jump,clock,pause,children,rail,ready}:{
+ actions:OverviewActions;files:Artifact[];draft:Draft;starts:number[];total:number;
+ jump:(ms:number)=>void;clock:(ms:number)=>string;pause:()=>void;children:ReactNode;rail:ReactNode;ready:boolean;
+}){
+ const {t,locale}=useI18n(),ko=locale==='ko';
+ const output=overviewVideo(files),board=files.some(isStoryboardArtifact);
+ const [compare,setCompare]=useState(false);
+ const player=useRef<HTMLVideoElement>(null);
+ const cut=draft.clips.length>0,visible=cut||!!output||board;
+ const showExport=!!output&&(!cut||compare);
+ const {report}=actions;
+ useEffect(()=>{report(visible)},[visible,report]);
+ function review(){player.current?.pause();setCompare(false)}
+ if(!visible&&ready)return null;
+ return <section className="project-plan project-overview" hidden={!visible}>
+  {(cut||board)&&<section className="board-flow" aria-label={t('board.title')}>
+   <div className="board-flow-main">
+    <span className="board-flow-icon"><Clapperboard size={16}/></span>
+    <div className="board-flow-copy"><strong>{t('board.title')}</strong>
+     {cut&&<span>{ko?'편집본 기준 · 클립 '+draft.clips.length+'개':'From current edit · '+draft.clips.length+' clips'}</span>}
+    </div>
+    {board&&<div className="board-flow-actions">{(['storyboard','graph'] as const).map(tab=>
+     <button key={tab} type="button" className="board-flow-open" onClick={()=>actions.open(tab)}>{t(tab==='graph'?'tab.graph':'tab.storyboard')}</button>)}</div>}
+   </div>
+   {cut&&draft.markers?.length? <div className="overview-stops">
+    {sceneStops(draft,starts,total).map(({at,label},i)=><button className="studio-btn" type="button" key={i}
+     onClick={()=>{review();jump(at)}}>{clock(at)} · {label}</button>)}
+   </div>:null}
+   {cut&&<div className="manual nle review-monitor" onClickCapture={e=>{
+    if((e.target as Element).closest('.review-clips>div>button'))review();
+   }}>{rail}</div>}
+  </section>}
+  {(cut||output)&&<section className="edit-monitor" data-editing={false}>
+   <div className="edit-head studio-card-row">
+    <span className="studio-card-icon"><Film size={16}/></span>
+    <div className="studio-card-copy"><strong>{showExport?(ko?'최신 출력본':'Latest export'):(ko?'편집본':'Edit cut')}</strong>
+     <span>{showExport?output?.name:clock(total)}</span></div>
+    {cut&&output&&<button type="button" className="studio-btn" onClick={()=>{if(showExport)review();else{pause();setCompare(true)}}}>
+     {showExport?(ko?'편집본 보기':'Current edit'):(ko?'최신 출력본':'Latest export')}</button>}
+   </div>
+   {showExport&&output&&<video ref={player} key={output.url} aria-label={output.name} src={output.url} onLoadStart={initPreviewVolume} controls playsInline preload="metadata"/>}
+   {cut&&<div hidden={showExport}>{children}</div>}
+  </section>}
+ </section>;
+}

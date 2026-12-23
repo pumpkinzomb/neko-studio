@@ -66,8 +66,9 @@ import {boundaryMs,stepMs,type ActionType} from './timelineKeys';
 import {useShuttle,useTimeAnnouncer,useTimelineKeys} from './usePlayheadScrub';
 import {canSplitAt,cutBoundaries,splitAtPlayhead,trimAtPlayhead} from './playheadEdit';
 import './manual.css';
+import {ProjectOverview,type OverviewActions} from './ProjectOverview';
 
-export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor,onEmptyReview}:{reviewOnly?:boolean;onEmptyReview?:()=>void;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
+export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor,onEmptyReview,overview}:{overview?:OverviewActions;reviewOnly?:boolean;onEmptyReview?:()=>void;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
  id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;entry?:{shot?:string;path?:string};
  onPosition:(position:{at:number;total:number})=>void;
 }){
@@ -954,20 +955,25 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <span className="visually-hidden" aria-live="polite">{spoken}</span></div>}</>;
  const binPreview=active&&!clips.length&&binSelection?.project===id
    ?assets.find(f=>f.path===binSelection.path&&!f.path.startsWith('exports/')):undefined;
- if(reviewOnly)return <section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
+ if(reviewOnly){
+ const rail=!!clips.length&&<ReviewClips project={id} clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>;
+ const preview=<section className="manual nle review-monitor" aria-label={t('현재 편집본 미리보기','Current edit preview')}>
   {choice?<div className="review-relink" role="status">
    <span>{choice.showServer?reviewStatus+' · '+t('내 초안 보존됨','Local draft kept'):t('내 초안 · 서버 따라보기 일시 정지','My draft · server follow paused')}</span>
    <button type="button" className="studio-btn" onClick={switchReview}>{choice.showServer?t('내 초안 보기','Show my draft'):t('서버 최신본 따라보기','Follow server')}</button>
   </div>:reviewStatus&&<small role="status">{reviewStatus}</small>}
   <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
-  {!!clips.length&&<ReviewClips project={id} clips={clips} starts={starts} index={index} assets={assets} ko={ko} clock={clock} issues={issues} jump={ms=>jump(ms)}/>}
+  {!overview&&rail}
   {unresolved.length>0&&<div className="review-relink" role="status">
    <span>{linkLabel(issues[unresolved[0]],ko)} · {unresolved.length}</span>
    <button type="button" className="studio-btn" onClick={()=>recheckLinks(x=>x+1)}>{t('다시 확인','Retry')}</button>
    {onOpenEditor&&<button type="button" className="studio-btn" onClick={onOpenEditor}>{t('편집기에서 원본 연결','Relink in Editor')}</button>}
   </div>}
  </section>;
+ return overview?<ProjectOverview actions={overview} files={files} draft={draft} starts={starts} total={total}
+   clock={clock} jump={ms=>jump(ms)} pause={pauseStage} rail={rail} ready={ready}>{preview}</ProjectOverview>:preview;
+ }
  return createPortal(<section ref={editor} hidden={!active} className="manual nle" style={style} data-ai={aiOpen||undefined} data-hide-media={panels.media||undefined} data-hide-inspector={panels.inspector||undefined}
   onPointerDownCapture={()=>{gesture.current=Symbol()}} aria-label={t('영상 편집','Video editor')}
   onDragEnd={()=>showDrop(undefined)} onDropCapture={()=>showDrop(undefined)}

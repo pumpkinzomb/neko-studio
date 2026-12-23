@@ -103,6 +103,12 @@ export default function App() {
   const [deleting, setDeleting] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [directEdit,setDirectEdit]=useState<string>();
+  const [hasOverview,reportOverview]=useState(false);
+  const openLibrary=(tab:LibraryTab)=>{
+    setLibraryRequest(current=>({tab,n:(current?.n??0)+1}));
+    setPanelPreference(true);
+    void refreshArtifacts(selectedSessionId);
+  };
   useEffect(()=>setDirectEdit(undefined),[selectedSessionId,workspaceView]);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
   const [plannerShot, setPlannerShot] = useState<string>();
@@ -188,6 +194,8 @@ export default function App() {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     ++artifactRequest.current;
     try { window.sessionStorage.setItem('vimax.project', id); } catch { /* storage unavailable */ }
+    reportOverview(false);
+    setLibraryRequest(undefined);
     setSelectedSessionId(id);
     try { setMode(!accountChat && window.localStorage.getItem('vimax.mode.' + id) === 'experimental' ? 'experimental' : 'chat'); }
     catch { setMode('chat'); }
@@ -275,7 +283,8 @@ export default function App() {
     if (!element) return;
     const busy = accountChat ? pd.busy : chat.busy;
     // Empty chat snapshots must not scroll an opened production past its title.
-    if (!busy && !(accountChat ? pd.messages.length : chat.messages.length)) return;
+    // Keep the project overview in sight on initial history load.
+    if (!busy && (element.scrollTop < 1 || !(accountChat ? pd.messages.length : chat.messages.length))) return;
     element.scrollTo({top: element.scrollHeight, behavior: busy ? 'smooth' : 'auto'});
   }, [chat.messages, chat.busy, pd.messages, pd.busy, pd.pendingText]);
 
@@ -463,7 +472,8 @@ export default function App() {
   const selectedTitle = selectedSessionId ? sessionTitle(sessions.find((s) => s.sessionId === selectedSessionId), t) : '';
   const showPlan = !!plan && (!!plan.production || plan.status === 'error');
   const planLoading = plan?.status === 'loading' && !hasConversation;
-  const welcome = !hasConversation && !showPlan && !planLoading;
+  const overview = !!selectedSessionId && !experimental && (plan?.status==='ready'||plan?.status==='error') && !plan.production;
+  const welcome = !hasConversation && !showPlan && !planLoading && !(overview && hasOverview);
   // A plan applied before server projects existed: offer to register it, never migrate it implicitly.
   const localProduction = useMemo(() => {
     if (!plan || plan.status !== 'ready' || plan.production) return null;
@@ -567,6 +577,10 @@ export default function App() {
 
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
+            {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
+              files={artifacts} active reviewOnly startAt={0} onPosition={()=>{}}
+              overview={{open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
+              refresh={()=>void refreshArtifacts(selectedSessionId)}/>}
             {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
               <ProjectPlan
@@ -578,11 +592,7 @@ export default function App() {
                 onRetry={() => void loadPlan(plan.sessionId)}
                 onEditShot={(shotId) => openPlanner('shot', shotId)}
                 onOpenNavigation={() => setMobileSidebarOpen(true)}
-                onOpenBoard={(tab) => {
-                  setLibraryRequest((current) => ({tab, n: (current?.n ?? 0) + 1}));
-                  setPanelPreference(true);
-                  void refreshArtifacts(plan.sessionId);
-                }}
+                onOpenBoard={openLibrary}
                 onBoardBuilt={() => void refreshArtifacts(plan.sessionId)}
               />
             )}

@@ -234,6 +234,8 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(editTools).toContain('timeline_edit');
     expect(editTools).toContain('conversation_append');
+    expect(editTools).toContain('production_save');
+    expect(init.json.result.instructions).toContain('production_save');
 
     const denied = await call('/mcp', {body: rpc(3, 'tools/call', {name: 'timeline_edit', arguments: {}}), token: reader.token});
     expect(denied.status).toBe(403);
@@ -303,7 +305,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
-    storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
+    production_save:'edit - destructive - -', storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
     screening_record:'edit - - - -',skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',
     // Versioned edits: never destructive, never open-world.
@@ -312,7 +314,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
   for (const tool of TOOL_DEFINITIONS) {
     expect(tool.annotations.title).toBe(tool.title);
     expect(tool.annotations.openWorldHint).toBe(false);
-    expect(tool.annotations.destructiveHint).toBe(false);
+    expect(tool.annotations.destructiveHint).toBe(tool.name==='production_save');
   }
   // Existing tools gained no required arguments.
   const required = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, t.inputSchema.required]));
