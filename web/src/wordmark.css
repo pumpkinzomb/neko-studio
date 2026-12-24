@@ -1,0 +1,20 @@
+/* Retain the text for assistive technology, print and forced colors. */
+@media screen and (forced-colors: none) {
+  .brand-lockup { gap: 5px; }
+  .brand-wordmark {
+    display: block;
+    position: relative;
+    width: 6.14em;
+    max-width: 100%;
+    aspect-ratio: 6265 / 731;
+    text-indent: -100vw;
+    line-height: 0;
+  }
+  .brand-wordmark::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--ink);
+    mask: url('/site/wordmark.svg') center / contain no-repeat;
+  }
+}

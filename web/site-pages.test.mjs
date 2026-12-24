@@ -631,6 +631,9 @@ it('one stylesheet carries one wordmark, and motion only answers a pointer or a 
   expect(css).toMatch(/\.home \.logo::before\{[^}]*background:var\(--ink\)/);
   expect(css).not.toMatch(/\.home \.mark\{[^}]*background/);
   expect(css).toContain("url('/site/wordmark.svg')");
+  expect(await readFile(new URL('./src/main.tsx',import.meta.url),'utf8')).toContain("import './wordmark.css'");
+  const appCss=await readFile(new URL('./src/wordmark.css',import.meta.url),'utf8');
+  expect(appCss).toMatch(/\.brand-wordmark::before\s*\{[^}]*mask: url\('\/site\/wordmark\.svg'\)/);
   expect(await readFile(new URL('./accounts.mjs',import.meta.url),'utf8')).toContain("'wordmark.svg':'image/svg+xml'");
   // One size on wide screens and one per phone step, on .home alone: no page type sets its own.
   expect(css.match(/\.home\{[^}]*font-size:\d+px/g).length).toBe(3);

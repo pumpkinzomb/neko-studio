@@ -3,6 +3,7 @@ import './accountBoot';
 import {createRoot} from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import './wordmark.css';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY} from './theme';
 import {applyLocale, LOCALE_STORAGE_KEY, resolveLocale} from './i18n';
 import {LocaleProvider} from './LocaleContext';
