@@ -340,8 +340,8 @@ it('home editor picture: a capture of the real editor per language and theme, ma
  }
 });
 it('home: easy start and the AI PD first, the brand mark once, with the first step and conditions still on the page',async()=>{
- for(const [route,parts] of [['/',['내 담당 AI\u00a0PD','작품 전체 기획','설정 › MCP 연결','href="/mcp-video-editing"','프로젝트 접근을 승인','본인의 API 키','시작하기 전에','사용료는 제공자가','렌더러를 따로 설치','제작 스타일 및 스킬','한 건씩 확인해 승인','href="/ai-video-editor#generate"','Whisper']],
-  ['/en/',['your own AI\u00a0PD','Plan a full production','Settings › MCP connections','href="/en/mcp-video-editing"','approve project access','your own API key','Before you start','may charge for usage','install a separate renderer','Production style &amp; skills','you approve each one','href="/en/ai-video-editor#generate"','Whisper']]]){
+ for(const [route,parts] of [['/',['내 담당 AI\u00a0PD','작품 전체 기획','설정 › MCP 연결','href="/mcp-video-editing"','프로젝트 접근을 승인','본인의 API 키','시작하기 전에','사용료는 제공자가','로컬 렌더러를 따로 설치','원본을 업로드해 주세요','개발 방향','단계적으로 개선할 계획','제작 스타일 및 스킬','한 건씩 확인해 승인','href="/ai-video-editor#generate"','Whisper']],
+  ['/en/',['your own AI\u00a0PD','Plan a full production','Settings › MCP connections','href="/en/mcp-video-editing"','approve project access','your own API key','Before you start','may charge for usage','Install the local renderer','upload the originals first','Roadmap','improve server exports in stages','Production style &amp; skills','you approve each one','href="/en/ai-video-editor#generate"','Whisper']]]){
   const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
   for(const part of [...parts,'<div id="field"','/site/motion.js','href="#start"','id="start"'])expect(html).toContain(part);
   expect(html.match(/class="mark"/g).length).toBe(1);
@@ -390,5 +390,5 @@ it('the home content and its sitemap date change together',async()=>{
  }
  // Failing here? The words, links or metadata of the home changed. After a significant change set `lastmod` of the home in
  // site-pages.mjs to the release date; for a cosmetic one keep it. Then copy the new values here.
- expect(seen).toEqual([['2026-12-24','497ee4547de5'],['2026-12-24','5004217067e1']]);
+ expect(seen).toEqual([['2026-12-25','57efcacbb638'],['2026-12-25','66c008c8d04f']]);
 });

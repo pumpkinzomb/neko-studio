@@ -250,7 +250,8 @@ function facts(lang){
     ['AI','직접 편집은 AI 없이도 할 수 있어요. Studio의 AI PD와 AI 감독을 쓰려면 본인의 API 키가 필요하고, 사용료는 제공자가 청구할 수 있어요. MCP로 연결한 Neko Agent, Claude, Codex는 Studio에 키가 없어도 되고, 이용 조건은 그 에이전트를 따라요.'],
     ['피드백','대화에서 정한 내용은 그 프로젝트에서 참고해요. 다음 프로젝트에도 쓸 기준은 설정의 제작 스타일 및 스킬에 저장하거나, 출력본에서 확인한 수정 중에 직접 골라요.'],
     ['원본','PC에서 연결한 원본은 업로드되지 않아요. 이때 AI PD는 컷 정보와 자막만 읽고 화면은 보지 못해요.'],
-    ['출력','서버에서 출력하려면 원본을 업로드해야 해요. 원본을 PC에만 두려면 렌더러를 따로 설치해야 해요.']
+    ['출력','로컬 렌더러를 따로 설치하면 원본을 올리지 않고 내 PC에서 영상을 내보낼 수 있어요. 서버에서 출력할 때는 원본을 업로드해 주세요.'],
+    ['개발 방향','<strong>지금은</strong> 원본 연결부터 편집, 출력까지 내 PC에서 더 편하게 작업할 수 있도록 다듬고 있어요.<br><strong>다음은</strong> 서버에서 영상을 출력하는 과정도 단계적으로 개선할 계획이에요.']
   ]:[
     ['Planning','If you already have footage, you can edit without a plan. With only an idea, lay out scenes and shots in Plan a full production, then film from the plan or add the footage and images you have.'],
     ['Missing shots','Generate a short video for a shot you never filmed in the shot editor. It needs an outside provider’s API key, you approve each one, and the provider bills you. <a href="/en/ai-video-editor#generate">How shot generation works</a>'],
@@ -258,7 +259,8 @@ function facts(lang){
     ['AI','You can edit by hand without AI. Studio’s AI PD and AI director need your own API key, and your provider may charge for usage. Neko Agent, Claude and Codex connect over MCP without a key in Studio; your agent’s own terms apply.'],
     ['Feedback','Decisions from your conversation are used within that project. For your next project, save standards in Production style &amp; skills in Settings, or choose from fixes you checked in an export.'],
     ['Footage','Footage linked from your PC is not uploaded. The AI PD then reads cut details and captions, but cannot see the picture.'],
-    ['Export','Exporting on the server requires uploaded footage. To keep footage on your PC only, you need to install a separate renderer.']
+    ['Export','Install the local renderer to export on your computer without uploading your footage. For a server export, upload the originals first.'],
+    ['Roadmap','<strong>Now:</strong> We’re making it easier to link footage, edit and export on your own computer.<br><strong>Next:</strong> We plan to improve server exports in stages.']
   ];
   return '<section class="facts"><h2>'+(ko?'시작하기 전에':'Before you start')+'</h2><div><dl>'+
     rows.map(([name,body])=>'<div><dt>'+name+'</dt><dd>'+body+'</dd></div>').join('')+

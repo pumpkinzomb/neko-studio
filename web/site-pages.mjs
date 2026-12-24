@@ -23,7 +23,7 @@ const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cur
 // The home pair has no file: google-entry.mjs renders it per request (sign-in nonce), with homeHead().
 const home=pair('/','/en/');
 export const sitePages=[
-  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-24'})),
+  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-25'})),
   ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-24'}))),
   ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-24'})),
 ];
