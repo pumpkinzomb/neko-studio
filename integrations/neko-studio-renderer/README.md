@@ -22,6 +22,10 @@ Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 렌더**�
 결과는 `~/Movies/Neko Studio/<프로젝트>/<템플릿>-<날짜-시각>.mp4`로 저장하고 기존 파일을 덮어쓰지 않는다.
 결과를 업로드하지 않는다. 서버에는 파일 이름, 크기, 해시, PC 안 경로(홈은 `~`)와 재생 링크만 보낸다.
 
+출력이 끝나면 어느 타임라인 버전으로 만들었는지 이 PC에만 적어 둔다(`exports.mjs`). 버전은 서버가 저장된 타임라인과 작업을
+대조해 같을 때만 알려 주며, 저장하지 않은 편집이면 비워 둔다. 같은 Mac의 MCP 브리지(`local_screening`)가 이 기록과 파일 내용
+해시로 출력을 찾아 선택 창 없이 연다. 이 기능 전에 만든 출력에는 기록이 없어 계속 선택 창에서 고른다.
+
 ## Studio에서 결과 재생
 `serve`는 127.0.0.1의 임의 포트에서 자기가 만든 결과만 파일별 임의 토큰으로 6시간 동안 내준다(`results.mjs`). Studio 편집기의
 PC 작업 줄에서 **재생**을 누르면 그 링크를 검수 플레이어로 연다. 요청은 Studio 출처(`Origin`)가 있어야 하고 `Host`는
@@ -53,6 +57,7 @@ PC 작업 줄에서 **재생**을 누르면 그 링크를 검수 플레이어로
 | `~/.cache/neko-studio-renderer/media/` | 서버 미디어 캐시. 이름이 내용 해시이며 받을 때 검증 | `NEKO_RENDERER_CACHE` |
 | `~/Movies/Neko Studio/` | 결과 | `NEKO_RENDERER_OUTPUT` |
 | `~/.config/neko-studio-renderer/results.json` | 재생 링크 토큰과 포트(0600) | `NEKO_RENDERER_HOME` |
+| `~/.config/neko-studio-renderer/exports/<프로젝트>/` | 출력마다 하나씩: 어느 타임라인 버전으로 만들었는지, 파일 위치, 내용 해시, 완료 시각(0600) | `NEKO_RENDERER_HOME` |
 | `~/Library/LaunchAgents/app.nekostudio.renderer.plist`, `~/Library/Logs/neko-studio-renderer/` | 자동 시작, 로그 | `install-agent` 다시 실행 |
 
 로그인·토큰 갱신·잠금 코드는 [MCP 브리지](../neko-studio-mcp-bridge/bridge.mjs)와 같다. 연결은 Studio 설정 › MCP 연결에

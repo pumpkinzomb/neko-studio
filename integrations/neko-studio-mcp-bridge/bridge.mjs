@@ -454,11 +454,14 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
         const {screening}=await import('./local-review.mjs');
         try{
           let find;
+          const {findExport}=await import('../neko-studio-renderer/exports.mjs');
+          const {paths}=await import('../neko-studio-renderer/renderer.mjs');
+          const findRender=(project,revision)=>findExport(paths(),{project,revision,studio:new URL(creds.resource).origin});
           if(['speech','dialogue'].includes(args.mode)){
             const [media]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
             find=await linkedFinder(media?.result?.structuredContent?.linkedSources);
           }
-          const content=await screening(args,read.result.structuredContent,choose,undefined,find);
+          const content=await screening(args,read.result.structuredContent,choose,undefined,find,findRender);
           return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
         }catch{return fail(-32602,'Check revision, selection, clip size and offline dependencies. No review confirmed.')}
       }

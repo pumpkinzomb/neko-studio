@@ -20,7 +20,8 @@ share the project list via `media_list.linkedSources`, separate from uploaded me
 Linking is the consent to read: `local_source_scan`, `local_reference_match` (the original) and
 `local_screening` (speech and dialogue) then find the file in the project folder by content hash
 and open no dialog. An unbound project, a moved or changed file, or an unregistered ID falls back
-to the native dialog. The reference edit and rendered exports are always selected there.
+to the native dialog. A reference edit is read the same way when it is itself linked and passed as
+`reference_contentId`; otherwise it is selected there.
 
 If `registered` is null, check that list before registering the returned ID with
 `project_source_register`. Do not repeat the file operation. Older projects with no recorded
@@ -29,9 +30,16 @@ IDs need an initial link; an existing timeline continues to work without registr
 ## Local screening (optional, macOS)
 
 With local projects enabled, edit scope and a restarted bridge, local_screening reads
-the current timeline revision before reading any file. Frame mode opens a native file picker and returns
-up to six stills from the chosen composite to the connected agent. Check that it is
-the right render; selecting a file is not revision proof. Requires ffmpeg on PATH.
+the current timeline revision before reading any file. Frame and blind_viewer modes use the newest
+render made on this Mac from exactly that revision, without a dialog, after checking its bytes
+against the record the renderer kept. The result names it under `export`: name, revision,
+completion time, format and whether it is a preview. A native file picker opens when there is no
+such render: it was made before revisions were recorded (update Studio and the renderer, then
+render again), from unsaved edits, another revision or a range only, with another soundtrack, or
+the file was moved or changed. Exports downloaded from the server are not recorded either.
+Frame mode returns
+up to six stills from the composite to the connected agent. Without `export` in the result, check
+that it is the right render; selecting a file is not revision proof. Requires ffmpeg on PATH.
 
 For speech and dialogue, language defaults to auto per recognition window.
 Pass a Whisper code (e.g. ko, en, ja, zh, es) for short clips or known languages.

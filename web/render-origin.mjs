@@ -33,6 +33,17 @@ export function originOf(job,hash){
  return {version:1,project:job.sessionId,hash,output:settings(job.look?.output),createdAt:new Date().toISOString(),
   ...(scope?{scope}:{cut:cutDigest({...job.look,clips:job.shots,transitions:job.transitions}),...(edit?{edit}:{})})};
 }
+/** What a render shows of the footage; captions and sound can be restyled per platform. */
+const footage=shots=>JSON.stringify(shots.map(s=>[s.path,s.startMs,s.durationMs,number(s.rate,1)]));
+/**
+ * The saved revision a job on the creator's own computer was made from, or null when that is not proven:
+ * unsaved edits, another version, or a changed soundtrack. `claim` is the editor's digest of its draft.
+ */
+export function renderedRevision(job,claim,{revision,data}={}){
+ if(!revision||!data||!HASH.test(claim?.edit??'')||job.music!==undefined||job.normalize===true)return null;
+ if(claim.edit!==sha(printKey(data,settings(job.look?.output)))||footage(job.shots)!==footage(data.clips))return null;
+ return job.look?.style!=='plain'||cutDigest({...job.look,clips:job.shots,transitions:job.transitions})===draftCut(data)?revision:null;
+}
 const base=async(root,id)=>path.join(await realpath(root),'.working_dir',id);
 export async function saveOrigin(root,job,name,file){
  const folder=path.join(await base(root,job.sessionId),FOLDER);

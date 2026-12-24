@@ -8,6 +8,7 @@ import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fetchToCache, findInFolders, mediaId, MediaError} from '../media.mjs';
 import {checkRecipe, displayPath, publishUnique, runJob, safeName} from '../run.mjs';
+import {findExport} from '../exports.mjs';
 import {createResultServer, parseRange} from '../results.mjs';
 import {agentPaths, agentPlist, installAgent, uninstallAgent} from '../launch-agent.mjs';
 import {folders, paths, serve} from '../renderer.mjs';
@@ -242,7 +243,7 @@ describe('serve', () => {
       if (req.url === '/api/render-device/claim') {
         if (claimed) return send(204);
         claimed = true;
-        return send(200, {job: {id: 'aaaaaaaaaaaaaaaa', projectId: 'p1', projectName: 'Demo', label: 'none', media: [{id}], recipe: {version: 1, job: {shots: [{path: id}]}}, leaseMs: 120000}});
+        return send(200, {job: {id: 'aaaaaaaaaaaaaaaa', projectId: 'p1', projectName: 'Demo', label: 'none', media: [{id}], recipe: {version: 1, timelineRevision: 7, job: {shots: [{path: id}]}}, leaseMs: 120000}});
       }
       if (req.url.endsWith('/heartbeat')) return send(200, {status: 'rendering', leaseMs: 120000});
       if (req.url.endsWith('/complete')) { seen.push(['result', body.filename]); return send(200, {status: 'done'}); }
@@ -263,6 +264,12 @@ describe('serve', () => {
     assert.deepEqual(seen[0], ['refresh', 'nkr_' + '9'.repeat(64)]);
     assert.deepEqual(seen.map((s) => s[0]).filter((u) => u.startsWith('/api')).slice(0, 2), ['/api/render-device/claim', '/api/render-device/jobs/aaaaaaaaaaaaaaaa/heartbeat']);
     assert.match(seen.find((s) => s[0] === 'result')[1], /^none-\d{8}-\d{6}\.mp4$/);
+    // The finished file is on record as revision 7 of this Studio, and only that.
+    const wanted = {project: 'p1', revision: 7, studio: origin};
+    assert.equal((await findExport(p, wanted)).name, seen.find((s) => s[0] === 'result')[1]);
+    for (const other of [{revision: 6}, {revision: undefined}, {project: 'p2'}, {studio: 'https://other.example'}]) assert.equal(await findExport(p, {...wanted, ...other}), null);
+    const [note] = await readdir(path.join(home, 'exports', 'p1'));
+    assert.equal((await stat(path.join(home, 'exports', 'p1', note))).mode & 0o777, 0o600);
     const creds = JSON.parse(await readFile(p.credentials, 'utf8'));
     assert.equal(creds.accessToken, token);
     assert.equal(creds.refreshToken, 'nkr_' + '3'.repeat(64));

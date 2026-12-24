@@ -126,6 +126,8 @@ def main():
             from .local_render import media_id
             if media_id(files[0]) != request['content']:
                 raise ValueError('Selected original does not match')
+            if request.get('edit_content') and media_id(files[1]) != request['edit_content']:
+                raise ValueError('Selected edit does not match')
         result = match(*files, request.get('start_ms', 0), request.get('duration_ms', SEARCH))
         if request.get('content'):
             result['content'] = request['content']

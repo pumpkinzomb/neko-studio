@@ -1,6 +1,8 @@
 """Needs numpy, and ffmpeg for the decoded case."""
+import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from agent_runtime import reference_match as r
+from agent_runtime.local_render import media_id
 
 
 def scene(seed, count, drift=True):
@@ -56,6 +59,18 @@ class Decoded(unittest.TestCase):
             self.assertIn('unplaced', part['shots'][0])
             with self.assertRaises(ValueError):
                 r.match(root / 'raw.mp4', root / 'edit.mp4', 999999)
+
+
+class Identity(unittest.TestCase):
+    def test_refuses_an_edit_other_than_the_named_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'raw.mp4').write_bytes(b'raw')
+            (root / 'edit.mp4').write_bytes(b'edit')
+            request = {'original': str(root / 'raw.mp4'), 'edit': str(root / 'edit.mp4'),
+                       'content': media_id(root / 'raw.mp4'), 'edit_content': media_id(root / 'raw.mp4')}
+            done = subprocess.run([sys.executable, '-m', 'agent_runtime.reference_match'], input=json.dumps(request), capture_output=True, text=True)
+            self.assertEqual((done.returncode, json.loads(done.stdout)), (2, {'error': 'Selected edit does not match'}))
 
 
 if __name__ == '__main__':

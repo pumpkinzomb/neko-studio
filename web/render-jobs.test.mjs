@@ -10,6 +10,8 @@ import {fileURLToPath} from 'node:url';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
 import {createPgAuthStore} from './db/stores.mjs';
 import {createPgRenderStore, MAX_ATTEMPTS, MAX_OPEN_JOBS, RENDER_LEASE_MS} from './db/render-store.mjs';
+import {editDigest} from './edit-review.mjs';
+import {makeJob} from './src/manualModel';
 import {checkResult, createRenderJobs, mediaId, prepareJob} from './render-jobs.mjs';
 import {checkAccess} from './mcp-auth-store.mjs';
 
@@ -188,7 +190,7 @@ test('the render scope stands alone', () => {
 });
 
 /** Account server routes for render jobs over a real database, with a controllable clock. */
-async function setup() {
+async function setup({readDraft} = {}) {
   const base = await workFolder();
   const pg = await freshDatabase();
   cleanup.push(() => pg.drop());
@@ -198,7 +200,7 @@ async function setup() {
   const auth = createPgAuthStore(pg.db, {now});
   const renders = createPgRenderStore(pg.db, {now});
   const signed = [];
-  const routes = createRenderJobs({registerSources:(account,id,ids)=>pg.stores.forAccount(account).sources.register(id,ids),readSources:(account,id)=>pg.stores.forAccount(account).sources.list(id),readDraft:async (account,id)=>({data:account==='alice'&&id==='p1'?{clips:[{path:DEVICE}]}:null}), renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
+  const routes = createRenderJobs({registerSources:(account,id,ids)=>pg.stores.forAccount(account).sources.register(id,ids),readSources:(account,id)=>pg.stores.forAccount(account).sources.list(id),readDraft:readDraft??(async (account,id)=>({data:account==='alice'&&id==='p1'?{clips:[{path:DEVICE}]}:null})), renders, auth, now, claimPollMs: 50, workHome: (n) => path.join(base, n, 'work'),
     signMedia: (account, project, file) => { signed.push([account, project, file]); return `http://127.0.0.1:9/media/${account}?session=${project}&path=${encodeURIComponent(file)}`; }});
   const server = createServer((req, res) => {
     const url = new URL(req.url, ORIGIN);
@@ -304,6 +306,22 @@ describe('render job API', () => {
     expect(result.json.sources.ids).toEqual([DEVICE]);
     expect((await pending).json).toEqual({port:53210,token:result.json.sources.token,ids:[DEVICE]});
     expect((await claim(pc,0)).status).toBe(204);
+  });
+  it('tells the render PC which saved revision a job shows, only when that is proven', async () => {
+    const output = {fps: 30, resolution: 720, quality: 'high'};
+    const draft = {version: 1, heading: '', overlays: [], clips: [{id: 'a', path: DEVICE, name: 'a', startMs: 0, durationMs: 2000, fit: true, focusX: .5, cues: []}]};
+    const {call, grant} = await setup({readDraft: async () => ({revision: 5, data: draft})});
+    const pc = await grant('alice', ['render']);
+    const sent = async (edited) => {
+      const body = {label: 'none', job: makeJob('p1', edited, 'none', output), origin: {edit: editDigest(edited, output)}, timelineRevision: 9};
+      const made = await call('/api/render-jobs', {method: 'POST', body});
+      expect(made.status).toBe(201);
+      const {recipe, id} = (await call('/api/render-device/claim', {method: 'POST', body: {}, token: pc.tokens.access_token})).json.job;
+      await call('/api/render-jobs/' + id + '/cancel', {method: 'POST'});
+      return recipe;
+    };
+    expect(await sent(draft)).toMatchObject({version: 1, timelineRevision: 5});
+    expect(await sent({...draft, heading: 'Not saved yet'})).not.toHaveProperty('timelineRevision');
   });
   it('queues a job, hands it to the render PC of the same account only, and records the result', async () => {
     const {call, grant, signed, upload} = await setup();

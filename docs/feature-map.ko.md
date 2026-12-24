@@ -88,7 +88,8 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 
 맥의 로컬 브리지에서 인식할 때:
 
-- 조건: macOS, 브리지 로그인(편집 권한), `enable-local-projects`, `uv`, Python 3.12, FFmpeg, 미리 받은 faster-whisper 모델. 인식은 오프라인으로 실행되고 프로젝트 폴더에 연결한 원본은 내용 해시로 찾아 선택 창 없이 읽는다([`linkedFile`](../integrations/neko-studio-mcp-bridge/local-media.mjs)). 찾지 못하거나 출력 영상을 고를 때는 맥의 선택 창이 열린다.
+- 조건: macOS, 브리지 로그인(편집 권한), `enable-local-projects`, `uv`, Python 3.12, FFmpeg, 미리 받은 faster-whisper 모델. 인식은 오프라인으로 실행되고 프로젝트 폴더에 연결한 원본은 내용 해시로 찾아 선택 창 없이 읽는다([`linkedFile`](../integrations/neko-studio-mcp-bridge/local-media.mjs)). 찾지 못하면 맥의 선택 창이 열린다.
+- 출력 확인(`frames`, `blind_viewer`): 이 Mac에서 요청한 버전으로 렌더한 파일을 기록과 내용 해시로 찾아 선택 창 없이 연다([`findExport`](../integrations/neko-studio-renderer/exports.mjs)). 여러 개면 가장 최근 것을 쓰고 결과에 이름과 완료 시각을 적는다. 기록이 없는 예전 출력, 저장하지 않은 편집의 출력, 바뀐 파일, 서버에서 내려받은 파일은 선택 창에서 고른다.
 - 컷에 넣은 구간은 `local_screening`의 `speech`로 원본 72초씩 인식하고 `nextOffsetMs`로 이어 간다([`screening`](../integrations/neko-studio-mcp-bridge/local-review.mjs), [`scan`](../agent_runtime/speech_review.py)). 서버에 저장된 타임라인이 필요하다.
 - 컷에 넣기 전의 원본은 프로젝트에 등록한 뒤 `local_source_scan`의 `speech`로 24초씩 듣는다([`scanOriginal`](../integrations/neko-studio-mcp-bridge/local-source.mjs)).
 - 이미 있는 자막과 대조할 때는 `local_screening`의 `dialogue`를 쓴다. 대조 결과를 `timeline_read`의 `caption_check`로 보내면 그 문장은 Studio로 간다.
@@ -206,7 +207,7 @@ PC의 원본과 렌더 결과, 게시한 영상, 서버 백업은 프로젝트 �
 | --- | --- | --- |
 | 브라우저 | 계정 전체 | 위 세션 규칙 |
 | 원격 MCP·브리지 | `read`, `edit`. 프로젝트를 골라 제한할 수 있다 | 접근 토큰 1시간(수동 토큰 7일), 갱신 토큰 30일([`TOKEN_TTL_MS`](../web/mcp-auth-store.mjs)). 해제하면 다음 요청부터 거절 |
-| 로컬 원본 도구 | `edit` 권한, 맥에서 `enable-local-projects`, 파일 선택 창 | `disable-local-projects` |
+| 로컬 원본 도구 | `edit` 권한, 맥에서 `enable-local-projects`. 프로젝트에 연결한 원본과 기록된 출력이 아니면 파일 선택 창 | `disable-local-projects` |
 | 렌더러 | `render` 하나. `read`·`edit`와 섞을 수 없다 | MCP 연결 화면에서 해제 |
 | 채널 | 플랫폼별 게시 권한 | 채널 연결에서 해제. Meta 권한은 Meta에서도 철회 |
 

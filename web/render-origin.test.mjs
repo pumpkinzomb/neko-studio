@@ -4,7 +4,9 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {makeJob} from './src/manualModel';
 import {editDigest} from './edit-review.mjs';
-import {originIssue,originOf,readOrigin,saveOrigin} from './render-origin.mjs';
+import {localRecorder} from './cut-route.mjs';
+import {findExport} from '../integrations/neko-studio-renderer/exports.mjs';
+import {originIssue,renderedRevision,originOf,readOrigin,saveOrigin} from './render-origin.mjs';
 
 const output={fps:30,resolution:720,quality:'high'},hash='a'.repeat(64);
 const clip=(id,extra={})=>({id,path:'uploads/'+id+'.mp4',name:id,startMs:0,durationMs:2000,fit:true,focusX:.5,cues:[],...extra});
@@ -32,6 +34,33 @@ it('refuses other cuts, partial renders and other formats',()=>{
  expect(issue({...job(draft),music:{path:'uploads/a.mp4',startMs:0}})).toBe('other_format');
  for(const origin of [undefined,{},{edit:'nope'},{edit:7}])expect(issue({...job(draft),origin})).toBe('no_record');
  expect(originIssue(null,draft)).toBe('no_record');
+});
+it('proves which saved revision a render on this computer shows, in any format',()=>{
+ const saved={revision:4,data:draft},proven=(request,s=saved)=>renderedRevision(request,request.origin,s);
+ for(const target of ['none','shorts'])expect(proven(job(draft,target))).toBe(4);
+ expect(proven({...job(draft),preview:true})).toBe(4);
+ const changed=structuredClone(draft);changed.clips[1].zoom=1.3;
+ const moved=structuredClone(draft);moved.clips[1].startMs=500;
+ // Unsaved edits, a stale save, a claim about other footage, a replaced soundtrack, nothing saved, no claim.
+ for(const target of ['none','shorts']){
+  expect(proven(job(changed,target))).toBe(null);
+  expect(proven({...job(moved,target),origin:{edit:editDigest(draft,output)}})).toBe(null);
+ }
+ expect(proven({...job(changed),origin:{edit:editDigest(draft,output)}})).toBe(null);
+ expect(proven({...job(draft),music:{path:'uploads/a.mp4',startMs:0}})).toBe(null);
+ for(const s of [{},{revision:0,data:{}}])expect(proven(job(draft),s)).toBe(null);
+ expect(proven({...job(draft),origin:undefined})).toBe(null);
+});
+it('records a render of the personal Mac Studio against the draft saved when it started',async()=>{
+ const root=await mkdtemp(path.join(tmpdir(),'local-origin-')),p={home:path.join(root,'renderer')},studio='http://localhost:4173';
+ try{
+  await mkdir(path.join(root,'.working_dir/p1/exports'),{recursive:true});
+  await writeFile(path.join(root,'.working_dir/p1/exports/cut-x.mp4'),'video');
+  const record=await localRecorder(root,job(draft),async()=>({revision:4,data:draft}),studio,p);
+  await record('cut-x.mp4');
+  expect(await findExport(p,{project:'p1',revision:4,studio})).toMatchObject({name:'cut-x.mp4',format:'none',preview:false});
+  expect(await findExport(p,{project:'p1',revision:5,studio})).toBe(null);
+ }finally{await rm(root,{recursive:true})}
 });
 it('keeps the record inside its project and trusts no moved, linked or damaged one',async()=>{
  const root=await mkdtemp(path.join(tmpdir(),'origin-')),at=(...p)=>path.join(root,'.working_dir',...p);

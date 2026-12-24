@@ -14,6 +14,8 @@ import path from 'node:path';
 import {after, before, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {mediaId} from '../media.mjs';
+import {findExport} from '../exports.mjs';
+import {screening} from '../../neko-studio-mcp-bridge/local-review.mjs';
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 const RENDERER = fileURLToPath(new URL('../renderer.mjs', import.meta.url));
@@ -94,7 +96,12 @@ it('renders a server upload plus a device-linked file on this PC', {timeout: 300
     transitions: [{type: 'cut', durationMs: 0}],
     look: {style: 'plain', heading: '', safe: {top: .05, bottom: .05, left: .04, right: .04}, output: {resolution: 720, fps: 24, quality: 'standard'}, layers: []}};
   const browser = (route, init = {}) => fetch(studio.origin + route, {...init, headers: {cookie: studio.cookie, origin: studio.origin, 'content-type': 'application/json', ...init.headers}});
-  const created = await browser('/api/render-jobs', {method: 'POST', body: JSON.stringify({label: 'none', job})});
+  // The same cut is saved as revision 1, and the editor sends the digest of its draft along.
+  const draft = {version: 1, heading: '', overlays: [], clips: job.shots.map((s, i) => ({...s, id: 'c' + i, name: 'c' + i, focusX: .5}))};
+  const stored = await browser('/api/studio-timeline', {method: 'PUT', body: JSON.stringify({session: 'demo-short', revision: 0, data: draft})});
+  assert.equal(stored.status, 200, await stored.clone().text());
+  const {editDigest} = await import('../../../web/edit-review.mjs');
+  const created = await browser('/api/render-jobs', {method: 'POST', body: JSON.stringify({label: 'none', job, origin: {edit: editDigest(draft, job.look.output)}})});
   assert.equal(created.status, 201, await created.clone().text());
   const {job: queued} = await created.json();
 
@@ -114,6 +121,16 @@ it('renders a server upload plus a device-linked file on this PC', {timeout: 300
   const video = probe.streams.find((s) => s.codec_type === 'video');
   assert.equal(video.height, done.result.height);
   assert.ok(Math.abs(Number(probe.format.duration) - 2) < 0.3, 'duration ' + probe.format.duration);
+  // The bridge opens this very file for revision 1 without a dialog, and nothing for revision 2.
+  const shown = [], p = {home: env.NEKO_RENDERER_HOME};
+  const look = (revision) => screening({project_id: 'demo-short', revision, mode: 'frames', times_ms: [500]}, {status: 'ok', revision, totalMs: 2000, clips: []},
+    async () => { throw Error('dialog'); }, async (cmd, args) => { shown.push(args[args.indexOf('-i') + 1]); return execFileSync(ffmpeg, args); }, undefined,
+    (project, wanted) => findExport(p, {project, revision: wanted, studio: studio.origin}));
+  const screened = await look(1);
+  assert.equal(path.basename(shown[0]), done.result.filename);
+  assert.deepEqual([...Buffer.from(screened[1].data, 'base64').subarray(0, 2)], [0xff, 0xd8]);
+  assert.equal(JSON.parse(screened.at(-1).text).export.revision, 1);
+  await assert.rejects(look(2), /dialog/);
   // The server upload was verified into the content-addressed cache.
   const cached = (await mediaId(path.join(uploads,'clip.mp4'))).slice(6);
   const cache = path.join(dir,'cache');

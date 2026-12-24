@@ -726,7 +726,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      const body=jobFor(p,previewResolution);
      const problem=renderLookProblem(JSON.parse(JSON.stringify(body)));
      if(problem)throw Error(t('PC 렌더러가 읽을 수 없는 편집 설정이에요','The PC renderer cannot read this edit setting')+' · '+problem);
-     try{await pc.create(previewResolution?"preview":p,body)}catch(e){throw Error(createError(e,t))}
+     try{await pc.create(previewResolution?"preview":p,body,await originOf(draft,output))}catch(e){throw Error(createError(e,t))}
    }
  }catch(e){fail(e instanceof Error?e.message:String(e))}finally{status('')}}
  function exportRecipe(){
@@ -753,7 +753,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(clips.some(x=>!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
  if(local&&(body.shots.some(s=>!s.path.startsWith('local/'))||body.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/'))))
    throw Error(t('로컬 출력은 모든 소스를 기기 파일로 연결하세요.','Link all sources locally to render.'));
- const payload=local?{...body,handle:grant.current.key===grantKey?grant.current.handle:undefined}:{...body,origin:await originOf(draft,output)};
+ const origin=await originOf(draft,output);
+ const payload=local?{...body,origin,handle:grant.current.key===grantKey?grant.current.handle:undefined}:{...body,origin};
  const response=await fetch(local?'/api/local-render':'/api/cut',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
  const data=await response.json().catch(()=>null);
  if(local){

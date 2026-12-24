@@ -5,7 +5,7 @@ import {select} from './local-media.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const reviewTool={
  name:'local_screening',
- description:'Mac, local opt-in. blind_viewer: in a fresh context share only 6 sampled frames and up to 12s mono audio from a selected export at offset_ms, no pitch or source notes. Not proof of full screening. Speech and dialogue read the clip original without a dialog when it is linked in the bound project folder, otherwise a native selection opens: offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues). frames: up to 6 actual composite frames of a rendered MP4 at output times. Exports are always a native selection, since a local render does not record its revision. Returns transcript or images to this agent, not Studio. Never edits. Verify the selected export is the current cut.',
+ description:'Mac, local opt-in. blind_viewer: in a fresh context share only 6 sampled frames and up to 12s mono audio from an export at offset_ms, no pitch or source notes. Not proof of full screening. Speech and dialogue read the clip original without a dialog when it is linked in the bound project folder, otherwise a native selection opens: offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues). frames: up to 6 actual composite frames of a rendered MP4 at output times. frames and blind_viewer use the newest render made on this Mac from exactly this revision, checked byte for byte, without a dialog; the result names it under export (name, revision, completedAt, format, preview). Otherwise a native selection opens: renders made before revisions were recorded, of an unsaved or other revision, of a range only, or changed since. Returns transcript or images to this agent, not Studio. Never edits. When the result has no export field, verify the selected export is the current cut.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','revision','mode'],properties:{
   project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$'},
   revision:{type:'integer',minimum:1}, mode:{enum:['dialogue','speech','frames','blind_viewer'],type:'string'},
@@ -24,7 +24,7 @@ export function run(cmd,args,input){
   child.stdin.on('error',()=>{});child.stdin.end(input);
  });
 }
-export async function screening(args,t,choose=select,execute=run,find=async()=>null){
+export async function screening(args,t,choose=select,execute=run,find=async()=>null,findRender=async()=>null){
  const {project_id:id,mode,times_ms:times,clip_id}=args;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(id)||
     t?.status!=='ok'||!Number.isSafeInteger(args.revision)||t.revision!==args.revision)throw Error('revision');
@@ -37,7 +37,9 @@ export async function screening(args,t,choose=select,execute=run,find=async()=>n
   const points=blind?[...new Set(Array.from({length:6},(_,i)=>start+Math.floor(length*(i+.5)/6)))]:times;
   if(!Array.isArray(points)||!points.length||points.length>6||
      !points.every(ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<t.totalMs))throw Error('times');
-  const file=await choose(id,blind?'Share selected export frames and up to 12s audio with agent':'Share selected export frames with agent');
+  const made=await findRender(id,args.revision);
+  const shown=made&&{name:made.name,revision:made.revision,completedAt:made.completedAt,format:made.format,preview:made.preview,verified:true};
+  const file=made?.file??await choose(id,blind?'Share selected export frames and up to 12s audio with agent':'Share selected export frames with agent');
   if(!/\.mp4$/i.test(file))throw Error('export');
   const content=[];
   for(const ms of points){
@@ -45,7 +47,7 @@ export async function screening(args,t,choose=select,execute=run,find=async()=>n
     '-ss',String(ms/1000),'-i',file,'-frames:v','1','-vf','scale=960:540:force_original_aspect_ratio=decrease',
     '-f','image2pipe','-c:v','mjpeg','pipe:1']);
    if(!image.length)throw Error('decode');
-   content.push({type:'text',text:ms+' ms · selected export, revision unverified'},
+   content.push({type:'text',text:ms+' ms · '+(shown?'export of revision '+shown.revision+', file verified':'selected export, revision unverified')},
     {type:'image',mimeType:'image/jpeg',data:image.toString('base64')});
   }
   if(blind){
@@ -54,9 +56,10 @@ export async function screening(args,t,choose=select,execute=run,find=async()=>n
    if(wav.length<80)throw Error('audio unavailable');
    content.push({type:'text',text:JSON.stringify({startMs:start,endMs:start+length,
      nextOffsetMs:start+length<t.totalMs?start+length:null,reviewed:false,
-     note:'Sample only. Report expectation, payoff, confusion or attention loss with output times; no signoff. Export identity unverified.'})},
+     note:'Sample only. Report expectation, payoff, confusion or attention loss with output times; no signoff.'+(shown?'':' Export identity unverified.'),...(shown?{export:shown}:{})})},
      {type:'audio',mimeType:'audio/wav',data:wav.toString('base64')});
   }
+  if(shown&&!blind)content.push({type:'text',text:JSON.stringify({export:shown})});
   return content;
  }
  const clip=t.clips.find(c=>c.id===clip_id);

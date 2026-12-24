@@ -20,7 +20,7 @@
 | id | 16자리 hex |
 | account_id, project_id | 소유 계정, 프로젝트(세션) |
 | label | 출력 템플릿 이름(shorts, reels, none …) |
-| recipe | `{version:1, job}`. 로컬 지시서와 같은 형식. 서버가 미디어 경로를 모두 `local/<hash><ext>`로 바꿔 저장 |
+| recipe | `{version:1, job}`. 로컬 지시서와 같은 형식. 서버가 미디어 경로를 모두 `local/<hash><ext>`로 바꿔 저장. 저장된 타임라인과 같은 편집임이 확인되면 `timelineRevision`이 붙고, 렌더러가 PC의 `exports/` 기록에 옮긴다 |
 | media | `[{id, source:'server', path, bytes} \| {id, source:'device'}]` |
 | status | queued → claimed → rendering → done / failed / canceled |
 | stage, done, total | 진행률(렌더러 heartbeat) |
@@ -80,7 +80,7 @@
 
 브라우저(로그인 세션, 같은 출처):
 - `GET /api/render-jobs?project=<id>` → `{online, devices:[{id,name,lastSeenAt,online,busy}], jobs:[…]}`
-- `POST /api/render-jobs` `{label, job}` → 201 `{job}`
+- `POST /api/render-jobs` `{label, job, origin?:{edit}}`(`edit`: 편집본 해시, 저장된 타임라인과 대조) → 201 `{job}`
 - `POST /api/render-jobs/:id/cancel` → `{job}`
 
 ## 렌더러

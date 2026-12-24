@@ -34,7 +34,7 @@ import {
 } from './server-lib.mjs';
 
 import {createMotion} from './motion.mjs';
-import {validateCut, renderCut, localAllowed, createLocalRenderer} from './cut-route.mjs';
+import {validateCut, renderCut, localAllowed, localRecorder, createLocalRenderer} from './cut-route.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(process.env.VIMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
@@ -230,7 +230,9 @@ const server = createServer(async (request, response) => {
             broadcast({type:'render_stage',stage},body.sessionId);
           };
           notify('start');
+          const record = local && await localRecorder(repoRoot,body,id=>stores.edits('timeline').read(id),url.origin);
           const result = await (local?renderLocal:renderCut)(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath),i=>notify(i?'shot':'encode',i));
+          if (record) await record(result.name).catch(() => {});
           broadcast({type:'render_stage',stage:null},body.sessionId);
           return sendJson(response,200,result);
         } catch {

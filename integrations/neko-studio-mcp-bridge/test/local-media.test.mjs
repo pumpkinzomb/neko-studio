@@ -9,6 +9,7 @@ import {createForwarder} from '../bridge.mjs';
 import {linkedFile,localMedia} from '../local-media.mjs';
 import {matchReference,scanOriginal} from '../local-source.mjs';
 import {screening} from '../local-review.mjs';
+import {findExport,recordExport} from '../../neko-studio-renderer/exports.mjs';
 import {mediaId} from '../../neko-studio-renderer/media.mjs';
 
 const never=async()=>{throw Error('dialog opened')};
@@ -85,11 +86,92 @@ it('scans, matches and transcribes a linked original with no dialog, else asks o
   await assert.rejects(scanOriginal(scan,media,choose,async()=>Buffer.from('{"contentId":"local/other","mode":"survey"}'),find));
 });
 
-it('keeps exports with the dialog: nothing local ties a render to a revision',async()=>{
-  let asked=0;
-  await screening({project_id:'p',revision:1,mode:'frames',times_ms:[0]},{status:'ok',revision:1,totalMs:1000,clips:[]},
-    async()=>{asked++;return '/render.mp4'},async()=>Buffer.from('x'),never);
-  assert.equal(asked,1);
+const STUDIO='https://studio.example';
+/** Screens `revision` of project p; returns what was opened, how often the dialog came up, and the reply. */
+async function screen(p,revision,mode='frames',studio=STUDIO){
+  let asked=0,opened;
+  const out=await screening({project_id:'p',revision,mode,...(mode==='frames'?{times_ms:[0]}:{})},{status:'ok',revision,totalMs:1000,clips:[]},
+    async()=>{asked++;return '/picked.mp4'},async(cmd,args)=>{opened=args[args.indexOf('-i')+1];return Buffer.alloc(100)},undefined,
+    (project,wanted)=>findExport(p,{project,revision:wanted,studio}));
+  const last=out.filter(x=>x.type==='text').at(-1).text;
+  return {asked,opened,out,export:last.startsWith('{')?JSON.parse(last).export:undefined};
+}
+async function rendered(p,root,name,revision,at,extra={}){
+  const file=path.join(root,'Exports',name);
+  await writeFile(file,'video '+name);
+  await recordExport(p,{project:'p',studio:STUDIO,revision,format:'none',file,...extra},()=>Date.parse(at));
+  return file;
+}
+
+it('opens the one verified export of the requested revision without a dialog and says which it is',async t=>{
+  const {base,p,root}=await project(t);
+  const file=await rendered(p,root,'none-1.mp4',3,'2026-12-25T01:00:00Z');
+  for(const mode of ['frames','blind_viewer']){
+    const seen=await screen(p,3,mode);
+    assert.deepEqual([seen.asked,seen.opened],[0,file]);
+    assert.deepEqual(seen.export,{name:'none-1.mp4',revision:3,completedAt:'2026-12-25T01:00:00.000Z',format:'none',preview:false,verified:true});
+    assert.ok(!JSON.stringify(seen.out).includes(base));
+    assert.doesNotMatch(JSON.stringify(seen.out),/unverified/);
+  }
+});
+
+it('takes the newest of several exports of one revision and never one of another',async t=>{
+  const {p,root}=await project(t);
+  const newest=await rendered(p,root,'b.mp4',3,'2026-12-25T02:00:00Z');
+  const older=await rendered(p,root,'a.mp4',3,'2026-12-25T01:00:00Z');
+  await rendered(p,root,'c.mp4',4,'2026-12-25T03:00:00Z');
+  let seen=await screen(p,3);
+  assert.deepEqual([seen.asked,seen.opened,seen.export.name,seen.export.completedAt],[0,newest,'b.mp4','2026-12-25T02:00:00.000Z']);
+  // An edited newest file is skipped for the older one that still matches its record.
+  await writeFile(newest,'VIDEO b.mp4');
+  seen=await screen(p,3);
+  assert.deepEqual([seen.asked,seen.opened],[0,older]);
+  for(const revision of [2,5]){
+    seen=await screen(p,revision);
+    assert.deepEqual([seen.asked,seen.opened,seen.export],[1,'/picked.mp4',undefined]);
+  }
+});
+
+it('asks when an export has no record or no proven revision, is partial, foreign, changed or gone',async t=>{
+  const {base,p,root}=await project(t);
+  const dialog=async(revision,studio)=>assert.equal((await screen(p,revision,'frames',studio)).asked,1);
+  // Made before records existed: the file alone, however it is named, proves nothing.
+  await writeFile(path.join(root,'Exports/none-r1.mp4'),'old');
+  await dialog(1);
+  await rendered(p,root,'unsaved.mp4',undefined,'2026-12-25T01:00:00Z');
+  await rendered(p,root,'range.mp4',2,'2026-12-25T01:00:00Z',{partial:true});
+  await dialog(1);await dialog(2);
+  const file=await rendered(p,root,'good.mp4',3,'2026-12-25T01:00:00Z');
+  await dialog(3,'http://localhost:4174');
+  assert.equal((await screen(p,3)).asked,0);
+  await writeFile(file,'VIDEO good.mp4');
+  await dialog(3);
+  await rm(file);
+  await dialog(3);
+  // A link to the same bytes elsewhere is not the recorded file.
+  await writeFile(path.join(base,'copy.mp4'),'video good.mp4');
+  await symlink(path.join(base,'copy.mp4'),file);
+  await dialog(3);
+  await assert.rejects(findExport(p,{project:'../p',revision:3,studio:STUDIO}));
+});
+
+it('reads a reference edit without a dialog when it is linked too',async t=>{
+  const {p,root,file,id}=await project(t);
+  const edit=path.join(root,'Sources/their cut.mp4');
+  await writeFile(edit,'their cut');
+  const reference_contentId=await mediaId(edit),media={status:'ok',linkedSources:[id,reference_contentId]};
+  const find=(project,contentId)=>linkedFile(p,project,contentId,media.linkedSources);
+  let request;
+  const execute=async(cmd,argv,input)=>{request=JSON.parse(input);return Buffer.from(JSON.stringify({content:id,shots:[]}))};
+  const args={project_id:'p',contentId:id,reference_contentId};
+  const [part]=await matchReference(args,media,never,execute,find);
+  assert.deepEqual([request.original,request.edit,request.edit_content],[file,edit,reference_contentId]);
+  assert.equal(JSON.parse(part.text).reference,reference_contentId);
+  await assert.rejects(matchReference(args,{status:'ok',linkedSources:[id]},never,execute,find),/Invalid source/);
+  // Gone: ask, and still hand the expected hash to the matcher so another file is refused.
+  await rm(edit);
+  await matchReference(args,media,async()=>'/picked.mp4',execute,find);
+  assert.deepEqual([request.edit,request.edit_content],['/picked.mp4',reference_contentId]);
 });
 
 it('takes an explicit path with the same safety checks and never overwrites',async t=>{

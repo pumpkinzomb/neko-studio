@@ -14,6 +14,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {ReauthError, http, login as bridgeLogin, logout as bridgeLogout, readCredentials, refreshCredentials, validCredentials} from '../neko-studio-mcp-bridge/bridge.mjs';
 import {resolveProject,bind,unbind,ingest,projectRoot} from './projects.mjs';
 import {writePrivateJson} from './media.mjs';
+import {recordExport} from './exports.mjs';
 import {runJob} from './run.mjs';
 import {createResultServer} from './results.mjs';
 import {installAgent, uninstallAgent} from './launch-agent.mjs';
@@ -173,12 +174,12 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
   }
   const release = await singleInstance(p);
   const api = createApi(p.credentials);
+  const studio = new URL((await readCredentials(p.credentials)).resource).origin;
   let backoff = 1000;
   // Studio plays finished renders from this PC through 127.0.0.1 (results.mjs).
   let results = null;
   if (play) {
-    const creds = await readCredentials(p.credentials);
-    results = createResultServer({origin: new URL(creds.resource).origin, file: p.results, log: print});
+    results = createResultServer({origin: studio, file: p.results, log: print});
     try { await results.start(); } catch (e) { print('play links off: ' + e.message); results = null; }
   }
   print(`serving render jobs · studio ${runtime.studioRoot} · output ${p.output}` + (results ? ` · play links on 127.0.0.1:${results.port}` : ''));
@@ -205,7 +206,8 @@ export async function serve({p = paths(), studioRoot, python, once = false, wait
       const config = await readConfig(p);
       const scoped=await resolveProject(p,job.projectId,config.folders).catch(()=>({folders:[],projectUnavailable:true}));
       const outcome = await runJob(job, api, {...scoped, indexFile: p.index, cacheDir: p.cache, outputRoot: p.output,
-        studioRoot: runtime.studioRoot, python: runtime.python, signal, log: print, heartbeatMs, fetchImpl, results});
+        studioRoot: runtime.studioRoot, python: runtime.python, signal, log: print, heartbeatMs, fetchImpl, results,
+        recordExport: (entry) => recordExport(p, {...entry, studio})});
       print(`job ${job.id} ${outcome}`);
       if (once) return outcome === 'done' ? 0 : 1;
     }

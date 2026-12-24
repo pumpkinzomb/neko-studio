@@ -25,25 +25,27 @@ export const sourceTool={
 
 export const referenceTool={
  name:'local_reference_match',
- description:'Mac. Compares the registered original with an edited video made from it. The original is read without a dialog when it is linked in the bound project folder, otherwise a native selection opens; the edited video is always a native selection. Decodes both on this device and returns, per shot of the edit, the original time it matches or why it could not be placed. Pass the shots unchanged to reference_compare. Up to 1800000 ms of original per call. Evaluation evidence only, no frames or file names are returned.',
+ description:'Mac. Compares the registered original with an edited video made from it. The original is read without a dialog when it is linked in the bound project folder, otherwise a native selection opens; pass reference_contentId when the edited video is itself a linked source to read it the same way, otherwise it is a native selection. Decodes both on this device and returns, per shot of the edit, the original time it matches or why it could not be placed. Pass the shots unchanged to reference_compare. Up to 1800000 ms of original per call. Evaluation evidence only, no frames or file names are returned.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','contentId'],properties:{
    project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$'},contentId:{type:'string',pattern:device},
+   reference_contentId:{type:'string',pattern:device,description:'The edited video, when it is in linkedSources of media_list.'},
    start_ms:ms,duration_ms:{...ms,minimum:1000,maximum:1800000}}},
  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
 };
 // find(project, contentId) -> the linked file, already verified, or null to open the dialog.
 export async function matchReference(args,media,choose=select,execute=run,find=async()=>null){
- const {project_id:id,contentId,start_ms:start=0,duration_ms:length=1800000}=args;
+ const {project_id:id,contentId,reference_contentId:reference,start_ms:start=0,duration_ms:length=1800000}=args;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$/.test(id)||typeof contentId!=='string'||!new RegExp(device).test(contentId)||
     media?.status!=='ok'||!media.linkedSources?.includes(contentId)||!Number.isSafeInteger(start)||start<0||
-    !Number.isSafeInteger(length)||length<1000||length>1800000)throw Error('Invalid source');
+    !Number.isSafeInteger(length)||length<1000||length>1800000||
+    reference!==undefined&&(typeof reference!=='string'||!new RegExp(device).test(reference)||!media.linkedSources.includes(reference)))throw Error('Invalid source');
  const original=await find(id,contentId)??await choose(id,'Select the original to compare on this device');
- const edit=await choose(id,'Select the reference edit to compare on this device');
+ const edit=(reference?await find(id,reference):null)??await choose(id,'Select the reference edit to compare on this device');
  const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12','--with','numpy','python','-B','-m','agent_runtime.reference_match'],
-   JSON.stringify({original,edit,content:contentId,start_ms:start,duration_ms:length}))).toString());
+   JSON.stringify({original,edit,content:contentId,...(reference?{edit_content:reference}:{}),start_ms:start,duration_ms:length}))).toString());
  if(out.error||out.content!==contentId)throw Error('Mismatched source');
  const {content,...result}=out;
- return [{type:'text',text:JSON.stringify({status:'ok',original:contentId,use:'evaluation_only',...result})}];
+ return [{type:'text',text:JSON.stringify({status:'ok',original:contentId,...(reference?{reference}:{}),use:'evaluation_only',...result})}];
 }
 
 // Independent of ASR, previous cuts and project lessons. Diversify by signal

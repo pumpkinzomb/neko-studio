@@ -14,6 +14,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {validateCut} from './cut-route.mjs';
 import {renderLookProblem} from './render-look.mjs';
+import {renderedRevision} from './render-origin.mjs';
 import {isRenderGrant} from './mcp-auth-store.mjs';
 import {limiter, resourceUrl} from './oauth.mjs';
 import {readSessionState, resolveArtifactPath} from './server-lib.mjs';
@@ -336,6 +337,9 @@ export function createRenderJobs({readDraft, registerSources, readSources=async(
         if (e?.statusCode) return reply(res, e.statusCode, {error: e.code, ...(e.missing ? {missing: e.missing} : {}), ...(e.field ? {field: e.field} : {})});
         throw e;
       }
+      // The PC notes this next to the finished file, so local tools can tell which cut it shows.
+      const revision = await Promise.resolve(readDraft?.(account, prepared.projectId)).then((saved) => renderedRevision(value.job, value.origin, saved ?? undefined)).catch(() => null);
+      if (revision) prepared.recipe.timelineRevision = revision;
       try {
         const job = await renders.create(account, prepared);
         wake(account);

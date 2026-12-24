@@ -55,7 +55,8 @@ export function checkRecipe(recipe, ids) {
 /**
  * job: the claim response job. api: {heartbeat(id, body), media(id), complete(id, body), fail(id, body)}.
  * ctx: {folders, indexFile, cacheDir, outputRoot, studioRoot, python, signal, log, fetchImpl, heartbeatMs,
- *       results (results.mjs server: a play link for Studio, optional)}
+ *       results (results.mjs server: a play link for Studio, optional),
+ *       recordExport(entry) (exports.mjs: which revision the file came from, optional)}
  * Returns 'done' | 'failed' | 'canceled' | 'lost'.
  */
 export async function runJob(job, api, ctx) {
@@ -172,6 +173,9 @@ export async function runJob(job, api, ctx) {
     const filename = await publishUnique(output, projectDir, safeName(job.label, 'render') + '-' + stamp(new Date()));
     progress = {stage: 'done', done: total, total};
     const saved = path.join(projectDir, filename);
+    // Without a record the file is still fine; it only has to be picked by hand later.
+    await ctx.recordExport?.({project: job.projectId, revision: job.recipe.timelineRevision, partial: job.recipe.job.look?.renderRange !== undefined,
+      preview: job.recipe.job.preview === true, format: job.label ?? '', file: saved})?.catch((e) => log('no revision record: ' + e.message));
     let play = null;
     try { play = await ctx.results?.add(saved); } catch (e) { log('no play link: ' + e.message); }
     const reply = await api.complete(job.id, {width: result.width, height: result.height, fps: result.fps, durationMs: result.durationMs,

@@ -28,9 +28,9 @@ export function useRenderJobs(project: string, active: boolean) {
     return () => { alive = false; clearTimeout(timer); };
   }, [project, active, tick]);
 
-  /** Queues one job. Throws an Error whose message is the server's error code. */
-  async function create(label: string, job: unknown) {
-    const r = await fetch('/api/render-jobs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label, job})});
+  /** Queues one job. `origin` lets the server tell which saved revision it shows. Throws an Error whose message is the server's error code. */
+  async function create(label: string, job: unknown, origin?: {edit?: string}) {
+    const r = await fetch('/api/render-jobs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label, job, origin})});
     const data = await r.json().catch(() => null);
     if (!r.ok || !data?.job?.id) throw Object.assign(new Error(data?.error || String(r.status)), {missing: data?.missing as string[] | undefined, field: data?.field as string | undefined});
     setMine(m => [data.job.id, ...m]);

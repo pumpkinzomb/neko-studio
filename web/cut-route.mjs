@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
-import {saveOrigin} from './render-origin.mjs';
+import {renderedRevision,saveOrigin} from './render-origin.mjs';
 import {GRADES, MAX_CLIPS, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
 import {generatedAsset} from './asset-paths.mjs';
@@ -128,11 +128,26 @@ function selectOriginals(){
     }));
 }
 
+/**
+ * Notes which saved revision a render on this Mac came from (integrations/neko-studio-renderer/exports.mjs).
+ * Call it before rendering, while the saved draft is the one being rendered; call the result with the file name.
+ */
+export async function localRecorder(root,data,readDraft,studio,p){
+  const revision=await Promise.resolve(readDraft(data.sessionId)).then(saved=>renderedRevision(data,data.origin,saved)).catch(()=>null);
+  return async name=>{
+    // Only a source checkout on the creator's Mac renders locally, so the renderer folder is loaded on demand.
+    const {recordExport}=await import('../integrations/neko-studio-renderer/exports.mjs');
+    const {paths}=await import('../integrations/neko-studio-renderer/renderer.mjs');
+    return recordExport(p??paths(),{project:data.sessionId,studio,revision,partial:data.look?.renderRange!==undefined,
+      preview:data.preview,format:data.look?.style==='plain'?'none':'social',file:path.join(root,'.working_dir',data.sessionId,'exports',name)});
+  };
+}
+
 export function createLocalRenderer(choose=selectOriginals){
   const grants=new Map();
   return async (root,data,python,env)=>{
     if(!validateCut(data,true)||data.music)throw Error('Invalid local edit');
-    const {sessionId,preview,handle,...rest}=data;
+    const {sessionId,preview,handle,origin,...rest}=data;
     const base=path.join(await realpath(root),'.working_dir',sessionId);
     if(await realpath(base)!==base)throw Error('Invalid project');
     const folder=path.join(base,'exports');
