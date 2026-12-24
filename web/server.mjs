@@ -18,7 +18,7 @@ import {createWorkerStores} from './worker-stores.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {catalog,core} from './production-skills.mjs';
 import {createPdChat} from './pd-chat.mjs';
-import {createProductionProjectsRoute} from './production-projects.mjs';
+import {createEmptyProject, createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {
   appRoot,
@@ -360,13 +360,10 @@ const server = createServer(async (request, response) => {
         if(body.newSession!==true || !label || label.length>64 || body.sessionId || body.mode==='experimental')
           return sendJson(response,403,{error:'Account mode: use the production planner, not the local shell agent.'});
         return await productions.serialize(async()=>{
-          const {command,args}=pythonCommand();
-          const {stdout}=await execFileAsync(command,[...args,'-c',
-            'from agent_runtime.session_index import SessionIndex; import sys; print(SessionIndex(".").create(project_name=sys.argv[1])["session_id"])',label],
-            {cwd:repoRoot,env:storyboardEnv(process.env,pythonPath),timeout:15000});
+          const sessionId=await createEmptyProject({root:repoRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),name:label});
           const state=await readSessionState(repoRoot);
           broadcast({type:'sessions_changed',...state});
-          return sendJson(response,200,{ok:true,sessionId:stdout.trim()});
+          return sendJson(response,200,{ok:true,sessionId});
         });
       }
       const mode = body.mode ?? 'chat';
@@ -463,6 +460,7 @@ if (process.env.NEKO_SOCKET && process.send) {
   };
   process.on('message',unlock);
   process.on('message',msg=>{
+    if(msg?.type==='projects_changed')void readSessionState(repoRoot).then(state=>broadcast({type:'sessions_changed',...state}));
     if(msg?.type==='sources_changed'&&typeof msg.sessionId==='string')broadcast({type:'sources_changed'},msg.sessionId);
     if(msg?.type==='timeline_changed'&&typeof msg.sessionId==='string'&&Number.isSafeInteger(msg.revision))
       notifyTimeline(msg.sessionId,msg.revision);

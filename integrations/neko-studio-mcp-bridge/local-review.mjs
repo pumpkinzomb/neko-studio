@@ -5,7 +5,7 @@ import {select} from './local-media.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const reviewTool={
  name:'local_screening',
- description:'Mac, local opt-in. blind_viewer: in a fresh context share only 6 sampled frames and up to 12s mono audio from a selected export at offset_ms, no pitch or source notes. Not proof of full screening. Select an original for offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues) or a rendered MP4 for up to 6 actual composite frames at output times. Returns transcript or images to this agent, not Studio. Never edits. Verify the selected export is the current cut.',
+ description:'Mac, local opt-in. blind_viewer: in a fresh context share only 6 sampled frames and up to 12s mono audio from a selected export at offset_ms, no pitch or source notes. Not proof of full screening. Speech and dialogue read the clip original without a dialog when it is linked in the bound project folder, otherwise a native selection opens: offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues). frames: up to 6 actual composite frames of a rendered MP4 at output times. Exports are always a native selection, since a local render does not record its revision. Returns transcript or images to this agent, not Studio. Never edits. Verify the selected export is the current cut.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','revision','mode'],properties:{
   project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$'},
   revision:{type:'integer',minimum:1}, mode:{enum:['dialogue','speech','frames','blind_viewer'],type:'string'},
@@ -24,7 +24,7 @@ export function run(cmd,args,input){
   child.stdin.on('error',()=>{});child.stdin.end(input);
  });
 }
-export async function screening(args,t,choose=select,execute=run){
+export async function screening(args,t,choose=select,execute=run,find=async()=>null){
  const {project_id:id,mode,times_ms:times,clip_id}=args;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(id)||
     t?.status!=='ok'||!Number.isSafeInteger(args.revision)||t.revision!==args.revision)throw Error('revision');
@@ -67,7 +67,7 @@ export async function screening(args,t,choose=select,execute=run){
  }else if(mode!=='dialogue'||!clip.cues.length||clip.cues.length>50)throw Error('clip');
  const language=args.language??'auto';
  if(typeof language!=='string'||!/^(auto|[a-z]{2,3})$/.test(language))throw Error('language');
- const file=await choose(id,'Share local speech transcript with agent');
+ const file=(clip.contentId?await find(id,clip.contentId):null)??await choose(id,'Share local speech transcript with agent');
  const runtime=['run','--offline','--no-project','--python','3.12','--with','faster-whisper'];
  const out=await execute('uv',[...runtime,
   'python','-m','agent_runtime.dialogue_review','--language',language,...(speech?['--speech','--offset-ms',String(offset)]:[]),'--',file],JSON.stringify({status:'ok',revision:t.revision,clips:[clip]}));

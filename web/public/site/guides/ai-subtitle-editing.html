@@ -22,7 +22,7 @@
 <h2 id="speech">Mac에서 영상 대사를 받아써 자막으로</h2>
 <p>“이 인터뷰를 받아쓰고, 내가 확인하면 자막으로 넣어 줘.” Neko Agent, Claude Code, Codex처럼 내 Mac에서 실행하는 에이전트에게 이렇게 맡길 수 있습니다. 로컬 MCP 브리지와 Whisper를 처음 한 번 설정해야 하며, 웹 편집기의 버튼이나 원격 MCP 주소만으로는 쓸 수 없습니다.</p>
 <h3>자막으로 넣는 순서</h3>
-<ol><li>에이전트에게 받아쓸 클립을 알려 줍니다. 에이전트가 local_screening의 speech 모드를 실행하면 Mac에 파일 선택 창이 열립니다. 그 클립의 원본을 고르세요.</li><li>받아쓴 글과 시간을 원본 소리와 대조해 틀린 말과 빠진 대사를 바로잡습니다. 인식 결과는 초안이며, 이 단계에서는 타임라인이 바뀌지 않습니다.</li><li>확인한 문구를 자막으로 넣어 달라고 합니다. 에이전트가 timeline_edit의 caption_direct로 저장하면 새 타임라인 버전이 만들어집니다.</li></ol>
+<ol><li>에이전트에게 받아쓸 클립을 알려 줍니다. 에이전트가 local_screening의 speech 모드를 실행합니다. 프로젝트 폴더에 연결해 둔 원본은 바로 읽고, 찾지 못하면 Mac에 파일 선택 창이 열립니다. 그때는 그 클립의 원본을 고르세요.</li><li>받아쓴 글과 시간을 원본 소리와 대조해 틀린 말과 빠진 대사를 바로잡습니다. 인식 결과는 초안이며, 이 단계에서는 타임라인이 바뀌지 않습니다.</li><li>확인한 문구를 자막으로 넣어 달라고 합니다. 에이전트가 timeline_edit의 caption_direct로 저장하면 새 타임라인 버전이 만들어집니다.</li></ol>
 <h3>준비할 것</h3>
 <ul><li>Studio 소스 코드와 Node 22 이상, FFmpeg, uv, Python 3.12, 미리 내려받은 Whisper 음성 인식 모델</li><li>편집 권한으로 승인한 브리지 연결과, 브리지에서 켠 로컬 프로젝트 기능(<code>enable-local-projects</code>)</li><li><b>이 PC에서 연결</b>로 가져온 원본과 서버에 저장한 타임라인. 서버에 업로드한 클립에는 쓸 수 없습니다.</li></ul>
 <p>설치 순서는 <a href="https://github.com/pumpkinzomb/neko-studio/tree/main/integrations/neko-studio-mcp-bridge">GitHub의 MCP 브리지 안내</a>에 있습니다.</p>

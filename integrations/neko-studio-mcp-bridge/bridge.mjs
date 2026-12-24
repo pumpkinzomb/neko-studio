@@ -397,8 +397,8 @@ function challengeError(headers) {
   return /error="([^"]+)"/.exec(String(headers['www-authenticate'] ?? ''))?.[1] ?? null;
 }
 
-/** Posts one JSON-RPC message; returns the messages to write (possibly none). */
-export function createForwarder({file = credentialsPath(), envUrl = process.env.NEKO_STUDIO_MCP_URL} = {}) {
+/** Posts one JSON-RPC message; returns the messages to write (possibly none). `choose` replaces the native dialog in tests. */
+export function createForwarder({file = credentialsPath(), envUrl = process.env.NEKO_STUDIO_MCP_URL, choose} = {}) {
   let protocolVersion = null;
   const rpcError = (id, code, message, data) => ({jsonrpc: '2.0', id: id ?? null, error: {code, message, ...(data ? {data} : {})}});
 
@@ -419,6 +419,13 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
     return value === undefined ? [] : Array.isArray(value) ? value : [value];
   }
 
+  /** Finds sources the creator linked to the project, so reading them again opens no dialog. */
+  async function linkedFinder(linkedSources) {
+    const {linkedFile} = await import('./local-media.mjs');
+    const {paths} = await import('../neko-studio-renderer/renderer.mjs');
+    return (id, contentId) => linkedFile(paths(), id, contentId, linkedSources);
+  }
+
   return async function forward(msg) {
     const isRequest = msg.id !== undefined && msg.id !== null && typeof msg.method === 'string';
     const fail = (code, message, data) => isRequest ? [rpcError(msg.id, code, message, data)] : [];
@@ -426,13 +433,17 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       let creds = await validCredentials(file);
       const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
         creds.scope?.split(/\s+/).includes('edit')&&await localEnabled(file);
+      // Its arguments can hold a path of this Mac, so the call never travels to Studio.
+      if(msg.method==='tools/call'&&msg.params?.name==='local_project_media'&&!(local&&isRequest))
+        return fail(-32602,'Local projects are off. They need macOS, edit access and enable-local-projects.');
       if(local&&isRequest&&msg.method==='tools/call'&&['local_source_scan','local_reference_match'].includes(msg.params?.name)){
         const args=msg.params.arguments??{};
         const [read]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
         if(!read?.result||read.result.isError)return fail(-32602,'Media unavailable');
         try{
           const {matchReference,scanOriginal}=await import('./local-source.mjs');
-          const content=await (msg.params.name==='local_source_scan'?scanOriginal:matchReference)(args,read.result.structuredContent);
+          const content=await (msg.params.name==='local_source_scan'?scanOriginal:matchReference)(args,read.result.structuredContent,choose,undefined,
+            await linkedFinder(read.result.structuredContent?.linkedSources));
           return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
         }catch{return fail(-32602,'Check linked original, selection, source window and offline dependencies.')}
       }
@@ -442,7 +453,12 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
         if(!read?.result||read.result.isError)return fail(-32602,'Timeline unavailable');
         const {screening}=await import('./local-review.mjs');
         try{
-          const content=await screening(args,read.result.structuredContent);
+          let find;
+          if(['speech','dialogue'].includes(args.mode)){
+            const [media]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
+            find=await linkedFinder(media?.result?.structuredContent?.linkedSources);
+          }
+          const content=await screening(args,read.result.structuredContent,choose,undefined,find);
           return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
         }catch{return fail(-32602,'Check revision, selection, clip size and offline dependencies. No review confirmed.')}
       }
@@ -453,7 +469,7 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
         const {localMedia,registerLinked}=await import('./local-media.mjs');
         const {paths}=await import('../neko-studio-renderer/renderer.mjs');
         try{
-          const linked=await localMedia(paths(),args);
+          const linked=await localMedia(paths(),args,choose);
           const result=await registerLinked(linked,args.project_id,params=>forward({...msg,params}));
           return [{jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:JSON.stringify(result)}]}}];
         }catch{return fail(-32602,'Local operation cancelled or unavailable; check folder and file conflicts.')}
@@ -545,7 +561,7 @@ function parseArgs(argv) {
 }
 
 const USAGE = `Usage: bridge.mjs <command>
-  enable-local-projects | disable-local-projects | local-projects-status   Mac native chooser for local project media
+  enable-local-projects | disable-local-projects | local-projects-status   Mac: project media by native chooser or given path; linked files are read without a chooser
   login [--url <https://nekostudio.app/mcp>]   [--open]   connect (DCR + PKCE, browser approval)
   serve                                                     stdio MCP server (for commonMcpServers)
   status [--offline]                                        show the connection and check it

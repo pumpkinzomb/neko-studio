@@ -178,6 +178,9 @@ const DEFINITIONS = [
   {name: 'projects_list', title: 'List projects', scope: 'read', hints: READ,
     description: 'List the Studio projects this connection may access, with saved timeline revisions.',
     inputSchema: schema()},
+  {name: 'project_create', title: 'Create project', scope: 'edit', hints: WRITE, needs: 'createProject',
+    description: 'Create a new empty project, like New project in Studio. Returns its id for the other tools. Every call makes another project, so check projects_list before repeating one. Needs a connection to all projects.',
+    inputSchema: schema({name: {type: 'string', minLength: 1, maxLength: 64, description: 'Project name shown in Studio.'}}, ['name'])},
   {name: 'project_read', title: 'Read project', scope: 'read', hints: READ,
     description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. Pass intent for selected skills and approved editing lessons. Set include_progress for independent project evidence, never prerequisites.',
     inputSchema: schema({...projectArg,intent:skillIntent,production_modes:productionModes,starting_point:startingPoint,include_progress:{type:'boolean'}}, ['project_id'])},
@@ -460,6 +463,7 @@ const renderView = (job) => ({id: job.id, label: job.label, status: job.status, 
  * knowledge: createKnowledge() for this account (knowledge.mjs). Defaults to keyword
  * search over the account's stored chunks: no provider calls.
  * services: optional host capabilities, each async; a tool that needs a missing one answers `unavailable`.
+ *   createProject(name) -> new project id
  *   signMedia(projectId, relativePath) -> URL   listRenders(projectId, limit) -> jobs
  *   publishStatus() -> {channels}               readSettings() -> readAgentConfig() result or stored summary, or null (redacted here)
  *   compareExport(projectId, name, expected) -> {status, hash, result}: decoded frames, sound and captions against a cut
@@ -870,6 +874,12 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const visible = sessions.filter((s) => allowed(ctx, s.sessionId));
       return timeline(async (db) => ({status: 'ok', note: DATA_NOTE, projects: await Promise.all(visible.map(async (s) => ({id: s.sessionId, name: s.projectName,
         updatedAt: s.updatedAt, revision: (await db.read(s.sessionId)).revision})))}));
+    },
+    async project_create({name}, ctx) {
+      // A connection limited to chosen projects could not open what it made.
+      if (ctx.projects) return {status: 'forbidden', reason: 'This connection is limited to chosen projects'};
+      const label = name.trim();
+      return {status: 'saved', id: await services.createProject(label), name: label, revision: 0};
     },
     async project_read(args, ctx, found) {
       const edit = await timeline(db=>db.read(found.sessionId));

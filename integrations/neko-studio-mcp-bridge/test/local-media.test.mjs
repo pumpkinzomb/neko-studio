@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {chmod,mkdir,mkdtemp,readFile,realpath,rename,rm,symlink,writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {it} from 'node:test';
+import {createForwarder} from '../bridge.mjs';
+import {linkedFile,localMedia} from '../local-media.mjs';
+import {matchReference,scanOriginal} from '../local-source.mjs';
+import {screening} from '../local-review.mjs';
+import {mediaId} from '../../neko-studio-renderer/media.mjs';
+
+const never=async()=>{throw Error('dialog opened')};
+/** A project folder bound in a temporary renderer home, with one linked source. */
+async function project(t){
+  const base=await realpath(await mkdtemp(path.join(tmpdir(),'studio-linked-')));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const p={home:path.join(base,'home'),index:path.join(base,'home/media-index.json')};
+  const root=path.join(base,'film'),file=path.join(root,'Sources/raw.mp4');
+  await localMedia(p,{project_id:'p',action:'init',path:root},never);
+  await writeFile(file,'original bytes');
+  return {base,p,root,file,id:await mediaId(file)};
+}
+
+it('finds a linked source by content, wherever it sits in the project folder',async t=>{
+  const {p,root,file,id}=await project(t);
+  assert.equal(await linkedFile(p,'p',id,[id]),file);
+  const renamed=path.join(root,'Audio/other name.mp4');
+  await rename(file,renamed);
+  assert.equal(await linkedFile(p,'p',id,[id]),renamed);
+});
+
+it('leaves unlinked, unbound, moved and changed files to the dialog',async t=>{
+  const {base,p,file,id}=await project(t);
+  assert.equal(await linkedFile(p,'p',id,[]),null);
+  assert.equal(await linkedFile(p,'p',id,undefined),null);
+  assert.equal(await linkedFile(p,'unbound',id,[id]),null);
+  assert.equal(await linkedFile(p,'p',id,[id]),file);
+  // Same name and size, other content: neither the name nor the earlier index entry counts.
+  await writeFile(file,'ORIGINAL BYTES');
+  assert.equal(await linkedFile(p,'p',id,[id]),null);
+  // A link out of the project folder is not a project file.
+  await writeFile(path.join(base,'outside.mp4'),'original bytes');
+  await rm(file);
+  await symlink(path.join(base,'outside.mp4'),file);
+  assert.equal(await linkedFile(p,'p',id,[id]),null);
+});
+
+it('does not trust an index entry whose hash is wrong',async t=>{
+  const {p,file,id}=await project(t);
+  const other='local/'+'f'.repeat(64)+'.mp4';
+  await linkedFile(p,'p',id,[id]);
+  await writeFile(p.index,(await readFile(p.index,'utf8')).replace(id,other));
+  assert.equal(await linkedFile(p,'p',other,[other]),null);
+  assert.ok(file);
+});
+
+it('scans, matches and transcribes a linked original with no dialog, else asks once',async t=>{
+  const {p,file,id}=await project(t);
+  const media={status:'ok',linkedSources:[id]};
+  const find=(project,contentId)=>linkedFile(p,project,contentId,media.linkedSources);
+  const used=[];
+  const execute=async(cmd,argv,input)=>{
+    const spec=JSON.parse(input);
+    used.push(spec.original??argv.at(-1));
+    return Buffer.from(JSON.stringify(spec.original?{content:id,shots:[]}:{contentId:id,mode:'survey'}));
+  };
+  const scan={project_id:'p',contentId:id,mode:'survey'};
+  await scanOriginal(scan,media,never,execute,find);
+  const timeline={status:'ok',revision:1,clips:[{id:'c',contentId:id,durationMs:1000,cues:[]}]};
+  await screening({project_id:'p',revision:1,mode:'speech',clip_id:'c'},timeline,never,execute,find);
+  // Only the edited video is still chosen by hand.
+  const asked=[];
+  const choose=async(project,why)=>{asked.push(why);return '/chosen.mp4'};
+  await matchReference({project_id:'p',contentId:id},media,choose,execute,find);
+  assert.deepEqual(asked,['Select the reference edit to compare on this device']);
+  assert.deepEqual(used,[file,file,file]);
+  await rm(file);
+  asked.length=0;
+  await scanOriginal(scan,media,choose,execute,find);
+  assert.equal(asked.length,1);
+  assert.equal(used.at(-1),'/chosen.mp4');
+  // A picked file with other content is still refused by the scanner's own hash check.
+  await assert.rejects(scanOriginal(scan,media,choose,async()=>Buffer.from('{"contentId":"local/other","mode":"survey"}'),find));
+});
+
+it('keeps exports with the dialog: nothing local ties a render to a revision',async()=>{
+  let asked=0;
+  await screening({project_id:'p',revision:1,mode:'frames',times_ms:[0]},{status:'ok',revision:1,totalMs:1000,clips:[]},
+    async()=>{asked++;return '/render.mp4'},async()=>Buffer.from('x'),never);
+  assert.equal(asked,1);
+});
+
+it('takes an explicit path with the same safety checks and never overwrites',async t=>{
+  const {base,p,root,file,id}=await project(t);
+  const run=(action,given)=>localMedia(p,{project_id:'p',action,path:given},never);
+  assert.deepEqual(await run('link',file),{name:'raw.mp4',contentId:id});
+  const outside=path.join(base,'clip.mp4');
+  await writeFile(outside,'second');
+  await assert.rejects(run('link',outside),/inside this project/);
+  await symlink(outside,path.join(root,'Sources/alias.mp4'));
+  await assert.rejects(run('link',path.join(root,'Sources/alias.mp4')),/regular file/);
+  await mkdir(path.join(root,'folder.mp4'));
+  await assert.rejects(run('link',path.join(root,'folder.mp4')),/regular file/);
+  if(process.platform!=='win32'){
+    execFileSync('mkfifo',[path.join(root,'pipe.mp4')]);
+    await assert.rejects(run('link',path.join(root,'pipe.mp4')),/regular file/);
+  }
+  await writeFile(path.join(base,'notes.txt'),'x');
+  await assert.rejects(run('copy',path.join(base,'notes.txt')),/Unsupported/);
+  for(const bad of ['clip.mp4','../clip.mp4','',null,7])await assert.rejects(run('copy',bad),/absolute/);
+  await assert.rejects(run('copy',path.join(base,'missing.mp4')));
+  const copied=await run('copy',outside);
+  assert.ok(!JSON.stringify(copied).includes(base));
+  await writeFile(outside,'third');
+  for(const action of ['copy','move'])await assert.rejects(run(action,outside),{code:'EEXIST'});
+  assert.equal(await readFile(path.join(root,'Sources/clip.mp4'),'utf8'),'second');
+  assert.equal(await readFile(outside,'utf8'),'third');
+  await assert.rejects(localMedia(p,{project_id:'q',action:'bind',path:outside},never),/directory/);
+  await assert.rejects(localMedia(p,{project_id:'q',action:'bind',path:'/'},never),/directory/);
+  // Without a path the dialog still decides.
+  let asked=0;
+  await localMedia(p,{project_id:'p',action:'link'},async()=>{asked++;return file});
+  assert.equal(asked,1);
+});
+
+it('runs a whole local job through the bridge without a dialog and never sends the path to Studio',async t=>{
+  const {base,root,file,id}=await project(t);
+  const bin=path.join(base,'bin');
+  await mkdir(bin);
+  // Stands in for the offline Python tools: answers for the requested source.
+  await writeFile(path.join(bin,'uv'),'#!/bin/sh\ncat >/dev/null\necho \'{"contentId":"'+id+'","mode":"survey","speech_review":{}}\'\n');
+  await chmod(path.join(bin,'uv'),0o755);
+  const seen=[];
+  const linked=[];
+  const server=createServer(async(req,res)=>{
+    let body='';
+    for await(const c of req)body+=c;
+    seen.push(body);
+    const {id:rpc,params}=JSON.parse(body),{name,arguments:args}=params;
+    if(name==='project_source_register')linked.push(args.contentId);
+    const data=name==='media_list'?{status:'ok',linkedSources:linked}
+      :name==='timeline_read'?{status:'ok',revision:1,totalMs:1000,clips:[{id:'c',contentId:id,durationMs:1000,cues:[]}]}
+      :name==='project_source_register'?{status:'saved',contentId:args.contentId}:{status:'ok'};
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({jsonrpc:'2.0',id:rpc,result:{structuredContent:data,isError:false}}));
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const url='http://127.0.0.1:'+server.address().port+'/mcp',creds=path.join(base,'credentials.json');
+  const login=scope=>writeFile(creds,JSON.stringify({url,resource:url,accessToken:'a',refreshToken:'r',expiresAt:Date.now()+3600_000,scope}));
+  const env={PATH:process.env.PATH,NEKO_RENDERER_HOME:process.env.NEKO_RENDERER_HOME,NEKO_LOCAL_PROJECTS:process.env.NEKO_LOCAL_PROJECTS};
+  const platform=Object.getOwnPropertyDescriptor(process,'platform');
+  t.after(()=>{
+    server.close();
+    Object.defineProperty(process,'platform',platform);
+    for(const [k,v] of Object.entries(env))if(v===undefined)delete process.env[k];else process.env[k]=v;
+  });
+  Object.defineProperty(process,'platform',{...platform,value:'darwin'});
+  Object.assign(process.env,{PATH:bin+path.delimiter+process.env.PATH,NEKO_RENDERER_HOME:path.join(base,'home2'),NEKO_LOCAL_PROJECTS:'1'});
+  let asked=0;
+  const forward=createForwarder({file:creds,envUrl:undefined,choose:async()=>{asked++;throw Error('cancelled')}});
+  const call=async(name,args)=>(await forward({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{project_id:'p',...args}}}))[0];
+  await login('read edit');
+  assert.ok((await call('local_project_media',{action:'bind',path:root})).result);
+  // Bound but not linked yet: reading is refused before anything opens.
+  assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).error);
+  assert.equal(asked,0);
+  assert.deepEqual(JSON.parse((await call('local_project_media',{action:'link',path:file})).result.content[0].text),{name:'raw.mp4',contentId:id,registered:true});
+  for(const start_ms of [0,300000,600000])assert.ok((await call('local_source_scan',{contentId:id,mode:'survey',start_ms})).result);
+  assert.ok((await call('local_screening',{revision:1,mode:'speech',clip_id:'c'})).result);
+  assert.equal(asked,0);
+  await rm(file);
+  assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).error);
+  assert.equal(asked,1);
+  // Without edit access or the local opt-in the call stops here, path and all.
+  const before=seen.length;
+  await login('read');
+  assert.match((await call('local_project_media',{action:'bind',path:root})).error.message,/Local projects are off/);
+  await login('read edit');
+  process.env.NEKO_LOCAL_PROJECTS='0';
+  assert.match((await call('local_project_media',{action:'bind',path:root})).error.message,/Local projects are off/);
+  assert.equal(seen.length,before);
+  assert.ok(!seen.join().includes(base));
+});

@@ -10,11 +10,17 @@ can use Studio. Node 22 or newer, no dependencies, no build step.
 ## Project sources before the first edit
 
 After enabling local projects, restart the bridge and use the same account as the local renderer.
-Bind or initialize the project folder once. Link, copy or move an explicitly selected source with
-`local_project_media`. The bridge registers only the content ID; it never sends the absolute path
+Bind or initialize the project folder once. Link, copy or move a source with `local_project_media`,
+either in the native dialog or with `path`, an absolute path on this Mac. With `path` the connected
+agent names the file, so enable local projects only for agents you trust with that. The bridge registers only the content ID; it never sends the absolute path
 or video to Studio. Folder binding alone does not import all files. With the renderer running,
 Studio can stream the registered originals locally before the first cut. The browser and MCP
 share the project list via `media_list.linkedSources`, separate from uploaded media.
+
+Linking is the consent to read: `local_source_scan`, `local_reference_match` (the original) and
+`local_screening` (speech and dialogue) then find the file in the project folder by content hash
+and open no dialog. An unbound project, a moved or changed file, or an unregistered ID falls back
+to the native dialog. The reference edit and rendered exports are always selected there.
 
 If `registered` is null, check that list before registering the returned ID with
 `project_source_register`. Do not repeat the file operation. Older projects with no recorded
@@ -23,7 +29,7 @@ IDs need an initial link; an existing timeline continues to work without registr
 ## Local screening (optional, macOS)
 
 With local projects enabled, edit scope and a restarted bridge, local_screening reads
-the current timeline revision before opening a native file picker. Frame mode returns
+the current timeline revision before reading any file. Frame mode opens a native file picker and returns
 up to six stills from the chosen composite to the connected agent. Check that it is
 the right render; selecting a file is not revision proof. Requires ffmpeg on PATH.
 

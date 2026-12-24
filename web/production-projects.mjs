@@ -3,10 +3,11 @@
 // keyed by the production's first scene id; GET reads it back; PUT replaces
 // shot plans of the same production. Requests run one at a time, together with
 // the storyboard route (production-storyboard.mjs).
-import {spawn} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdir, lstat, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {promisify} from 'node:util';
 import {DIRECTOR_LANGUAGES, DIRECTOR_PRESETS} from './director-core.mjs';
 import {
   PRODUCTION_MAX_SCENES,
@@ -23,6 +24,17 @@ const MAX_BEATS = 24;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const TOP_TEXT = ['idea', 'title', 'synopsis', 'style', 'continuity', 'avoid'];
 const PLAN_TEXT = ['scene', 'style', 'subject', 'background', 'sound', 'avoid'];
+
+/** Creates an empty project like the New project dialog and returns its id. The caller has checked the name (1-64 characters, trimmed). */
+export async function createEmptyProject({root, python, env, name}) {
+  const {command, args} = python();
+  const {stdout} = await promisify(execFile)(command, [...args, '-c',
+    'from agent_runtime.session_index import SessionIndex; import sys; print(SessionIndex(".").create(project_name=sys.argv[1])["session_id"])', name],
+  {cwd: root, env, timeout: 15_000});
+  const id = stdout.trim();
+  if (!SESSION_ID.test(id)) throw new Error('Could not create the project.');
+  return id;
+}
 
 /** A clean copy of a well-formed production, or null. Mirrors parseProduction. */
 export function checkProduction(value) {

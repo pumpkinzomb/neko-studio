@@ -23,10 +23,10 @@ const MAX_IMAGES = 24;
 const TIMELINE_WRITES = ['timeline_edit', 'timeline_import', 'timeline_restore'];
 const PD_AUTHOR = 'AI PD';
 const USER_AUTHOR = 'Studio';
-// The chat works on the open project only. Listing other projects, viewer links and
+// The chat works on the open project only. Listing or creating other projects, viewer links and
 // the CPU-heavy export scan are for MCP clients and the Studio UI.
 // viewer_packet is for a separate viewer: whoever knows the plan cannot take that part.
-const NOT_IN_CHAT = new Set(['viewer_packet','project_source_register','thumbnail_asset','production_save','screening_record','skills_update','skills_history','skills_list','projects_list', 'media_link', 'export_review']);
+const NOT_IN_CHAT = new Set(['viewer_packet','project_source_register','thumbnail_asset','production_save','screening_record','skills_update','skills_history','skills_list','projects_list', 'project_create', 'media_link', 'export_review']);
 const argType = (v) => v.enum ? v.enum.join('|') : Array.isArray(v.type) ? v.type.join('|') : v.type === 'array' ? '[' + argType(v.items) + ']'
   : v.type === 'object' ? '{' + Object.keys(v.properties).join(',') + '}' : v.type;
 

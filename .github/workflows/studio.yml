@@ -90,7 +90,7 @@ jobs:
         working-directory: integrations/neko-studio-mcp-bridge
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
-        run: node --test test/bridge.test.mjs test/local-review.test.mjs test/local-source.test.mjs
+        run: node --test test/bridge.test.mjs test/local-review.test.mjs test/local-source.test.mjs test/local-media.test.mjs
       - name: Neko Studio renderer
         working-directory: integrations/neko-studio-renderer
         env:

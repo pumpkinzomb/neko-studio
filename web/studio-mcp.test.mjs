@@ -134,8 +134,8 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
 });
 
 describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
-  async function serve({base, pg}) {
-    const mcp = createStudioMcp({auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32)});
+  async function serve({base, pg}, options = {}) {
+    const mcp = createStudioMcp({...options, auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32)});
     const server = createServer((req, res) => {
       const url = new URL(req.url, 'http://alice.localhost');
       const run = url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, req.headers['x-account'] || 'alice');
@@ -300,6 +300,28 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(after.find((c) => c.clientName === 'Codex').revokedAt).toEqual(expect.any(Number));
   });
 
+  it('creates a real project in the approving account, usable by the next call', async () => {
+    const created = [];
+    const account = await fakeAccount();
+    const call = await serve(account, {python: () => ({command: process.env.VIMAX_PYTHON_CMD || 'python3', args: []}), onProject: (id) => created.push(id)});
+    const connect = async (scopes, projects) => (await call('/api/mcp-connections', {body: {name: 'x', scopes, projects}, headers: {origin: 'http://alice.localhost'}})).json.access_token;
+    const use = (token, name, args) => call('/mcp', {token, body: rpc(1, 'tools/call', {name, arguments: args})});
+    const token = await connect(['read', 'edit'], null);
+    expect((await use(await connect(['read'], null), 'project_create', {name: 'No'})).status).toBe(403);
+    expect((await use(await connect(['read', 'edit'], ['p1']), 'project_create', {name: 'No'})).json.result).toMatchObject({isError: true, structuredContent: {status: 'forbidden'}});
+    const made = (await use(token, 'project_create', {name: '--help $(x) "Trailer"'})).json.result;
+    expect(made).toMatchObject({isError: false, structuredContent: {status: 'saved', name: '--help $(x) "Trailer"', revision: 0}});
+    const {id} = made.structuredContent;
+    expect(id).toMatch(/^\d{8}-\d{6}-help-x-trailer$/);
+    expect(created).toEqual(['alice']);
+    const again = (await use(token, 'project_create', {name: '--help $(x) "Trailer"'})).json.result.structuredContent;
+    expect(again.id).not.toBe(id);
+    expect((await use(token, 'project_read', {project_id: id})).json.result.structuredContent).toMatchObject({status: 'ok', name: '--help $(x) "Trailer"', stage: 'created', revision: 0});
+    const names = (await use(token, 'projects_list', {})).json.result.structuredContent.projects.map((p) => p.name);
+    expect(names).toHaveLength(4);
+    expect(names).not.toContain('No');
+  });
+
   it('refuses oversized and non-JSON bodies', async () => {
     const call = await serve(await fakeAccount());
     const {access_token: token} = (await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://alice.localhost'}})).json;
@@ -332,6 +354,20 @@ const LAYERED = {version: 1, heading: 'Layered', clips: [
 const editor = {scopes: ['read', 'edit'], projects: null, author: 'Editor', source: 'mcp'};
 const reader = {scopes: ['read'], projects: null, author: 'Reader', source: 'mcp'};
 
+it('creates a project by name with edit scope, all projects and a valid name only', async () => {
+  const made = [];
+  const tools = createProjectTools({home: tmpdir(), stores: {}, readProjects: async () => ({sessions: []}),
+    services: {createProject: async (name) => { made.push(name); return 'new-1'; }}});
+  expect(await tools.call('project_create', {name: 'Film'}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
+  expect(await tools.call('project_create', {name: 'Film'}, {...editor, projects: ['p1']})).toMatchObject({status: 'forbidden'});
+  for (const args of [{}, {name: ''}, {name: '   '}, {name: 'x'.repeat(65)}, {name: 7}, {name: 'a', id: 'mine'}])
+    expect((await tools.call('project_create', args, editor)).status, JSON.stringify(args)).toBe('invalid');
+  expect(made).toEqual([]);
+  expect(await tools.call('project_create', {name: ' 새 영화 '}, editor)).toEqual({status: 'saved', id: 'new-1', name: '새 영화', revision: 0});
+  expect(made).toEqual(['새 영화']);
+  expect((await createProjectTools({home: tmpdir(), stores: {}}).call('project_create', {name: 'Film'}, editor)).status).toBe('unavailable');
+});
+
 it('annotates every tool for client-side approval (snapshot)', () => {
   const hints = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, [t.scope, ...['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']
     .map((k) => t.annotations[k] ? k.replace('Hint', '') : '-')].join(' ')]));
@@ -344,7 +380,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     work_trace:'read readOnly - idempotent -',edit_compare:'read readOnly - idempotent -',edit_review:'edit - - - -',
     media_evidence:'read readOnly - idempotent -',viewer_packet:'read readOnly - idempotent -',design_read:'read readOnly - idempotent -',design_save:'edit - - - -',
     reference_compare:'read readOnly - idempotent -',benchmark_read:'read readOnly - idempotent -',benchmark_record:'edit - - - -',skill_proposals:'read readOnly - idempotent -',
-    project_source_register:'edit - - idempotent -',
+    project_source_register:'edit - - idempotent -',project_create:'edit - - - -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
     visual_board_read:'read readOnly - idempotent -',visual_board_update:'edit - - - -',
     thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',

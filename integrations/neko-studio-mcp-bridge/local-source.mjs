@@ -11,7 +11,7 @@ const ms={type:'integer',minimum:0,maximum:604800000};
 const device='^local/[a-f0-9]{64}[.](mp4|mov|webm|m4v|mp3|wav|aac|m4a|ogg|flac)$';
 export const sourceTool={
  name:'local_source_scan',
- description:'Explore a registered local original outside the cut. evidence: up to 12 real frames with sound level and picture change on the same moments; go wide, then revisit a window with a smaller step_ms or exact times_ms (repeated windows are cached on this device); beyond 300000 ms, up to 3600000 ms, it is a keyframe survey; coverage.unshown_ms and revisit name what no frame showed; speech=true adds recognised words, up to 60000 ms. Native selection shares results with this agent, not Studio. Original ms. Survey 5s sound and frame-change signals (up to 300s); follow nextStartMs. Inspect situationWindows before/after via frames and audio, including quiet spans. Signals are not humour or viewing evidence. Speech ASR up to 24s. Mode frames: 1–6 absolute times in the requested window. step_ms, frames and speech belong to evidence. Audio up to 12s. Use source_record separately for intended notes only.',
+ description:'Explore a registered local original outside the cut. evidence: up to 12 real frames with sound level and picture change on the same moments; go wide, then revisit a window with a smaller step_ms or exact times_ms (repeated windows are cached on this device); beyond 300000 ms, up to 3600000 ms, it is a keyframe survey; coverage.unshown_ms and revisit name what no frame showed; speech=true adds recognised words, up to 60000 ms. A source linked in the bound project folder is read without a dialog; otherwise a native selection opens. Results go to this agent, not Studio. Original ms. Survey 5s sound and frame-change signals (up to 300s); follow nextStartMs. Inspect situationWindows before/after via frames and audio, including quiet spans. Signals are not humour or viewing evidence. Speech ASR up to 24s. Mode frames: 1–6 absolute times in the requested window. step_ms, frames and speech belong to evidence. Audio up to 12s. Use source_record separately for intended notes only.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','contentId','mode'],properties:{
    project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$'},
    contentId:{type:'string',pattern:device},mode:{type:'string',enum:Object.keys(caps)},
@@ -25,18 +25,19 @@ export const sourceTool={
 
 export const referenceTool={
  name:'local_reference_match',
- description:'Mac, two native selections: the registered original, then an edited video made from it. Decodes both on this device and returns, per shot of the edit, the original time it matches or why it could not be placed. Pass the shots unchanged to reference_compare. Up to 1800000 ms of original per call. Evaluation evidence only, no frames or file names are returned.',
+ description:'Mac. Compares the registered original with an edited video made from it. The original is read without a dialog when it is linked in the bound project folder, otherwise a native selection opens; the edited video is always a native selection. Decodes both on this device and returns, per shot of the edit, the original time it matches or why it could not be placed. Pass the shots unchanged to reference_compare. Up to 1800000 ms of original per call. Evaluation evidence only, no frames or file names are returned.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','contentId'],properties:{
    project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$'},contentId:{type:'string',pattern:device},
    start_ms:ms,duration_ms:{...ms,minimum:1000,maximum:1800000}}},
  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
 };
-export async function matchReference(args,media,choose=select,execute=run){
+// find(project, contentId) -> the linked file, already verified, or null to open the dialog.
+export async function matchReference(args,media,choose=select,execute=run,find=async()=>null){
  const {project_id:id,contentId,start_ms:start=0,duration_ms:length=1800000}=args;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$/.test(id)||typeof contentId!=='string'||!new RegExp(device).test(contentId)||
     media?.status!=='ok'||!media.linkedSources?.includes(contentId)||!Number.isSafeInteger(start)||start<0||
     !Number.isSafeInteger(length)||length<1000||length>1800000)throw Error('Invalid source');
- const original=await choose(id,'Select the original to compare on this device');
+ const original=await find(id,contentId)??await choose(id,'Select the original to compare on this device');
  const edit=await choose(id,'Select the reference edit to compare on this device');
  const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12','--with','numpy','python','-B','-m','agent_runtime.reference_match'],
    JSON.stringify({original,edit,content:contentId,start_ms:start,duration_ms:length}))).toString());
@@ -92,7 +93,7 @@ export function situationWindows({buckets=[],startMs,endMs,durationMs}){
  return [...out,...probes].sort((a,b)=>a.atMs-b.atMs);
 }
 
-export async function scanOriginal(args,media,choose=select,execute=run){
+export async function scanOriginal(args,media,choose=select,execute=run,find=async()=>null){
  const {project_id:id,contentId,mode,start_ms:start=0,duration_ms:length=caps[mode],
         times_ms:times,language='auto',step_ms:step,frames:count,speech}=args;
  const valid=t=>Number.isSafeInteger(t)&&t>=0&&t<=604800000;
@@ -106,7 +107,7 @@ export async function scanOriginal(args,media,choose=select,execute=run){
  const evidence=mode==='evidence';
  if(!evidence&&(step!==undefined||count!==undefined||speech!==undefined)||evidence&&times!==undefined&&(count!==undefined||
     !Array.isArray(times)||!times.length||times.length>12||!times.every(t=>valid(t)&&t>=start&&t<start+length)))throw Error('Invalid evidence options');
- const file=await choose(id,'Share original '+mode+' with agent · '+start+' ms');
+ const file=await find(id,contentId)??await choose(id,'Share original '+mode+' with agent · '+start+' ms');
  if(evidence){
   const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12',...(speech?['--with','faster-whisper']:[]),
     'python','-B','-m','agent_runtime.media_evidence','--content'],JSON.stringify({path:file,key:contentId,cache:cacheFor(id),start_ms:start,duration_ms:length,language,

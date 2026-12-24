@@ -123,7 +123,8 @@ const media=createMediaSigner({key:await secretFile('.vimax/media.key'),origin:(
 // the provider-free Python checks (storyboard status, export review). Never keys, tokens or paths.
 const mcpPython=()=>({command:process.env.VIMAX_PYTHON_CMD||path.resolve(root,'.venv/bin/python3'),args:[]});
 const mcp=createStudioMcp({...accountPaths(base),auth:stores.auth,storesFor:id=>stores.forAccount(id),secretKey:await secretFile('.vimax/mcp-client.key'),
-  signMedia:(account,project,file)=>media.seal(account,project,file),renders:stores.renders,publishStatus:account=>publishingGateway.overview(account),python:mcpPython});
+  signMedia:(account,project,file)=>media.seal(account,project,file),renders:stores.renders,publishStatus:account=>publishingGateway.overview(account),python:mcpPython,
+  onProject:account=>{const child=workers.get(account)?.child;if(child?.connected)child.send({type:'projects_changed'},()=>{})}});
 // Render jobs for the user's own PC (integrations/neko-studio-renderer). The PC gets signed media URLs for its job's files only.
 const renderJobs=createRenderJobs({registerSources:(account,id,ids)=>stores.forAccount(account).sources.register(id,ids),readSources:(account,id)=>stores.forAccount(account).sources.list(id),readDraft:(account,id)=>stores.forAccount(account).edits('timeline').read(id),renders:stores.renders,auth:stores.auth,workHome:accountPaths(base).workHome,signMedia:(account,project,file)=>media.sign(account,project,file)});
 const terms='<a href="/site/privacy.html" target="_blank" rel="noreferrer">개인정보처리방침</a> · <a href="/site/terms.html" target="_blank" rel="noreferrer">이용약관</a>';
