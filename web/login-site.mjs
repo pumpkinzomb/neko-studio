@@ -23,3 +23,15 @@ export function devLoginEnabled({domain='',env={},listenHost}){
   if(!isLoopbackHost(listenHost))throw Error('NEKO_DEV_LOGIN needs a loopback listen address');
   return true;
 }
+
+// Who may sign in with a verified provider account.
+// Official Studio is public. Every other host, and local runs, keep the invitation list.
+// NEKO_LOGIN_ACCESS=public|invited is the one explicit switch and always wins. On the official domain a leftover
+// NEKO_LOGIN_EMAILS or NEKO_GOOGLE_HD (required by earlier releases) does not restrict sign-in by itself.
+export const PUBLIC_DOMAIN='nekostudio.app';
+export function loginAccess({domain='',env={}}={}){
+  const mode=env.NEKO_LOGIN_ACCESS||(domain===PUBLIC_DOMAIN?'public':'invited');
+  if(!['public','invited'].includes(mode))throw Error('NEKO_LOGIN_ACCESS must be public or invited');
+  const invited=new Set((env.NEKO_LOGIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
+  return {open:mode==='public',invited,allows:email=>mode==='public'||invited.has(email.toLowerCase())};
+}

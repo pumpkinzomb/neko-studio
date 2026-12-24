@@ -2,7 +2,7 @@ import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
 import {loginSite,devLoginEnabled} from './login-site.mjs';
 import {crawlerFile,landingFile,noindex,withSiteOrigin} from './site-pages.mjs';
-import {socialLogin} from './social-login.mjs';
+import {appleLogin,socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
 import {databaseConfig,migrate,openDatabase} from './db/database.mjs';
@@ -84,7 +84,8 @@ if(!domain&&!['','google','password'].includes(loginMode))throw Error('NEKO_LOGI
 const localGoogle=!domain&&loginMode!=='password';
 const devLogin=devLoginEnabled({domain,env:loginSettings,listenHost});
 // Local Google sign-in needs the listening port; it is created after listen() below.
-let google=domain&&loginMode==='google'?googleEntry(domain,loginSettings):null;
+const apple=domain&&loginMode==='google'?appleLogin(domain,loginSettings):null;
+let google=domain&&loginMode==='google'?googleEntry(domain,loginSettings,undefined,{apple:!!apple}):null;
 // Old per-account hosts (id-<hash>.<domain>) only redirect to the single origin now.
 const legacyHost=/^[a-z][a-z0-9-]{2,29}\./;
 const underLegacy=host=>legacyDomains.some(d=>host===d||host.endsWith('.'+d));
@@ -290,6 +291,9 @@ async function handle(req,res){
       await stores.accounts.upsert(name,displayProfile(profile));
       await signIn(res,req,name,key,displayProfile(profile));
     };
+    // Apple's callback is a cross-site POST like Google's: /auth/social/return resolves the pending return.
+    if(apple&&url.pathname.startsWith('/auth/social/apple/'))
+      return await apple.handle({req,res,url,send,redirect,login:async(...args)=>{await login(...args);return redirect(appOrigin()+'/auth/social/return')}});
     if(google&&(url.pathname.startsWith('/auth/social/')||url.pathname.startsWith('/auth/dev/')))
       return await google.handle({req,res,url,send,redirect,login:async(name,key,profile)=>{
         // Never open a password account through the credential-free dev sign-in.

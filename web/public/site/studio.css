@@ -82,6 +82,10 @@ article table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:14px
 @media(max-width:760px){.login .mark{width:50px}.tagline{font-size:23px}}
 @media(max-width:540px){.top{padding:14px 12px;min-height:64px}.home{font-size:17px;gap:3px}.tools{gap:3px}.login main{padding-inline:10px}.docs nav{gap:8px 15px}footer{gap:8px 15px}article{padding-top:24px}}
 @media(max-width:350px){.home{font-size:15px}.lang select{padding-left:7px}.lang svg:first-child{display:none}}
+.apple-login{margin-top:10px}
+.apple-login button{display:flex;align-items:center;justify-content:center;gap:8px;width:280px;height:40px;border-radius:4px;background:#000;color:#fff;font-size:14px;font-weight:500}
+:root[data-theme=dark] .apple-login button{background:#fff;color:#000}
+.apple-login svg{height:16px;margin-top:-2px}
 .dev-login{display:grid;gap:6px;justify-items:center;margin-top:12px}
 .dev-login button{width:280px;height:40px;border:1px dashed var(--accent);border-radius:4px;color:var(--accent);font-weight:600;background:var(--canvas)}
 .dev-login small{color:var(--muted);font-size:12px}

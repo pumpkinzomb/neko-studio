@@ -275,5 +275,40 @@ class Decoded(unittest.TestCase):
                 self.look('ad.mp4', **wrong)
 
 
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs ffmpeg')
+class DisguisedPlaylists(unittest.TestCase):
+    """An upload named .mp4 whose text points at someone else's file must not open that file."""
+
+    def test_reads_media_but_never_follows_a_playlist_to_another_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'other').mkdir(), (root / 'mine').mkdir()
+            other = root / 'other/v.mp4'
+            make(other, '-f', 'lavfi', '-i', 'color=red:s=64x64:r=25:d=2', '-c:v', 'mpeg4', '-movflags', '+frag_keyframe+empty_moov+default_base_moof')
+            self.assertEqual(m.probe(other)[0], 'video')
+            lists = {
+                'hls': f'#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nfile://{other}\n#EXT-X-ENDLIST\n',
+                'dash': '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S" minBufferTime="PT1S" '
+                        'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000" '
+                        f'width="64" height="64"><BaseURL>file://{other}</BaseURL></Representation></AdaptationSet></Period></MPD>',
+                'concat': f'ffconcat version 1.0\nfile {other}\n',
+                'relative': 'ffconcat version 1.0\nfile v.mp4\n',
+            }
+            shutil.copy(other, root / 'mine/v.mp4')
+            for name, text in lists.items():
+                with self.subTest(name):
+                    file = root / 'mine' / f'{name}.mp4'
+                    file.write_text(text)
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        m.probe(file)
+
+    def test_every_decoder_of_uploads_uses_the_same_guard(self):
+        folder = Path(m.__file__).parent
+        for name in ('media_evidence', 'reference_match', 'speech_review'):
+            code = (folder / f'{name}.py').read_text()
+            self.assertIn('*SAFE_INPUT', code, name)
+            self.assertNotIn("'-protocol_whitelist'", code, name)
+
+
 if __name__ == '__main__':
     unittest.main()

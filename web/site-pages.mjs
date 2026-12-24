@@ -21,9 +21,9 @@ const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cur
 // The home pair has no file: google-entry.mjs renders it per request (sign-in nonce), with homeHead().
 const home=pair('/','/en/');
 export const sitePages=[
-  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-21'})),
-  ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-19'}))),
-  ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-19'})),
+  ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-24'})),
+  ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-24'}))),
+  ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-24'})),
 ];
 
 const byPath=new Map(sitePages.map(page=>[page.path,page]));
@@ -84,23 +84,24 @@ const llmsGroups=[
 // What the product does and does not do. Keep in line with the facts table in docs/seo/RESEARCH.ko.md.
 const LLMS_INTRO=`# Neko Studio
 
-> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit the timeline (titles, captions, framing, speed, masks, keyframes). Sign-in is invite-only.
+> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit the timeline (titles, captions, framing, speed, masks, keyframes). Anyone can sign in with a Google account.
 
 Facts for accurate answers:
 
+- Approach: starts from the creator’s intent and the viewer’s experience (scenes, lines, silence, rhythm), not automatic summarising. References, alternative cuts and checks are optional; the creator makes the final choice.
 - AI PD chat: edits the video title, caption text (including SRT/VTT replacement), horizontal crop focus, zoom, colour grade, clip audio, cuts, clip and layer speed, masks and keyframes by conversation, saving each change as a new timeline revision it can also restore. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
 - Captions: typed by hand or imported from SRT/VTT, exported as SRT/WebVTT, four styles, burned into the MP4. There is no speech-to-text captioning.
 - Vertical 9:16: per-shot fill crop around a horizontal focus the user sets, or fit with solid bars. No automatic face tracking or blurred background fill.
 - MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines (with layers, keyframes, masks and transitions), revision history, conversations, uploaded reference files, the media list with 10-minute view links, production plans and render job status; build or replace a whole edit in one call (clips, in points, zoom, colour grade, clip audio mute and volume, captions, music and other overlay tracks, markers and an end fade, with a dry run that lists every problem); add, split, trim, move and remove clips and edit title, captions (including SRT/VTT replacement), focus, zoom, grade, clip audio, clip and layer speed, masks, keyframes, markers, tracks and layers; export captions as SRT/WebVTT; restore earlier revisions; and append conversation notes. Edits are versioned, and each tool is annotated read-only or not for the client's approval settings. No starting renders, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
 - Export: FFmpeg MP4 from 720p to 2160p (default 1080p). Publishing sends YouTube uploads as private, TikTok as inbox drafts and Instagram Reels after review.
-- Access: invite-only beta. Request an invite at ${SITE_ORIGIN}/site/contact.html#invite. No public pricing.
+- Access: open to anyone with a Google account. Sign in at ${SITE_ORIGIN}/. No public pricing.
 `;
 
 /** /llms.txt (llmstxt.org): product facts and links to every public page, titles and summaries read from the pages themselves. */
 export async function llmsTxt(){
   const pages=await Promise.all(sitePages.filter(page=>page.alternates&&page.file).map(async page=>({...page,...pageMeta(await readPage(page.file))})));
   const sections=llmsGroups.map(([name,test])=>`## ${name}\n\n`+pages.filter(page=>test(page.path)).map(page=>`- [${page.title}](${SITE_ORIGIN}${page.path}): ${page.description}`).join('\n'));
-  return LLMS_INTRO+'\n'+sections.join('\n\n')+`\n\n## Optional\n\n- [Full text of all guides and product pages](${SITE_ORIGIN}/llms-full.txt)\n- [About](${SITE_ORIGIN}/site/index.html)\n- [Privacy](${SITE_ORIGIN}/site/privacy.html)\n- [Terms](${SITE_ORIGIN}/site/terms.html)\n- [Contact and invite requests](${SITE_ORIGIN}/site/contact.html)\n`;
+  return LLMS_INTRO+'\n'+sections.join('\n\n')+`\n\n## Optional\n\n- [Full text of all guides and product pages](${SITE_ORIGIN}/llms-full.txt)\n- [About](${SITE_ORIGIN}/site/index.html)\n- [Privacy](${SITE_ORIGIN}/site/privacy.html)\n- [Terms](${SITE_ORIGIN}/site/terms.html)\n- [Contact](${SITE_ORIGIN}/site/contact.html)\n`;
 }
 
 /** Article HTML as plain Markdown-ish text for /llms-full.txt. Covers the small tag set the site pages use. */
@@ -141,10 +142,10 @@ export async function crawlerFile(pathname,env=process.env){
 }
 
 const APP_TEXT={
-  ko:{description:'AI PD 채팅으로 기획과 수정을 돕고, 컷 타임라인·자막·9:16 세로 출력·MCP 연결을 제공하는 웹 영상 편집 스튜디오.',
+  ko:{description:'만들고 싶은 이야기에서 시작해 AI PD와 기획하고 다듬는 웹 영상 편집 스튜디오. 컷 타임라인·자막·9:16 세로 출력·MCP 연결을 제공합니다.',
     featureList:['AI PD 채팅과 AI 감독의 씬·샷 기획','컷 타임라인 편집(자르기, 트림, 전환, 레이어)','SRT·VTT 자막 가져오기와 내보내기, 자막을 입힌 출력',
       '9:16 세로 쇼츠·릴스 출력','본인 API 키(BYOK) 모델 연결','원격 MCP 연결(OAuth)','YouTube·TikTok·Instagram 게시 전 확인']},
-  en:{description:'A web video editing studio with an AI PD chat for planning and revisions, a cut timeline, captions, 9:16 vertical output and MCP connections.',
+  en:{description:'A web video editing studio that starts with the story you want to tell: plan and revise with an AI PD, with a cut timeline, captions, 9:16 vertical output and MCP connections.',
     featureList:['AI PD chat and AI director scene and shot planning','Cut timeline editing (cut, trim, transitions, layers)','SRT and VTT caption import and export, captions burned into exports',
       '9:16 vertical Shorts and Reels output','Bring-your-own-key (BYOK) model connections','Remote MCP connection (OAuth)','Review before publishing to YouTube, TikTok and Instagram']},
 };
@@ -170,12 +171,12 @@ function verificationTags(env){
 const HOME_HEAD={
   ko:{path:'/',locale:'ko_KR',altLocale:'en_US',
     title:'Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지',
-    description:'AI PD와 대화하며 영상을 기획하고, 타임라인에서 컷 편집과 자막을 다듬어 9:16 쇼츠까지 출력하는 웹 영상 스튜디오. 본인 API 키로 AI를 연결하고 MCP로 AI 에이전트와 함께 편집하세요.',
+    description:'AI PD와 이야기를 기획하고, 장면을 고르고, 타임라인에서 컷과 자막을 다듬어 완성하는 웹 영상 스튜디오. 무대사 영상과 광고부터 유튜브·쇼츠까지, 채팅·MCP·직접 편집으로 만드세요.',
     ogTitle:'Neko Studio · 대화로 기획하고 타임라인으로 완성하는 AI 영상 스튜디오',twitterTitle:'Neko Studio · AI 영상 편집 스튜디오',
     imageAlt:'Neko Studio — 대화로 기획하고, 타임라인으로 완성하는 AI 영상 스튜디오'},
   en:{path:'/en/',locale:'en_US',altLocale:'ko_KR',
     title:'Neko Studio · AI Video Editing Studio with Chat, Cuts, Captions and Shorts',
-    description:'A web video studio: plan with the AI PD by chat, cut on a timeline, polish captions and export 9:16 Shorts. Connect AI with your own API key and edit alongside AI agents over MCP.',
+    description:'A web video studio where you plan the story with an AI PD, choose the scenes and finish the cut on a timeline. From wordless films and commercials to YouTube and Shorts, by chat, over MCP or by hand.',
     ogTitle:'Neko Studio · Plan by chat, finish on the timeline',twitterTitle:'Neko Studio · AI video editing studio',
     imageAlt:'Neko Studio — plan by chat, finish on the timeline'},
 };

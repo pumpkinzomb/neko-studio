@@ -63,11 +63,13 @@ HTML 태그 방식이 필요해지면 `NEKO_GOOGLE_SITE_VERIFICATION` 환경변�
 - [ ] MCP 디렉터리 등록: RESEARCH의 목록(mcpservers.org, awesome-mcp 계열 GitHub 목록 등). 설명에는 "원격 HTTP + OAuth, 제목·자막·화면 초점 편집"처럼 실제 도구 범위만 쓰고, 연결 방법은 `/guides/claude-video-editing`으로 링크합니다.
 - [ ] YouTube 채널에 30~60초 데모(대화로 자막 고치기, 가로 영상을 쇼츠로)를 올리고 설명란에 해당 가이드 URL을 넣습니다.
 - [ ] nekochat.xyz 메인 사이트와 네코챗 서비스에서 `https://nekostudio.app/`로 링크합니다.
-- [ ] Product Hunt, 디스콰이엇, GPTers 등에 출시 글. 초대제임을 밝히고 초대 신청은 `/site/contact.html#invite`로 안내합니다.
+- [ ] Product Hunt, 디스콰이엇, GPTers 등에 출시 글. 시작 링크는 `https://nekostudio.app/`로 안내합니다.
 
 ## 지켜야 할 문구 원칙
 
 - 지금 없는 기능은 쓰지 않습니다: 음성 인식 자동 자막, 얼굴 자동 추적, 흐린 배경 채우기, 박자 자동 컷, 온라인 서비스의 AI 영상 생성, Claude·Codex·Cursor 공식 지원, 가격·무료.
 - AI PD와 MCP는 제목·자막 문구·가로 초점 편집과 대화 메모까지입니다. 렌더·생성·게시는 하지 않습니다.
 - 기능이 출시되면 해당 페이지의 본문, FAQ, JSON-LD, `llms.txt` 소개문을 함께 고치고 `web/site-pages.mjs`의 `lastmod`를 올립니다.
-- 모든 랜딩과 가이드의 CTA는 "초대 신청 / Request an invite"이며 문의 페이지의 `#invite`로 연결됩니다.
+- 모든 랜딩과 가이드의 CTA는 "시작하기 / Get started"이며 `/`와 `/en/`로 연결됩니다. 초대제·베타 표현은 쓰지 않습니다.
+- 소개는 기능 목록보다 만들고 싶은 이야기와 시청자 경험에서 시작합니다. 앞으로의 목표는 지금 되는 기능과 나눠 씁니다.
+- Apple 로그인은 운영 설정이 끝나 화면에 표시되기 전까지 제공 중이라고 쓰지 않습니다.

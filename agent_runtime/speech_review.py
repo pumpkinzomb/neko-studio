@@ -7,6 +7,7 @@ import unicodedata
 from bisect import bisect_right
 
 from .frame_engine import _library
+from .safe_input import SAFE_INPUT
 
 
 def display_width(text):
@@ -69,7 +70,7 @@ def analyse(clip, words):
 
 def decode(model, path, start, end, language, report=None, evidence=None):
     import numpy as np
-    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin','-protocol_whitelist','file,pipe',
+    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin',*SAFE_INPUT,
                           '-ss',str(start/1000),'-i',str(path),'-t',str((end-start)/1000),
                           '-vn','-ac','1','-ar','16000','-f','s16le','pipe:1'],
                          capture_output=True, timeout=45, check=True).stdout

@@ -41,9 +41,11 @@ it('Google-only page signs in on the same origin',async()=>{
  expect(await attempt({name:'Neko User'})).toMatch(/^id-/);
 });
 it('rejects invalid identity and CSRF before starting any session',async()=>{
- for(const c of [{aud:'other'},{email_verified:false},{email:'other@nekochat.xyz'},{nonce:'bad'},{hd:'other.test'}])
+ for(const c of [{aud:'other'},{email_verified:false},{iss:'https://evil.test'}])
    expect(await attempt(c)).toBe(origin+'/?error=login');
- expect(await attempt({},true)).toBe(origin+'/?error=login');
+ for(const c of [{email:'other@nekochat.xyz'},{hd:'other.test'}])expect(await attempt(c)).toBe(origin+'/?error=access');
+ expect(await attempt({nonce:'bad'})).toBe(origin+'/?error=expired');
+ expect(await attempt({},true)).toBe(origin+'/?error=expired');
 });
 
 // --- Local (http://localhost:<port>) mode and dev sign-in guard ---
@@ -80,7 +82,7 @@ async function localAttempt(extra={},{csrfAtConfirm='csrf',confirmFrom=localOrig
  const confirm=()=>call('/auth/social/google/confirm',{body:'step='+step,cookie:cookies,from:confirmFrom});
  const second=await confirm();
  if(!second.session)return {location:second.location};
- expect((await confirm()).location).toBe(localOrigin+'/?error=login');
+ expect((await confirm()).location).toBe(localOrigin+'/?error=expired');
  return {app,call,second};
 }
 it('local mode: same landing, http localhost URLs, host-only Lax cookies and CSP',async()=>{
@@ -104,10 +106,11 @@ it('local mode: verified ID token, same-origin confirm, then a session on localh
  expect([second.headers['Set-Cookie']].flat().join()).not.toMatch(/Secure|__Host-/);
 });
 it('local mode still enforces every ID token rule and the browser binding',async()=>{
- const fail={location:localOrigin+'/?error=login'};
- for(const c of [{aud:'other'},{email_verified:false},{email:'other@nekochat.xyz'},{nonce:'bad'},{hd:'other.test'},{iss:'https://evil.test'}])
-   expect(await localAttempt(c)).toEqual(fail);
- expect(await localAttempt({},{csrfAtConfirm:'other'})).toEqual(fail);
+ const fail={location:localOrigin+'/?error=login'},denied={location:localOrigin+'/?error=access'},expired={location:localOrigin+'/?error=expired'};
+ for(const c of [{aud:'other'},{email_verified:false},{iss:'https://evil.test'}])expect(await localAttempt(c)).toEqual(fail);
+ for(const c of [{email:'other@nekochat.xyz'},{hd:'other.test'}])expect(await localAttempt(c)).toEqual(denied);
+ expect(await localAttempt({nonce:'bad'})).toEqual(expired);
+ expect(await localAttempt({},{csrfAtConfirm:'other'})).toEqual(expired);
  expect(await localAttempt({},{confirmFrom:'https://accounts.google.com'})).toEqual(fail);
  // A token signed by another key is rejected.
  const other=await generateKeyPair('RS256');
@@ -116,7 +119,7 @@ it('local mode still enforces every ID token rule and the browser binding',async
  expect((await call('/auth/social/google/callback',{body:new URLSearchParams({credential:await token(nonce),g_csrf_token:'csrf'}).toString()})).location).toEqual(fail.location);
  // Empty NEKO_GOOGLE_HD (personal Gmail testing) only drops the hd rule; the invite list still applies.
  expect((await localAttempt({hd:undefined,email:'friend@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).second.location).toBe(localOrigin+'/');
- expect(await localAttempt({hd:undefined,email:'stranger@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).toEqual(fail);
+ expect(await localAttempt({hd:undefined,email:'stranger@gmail.com'},{env:{...cfg,NEKO_GOOGLE_HD:'',NEKO_LOGIN_EMAILS:'friend@gmail.com'}})).toEqual(denied);
 });
 it('dev sign-in: only on the local landing, loopback peer and same-origin form',async()=>{
  expect(()=>googleEntry(domain,cfg,keys.publicKey,{dev:true})).toThrow('local only');
@@ -175,7 +178,7 @@ it('serves the home in Korean at / and in English at /en/, each with hreflang an
  // Only the company's Korean alternate name in the Organization data stays Korean.
  expect(en.html.replace('"alternateName":"네코챗"','')).not.toMatch(/[가-힣]/);
  expect(en.html).toContain('href="/en/guides"');
- expect((await call('/en/?error=login')).html).toContain('Sign-in failed.');
+ expect((await call('/en/?error=login')).html).toContain('We couldn’t verify your Google account.');
 });
 it('devLoginEnabled refuses public domains and non-loopback listeners',()=>{
  expect(devLoginEnabled({env:{},listenHost:'127.0.0.1'})).toBe(false);
@@ -232,7 +235,7 @@ it('local mode: confirm returns straight to the consent URL and clears the cooki
  expect(returnCookieOf(done.headers['Set-Cookie'])).toMatch(/^studio_return=; .*Max-Age=0$/);
  // A failed attempt keeps the pending return on the error page.
  const failed=await call('/auth/social/google/confirm',{body:'step=nope',cookie:cookies+'; g_csrf_token=csrf'});
- expect(failed.location).toBe(localOrigin+'/?error=login&return_to='+encodeURIComponent(consentPath));
+ expect(failed.location).toBe(localOrigin+'/?error=expired&return_to='+encodeURIComponent(consentPath));
 });
 it('dev sign-in returns to the consent URL too',async()=>{
  const call=harness(googleEntry(loginSite({port}),{NEKO_LOGIN_MASTER:cfg.NEKO_LOGIN_MASTER},keys.publicKey,{dev:true}),localOrigin);
@@ -240,4 +243,69 @@ it('dev sign-in returns to the consent URL too',async()=>{
  const done=await call('/auth/dev/start',{body:'',cookie:jar(page.headers['Set-Cookie'])});
  expect(done.session[0]).toBe('dev-local');
  expect(done.location).toBe(localOrigin+consentPath);
+});
+
+// --- Who may sign in: the official domain is public, everything else keeps the invitation list ---
+import {loginAccess} from './login-site.mjs';
+import {createHmac} from 'node:crypto';
+const official='nekostudio.app';
+async function officialAttempt(claims={},env=cfg,{csrf='csrf',jarOverride,host=official}={}){
+ const base='https://'+host,call=harness(googleEntry(host,env,keys.publicKey),base);
+ const page=await call('/');
+ const credential=await token(page.html.match(/data-nonce="([^"]+)"/)[1],{hd:undefined,...claims});
+ const done=await call('/auth/social/google/callback',{body:new URLSearchParams({credential,g_csrf_token:'csrf'}).toString(),
+   cookie:jarOverride??jar(page.headers['Set-Cookie'])+'; g_csrf_token='+csrf,from:'https://accounts.google.com'});
+ return {page,location:done.location.slice(base.length),session:done.session};
+}
+it('official domain: any verified Google account signs in, even with old invitation settings left behind',async()=>{
+ const client1={NEKO_GOOGLE_CLIENT_ID:client,NEKO_LOGIN_MASTER:cfg.NEKO_LOGIN_MASTER};
+ for(const env of [client1,cfg,{...cfg,NEKO_GOOGLE_HD:'nekochat.xyz'},{...client1,NEKO_LOGIN_ACCESS:''}])
+  for(const c of [{email:'someone@gmail.com'},{email:'worker@company.test',hd:'company.test'}]){
+   const {page,location,session}=await officialAttempt(c,env);
+   expect(location).toBe('/auth/social/return');
+   expect(session[2].email).toBe(c.email);
+   expect(page.html).not.toMatch(/초대/);
+  }
+ // No link can bring invitation copy back on a public Studio, in either language.
+ for(const apple of [false,true])for(const route of ['/','/en/'])for(const code of ['','?error=access','?error=login','?error=expired','?error=apple','?error=cancelled','?error=x']){
+  const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple}),'https://'+official)(route+code);
+  expect(html,route+code).not.toMatch(/초대|#invite|invited|an invite|invitation/i);
+  expect(html.includes('role="alert"'),route+code).toBe(code!=='');
+  expect(html.includes('/auth/social/apple/start')).toBe(apple);
+  expect(html).toContain('id="g_id_onload"');
+ }
+});
+it('official domain: the public policy drops no token, nonce or CSRF check',async()=>{
+ for(const c of [{aud:'other'},{azp:'other'},{iss:'https://evil.test'},{email_verified:false},{email_verified:'true'},{email:undefined},{sub:''}])
+  expect((await officialAttempt(c)).location,JSON.stringify(c)).toBe('/?error=login');
+ for(const [c,o] of [[{nonce:'bad'},{}],[{},{csrf:'bad'}],[{},{jarOverride:''}],[{},{jarOverride:'g_csrf_token=csrf'}]]){
+  const r=await officialAttempt(c,cfg,o);
+  expect([r.location,r.session]).toEqual(['/?error=expired',undefined]);
+ }
+});
+it('official domain: accounts follow the Google sub, never the email, and existing ids do not change',async()=>{
+ const id=async c=>(await officialAttempt(c)).session.slice(0,2);
+ const first=await id({sub:'a',email:'x@gmail.com'});
+ expect(await id({sub:'a',email:'renamed@gmail.com'})).toEqual(first);
+ const other=await id({sub:'b',email:'x@gmail.com'});
+ expect(other[0]).not.toBe(first[0]);expect(other[1]).not.toBe(first[1]);
+ // The derivation earlier releases used; changing it would open empty workspaces.
+ const old=purpose=>createHmac('sha256',Buffer.from(cfg.NEKO_LOGIN_MASTER,'hex')).update(JSON.stringify([purpose,'https://accounts.google.com','a'])).digest('hex');
+ expect(first).toEqual(['id-'+old('name').slice(0,26),old('vault')]);
+});
+it('NEKO_LOGIN_ACCESS is the one explicit switch; other hosts and local runs stay invitation-only',async()=>{
+ const closed={...cfg,NEKO_LOGIN_ACCESS:'invited'},friend={email:'someone@gmail.com'};
+ expect((await officialAttempt(friend,closed)).location).toBe('/?error=access');
+ expect((await officialAttempt({hd:'nekochat.xyz'},closed)).location).toBe('/auth/social/return');
+ expect(()=>googleEntry(official,{...closed,NEKO_LOGIN_EMAILS:''},keys.publicKey)).toThrow('Incomplete');
+ for(const host of [domain,'www.nekostudio.app','nekostudio.app.evil.test'])expect((await officialAttempt(friend,cfg,{host})).location,host).toBe('/?error=access');
+ expect(()=>googleEntry(domain,{...cfg,NEKO_LOGIN_EMAILS:''},keys.publicKey)).toThrow('Incomplete');
+ expect((await officialAttempt(friend,{...cfg,NEKO_LOGIN_ACCESS:'public'},{host:domain})).location).toBe('/auth/social/return');
+ expect(loginAccess({env:{}}).open).toBe(false);
+ expect(()=>loginAccess({domain:official,env:{NEKO_LOGIN_ACCESS:'yes'}})).toThrow('NEKO_LOGIN_ACCESS');
+ const page=await harness(googleEntry(domain,cfg,keys.publicKey),origin)('/?error=access');
+ expect(page.html).toContain('초대 신청');
+ expect(page.html).toContain('초대받은 계정만');
+ // Unknown codes never reach the page.
+ expect((await harness(googleEntry(domain,cfg,keys.publicKey),origin)('/?error=constructor')).html).toContain('Google 계정을 확인하지 못했어요');
 });

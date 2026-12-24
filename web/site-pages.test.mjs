@@ -111,7 +111,7 @@ it('every public page has unique metadata, a matching canonical and valid JSON-L
     if(page.alternates&&page.file){
       expect(html).toMatch(/<html lang="(ko|en)" data-lang-fixed>/);
       expect(html.match(/<h1>/g).length).toBe(1);
-      expect(html).toContain('<a class="cta" href="/site/contact.html#invite">');
+      expect(html).toContain(page.path.startsWith('/en/')?'<a class="cta" href="/en/">Get started</a>':'<a class="cta" href="/">시작하기</a>');
       const [data]=jsonLd(html);
       const types=data['@graph'].map(node=>node['@type']);
       expect(types).toContain('BreadcrumbList');
@@ -216,11 +216,17 @@ it('guides are linked from the landings and the hub, and every landing links the
   for(const slug of landings)for(const prefix of ['','en/']){
     const html=await read(prefix+slug+'.html');
     expect(html).toContain(prefix?'href="/en/guides"':'href="/guides"');
-    expect(html).toContain('href="/site/contact.html#invite"');
+    expect(html).not.toMatch(/초대제|초대받은|초대 신청|invite-only|invited accounts|Request an invite/);
     for(const g of GUIDES)if(html.includes('/guides/'+g+'"'))linked.add(prefix+g);
   }
   for(const g of GUIDES)expect(linked.has(g)&&linked.has('en/'+g),g).toBe(true);
+  // Old #invite links still land on the access section; no public page sends people to an invite form.
   expect(await read('contact.html')).toContain('id="invite"');
+  // Privacy names invitation-only installations as a data notice; that is not an invitation to apply.
+  const visible=html=>html.replace(/<[^>]+>/g,' ');
+  for(const page of sitePages.filter(p=>p.file&&p.file!=='privacy.html'))
+    expect(visible(await read(page.file)),page.path).not.toMatch(/초대|베타|테스트 중|\binvit|\bbeta\b|during testing/i);
+  expect(await read('privacy.html')).not.toMatch(/초대 신청|초대제|Request an invite|invite-only|nekochat\.xyz Google/);
 });
 
 it('guide copy stays inside the product facts',async()=>{
@@ -257,7 +263,7 @@ it('serves llms.txt and llms-full.txt as plain text with every public page and t
   expect(llms.body.startsWith('# Neko Studio\n\n> ')).toBe(true);
   for(const page of sitePages.filter(p=>p.alternates&&p.file))expect(llms.body).toContain('('+SITE_ORIGIN+page.path+'):');
   expect(llms.body).toContain('There is no speech-to-text captioning.');
-  expect(llms.body).toContain('Sign-in is invite-only.');
+  expect(llms.body).toContain('Anyone can sign in with a Google account.');
   expect(llms.body).toContain('['+'클로드로 영상 편집하기 - MCP 연결 가이드 · Neko Studio]');
   expect(llms.body).not.toContain('studio.nekochat.xyz');
   expect(llms.body).not.toMatch(/&amp;|&#x27;/);
@@ -295,4 +301,20 @@ it('every page directory is shipped in the container image',async()=>{
 it('emits only well formed Bing ownership tags',()=>{
   expect(homeHead({NEKO_BING_SITE_VERIFICATION:'A1B2C3D4E5F6'})).toContain('name="msvalidate.01" content="A1B2C3D4E5F6"');
   expect(homeHead({NEKO_BING_SITE_VERIFICATION:'"><script>'})).not.toContain('msvalidate.01');
+});
+
+it('the about page leads with the story, keeps goals apart from current features and never claims Apple is live',async()=>{
+  const html=await read('index.html');
+  for(const [lang,parts] of Object.entries({
+    ko:['만들고 싶은 이야기에서 시작하세요','무대사','광고','단편','유튜브','쇼츠','지금 할 수 있는 일','음성을 받아써 자막을 만드는 기능은 아직 없습니다','앞으로 만들고 싶은 것'],
+    en:['Start with the story you want to tell','Wordless','Commercials','Films','YouTube','Shorts','What you can do today','is not available yet','Where we are heading']})){
+    const article=html.match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1];
+    const at=parts.map(part=>article.indexOf(part));
+    expect(at,lang).not.toContain(-1);
+    expect([...at].sort((a,b)=>a-b),lang).toEqual(at);
+  }
+  for(const page of sitePages.filter(p=>p.file&&p.file!=='privacy.html'))expect(await read(page.file),page.path).not.toMatch(/Apple (계정|로그인|ID)|Apple (sign-in|account)/);
+  expect(await read('privacy.html')).toContain('로그인 화면에 Apple이 표시되는 경우');
+  const llms=(await crawlerFile('/llms.txt',{})).body;
+  expect(llms).not.toMatch(/invite|\bbeta\b|Apple/i);
 });

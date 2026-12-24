@@ -4,11 +4,12 @@ import {editDigest} from './edit-review.mjs';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {request} from 'node:http';
-import {mkdtemp,rm,readFile,writeFile,readdir} from 'node:fs/promises';
+import {mkdir,mkdtemp,rm,readFile,writeFile,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {generateKeyPairSync,randomBytes,randomUUID} from 'node:crypto';
+import {createSessionStore} from './session-store.mjs';
 
 const it=test.skipIf(!testDatabaseUrl);
 const cleanup=[];
@@ -428,3 +429,86 @@ it('production: old domains and old account hosts answer 301 to NEKO_DOMAIN, can
     await rm(cwd,{recursive:true,force:true});
   }
 },30000);
+
+/** accounts.mjs as nekostudio.app runs it: domain, Google mode, no invitation settings. */
+async function official(login={},env={}){
+  const cwd=await mkdtemp(path.join(tmpdir(),'studio-official-'));
+  const loginFile=path.join(cwd,'login.env');
+  await writeFile(loginFile,Object.entries({NEKO_LOGIN_MODE:'google',NEKO_GOOGLE_CLIENT_ID:'test.apps.googleusercontent.com',NEKO_LOGIN_MASTER:'ab'.repeat(32),...login})
+    .map(([k,v])=>k+'="'+v+'"').join('\n')+'\n',{mode:0o600});
+  const pg=await database();
+  const child=spawn(process.execPath,[accountsFile],{cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_DATABASE_URL:pg.url,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',
+    NEKO_DOMAIN:'nekostudio.app',NEKO_MEDIA_ORIGIN:'https://media.nekostudio.app',NEKO_LOGIN_FILE:loginFile,VIMAX_PYTHON_CMD:process.env.VIMAX_PYTHON_CMD||'python3',...env},stdio:['ignore','pipe','pipe']});
+  let err='';child.stderr.on('data',c=>err+=c);
+  cleanup.push(async()=>{if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}await rm(cwd,{recursive:true,force:true})});
+  const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
+  const call=(route,{method='GET',body,cookie='',origin='https://nekostudio.app',host='nekostudio.app',type='application/json'}={})=>new Promise((resolve,reject)=>{
+    const req=request({hostname:'127.0.0.1',port,method,path:route,headers:{host,cookie,origin,'content-type':type}},res=>{
+      let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,headers:res.headers,location:res.headers.location}));
+    });req.on('error',reject);req.end(body===undefined?'':typeof body==='string'?body:JSON.stringify(body));
+  });
+  return {cwd,pg,call,stderr:()=>err};
+}
+it('official public mode: new accounts reach no other account, host key, shared billing or shell',async()=>{
+  const hostKey='host-key-'+randomUUID();
+  const {cwd,pg,call}=await official({},{VIMAX_API_KEY:hostKey,VIMAX_LLM_API_KEY:hostKey,VIMAX_LLM_BASE_URL:'https://host.example/v1',VIMAX_ENABLE_BASH:'1',VIMAX_ENABLE_RUN_SHELL:'1'});
+  // What a completed Google sign-in stores: an account row and a session with that sub's own vault key.
+  const sessions=createSessionStore(pg.db);
+  const enter=async name=>{
+    await mkdir(path.join(cwd,'.vimax/accounts',name,'work'),{recursive:true,mode:0o700});
+    await pg.stores.accounts.upsert(name,{provider:'google'});
+    const {token}=await sessions.create(name,{vaultKey:randomBytes(32).toString('hex'),profile:{provider:'google',email:name+'@gmail.com',displayName:''}});
+    return (route,options)=>call(route,{cookie:'__Host-neko_session='+token,...options});
+  };
+  const A=await enter('id-'+'a'.repeat(26)),B=await enter('id-'+'b'.repeat(26));
+  const made=await A('/api/agent/start',{method:'POST',body:{projectName:'Mine',newSession:true}});
+  expect(made.status,made.text).toBe(200);
+  const id=JSON.parse(made.text).sessionId;
+  expect((await A('/api/uploads?session='+id+'&name=a.txt',{method:'POST',body:'only A'})).status).toBe(201);
+  // Projects and files of another account.
+  expect(JSON.parse((await B('/api/sessions')).text).sessions).toEqual([]);
+  for(const route of ['/api/studio-timeline?session=','/api/pd-memory?session=','/api/edit-review?session=','/api/production-progress?session='])
+    expect((await B(route+id)).status,route).toBe(404);
+  expect((await B('/api/uploads?session='+id+'&name=b.txt',{method:'POST',body:'x'})).status).toBe(404);
+  const media=async(who,file)=>{
+    const to=new URL((await who('/api/artifact?session='+id+'&path='+encodeURIComponent(file))).location);
+    return call(to.pathname+to.search,{host:to.host});
+  };
+  expect((await media(A,'uploads/a.txt')).text).toBe('only A');
+  for(const file of ['uploads/a.txt','../../../../id-'+'a'.repeat(26)+'/work/.working_dir/'+id+'/uploads/a.txt','../../../../../../login.env'])
+    expect((await media(B,file)).status,file).toBeGreaterThanOrEqual(400);
+  // Host keys and shared billing: the operator's provider key is neither shown nor used.
+  for(const route of ['/api/config','/api/director']){
+    const seen=await B(route);
+    expect(seen.status,route).toBe(200);
+    expect(seen.text,route).not.toMatch(/host-key-|host\.example/);
+  }
+  expect(JSON.parse((await B('/api/director')).text).configured).toBe(false);
+  expect(JSON.parse((await B('/api/model-check',{method:'POST',body:{role:'llm'}})).text)).toEqual({status:'missing'});
+  expect((await B('/api/director',{method:'POST',body:{billing:'credits'}})).status).toBe(409);
+  // Shell and code execution: the chat agent, shot actions and Code to Video never start, whatever the host env says.
+  for(const body of [{newSession:true,projectName:'x',mode:'experimental'},{sessionId:id},{newSession:true}])
+    expect((await A('/api/agent/start',{method:'POST',body})).status,JSON.stringify(body)).toBe(403);
+  for(const route of ['/api/messages','/api/shot-actions','/api/agent/stop','/api/agent/start/','/api/agent/x'])
+    expect((await A(route,{method:'POST',body:{sessionId:id,text:'!id'}})).status,route).toBe(403);
+  expect(JSON.parse((await A('/api/health')).text).agentRunning).toBe(false);
+},60000);
+it('official landing: Apple appears only when fully configured, and Google always stays',async()=>{
+  const p8=generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey.export({type:'pkcs8',format:'pem'}).replaceAll('\n','\\n');
+  const apple={NEKO_APPLE_CLIENT_ID:'app.nekostudio.web',NEKO_APPLE_TEAM_ID:'TEAM',NEKO_APPLE_KEY_ID:'KID',NEKO_APPLE_PRIVATE_KEY:p8};
+  const start={method:'POST',type:'application/x-www-form-urlencoded'};
+  const [on,off,partial]=await Promise.all([official(apple),official(),official({...apple,NEKO_APPLE_PRIVATE_KEY:''})]);
+  for(const site of [on,off,partial])for(const route of ['/','/en/'])
+    expect((await site.call(route)).text).toContain('data-login_uri="https://nekostudio.app/auth/social/google/callback"');
+  expect((await on.call('/')).text).toContain('action="/auth/social/apple/start"');
+  const go=await on.call('/auth/social/apple/start',start);
+  expect(go.status).toBe(303);
+  expect(new URL(go.location).searchParams.get('redirect_uri')).toBe('https://nekostudio.app/auth/social/apple/callback');
+  expect((await on.call('/auth/social/apple/callback',{...start,body:'code=x&state=y',origin:'https://appleid.apple.com'})).location).toBe('https://nekostudio.app/?error=expired');
+  for(const site of [off,partial]){
+    expect((await site.call('/')).text).not.toContain('apple');
+    expect((await site.call('/auth/social/apple/start',start)).status).toBe(404);
+  }
+  expect(partial.stderr()).toContain('Apple sign-in is off: missing NEKO_APPLE_PRIVATE_KEY');
+  expect(partial.stderr()+on.stderr()).not.toContain('PRIVATE KEY-----');
+},60000);

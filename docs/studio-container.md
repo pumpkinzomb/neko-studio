@@ -62,7 +62,8 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
 * `ops/Caddyfile` assumes a host proxy, root + wildcard DNS and provisioned
   certificate files for both names. The only Studio port is loopback 4174.
   Set NEKO_DOMAIN to the same bare lower-case DNS name in the proxy and VM
-  service. Domain mode uses secure host-only cookies and refuses public signup.
+  service. Domain mode uses secure host-only cookies and has no name/password
+  signup or login; who may use Google or Apple sign-in is NEKO_LOGIN_ACCESS (below).
   No certificate, DNS zone or HTTPS listener is created by this template.
   Use the domain as the registered callback origin in domain mode.
 * Database: create a second dedicated volume (STUDIO_DB_VOLUME, neko-*, not the
@@ -117,36 +118,75 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   `.venv/bin/python - --local`). The latter uses random loopback ports and a
   temporary test root. HTTPS origins are simulated; no TLS or VM is provisioned.
 
-### Invitation-only Google / Apple preview
+### Login configuration
 
-Use ops/compose.vm.yaml plus -f ops/compose.login.yaml for a manual HTTPS preview.
-For release.py set STUDIO_LOGIN=yes in /etc/neko/vm.env. Deploy, backup restart and rollback then use the same override.
+Use ops/compose.vm.yaml plus -f ops/compose.login.yaml. For release.py set STUDIO_LOGIN=yes in
+/etc/neko/vm.env; deploy, backup restart and rollback then use the same override.
 Install /etc/neko/login.env as a regular 0600 file owned by container UID 10001,
-outside Git and outside studio-data. Do not paste credentials into logs or chats.
-- NEKO_LOGIN_MASTER: generate a random 32-byte secret (64 hex digits) once,
-  retain in a separate protected backup. Changing it changes workspace IDs and vault keys.
-- NEKO_LOGIN_EMAILS: comma-separated preapproved, provider-verified addresses.
-  Apple Hide My Email requires inviting the relay address instead.
-- Google web client: NEKO_GOOGLE_CLIENT_ID and NEKO_GOOGLE_CLIENT_SECRET.
-  Register https://nekostudio.app/auth/social/google/callback.
-- Apple dedicated Services ID: NEKO_APPLE_CLIENT_ID, NEKO_APPLE_TEAM_ID,
-  NEKO_APPLE_KEY_ID and NEKO_APPLE_PRIVATE_KEY (quoted PKCS8 with escaped newlines).
-  Register nekostudio.app and https://nekostudio.app/auth/social/apple/callback.
-- Never log callback query strings or bodies.
-  Configure only ready providers. Do not grant publishing scopes for login.
-  Google, Apple and local logins intentionally open different workspaces, even for
-  the same email. Removing an invitation blocks future login, not existing sessions.
-  Restrict this to trusted testers: account workers share a container and OS user.
+outside Git and outside studio-data. Do not paste credentials into logs or chats, and never log
+callback query strings or bodies.
 
-### Production Google-only gateway
+| NEKO_LOGIN_MODE | Sign-in page | Used for |
+| --- | --- | --- |
+| `google` | Google landing (GIS, no client secret), plus Apple when it is configured | nekostudio.app, and local runs by default |
+| unset, with NEKO_DOMAIN | plain page with OAuth code buttons for each configured provider | manual HTTPS previews |
+| `password` (local only) | name and password | old local accounts |
+
+- NEKO_LOGIN_MASTER: generate a random 32-byte secret (64 hex digits) once and keep it in a
+  separate protected backup. Never change it: account ids and vault keys derive from it, the
+  provider and the provider's `sub`.
+- Each provider's `sub` is its own account. Google, Apple and local logins open different
+  workspaces even for the same email; nothing is merged. Do not grant publishing scopes for login.
+- The plain page also needs NEKO_GOOGLE_CLIENT_SECRET for its Google button.
+
+### Who can sign in
+
+One setting, NEKO_LOGIN_ACCESS, covers Google and Apple in every mode with a domain:
+
+| Value | Who can sign in |
+| --- | --- |
+| unset on NEKO_DOMAIN=nekostudio.app | anyone with a verified Google or Apple account |
+| unset on any other domain, or locally | invited addresses only |
+| `public` | anyone with a verified Google or Apple account |
+| `invited` | addresses in NEKO_LOGIN_EMAILS; Google accounts must also be in the NEKO_GOOGLE_HD Workspace (unset = nekochat.xyz, empty = any) |
+
+Public access ignores NEKO_LOGIN_EMAILS and NEKO_GOOGLE_HD, which earlier releases required, so
+values left in login.env do not close the official site. To close it, set NEKO_LOGIN_ACCESS=invited.
+That blocks future sign-ins, not existing sessions. An invited Apple user who hides their email
+must be invited by the relay address.
+
+### What separates accounts
+
+This holds in every mode; public access only changes who can get an account.
+
+- Each account has its own folder, worker process, vault key and database scope. A worker gets
+  a fixed list of environment variables (no operator keys) and only its own rows over IPC.
+- AI calls always use the account's own provider key. There is no Studio credit or host key fallback.
+- The chat agent, Code to Video, shot actions and their shell tools do not run in account mode, even
+  if VIMAX_ENABLE_BASH is set on the host. Rendering and media checks run fixed modules.
+- `web/accounts.test.mjs` ("official public mode") checks these over HTTP.
+
+Limits that remain:
+
+- **No OS boundary between accounts.** All workers share one container and UID 10001. That UID can
+  also read login.env (NEKO_LOGIN_MASTER) and the database password. A code-execution bug in
+  FFmpeg, OpenCV or Pillow, reached by a crafted upload, would expose every account.
+  Earlier guidance limited this setup to trusted testers for this reason; public access accepts that risk.
+- **No per-account limit** on disk, projects or render time. One account can fill the
+  volume or keep the CPU busy; an upload is capped at 100 MB per file.
+- The deployment's daily YouTube upload allowance is shared (NEKO_YOUTUBE_DAILY_LIMIT, with
+  NEKO_YOUTUBE_ACCOUNT_LIMIT per account).
+
+### Production gateway (nekostudio.app)
 
 Use ops/Caddyfile.google with the login overlay. Set NEKO_LOGIN_MODE=google,
-NEKO_GOOGLE_CLIENT_ID (public GIS web ID), NEKO_LOGIN_MASTER and NEKO_LOGIN_EMAILS
-in /etc/neko/login.env. Requires the nekochat.xyz Workspace hosted domain (override
-with NEKO_GOOGLE_HD; leave it unset in production) and a verified invited address.
+NEKO_GOOGLE_CLIENT_ID (public GIS web ID) and NEKO_LOGIN_MASTER in /etc/neko/login.env.
+The Google OAuth consent screen must be External and In production, or Google itself turns away
+accounts outside the organization. Sign-in asks for basic profile claims only.
+
 The same landing runs locally on http://localhost:<port>; see
 [local Google login](local-google-login.ko.md). This mode does not use Google client secrets, passwords,
-guest sessions, Apple or channel permissions. The canonical HTTPS origin is
+guest sessions or channel permissions. The canonical HTTPS origin is
 https://nekostudio.app (NEKO_DOMAIN) and GIS redirects to /auth/social/google/callback.
 The app, /mcp, /oauth/* and /.well-known/* are all on that origin; media is on
 NEKO_MEDIA_ORIGIN (https://media.nekostudio.app). NEKO_LEGACY_DOMAINS=studio.nekochat.xyz
@@ -154,6 +194,63 @@ makes the old domain and its id-* hosts answer 301 to the new origin; on-demand 
 for those old hosts checks the private loopback /internal/cert allowlist, which accepts
 only the legacy domain and hosts of existing accounts. Never expose that endpoint or
 port 4174. The owner steps for the move are in docs/single-domain-checklist.md.
+
+#### Apple sign-in
+
+The Apple button appears under Google only when all four settings below are present and the
+key is a readable P-256 key. Otherwise startup logs `Apple sign-in is off: …` with the setting's
+name, and Google keeps working. No Caddy change is needed.
+
+1. Apple Developer › Identifiers: an App ID with Sign in with Apple, then a **Services ID** for the
+   web. Configure it with domain `nekostudio.app` and return URL
+   `https://nekostudio.app/auth/social/apple/callback`.
+2. Keys: create a key with Sign in with Apple for that App ID and download the .p8 once.
+3. Release an image that has the Apple button first; older ones ignore these settings.
+4. On the owner's Mac, from this checkout, check the key and then save it on the VM:
+
+   ```sh
+   chmod 600 ~/Downloads/AuthKey_KEYID.p8
+   python3 ops/apple_login_mac.py --key-file ~/Downloads/AuthKey_KEYID.p8 \
+     --client-id SERVICES_ID --team-id TEAMID --key-id KEYID
+   # the same command with --apply saves it
+   ```
+
+   Without `--apply` nothing leaves the Mac. With it, the key travels only over stdin of the
+   gcloud IAP connection that r2_mac.py uses. The VM side adds these lines to
+   /etc/neko/login.env in one atomic step and changes no other line:
+
+   | Setting | Value |
+   | --- | --- |
+   | NEKO_APPLE_CLIENT_ID | the Services ID (not the App ID) |
+   | NEKO_APPLE_TEAM_ID | the 10-character team ID |
+   | NEKO_APPLE_KEY_ID | the key's ID |
+   | NEKO_APPLE_PRIVATE_KEY | the .p8 content in double quotes on one line, newlines as `\n` |
+
+   It refuses an unsafe or ambiguous login.env and any Apple settings already there that differ,
+   so replacing a key means removing the four old lines by hand first. Running it again with the
+   same values changes nothing.
+5. Recreate the container in a maintenance window. login.env is a single-file bind mount and
+   the update replaces the file, so the running container keeps the old one; Studio also reads it
+   only at startup. A plain `up -d` does nothing because the Compose configuration did not change:
+
+   ```sh
+   cd /opt/neko-studio
+   sudo env STUDIO_IMAGE="$(sudo docker inspect -f '{{.Config.Image}}' neko-studio-vm-studio-1)" \
+     docker compose --project-name neko-studio-vm --env-file /etc/neko/vm.env \
+     -f ops/compose.vm.yaml -f ops/compose.login.yaml up -d --no-build --pull never \
+     --no-deps --force-recreate --wait --wait-timeout 90 studio
+   ```
+
+   The next deploy or daily backup also restarts Studio, so the button can appear then without
+   this step. Drain renders first either way.
+6. Sign in once with Apple. If the button is missing, look for `Apple sign-in is off` in the
+   container log. The tool checks formats only: Apple decides at sign-in whether the ids, the key
+   and the return URL belong together. Then move the .p8 to a protected backup or delete it;
+   Apple does not offer it again.
+
+Apple may send a private relay address, or no email at all. Neither affects the
+account, which follows Apple's `sub`. To email relay addresses, register the sending domain with Apple first.
+Moving the app to another Apple team changes every `sub`.
 
 ### Remote release verification
 

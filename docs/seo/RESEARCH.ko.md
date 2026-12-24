@@ -1,6 +1,6 @@
 # Neko Studio SEO 시장 조사
 
-대상: https://studio.nekochat.xyz (NekoChat Co., Ltd., 초대제 클로즈드 베타)
+대상: https://studio.nekochat.xyz (NekoChat Co., Ltd., 조사 당시 초대제. 2026-12-24부터 https://nekostudio.app 공개 가입이며 아래 초대 관련 메모는 조사 당시 기록)
 조사일: 2026-12-19
 방법: 웹 검색, 네이버·구글 자동완성 직접 조회, 네이버 통합검색 HTML의 섹션·도메인 집계. 키워드 도구(네이버 검색광고 키워드도구, Ahrefs, Semrush)는 쓰지 못했습니다. 그래서 이 문서의 **검색량은 모두 추정**이고, 근거를 같이 적었습니다. 출시 전에 네이버 검색광고 키워드도구(searchad.naver.com)와 Google Keyword Planner로 다시 확인하세요.
 

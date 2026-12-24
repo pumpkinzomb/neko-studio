@@ -14,6 +14,8 @@ import sys
 
 import numpy as np
 
+from .safe_input import SAFE_INPUT
+
 W, H = 32, 18
 FPS = 5
 SEARCH = 1_800_000  # ms of original per call
@@ -23,13 +25,13 @@ APART = .04   # lead over the best other place
 
 
 def duration(path):
-    out = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', str(path),
+    out = subprocess.run(['ffprobe', '-v', 'error', *SAFE_INPUT, '-i', str(path),
                           '-show_entries', 'format=duration', '-of', 'csv=p=0'], check=True, capture_output=True, timeout=30).stdout
     return round(float(out) * 1000)
 
 
 def pictures(path, start, length):
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-ss', str(start / 1000), '-protocol_whitelist', 'file,pipe', '-i', str(path),
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-ss', str(start / 1000), *SAFE_INPUT, '-i', str(path),
                           '-t', str(length / 1000), '-an', '-vf', f'fps={FPS}:round=down,scale={W}:{H},format=gray', '-f', 'rawvideo', 'pipe:1'],
                          check=True, capture_output=True, timeout=100).stdout
     return np.frombuffer(raw[:len(raw) // (W * H) * W * H], dtype=np.uint8).reshape(-1, W * H).astype(np.float32)

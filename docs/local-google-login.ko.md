@@ -2,7 +2,7 @@
 
 로컬 계정 서버(`web/accounts.mjs`, `NEKO_DOMAIN` 없음)는 운영과 같은 Google 랜딩을 보여 줍니다. 앱·로그인·MCP 모두 `http://localhost:<포트>` 한 곳이고, 미디어만 `http://127.0.0.1:<포트+1>`에서 서명된 URL로 나갑니다. `http://127.0.0.1:<포트>/`로 열면 `localhost`로 돌려보냅니다. Google에는 `localhost`만 등록하기 때문입니다.
 
-검증 규칙은 운영과 같습니다. ID 토큰 서명·발급자·대상(client ID)·nonce, `email_verified`, 초대 목록, `hd`를 모두 확인합니다. 차이는 쿠키뿐입니다. http에서는 `__Host-`/`Secure` 쿠키를 쓸 수 없어서, Google이 보낸 토큰을 먼저 검증해 2분간 서버에 보관하고 같은 출처 확인 요청에서 nonce 쿠키와 `g_csrf_token`을 맞춰 봅니다.
+ID 토큰 서명·발급자·대상(client ID)·nonce와 `email_verified` 검증은 운영과 같습니다. 다른 점은 두 가지입니다. 운영 `nekostudio.app`은 검증된 Google 계정이면 누구나 들어오지만, 로컬은 초대 목록과 `hd`도 확인합니다(`NEKO_LOGIN_ACCESS=public`이면 확인하지 않음). 쿠키도 다릅니다. http에서는 `__Host-`/`Secure` 쿠키를 쓸 수 없어서, Google이 보낸 토큰을 먼저 검증해 2분간 서버에 보관하고 같은 출처 확인 요청에서 nonce 쿠키와 `g_csrf_token`을 맞춰 봅니다.
 
 ## 1. Google Cloud OAuth 클라이언트 (소유자가 직접)
 
@@ -29,7 +29,7 @@ chmod 600 web/.env.local
 - `NEKO_LOGIN_MODE=google` — 그대로 둡니다.
 - `NEKO_GOOGLE_CLIENT_ID` — 위 운영 클라이언트 ID(공개값). 예시 파일에 이미 들어 있습니다.
 - `NEKO_LOGIN_EMAILS` — 로그인할 Google 주소를 쉼표로 적습니다. 예: `zombcat@nekochat.xyz`.
-- `NEKO_GOOGLE_HD` — 비워 두면(줄 자체를 주석) 운영처럼 `nekochat.xyz` 계정만 통과합니다. 개인 Gmail로 시험하려면 `NEKO_GOOGLE_HD=`(빈 값)으로 두고 그 주소를 `NEKO_LOGIN_EMAILS`에 넣습니다. OAuth 동의 화면이 "내부"라면 Google이 조직 밖 계정을 먼저 막습니다.
+- `NEKO_GOOGLE_HD` — 비워 두면(줄 자체를 주석) `nekochat.xyz` 계정만 통과합니다. 개인 Gmail로 시험하려면 `NEKO_GOOGLE_HD=`(빈 값)으로 두고 그 주소를 `NEKO_LOGIN_EMAILS`에 넣습니다. OAuth 동의 화면이 "내부"라면 Google이 조직 밖 계정을 먼저 막습니다.
 - `NEKO_LOGIN_MASTER` — 선택. 비우면 `~/.neko-studio/.vimax/login-master.key`를 한 번 만들어 계속 씁니다. 운영 값을 복사하지 마세요. 값을 바꾸면 계정 이름이 바뀌어 빈 작업 공간이 새로 열립니다.
 - `NEKO_DEV_LOGIN=1` — 선택. 랜딩에 "개발용 로그인 / Dev sign-in" 버튼이 생기고 비밀번호 없이 `dev-local` 작업 공간을 엽니다. `NEKO_DOMAIN`이 있거나 `NEKO_CONTAINER=1`(0.0.0.0 바인딩)이면 서버가 시작을 거부합니다. 요청마다 loopback 호스트·loopback 접속·같은 출처도 다시 확인합니다.
 

@@ -27,6 +27,8 @@ import sys
 import tempfile
 import time
 
+from .safe_input import SAFE_INPUT
+
 VERSION = 3
 WINDOW = 300_000  # ms per call with every picture decoded
 SURVEY = 3_600_000  # ms per call when only keyframes are decoded; longer files are paged with next_start_ms
@@ -61,7 +63,7 @@ def run(args, timeout=100):
 
 
 def source(path):
-    return ['-protocol_whitelist', 'file,pipe', '-i', str(path)]
+    return [*SAFE_INPUT, '-i', str(path)]
 
 
 def probe(path):

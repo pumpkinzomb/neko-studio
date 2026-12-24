@@ -65,6 +65,7 @@ jobs:
           NEKO_DOMAIN=studio.example.test NEKO_MEDIA_ORIGIN=https://media.example.test STUDIO_VOLUME=neko-test STUDIO_DB_VOLUME=neko-test-db STUDIO_IMAGE=studio:check docker compose -f ops/compose.vm.yaml -f ops/compose.login.yaml config --quiet
           python3 -m unittest discover -s tests -p test_release_ops.py
           python3 -m unittest discover -s tests -p test_studio_tag.py
+          python3 -m unittest discover -s tests -p test_apple_login_mac.py
       - name: Project Python runtime (same lockfile and uv as the Dockerfile)
         run: |
           # The storyboard tests import OpenCV, which needs the same system libraries the image installs.
