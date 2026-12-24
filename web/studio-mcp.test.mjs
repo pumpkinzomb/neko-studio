@@ -446,7 +446,13 @@ describe.skipIf(!testDatabaseUrl)('timeline parity tools', () => {
     expect(await tools.call('captions_export', {project_id: 'p2', format: 'srt', clip_id: 'zz'}, reader)).toEqual({status: 'invalid', reason: 'unknown clip_id'});
     // A scene export round-trips through the subtitles edit.
     const scene = await tools.call('captions_export', {project_id: 'p2', format: 'srt', clip_id: 'c2'}, reader);
-    expect(await tools.call('timeline_edit', {project_id: 'p2', revision: 1, operation: 'subtitles', clip_id: 'c2', subtitles: scene.text}, editor)).toMatchObject({status: 'saved'});
+    const edit = {project_id: 'p2', revision: 1, operation: 'subtitles', clip_id: 'c2'};
+    const exportScene = () => tools.call('captions_export', {project_id: 'p2', format: 'srt', clip_id: 'c2'}, reader);
+    expect(await tools.call('timeline_edit', {...edit, subtitles: scene.text}, editor)).toMatchObject({status: 'unchanged', revision: 1});
+    expect(await exportScene()).toMatchObject({revision: 1, text: scene.text});
+    const changed = scene.text.replace('world', 'hello again');
+    expect(await tools.call('timeline_edit', {...edit, subtitles: changed}, editor)).toMatchObject({status: 'saved', revision: 2});
+    expect(await exportScene()).toMatchObject({revision: 2, text: changed});
     expect((await tools.call('captions_export', {project_id: 'p2', format: 'srt', revision: 1, clip_id: 'c2'}, reader)).text).toBe(scene.text);
   });
 });
