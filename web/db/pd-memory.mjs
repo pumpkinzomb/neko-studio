@@ -1,3 +1,4 @@
+import {isSpecialist,evidenceKinds} from '../pd-specialists.mjs';
 import {bound,step,rebase,proven,coversScenes,renderProof} from '../review-state.mjs';
 import {editDigest} from '../edit-review.mjs';
 import {isDeepStrictEqual as same} from 'node:util';
@@ -250,11 +251,10 @@ export function createPdMemory(db,account){
     },
     async recall(id,query,allowed=null,semantic=null,role=null){
       if(!string(query))return [];
-      check([null,'editor','designer'].includes(role));
-      const filter=role==='editor'?"AND evidence->>'role' IN ('direction','sound','cut')":
-        role==='designer'?"AND evidence->>'role' IN ('direction','text')":'';
+      check(role===null||isSpecialist(role));
       const args=[account,id,query.slice(0,500),allowed];
       if(semantic)args.push(semantic.model,vector(semantic.embedding));
+      const filter=role===null?'':`AND evidence->>'role' = ANY($${args.push(evidenceKinds(role))}::text[])`;
       const join=semantic?`LEFT JOIN pd_vectors v ON v.account_id=l.account_id AND v.project_id=l.project_id
         AND v.id=l.id AND v.model=$5`:'';
       const sim=semantic?`CASE WHEN ${opted} AND vector_dims(v.embedding)=vector_dims($6::vector)

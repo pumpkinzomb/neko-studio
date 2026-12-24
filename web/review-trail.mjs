@@ -1,3 +1,4 @@
+import {specialists} from './pd-specialists.mjs';
 // What was found in a review and what research was used, bound to the exact cut each note is about.
 // Stored in the project's review document, next to the timeline and never inside it. The chat and
 // MCP share it, so work can stop anywhere and be picked up later. Nothing here is a required step.
@@ -10,7 +11,7 @@ const noteId={type:'string',pattern:'f-[0-9a-f]{12}',maxLength:14};
 const KEEP={findings:60,research:40,checks:6};
 
 export const trailFields={
- role:{type:'string',enum:['editor','designer','viewer','creator']},
+ role:{type:'string',enum:[...specialists,'viewer','creator']},
  findings:{type:'array',minItems:1,maxItems:12,items:object({issue:text(400),change:text(300),clip_id:text(150),at_ms:ms},['issue'])},
  checks:{type:'array',minItems:1,maxItems:20,items:object({id:noteId,result:{type:'string',enum:['resolved','open','cannot_tell','dismissed']},note:text(300)},['id','result'])},
  sources:{type:'array',minItems:1,maxItems:12,items:object({kind:{type:'string',enum:['public_image','web','project_media','reference_video','knowledge']},

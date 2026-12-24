@@ -262,6 +262,8 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
   await approve('creator');
   expect(await m.recall('p3','자막')).toHaveLength(1);
   expect(await m.recall('p3','자막',null,null,'editor')).toEqual([]);
+  expect(await m.recall('p3','자막',null,null,'writer')).toMatchObject([{role:'text'}]);
+  expect(await m.recall('p3','자막',null,null,'sound')).toEqual([]);
   expect(await m.recall('p3','자막',null,null,'designer')).toMatchObject([{role:'text',support:[{source:'p1',scene:'s1',seconds:2}]}]);
   expect(await pg.stores.forAccount('bob').pdMemory().recall('p2','자막')).toEqual([]);
   const common={stores,home:'.',readProjects:async()=>({sessions:[{sessionId:'p2',projectName:'P'}]}),knowledge:{search:async()=>({results:[],mode:'keyword'})}};

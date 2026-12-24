@@ -64,7 +64,7 @@ function SkillEditor({id,ko,scope}:{id:string;ko:boolean;scope:string}){
    </select>
    {custom&&<>
     <input aria-label={t('스킬 이름','Name')} placeholder={t('스킬 이름','Name')} maxLength={60} value={draft.name??''} onChange={e=>edit({...draft,name:e.target.value})}/>
-    <select aria-label={t('역할','Role')} value={draft.role} onChange={e=>edit({...draft,role:e.target.value})}>{['pd','editor','designer'].map(v=><option key={v}>{v}</option>)}</select>
+    <select aria-label={t('역할','Role')} value={draft.role} onChange={e=>edit({...draft,role:e.target.value})}>{['pd','editor','designer','writer','sound','art_director','researcher'].map(v=><option key={v}>{v}</option>)}</select>
     <input aria-label={t('키워드','Keywords')} placeholder={t('호출 키워드 · 쉼표로 구분','Keywords, separated by commas')} maxLength={160} value={draft.triggers??''} onChange={e=>edit({...draft,triggers:e.target.value})}/>
    </>}
    {skill?.steps&&<details><summary>{t('기본 제작 기준','Base guidance')} · v{skill.version}</summary><p>{skill.steps}</p><p>{skill.check}</p></details>}

@@ -1,3 +1,4 @@
+import {isSpecialist} from '../pd-specialists.mjs';
 import {isDeepStrictEqual} from 'node:util';
 
 function requireValue(ok){
@@ -10,7 +11,7 @@ function clean(patch){
  for(const [k,v] of Object.entries(patch)){
   requireValue(fields.includes(k));
   if(k==='enabled')requireValue(typeof v==='boolean');
-  else if(k==='role')requireValue(['pd','designer','editor'].includes(v));
+  else if(k==='role')requireValue(v==='pd'||isSpecialist(v));
   else requireValue(typeof v==='string'&&v.length<=({guidance:800,name:60,triggers:160})[k]&&!v.includes('\0')&&(k==='guidance'||v.trim()));
  }
  return patch;

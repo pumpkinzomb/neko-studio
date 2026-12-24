@@ -91,6 +91,41 @@ async function project() {
   return home;
 }
 
+it('isolates writer and sound memories and allows the PD to synthesize but never edit in team review',async()=>{
+  const home=await project();
+  const stores=createLocalStores(home);
+  cleanup.push(()=>stores.close());
+  const lessons=['text','cut','sound','direction'].map(role=>({role,id:role,source:'p1',scene:'s1',seconds:1,rule:role+'-only'}));
+  stores.pdMemory=()=>({recall:async()=>lessons});
+  const bad={tool:'timeline_edit',arguments:{revision:1,operation:'caption',clip_id:'c1',cue_index:0,text:'wrong'}};
+  const model=scriptedModel([
+    {reply:'',actions:[{tool:'consult',arguments:{roles:['writer','sound','writer','invented']}},bad]},
+    {reply:'edit feedback',used:['text','sound','fake'],actions:[bad]},
+    {reply:'design feedback',used:['text','sound'],actions:[bad]},
+    {reply:'decision',used_skills:['invented'],actions:[]}
+  ]);
+  const usage=[],progress=[];
+  const chat=createPdChat({home,stores,onReview:(_,roles)=>progress.push(roles),loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,usageStore:{record:(...a)=>usage.push(a)}});
+  expect(await chat.runTurn('p1','review',{revision:9})).toMatchObject({code:'timeline_changed'});
+  const turn=await chat.runTurn('p1','review',{revision:1});
+  expect(turn.revision).toBe(1);
+  expect(usage).toHaveLength(4);
+  expect(progress[0]).toEqual(['writer','sound']);expect(progress.at(-1)).toEqual([]);
+  const [,edit,design,pd]=model.requests.map(r=>JSON.stringify(r.body));
+  expect(edit).toContain('text-only');
+  expect(edit).not.toContain('sound-only');
+  expect(design).toContain('sound-only');
+  expect(design).toContain('reaction tails');
+  expect(pd).toContain('not_checked');
+  expect(design).not.toContain('text-only');
+  expect(design).not.toContain('edit feedback');
+  expect(pd).toContain('edit feedback');
+  expect(pd).toContain('design feedback');
+  expect(turn.messages[1].meta.reviews.map(r=>r.used)).toEqual([['text'],['sound']]);
+  expect(turn.messages[1].text).toBe('decision');
+  expect(turn.messages[1].meta.skillTrace).toMatchObject({revision:1,reported:[]});
+});
+
 it('isolates role memories and allows the PD to synthesize but never edit in team review',async()=>{
   const home=await project();
   const stores=createLocalStores(home);
@@ -320,7 +355,7 @@ it('parses model answers defensively', () => {
 
 it('keeps first impressions isolated from the prompt, project, source IDs and lesson memory',async()=>{
  const home=await project();
- const model=scriptedModel([{reply:'',actions:[{tool:'consult',arguments:{roles:['editor'],blind_viewer:true}}]},
+ const model=scriptedModel([{reply:'',actions:[{tool:'consult',arguments:{roles:['viewer']}}]},
    {reply:'0ms: opening unclear',used:['invented']},{reply:'done',actions:[]}]);
  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
  const turn=await chat.runTurn('p1','secret pitch',{revision:1});
@@ -328,7 +363,7 @@ it('keeps first impressions isolated from the prompt, project, source IDs and le
  expect(sent).toContain('hello');
  for(const needle of ['First cut','secret pitch','uploads/a.mp4','production strategy','approved lessons','c1'])
    expect(sent).not.toContain(needle);
- expect(turn.messages[1].meta.reviews[0]).toMatchObject({role:'editor',used:[]});
+ expect(turn.messages[1].meta.reviews[0]).toMatchObject({role:'viewer',used:[]});
  expect(turn.revision).toBe(1);
 });
 it('freezes the blind viewer before the intent enters the turn',async()=>{

@@ -100,8 +100,27 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 
 검수는 모두 선택이다. 건너뛰어도 편집하고 출력할 수 있다.
 
+- [전문 자문](../web/pd-specialists.mjs): 편집자·디자이너·작가·음향·아트 디렉터·리서처 중 필요할 때만 채팅에서 한 번에 최대 두 역할을 부른다. 각자 관련 승인 기억과 스킬만 참고하고 PD가 판단한다. MCP의 timeline_read(review_role)는 읽기 전용 자료만 제공하며 실제 위임은 클라이언트가 한다. 블라인드 시청자는 별도다.
+- [새 편집안 비교](../web/benchmark.mjs): variant_save로 안을 따로 보존하고, 각각 출력한다. benchmark_record에서 varied=approach로 두 편집 의도를 기록한다. 원본 ID·요청·모델·작업량·스킬·출력 조건이 같아야 전후 비교가 된다. 다른 원본은 prior로 참고만 한다. 비교 전 새 안을 먼저 확정하고, 독립 판정 후 reveal한다. benchmark_read 목록은 공개된 판정만 항목별로 보여준다. 프로젝트당 비교 20건, 편집안 12개 한도이며 자동 삭제나 자동 학습은 없다.
+
 - 렌더 대조는 화면·소리·자막 시각만 비교한다. 서버에서 내보낸 `exports/cut-*.mp4`가 대상이다([`createExportReviewer`](../web/studio-tools.mjs), [`reviewTools`](../web/edit-review.mjs)).
 - 근거 등급과 표본의 한계는 [영상 제작 코어](video-core.ko.md#검수-근거-등급)에 있다.
+
+#### 제작 자문 설계 근거 (2026-12-25)
+
+GitHub 저장소 단위의 대략적인 스타 수이며 스킬 단독 평가가 아니다. 공개 문서의 판단 원칙만 재구성했다. 스크립트 설치, 원문 복제, 외부 자료 자동 전송은 하지 않는다.
+
+| 직무 | 원문 · 저장소 스타 · 라이선스 | 채택 / 제외 |
+| --- | --- | --- |
+| 작가 | [Shuohao 대본](https://github.com/eternityspring/shuohao-skills/blob/6b00bd69f472bc6b89863d390274e2d90424cba0/skills/novel-script/SKILL.md) 8천 · Apache-2.0 | 행동과 대사의 짝, 제목의 약속과 회수. 실황 대사 창작과 일률적인 초반 훅은 제외 |
+| 영상 편집자 | [Ghost Editor](https://github.com/kurbaitaev/ghost-editor/blob/daff16f62155f4d21877700dcc69c5b0bfb5a48f/SKILL.md) 1.6천 · MIT | 문장 호흡과 단어 경계부터 확인. 정적 일괄 삭제 금지 |
+| 아트 디렉터 | [Shuohao 콘티](https://github.com/eternityspring/shuohao-skills/blob/main/skills/novel-storyboard/SKILL.md) 8천 · Apache-2.0 | 인물 위치·시선·초점 변화 추적. 고정 샷 길이는 제외 |
+| 그래픽 디자이너 | [Impeccable](https://github.com/pbakaus/impeccable/blob/main/.claude/skills/impeccable/SKILL.md) 13만 · Apache-2.0, [Motion Graphics](https://github.com/haidrrrry/claude-remotion-skill/blob/main/remotion-motion-graphics/SKILL.md) 2천 · MIT | 실사용 크기의 렌더 프레임 대조. 모든 요소의 순차 등장은 제외 |
+| 사운드 디렉터 | [Shotcraft 음향](https://github.com/Vincentwei1021/video-shotcraft/blob/ab34074c46f78e9bce3ea8455203d5c684f136eb/references/sound-design.md) 2.9만 · Apache-2.0 | 사건과 음향의 상대 시점, 재편집 후 동기 재검수. 음원 자동 수집 제외 |
+| 리서처 | [Last30days](https://github.com/mvanhorn/last30days-skill/blob/main/skills/last30days/SKILL.md) 8.7만 · MIT | 주장과 근거 연결, 출처 대조. 외부 검색을 실행한 것으로 간주하지 않음 |
+| 독립 검수자 | [Superpowers](https://github.com/obra/superpowers/blob/main/skills/verification-before-completion/SKILL.md) 34만 · MIT, [Anthropic 비교](https://github.com/anthropics/skills/blob/main/skills/skill-creator/agents/comparator.md) 21만 · 해당 스킬 Apache-2.0 | 첫 시청은 viewer 단독. 비교는 두 안을 익명으로 각각 평가하고 양쪽 시점과 관찰을 기록. 동률과 판단 보류를 구분 |
+
+[OpenStoryline](https://github.com/FireRedTeam/FireRed-OpenStoryline) 3.9천의 기본 효과 추천은 실황의 정적과 충돌해 제외했다. [Remotion](https://github.com/remotion-dev/skills) 1만의 캡션 형식은 기존 타임라인과 중복돼 도입하지 않았다. 결과를 기억에 자동 반영하지 않는다.
 
 | 기억 | 만들어지는 때 | 쓰이는 범위 | 지우는 법 |
 | --- | --- | --- | --- |

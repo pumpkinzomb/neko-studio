@@ -1,3 +1,4 @@
+import {skillAllowed} from './pd-specialists.mjs';
 import {genreSkills} from './genre-skills.mjs';
 // Declarative editorial advice only. No scripts, providers, or privileged actions.
 const skill=(name,role,triggers,when,steps,check,tools)=>({name,role,triggers,when,steps,check,tools,version:1});
@@ -49,7 +50,7 @@ export function catalog(layers){
 }
 export function resolve(layers,{role='pd',intent='',ids=[]}={}){
  const query=intent.toLowerCase();
- const ranked=catalog(layers).filter(s=>s.enabled&&(role==='pd'||s.role===role))
+ const ranked=catalog(layers).filter(s=>s.enabled&&skillAllowed(role,s))
  .map(s=>({s,score:s.triggers.toLowerCase().split(/[ ,]+/).filter(t=>t&&query.includes(t)).length}))
  .sort((a,b)=>b.score-a.score);
  if(ids.length)return [...new Set(ids)].map(id=>ranked.find(x=>x.s.id===id)?.s).filter(Boolean);

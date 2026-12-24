@@ -12,7 +12,7 @@ export const roles=['before','after','reference','prior'];
 export const criteria=['story','clarity','attention','feeling','picture','pacing','sound'];
 const conditionKeys=['brief','source_ids','agent','effort','skills'];
 const entry=(mediaId,sourceId)=>object({role:{type:'string',enum:roles},name:{type:'string',pattern:'^cut-[\\w-]{1,80}\\.mp4$',maxLength:90},media_id:mediaId,
- conditions:object({brief:text(1000,'The task exactly as given.'),source_ids:{type:'array',maxItems:40,items:sourceId},agent:text(120,'Model or person.'),
+ conditions:object({approach:text(240,'Editing approach, e.g. reaction first or slow build.'),brief:text(1000,'The task exactly as given.'),source_ids:{type:'array',maxItems:40,items:sourceId},agent:text(120,'Model or person.'),
   effort:text(120,'Budget: rounds, time or tools.'),skills:text(200,'Skill versions or set.')},['brief','source_ids','agent','effort','skills'])},['role','conditions']);
 export function benchmarkTools(project,read,write,mediaId,sourceId){
  return [
@@ -20,11 +20,11 @@ export function benchmarkTools(project,read,write,mediaId,sourceId){
    description:'List blind comparisons. Until a run is revealed only its state is shown, never which file is which. Results are for evaluation only: not lessons, preferences or approval.',
    inputSchema:object({...project,run_id:benchmarkId},['project_id'])},
   {name:'benchmark_record',title:'Run a blind benchmark',scope:'edit',hints:write,
-   description:'At the revision from benchmark_read (0 when none). create: two entries, each a server export (name) or project video (media_id) with its conditions, and varied = the one condition under test. before/after must match in every other condition and in output format. Roles reference (someone else\'s edit) and prior (an earlier weak version) are allowed for evaluation, but are marked not comparable. '+
-    'judge: run_id, packets from viewer_packet(run_id,label) for BOTH labels over the same windows (their frames then sit at the same times), and votes {criterion, choice x|y|even|cannot_tell, seen:[{label,start_ms,end_ms,text}]}. Judge in a fresh context that knows neither the files nor the task. Sound cannot be judged from levels. '+
+   description:'At the revision from benchmark_read (0 when none). create: two entries, each a server export (name) or project video (media_id) with its conditions, and varied = the one condition under test. To compare alternate cuts use varied=approach with the same nonempty source_ids, brief, agent, effort and skills, and a different approach on each side. Use prior for different footage. before/after must match in every other condition and in output format. Roles reference (someone else\'s edit) and prior (an earlier weak version) are allowed for evaluation, but are marked not comparable. '+
+    'judge: run_id, packets from viewer_packet(run_id,label) for BOTH labels over the same windows (their frames then sit at the same times), and votes {criterion, choice x|y|even|cannot_tell, seen:[{label,start_ms,end_ms,text}]}. Judge in a fresh context that knows neither the files nor the task. For each verdict except cannot_tell, cite a sampled moment from each label. Sound cannot be judged from levels. '+
     'reveal: ends judging and shows which was which. remove: run_id.',
    inputSchema:object({...project,revision:{type:'integer',minimum:0,maximum:2147483646},action:{type:'string',enum:['create','judge','reveal','remove']},
-    entries:{type:'array',minItems:2,maxItems:2,items:entry(mediaId,sourceId)},varied:{type:'string',enum:['agent','effort','skills']},
+    entries:{type:'array',minItems:2,maxItems:2,items:entry(mediaId,sourceId)},varied:{type:'string',enum:['agent','effort','skills','approach']},
     run_id:benchmarkId,packets:{type:'array',minItems:2,maxItems:20,items:packetId},
     votes:{type:'array',minItems:1,maxItems:criteria.length,items:object({criterion:{type:'string',enum:criteria},choice:{type:'string',enum:['x','y','even','cannot_tell']},
      seen:{type:'array',maxItems:12,items:object({label,start_ms:ms,end_ms:ms,text:text(300)},['label','start_ms','end_ms','text'])}},['criterion','choice'])},
@@ -36,13 +36,14 @@ export const benchmarkFields={create:[['entries','varied'],[]],judge:[['run_id',
 
 const canonical=v=>JSON.stringify(Array.isArray(v)?[...new Set(v)].sort():v.normalize('NFC').trim().replace(/\s+/g,' '));
 export function conditionIssues([a,b],varied){
- return conditionKeys.filter(k=>k!==varied&&canonical(a.conditions[k])!==canonical(b.conditions[k]));
+ return [...conditionKeys,'approach'].filter(k=>k!==varied&&canonical(a.conditions[k]??'')!==canonical(b.conditions[k]??''));
 }
 /** files: per entry {file, key, duration_ms, output}. Returns {run} or {reason}. */
 export function createRun(id,entries,varied,files,stamp){
  const kinds=entries.map(e=>e.role).sort().join('+');
  if(entries[0].role===entries[1].role)return {reason:'Give the two entries different roles'};
  if(files[0].key===files[1].key||files[0].hash&&files[0].hash===files[1].hash)return {reason:'Both entries are the same file'};
+ if(varied==='approach'&&entries.some(e=>!e.conditions.approach?.trim()||!e.conditions.source_ids.length))return {reason:'Both cuts need approach and source_ids'};
  const unequal=conditionIssues(entries,varied);
  const [a,b]=files.map(f=>f.output&&JSON.stringify([f.output.fps,f.output.resolution,f.output.quality]));
  if(a!==b||!a)unequal.push('output');
@@ -78,6 +79,8 @@ export function judge(run,packets,votes,standalone){
   if(v.criterion==='sound')return {reason:'Nobody listened: sound stays cannot_tell'};
   if(!v.seen?.length)return {reason:v.criterion+': cite what was seen'};
   if(v.seen.some(s=>s.end_ms<=s.start_ms||!covered(s,sides[s.label])))return {reason:v.criterion+': cites a moment no sample showed'};
+  if(!['x','y'].every(label=>v.seen.some(s=>s.label===label&&s.text?.trim())))
+    return {reason:v.criterion+': cite observations from both labels or choose cannot_tell'};
  }
  return {judgment:{votes,...(standalone?{standalone}:{}),windows:sides.x.map(p=>[p.start_ms,p.end_ms])}};
 }

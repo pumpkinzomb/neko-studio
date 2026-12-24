@@ -1,3 +1,4 @@
+import {specialists,specialistBrief} from './pd-specialists.mjs';
 // The one tool layer behind both the account MCP endpoint and the in-Studio
 // AI PD chat. Tools never return host file paths, shell access, API keys,
 // provider endpoints or channel tokens, and never start paid generation,
@@ -137,7 +138,7 @@ const MEDIA_TTL_S = 600;
 
 const skillKey={type:'string',pattern:'[a-z][a-z0-9-]{1,47}'};
 const productionModes={type:'array',items:{type:'string',enum:modes},maxItems:modes.length,description:'Optional production_modes override, e.g. montage + commercial. Empty for general. Genre-specific approved rules can use [genre:montage]; [genre:all] is universal.'};
-const skillRole={type:'string',enum:['pd','editor','designer']};
+const skillRole={type:'string',enum:['pd',...specialists]};
 const skillIntent={type:'string',minLength:1,maxLength:500};
 const skillScope={type:'string',enum:['project','personal']};
 const READ = {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false};
@@ -189,7 +190,7 @@ const DEFINITIONS = [
           heard:{type:'string',maxLength:500}
         },['clip_id','cue_index','heard'])}
       },['revision','lines']),description:'Compare independent listening notes to saved cues (zero-based); empty heard marks uncertainty. Returns source and cut times. No audio recognition or edits.'},
-      review_role:{type:'string',enum:['editor','designer']},review_query:{type:'string',minLength:1,maxLength:500}}, ['project_id'])},
+      review_role:{type:'string',enum:specialists},review_query:{type:'string',minLength:1,maxLength:500}}, ['project_id'])},
   {name: 'knowledge_list', title: 'List knowledge files', scope: 'read', hints: READ,
     description: 'List the reference files uploaded to the project (scripts, notes, PDFs, subtitles) with their size in chunks.',
     inputSchema: schema(projectArg, ['project_id'])},
@@ -466,11 +467,7 @@ const renderView = (job) => ({id: job.id, label: job.label, status: job.status, 
  * Every call takes an access context:
  *   {scopes: ['read','edit'], projects: null | string[], author: 'Claude Desktop', source: 'mcp' | 'pd'}
  */
-export function reviewBrief(role,lessons=[]){
-  const editor=role==='editor';
-  return {role,focus:editor?'Review pacing, reaction time, cuts and dialogue clarity. Give one change or justify holding.':'Review caption hierarchy, typography, framing and faces. Center a phrase only if warranted.',
-    lessons:lessons.filter(l=>editor?['direction','cut','sound'].includes(l.role):['direction','text'].includes(l.role))};
-}
+export const reviewBrief=specialistBrief;
 
 export function createProjectTools({home, stores = createLocalStores(home), readProjects = () => readSessionState(home),
   knowledge = stores.knowledge ? createKeywordKnowledge(stores.knowledge()) : null, services = {}}) {
@@ -517,7 +514,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const plan=honour(strategy(args.intent,modesOf(args),args.context,clips,start),layers);
     const skills=composeSkills(layers,{...args,role,starting_point:start},plan);
     const lessons=args.intent&&stores.pdMemory?await stores.pdMemory().recall(id,args.intent,ctx.projects??null,null,role==='pd'?null:role):[];
-    return {strategy:plan,skills,skillTrace:selection(skills,args.revision),lessons:relevantLessons(lessons,plan),missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
+    return {strategy:plan,skills,skillTrace:selection(skills,args.revision),lessons:relevantLessons(role==='pd'?lessons:specialistBrief(role,lessons).lessons,plan),missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,v.revision]))};
   }
   const handlers = {
@@ -577,7 +574,11 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async benchmark_read(args,ctx,{sessionId:id}){
       const {revision,runs}=await readRuns(id);
-      if(!args.run_id)return {status:'ok',revision,runs:runs.map(r=>{const {id:run_id,judgments,state,createdAt}=runView(r);return {run_id,state,createdAt,judgments:Array.isArray(judgments)?judgments.length:judgments}})};
+      if(!args.run_id)return {status:'ok',revision,runs:runs.map(r=>{
+        const {id:run_id,state,createdAt,comparable,varied,tally,unequal}=runView(r);
+        return {run_id,state,createdAt,judgments:r.judgments.length,
+          ...(state==='revealed'?{comparable,varied,tally,unequal,use:'evaluation_only'}:{})};
+      })};
       const run=runs.find(r=>r.id===args.run_id);
       return run?{status:'ok',note:DATA_NOTE,revision,run:runView(run)}:{status:'not_found',reason:'run_id'};
     },

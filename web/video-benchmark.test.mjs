@@ -45,6 +45,22 @@ it('takes device matches for a linked original only, saves nothing and works bef
 const conditions={brief:'60s cut of the raw take',source_ids:[original],agent:'model A',effort:'3 rounds',skills:'v1'};
 const pair=(more={},roles=['before','after'])=>[{role:roles[0],name:'cut-old.mp4',conditions},{role:roles[1],name:'cut-new.mp4',conditions:{...conditions,skills:'v2',...more}}];
 const file=(key,more={})=>({file:key,key,duration_ms:6000,output:{fps:25,resolution:720,quality:'standard'},...more});
+it('compares edit choices without mistaking a new source for improvement',()=>{
+ const entries=pair({skills:'v1',approach:'reaction first'});
+ entries[0].conditions={...conditions,approach:'slow build'};
+ const make=(v='approach')=>createRun('b-2',entries,v,[file('a'),file('b')],{});
+ expect(make().run.comparable).toBe(true);
+ expect(make('skills').reason).toContain('approach');
+ entries[1].conditions.approach=' slow  build ';
+ expect(make().reason).toContain('Nothing varies');
+ entries[1].conditions.approach='reaction first';
+ entries[1].conditions.source_ids=['other'];
+ expect(make().reason).toContain('source_ids');
+ entries[0].role='prior';
+ expect(make().run).toMatchObject({comparable:false,unequal:['source_ids']});
+ delete entries[1].conditions.approach;
+ expect(make().reason).toContain('approach');
+});
 it('accepts before and after only when everything but the tested condition is equal',()=>{
  const make=(entries,files=[file('a'),file('b')],varied='skills')=>createRun('b-1',entries,varied,files,{});
  expect(make(pair()).run).toMatchObject({comparable:true,unequal:[]});
@@ -66,8 +82,10 @@ it('needs equal exposure and cited moments, and refuses a verdict on unheard sou
  const run={id:'b-1',sides:{x:{role:'after',key:'a',duration_ms:6000},y:{role:'before',key:'b',duration_ms:4000}},judgments:[],varied:'skills',comparable:true,unequal:[]};
  const packet=(key,start_ms,end_ms,total_ms)=>({key,start_ms,end_ms,total_ms,frames_ms:[start_ms+500,end_ms-500]});
  const x={...packet('a',0,6000,6000),frames_ms:[500,3500,5500]},y=packet('b',0,4000,4000);
- const seen=[{label:'y',start_ms:300,end_ms:700,text:'a face'}],vote={criterion:'story',choice:'y',seen};
+ const seen=[{label:'y',start_ms:300,end_ms:700,text:'a face'},{label:'x',start_ms:300,end_ms:700,text:'empty hallway'}],vote={criterion:'story',choice:'y',seen};
  expect(judge(run,[x,y],[vote]).judgment.votes).toEqual([vote]);
+ expect(judge(run,[x,y],[{...vote,seen:seen.slice(0,1)}]).reason).toContain('both labels');
+ expect(judge(run,[x,y],[{...vote,seen:[seen[0],{...seen[1],text:' '}]}]).reason).toContain('both labels');
  expect(judge(run,[x],[vote]).reason).toContain('both labels');
  expect(judge(run,[x,packet('c',0,4000,4000)],[vote]).reason).toContain('both labels');
  expect(judge(run,[packet('a',0,2000,6000),y],[vote]).reason).toContain('same windows');
@@ -131,7 +149,10 @@ it.skipIf(!canDecode)('runs blind through a separate judge in chat, keeps the PD
  const draft=cut('Secret heading',4000,2000),s=await setup({timeline:draft});
  await s.exported('cut-old.mp4',['gray','gray','gray'],undefined,cut('Weak version',6000));
  await s.exported('cut-new.mp4',['red','blue','green'],3,draft);
- const made=await s.call('benchmark_record',{action:'create',revision:0,entries:pair(),varied:'skills'});
+ const entries=pair({skills:'v1',approach:'reaction first'});
+ entries[0].conditions={...conditions,approach:'slow build'};
+ const made=await s.call('benchmark_record',{action:'create',revision:0,entries,varied:'approach'});
+ expect(JSON.stringify(await s.call('benchmark_read',{}))).not.toMatch(/approach|tally|reaction first|slow build/);
  expect(made,made.reason).toMatchObject({status:'saved',comparable:true});
  const run_id=made.run_id,blind=await s.call('benchmark_read',{run_id});
  expect(blind.run).toEqual({id:run_id,state:'blind',judgments:0,createdAt:expect.any(String)});
@@ -144,13 +165,14 @@ it.skipIf(!canDecode)('runs blind through a separate judge in chat, keeps the PD
   expect(imagesIn(body).length).toBeGreaterThan(12);
   const words=JSON.stringify(body.messages.map(m=>Array.isArray(m.content)?m.content.filter(c=>c.type==='text'):m));
   expect(words).not.toMatch(/cut-|60s|Secret|Weak|skills|v2|비밀/);
-  return {votes:[{criterion:'picture',choice:better,seen:[{label:better,start_ms:0,end_ms:6000,text:'colours change'}]},{criterion:'sound',choice:'cannot_tell'}],standalone:{x:'weak',y:'weak'}};
+  return {votes:[{criterion:'picture',choice:better,seen:['x','y'].map(label=>({label,start_ms:0,end_ms:6000,text:label===better?'colours change':'gray throughout'}))},{criterion:'sound',choice:'cannot_tell'}],standalone:{x:'weak',y:'weak'}};
  },{collaboration_intent:'review',reply:'판정을 저장했어요.',actions:[]});
  const chat=createPdChat({home:s.home,stores:s.stores,services:s.services,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,timeoutMs:20_000});
  await chat.runTurn('p1','비밀 의도대로 나아졌는지 봐줘',{frames:true});
  expect(JSON.stringify(model.requests[2].messages.at(-1))).not.toMatch(/before|"after|v2/);
  expect(s.stores.edits('benchmark').read('p1').data.runs[0].judgments).toMatchObject([{isolation:'separate_context',standalone:{x:'weak',y:'weak'}}]);
  const open=await s.call('benchmark_record',{action:'reveal',revision:2,run_id});
+ expect((await s.call('benchmark_read',{})).runs).toMatchObject([{varied:'approach',comparable:true,tally:{picture:{after:1}}}]);
  expect(open.run).toMatchObject({state:'revealed',use:'evaluation_only',tally:{picture:{after:1,before:0},sound:{cannot_tell:1}}});
  expect((await s.call('benchmark_record',{action:'judge',revision:3,run_id,packets:[x.packet_id,x.packet_id],votes:[{criterion:'story',choice:'even'}]})).reason).toContain('revealed');
  // Nothing of it reaches another project, a brief or the evidence for an edit.
@@ -169,7 +191,7 @@ it.skipIf(!canDecode)('shows both labels at the same times however different the
  expect(times(x).length).toBeGreaterThan(3);
  expect(Math.max(x.images.length,y.images.length)).toBe(12);
  for(const p of [x,y]){expect(p.recheck).toBeUndefined();expect(p.coverage.events).toBeUndefined();}
- const votes=[{criterion:'story',choice:'even',seen:[{label:'x',start_ms:0,end_ms:3000,text:'colour'}]}];
+ const votes=[{criterion:'story',choice:'even',seen:['x','y'].map(label=>({label,start_ms:0,end_ms:3000,text:'colour'}))}];
  expect(await s.call('benchmark_record',{action:'judge',revision:1,run_id,packets:[x.packet_id,y.packet_id],votes})).toMatchObject({status:'saved'});
  const loose=await s.call('viewer_packet',{name:'cut-old.mp4'});
  const label=x.total_ms<y.total_ms?y:x;

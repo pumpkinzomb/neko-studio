@@ -1,3 +1,4 @@
+import {skillAllowed} from './pd-specialists.mjs';
 // Advisory composition, never an approval, an edit, or a model invocation.
 import {resolve,catalog} from './production-skills.mjs';
 import {genres,genreIds,genreKey} from './genre-skills.mjs';
@@ -99,7 +100,7 @@ export function composeSkills(layers,args,plan){
  }
  if(!plan.modes.length)return chosen;
  const role=args.role??'pd';
- const allowed=catalog(layers).filter(s=>s.enabled&&(role==='pd'||s.role===role));
+ const allowed=catalog(layers).filter(s=>s.enabled&&skillAllowed(role,s));
  const want=plan.modes.map(k=>genres[k].skills);
  const order=['analysis',...(plan.modes.includes('streamer')?['channel']:[]),'planning',...chosen.map(s=>s.id)];
  for(let i=0;i<4;i++)for(const list of want)order.push(list[i]);

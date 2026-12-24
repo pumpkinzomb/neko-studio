@@ -10,6 +10,20 @@ const tools=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1
   {id:'c',path:'uploads/a.mp4',startMs:0,durationMs:5000,cues:[]}]}})}),
  pdMemory:()=>({recall:async()=>lessons})}});
 const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{scopes:['read'],projects:['p1'],source:'mcp'});
+it('scopes each specialist on both read-only MCP paths',async()=>{
+ const pools={writer:['planning','dialogue','reaction'],sound:['sound'],art_director:['visual','camera','layout'],researcher:['analysis','channel']};
+ const ids=Object.values(pools).flat();
+ for(const [role,expected] of Object.entries(pools)){
+  const args={role,ids:[...expected,...ids.filter(id=>!expected.includes(id)).slice(0,3)],intent:'게임 실황'};
+  const res=await call('skills_resolve',args);
+  expect(res.skills.map(s=>s.id)).toEqual(expected);
+  expect(res.lessons).toEqual([]);
+  const review=await call('timeline_read',{review_role:role,review_query:args.intent});
+  expect(review.review_brief).toMatchObject({role,execution:'client_only',read_only:true,lessons:[]});
+  const project={rules:{[expected[0]]:{enabled:false}}};
+  expect(composeSkills({project},args,{modes:[]}).map(s=>s.id)).toEqual(expected.slice(1));
+ }
+});
 it('builds a source-only brief without touching prior edits, notes or learned guidance',async()=>{
  const trap=()=>{throw Error('historical data accessed')};
  const isolated=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1',projectName:'광고'}]}),
