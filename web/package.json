@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "node server.mjs --dev",
-    "build": "vite build && node build-site.mjs",
+    "build": "vite build && node build-site.mjs && node editor-example/pictures.mjs warn",
+    "build:release": "vite build && node build-site.mjs && node editor-example/pictures.mjs check",
     "start": "node server.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "editor-example": "node editor-example/pictures.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^1.1.8",

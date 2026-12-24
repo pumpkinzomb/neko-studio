@@ -12,8 +12,24 @@ export const MAX_FIELD_LENGTH = 4000;
 
 export const PRESET_IDS = ['film', 'anime', 'ad'] as const;
 export type PresetId = (typeof PRESET_IDS)[number];
-export const PROMPT_TARGETS = ['magi', 'seedance'] as const;
+export const PROMPT_TARGETS = ['seedance', 'magi'] as const;
 export type PromptTarget = (typeof PROMPT_TARGETS)[number];
+export const DEFAULT_TARGET: PromptTarget = 'seedance';
+const TARGET_STORAGE_KEY = 'neko-studio.shot-plan.target';
+
+/** The provider this browser last chose. Only an explicit choice is stored, so everyone else gets the default. */
+export function readTarget(storage: Pick<Storage, 'getItem'> | undefined): PromptTarget {
+  try {
+    const stored = storage?.getItem(TARGET_STORAGE_KEY);
+    return PROMPT_TARGETS.find((target) => target === stored) ?? DEFAULT_TARGET;
+  } catch {
+    return DEFAULT_TARGET;
+  }
+}
+
+export function writeTarget(storage: Pick<Storage, 'setItem'> | undefined, target: PromptTarget) {
+  try { storage?.setItem(TARGET_STORAGE_KEY, target); } catch { /* storage unavailable */ }
+}
 
 export type ShotBeat = {id: string; start: number; end: number; camera: string; action: string};
 

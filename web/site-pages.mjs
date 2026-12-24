@@ -17,7 +17,9 @@ const landing=[pair('/ai-video-editor','/en/ai-video-editor'),pair('/shorts-edit
 const guides=[pair('/guides','/en/guides'),...['claude-video-editing','codex-cursor-video-editing','ai-subtitle-editing','horizontal-to-vertical-video']
   .map(slug=>pair('/guides/'+slug,'/en/guides/'+slug))];
 
-// file: path under public/site. Bump lastmod when a page's visible content changes.
+// file: path under public/site. Bump lastmod when a page's main content, links or structured data change
+// significantly. Page files also take a later git date at release; the home uses only this date, because its source file
+// is shared with sign-in code (google-entry.test.mjs notices content changes).
 // The home pair has no file: google-entry.mjs renders it per request (sign-in nonce), with homeHead().
 const home=pair('/','/en/');
 export const sitePages=[
@@ -39,14 +41,27 @@ export function alternateLinks(alternates){
   return [...Object.entries(alternates),['x-default',alternates.ko]].map(([lang,path])=>`<link rel="alternate" hreflang="${lang}" href="${SITE_ORIGIN}${path}">`).join('');
 }
 
-/** Indexable only on the root host, at a listed URL, without query parameters (e.g. /?error=login). */
-export function isIndexable(rootHost,url){
-  return rootHost&&!url.search&&byPath.has(url.pathname);
+/** Permanent redirect target for another spelling of a public page (/en, /guides/), or null. */
+export function canonicalRedirect(pathname){
+  if(pathname==='/en')return '/en/';
+  const bare=pathname.endsWith('/')?pathname.slice(0,-1):'';
+  return landingFile(bare)?bare:null;
 }
 
-/** Whether a response needs X-Robots-Tag: noindex. Account hosts always; on the root host, everything but pages, site assets and the crawler text files. */
+// Home states that belong to one visitor's sign-in, not to search results.
+const SIGN_IN_PARAMS=['error','return_to','signup'];
+/**
+ * Listed URLs on the root host. Shared links with tracking parameters (?utm_source=, ?fbclid=) stay indexable: their
+ * canonical folds them into the clean URL, while noindex would drop them from Search before that happens.
+ */
+export function isIndexable(rootHost,url){
+  if(!rootHost||!byPath.has(url.pathname))return false;
+  return !Object.values(home).includes(url.pathname)||!SIGN_IN_PARAMS.some(name=>url.searchParams.has(name));
+}
+
+/** Whether a response needs X-Robots-Tag: noindex. Account hosts always; on the root host, everything but pages, redirects to them, site assets and the crawler text files. */
 export function noindex(rootHost,url){
-  return !rootHost||!(isIndexable(rootHost,url)||url.pathname.startsWith('/site/')||['/robots.txt','/sitemap.xml','/llms.txt','/llms-full.txt'].includes(url.pathname));
+  return !rootHost||!(isIndexable(rootHost,url)||canonicalRedirect(url.pathname)||url.pathname.startsWith('/site/')||['/robots.txt','/sitemap.xml','/llms.txt','/llms-full.txt'].includes(url.pathname));
 }
 
 export function robotsTxt(rootHost){
@@ -84,17 +99,24 @@ const llmsGroups=[
 // What the product does and does not do. Keep in line with the facts table in docs/seo/RESEARCH.ko.md.
 const LLMS_INTRO=`# Neko Studio
 
-> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: a cut timeline, captions, 9:16 vertical output for Shorts and Reels, an in-project AI PD chat that runs on your own LLM API key, and a remote MCP server so agents such as Claude, Codex or Cursor can read projects and edit the timeline (titles, captions, framing, speed, masks, keyframes). Anyone can sign in with a Google account.
+> Neko Studio (NekoChat Co., Ltd.) is a browser video editing studio: for people who keep putting off footage they already have and creators who edit alone. An in-project AI PD suggests an opening, lays out a rough cut from existing footage and refines cuts and captions by chat (on your own LLM API key), and editing standards the creator saves carry over to the next video. It also has a cut timeline for editing by hand, 9:16 vertical output for Shorts and Reels, shot-by-shot video generation through outside providers, and a remote MCP server so agents such as Neko Agent, Claude, Codex or Cursor can, without an AI key in Studio, read projects and edit the timeline (titles, captions, framing, speed, masks, keyframes). Anyone can sign in with a Google account.
 
 Facts for accurate answers:
 
 - Approach: starts from the creator’s intent and the viewer’s experience (scenes, lines, silence, rhythm), not automatic summarising. References, alternative cuts and checks are optional; the creator makes the final choice.
-- AI PD chat: edits the video title, caption text (including SRT/VTT replacement), horizontal crop focus, zoom, colour grade, clip audio, cuts, clip and layer speed, masks and keyframes by conversation, saving each change as a new timeline revision it can also restore. It does not render, generate media or publish. It runs on an OpenAI-compatible provider with the user's own key (BYOK).
-- Captions: typed by hand or imported from SRT/VTT, exported as SRT/WebVTT, four styles, burned into the MP4. There is no speech-to-text captioning.
+- Getting started: with footage, create a New project, open Edit video and press Import. With only an idea, use Plan a full production; applying the plan creates a new project with scenes and shots to film, fill with existing media or generate one by one.
+- Roles: the AI director plans scenes and shots, the AI PD edits the timeline in Studio, and an MCP agent is the creator's own client working on the same project. Hand editing and export need no AI.
+- What to ask the AI PD: "I don't know where to start" (it proposes an opening and order), "make a 45-second rough cut in this order", "hold on the reaction", "make another version that opens on the reaction", "where would a first-time viewer get lost?". The creator can discuss a proposal before any edit.
+- Shot generation (separate from the chat): for a shot that was never filmed, open Shot planner in a project, describe the shot in the Shot editor, press Review request under Generate shot, then approve one paid generation. Seedance 2.5 (BytePlus, selected by default) and MAGI-2 (Sand AI) each make 4-30 seconds per shot; a creator's own BytePlus endpoint runs whatever model it was set up with, at 4-15 seconds. It needs that provider's own API key saved under Settings › Model providers › Shot generation; the exact price is not shown and the provider bills the key's owner. With linked reference images, a still is made first through an OpenRouter image model, with its own key and approval. The result appears in the editor's media for the creator to place on the timeline. Not available through the AI PD chat or MCP.
+- AI PD chat: edits the video title, caption text (including SRT/VTT replacement), horizontal crop focus, zoom, colour grade, clip audio, cuts, clip and layer speed, masks and keyframes by conversation, saving each change as a new timeline revision it can also restore. It adds and arranges cuts from existing footage. Rendering, shot generation and publishing are started by the creator on their own screens, not by the chat. It runs on an OpenAI-compatible provider with the user's own key (BYOK). Any other AI feature inside Studio also uses the creator's own key, and the provider may charge for usage. It works on the timeline saved to the server. It sees frames of server-side files only while the creator turns on Show pictures, and those frames go to that provider; it cannot see footage that is only linked from the creator's PC.
+- Feedback and memory: decisions and preferences from the chat are kept as a summary and used within that project. To carry a style into the next video, the creator writes a standard such as "leave one beat on the face after an answer" in Settings › Production style & skills and saves it for the whole account or one project; the AI PD draws on it for related work, and the current request comes first. Fixes proven in an export can also be adopted: they apply across projects only after a render check passed and the creator approved a scope (this project, the same channel or all projects), and can be paused or deleted. It does not learn from every video automatically and does not promise permanent memory.
+- Footage: linking from the PC uploads no media; saving the timeline stores file names, content identifiers, cuts and captions on the server. Uploading copies the file to the server, and general uploads have a file size limit.
+- Captions from speech: on a Mac with the local MCP bridge, edit access, local projects turned on and a separate Whisper setup, an agent can transcribe a clip whose original is linked from that PC (local_screening, speech mode). The creator checks the draft, and a separate timeline_edit caption_direct call adds it as captions. The original is not uploaded; the transcript goes to the connected agent. The web editor and the remote MCP endpoint have no speech-to-text.
+- Captions on the web: typed by hand or imported from SRT/VTT, with per-caption dialogue, emphasis and aside styles, burned into the MP4. Import times count from the selected clip (replaces its captions) or the full edit (adds captions). An MCP agent can export SRT/WebVTT.
 - Vertical 9:16: per-shot fill crop around a horizontal focus the user sets, or fit with solid bars. No automatic face tracking or blurred background fill.
-- MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. Tools read projects, timelines (with layers, keyframes, masks and transitions), revision history, conversations, uploaded reference files, the media list with 10-minute view links, production plans and render job status; build or replace a whole edit in one call (clips, in points, zoom, colour grade, clip audio mute and volume, captions, music and other overlay tracks, markers and an end fade, with a dry run that lists every problem); add, split, trim, move and remove clips and edit title, captions (including SRT/VTT replacement), focus, zoom, grade, clip audio, clip and layer speed, masks, keyframes, markers, tracks and layers; export captions as SRT/WebVTT; restore earlier revisions; and append conversation notes. Edits are versioned, and each tool is annotated read-only or not for the client's approval settings. No starting renders, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
-- Export: FFmpeg MP4 from 720p to 2160p (default 1080p). Publishing sends YouTube uploads as private, TikTok as inbox drafts and Instagram Reels after review.
-- Access: open to anyone with a Google account. Sign in at ${SITE_ORIGIN}/. No public pricing.
+- MCP: remote Streamable HTTP endpoint at ${SITE_ORIGIN}/mcp with OAuth 2.1 (PKCE) per account, or a manual Bearer token. On the approval page Edit may be pre-ticked (it follows the client's request) and All projects is the default; the creator can narrow both. Tools read projects, timelines (with layers, keyframes, masks and transitions), revision history, conversations, uploaded reference files, the media list with 10-minute view links, frames and sound levels of files on the server, production plans and render job status; build or replace a whole edit in one call (clips, in points, zoom, colour grade, clip audio mute and volume, captions, music and other overlay tracks, markers and an end fade, with a dry run that lists every problem); add, split, trim, move and remove clips and edit title, captions (including SRT/VTT replacement), focus, zoom, grade, clip audio, clip and layer speed, masks, keyframes, markers, tracks and layers; export captions as SRT/WebVTT; restore earlier revisions; and append conversation notes. Edits are versioned, and each tool is annotated read-only or not for the client's approval settings. No starting renders, generation, billing or publishing over MCP. Not an official Anthropic or OpenAI integration.
+- Export: FFmpeg MP4 from 720p to 2160p (default 1080p). Server export needs every source uploaded. A cut with PC-linked footage needs a separately installed renderer on that PC (source checkout, Node 24, Python, FFmpeg; there is no installer yet). Channel upload is available in projects made with Plan a full production: YouTube (private by default, visibility can be changed), TikTok inbox drafts and Instagram Reels, each after the creator confirms. Other projects download the MP4 and upload it by hand.
+- Access: sign in with Google or, where available, Apple. Sign in at ${SITE_ORIGIN}/. No public pricing.
 `;
 
 /** /llms.txt (llmstxt.org): product facts and links to every public page, titles and summaries read from the pages themselves. */
@@ -107,7 +129,7 @@ export async function llmsTxt(){
 /** Article HTML as plain Markdown-ish text for /llms-full.txt. Covers the small tag set the site pages use. */
 function articleText(html){
   const article=html.match(/<article>([\s\S]*?)<\/article>/)[1];
-  return decode(article
+  return decode(article.replace(/<figure[\s\S]*?<\/figure>\n?/g,'') // Pictures of what the text already says.
     .replace(/<pre><code>([\s\S]*?)<\/code><\/pre>/g,(_,code)=>'\n```\n'+code+'\n```\n')
     .replace(/<h([1-3])[^>]*>/g,(_,n)=>'\n'+'#'.repeat(Number(n))+' ').replace(/<\/h[1-3]>/g,'\n')
     .replace(/<li[^>]*>/g,'\n- ').replace(/<tr>/g,'\n|').replace(/<\/t[dh]>/g,' |')
@@ -142,12 +164,12 @@ export async function crawlerFile(pathname,env=process.env){
 }
 
 const APP_TEXT={
-  ko:{description:'만들고 싶은 이야기에서 시작해 AI PD와 기획하고 다듬는 웹 영상 편집 스튜디오. 컷 타임라인·자막·9:16 세로 출력·MCP 연결을 제공합니다.',
-    featureList:['AI PD 채팅과 AI 감독의 씬·샷 기획','컷 타임라인 편집(자르기, 트림, 전환, 레이어)','SRT·VTT 자막 가져오기와 내보내기, 자막을 입힌 출력',
-      '9:16 세로 쇼츠·릴스 출력','본인 API 키(BYOK) 모델 연결','원격 MCP 연결(OAuth)','YouTube·TikTok·Instagram 게시 전 확인']},
-  en:{description:'A web video editing studio that starts with the story you want to tell: plan and revise with an AI PD, with a cut timeline, captions, 9:16 vertical output and MCP connections.',
-    featureList:['AI PD chat and AI director scene and shot planning','Cut timeline editing (cut, trim, transitions, layers)','SRT and VTT caption import and export, captions burned into exports',
-      '9:16 vertical Shorts and Reels output','Bring-your-own-key (BYOK) model connections','Remote MCP connection (OAuth)','Review before publishing to YouTube, TikTok and Instagram']},
+  ko:{description:'찍어 둔 영상의 첫 장면부터 AI PD와 정하고, 초벌 컷과 자막을 말로 고치는 웹 영상 편집기. 저장한 편집 기준을 다음 영상에서도 이어 쓰고, 직접 편집하거나 쓰던 AI 에이전트를 MCP로 연결할 수 있습니다.',
+    featureList:['AI PD와 첫 장면 정하기, 초벌 컷 놓기, 대화로 다듬기','저장한 편집 기준을 다음 프로젝트에서도 참고','AI 감독의 씬·샷 기획','외부 제공자 API 키로 한 건씩 승인하는 샷 영상 생성','컷 타임라인 편집(자르기, 트림, 전환, 레이어)','Mac 로컬 MCP 브리지와 Whisper를 설정해 에이전트로 대사 받아쓰기','SRT·VTT 가져오기, MCP로 자막 내보내기, 자막을 입힌 영상 출력',
+      '9:16 세로 쇼츠·릴스 출력','편집안 비교와 이전 버전 복원','본인 API 키(BYOK) 모델 연결','쓰던 AI 에이전트를 잇는 원격 MCP 연결(OAuth)','작품 전체 기획 프로젝트에서 YouTube·TikTok·Instagram 전송 전 확인']},
+  en:{description:'A web video editor where you choose the opening with an AI PD, get a rough cut from footage you have and refine cuts and captions by chat. Carry the standards you save into the next video, edit by hand, or connect the AI agent you already use over MCP.',
+    featureList:['Choose an opening, get a rough cut and refine it with the AI PD','Saved editing standards used in the next project','AI director scene and shot planning','Shot video generation with an outside provider API key, approved one at a time','Cut timeline editing (cut, trim, transitions, layers)','Dialogue transcription by your agent on a Mac with the local MCP bridge and Whisper set up','Import SRT or VTT, export captions via MCP, or burn them into video',
+      '9:16 vertical Shorts and Reels output','Alternative cuts to compare and earlier versions to restore','Bring-your-own-key (BYOK) model connections','Remote MCP connection for the AI agent you already use (OAuth)','Review uploads to YouTube, TikTok and Instagram in projects created with Plan a full production']},
 };
 const graphFor=lang=>({
   '@context':'https://schema.org',
@@ -170,15 +192,15 @@ function verificationTags(env){
 
 const HOME_HEAD={
   ko:{path:'/',locale:'ko_KR',altLocale:'en_US',
-    title:'Neko Studio · AI 영상 편집 스튜디오 | 대화로 기획하고 컷·자막·쇼츠까지',
-    description:'AI PD와 이야기를 기획하고, 장면을 고르고, 타임라인에서 컷과 자막을 다듬어 완성하는 웹 영상 스튜디오. 무대사 영상과 광고부터 유튜브·쇼츠까지, 채팅·MCP·직접 편집으로 만드세요.',
-    ogTitle:'Neko Studio · 대화로 기획하고 타임라인으로 완성하는 AI 영상 스튜디오',twitterTitle:'Neko Studio · AI 영상 편집 스튜디오',
-    imageAlt:'Neko Studio — 대화로 기획하고, 타임라인으로 완성하는 AI 영상 스튜디오'},
+    title:'네코스튜디오(Neko Studio) · 쉽게 시작하는 AI 영상 편집 스튜디오',
+    description:'찍어 둔 영상을 첫 컷부터 내 담당 AI PD와 함께 다듬는 웹 영상 편집 스튜디오입니다. 말로 고치거나 직접 편집하고, 쓰던 Claude·Codex를 MCP로 연결할 수도 있어요. 저장한 편집 기준은 다음 영상에서도 이어집니다.',
+    ogTitle:'쉽게 시작하는 영상 편집 스튜디오 · Neko Studio',twitterTitle:'쉽게 시작하는 영상 편집 스튜디오 · Neko Studio',
+    imageAlt:'Neko Studio. 찍어 둔 영상, 이제 같이 편집해요. 종이봉투 옆으로 얼굴을 내민 아기 고양이 영상을 연 편집 화면과 AI PD 대화가 보입니다.'},
   en:{path:'/en/',locale:'en_US',altLocale:'ko_KR',
-    title:'Neko Studio · AI Video Editing Studio with Chat, Cuts, Captions and Shorts',
-    description:'A web video studio where you plan the story with an AI PD, choose the scenes and finish the cut on a timeline. From wordless films and commercials to YouTube and Shorts, by chat, over MCP or by hand.',
-    ogTitle:'Neko Studio · Plan by chat, finish on the timeline',twitterTitle:'Neko Studio · AI video editing studio',
-    imageAlt:'Neko Studio — plan by chat, finish on the timeline'},
+    title:'Neko Studio · AI Video Editor That’s Easy to Start',
+    description:'Edit what you’ve filmed with your own AI PD, from the first cut. Ask for changes, edit by hand or connect Claude or Codex, and keep your standards for the next video.',
+    ogTitle:'The easy-to-start video editing studio · Neko Studio',twitterTitle:'The easy-to-start video editing studio · Neko Studio',
+    imageAlt:'Neko Studio share image. The headline, in Korean, says: let’s edit what you’ve filmed. The editor is open on footage of a kitten peeking around a paper bag.'},
 };
 
 /** <head> metadata for the root landing (sign-in) page, / or /en/. Escaped for embedding in HTML. */

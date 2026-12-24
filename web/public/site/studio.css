@@ -1,36 +1,58 @@
 @font-face{font-family:Space Grotesk;src:url('./space-grotesk.woff2') format('woff2');font-weight:400 700;font-display:swap}
-:root{color-scheme:light;--canvas:#fff;--ink:#20242a;--muted:#5f6975;--line:#e2e5e9;--accent:#1769d2;--surface:#f2f4f7;--dot-tone:48 62 79;--dot-blue:64 116 238;--dot-violet:140 104 226;--dot-teal:62 172 176;--dot-glow:.3;--dot-base:.07;--dot-wind:1}
-:root[data-theme=dark]{color-scheme:dark;--canvas:#090a0c;--ink:#eef1f4;--muted:#a2aab5;--line:#292d33;--accent:#72aaff;--surface:#17191d;--dot-tone:195 211 222;--dot-blue:112 160 255;--dot-violet:176 146 250;--dot-teal:112 206 208;--dot-glow:.26}
+:root{color-scheme:light;--canvas:#fcfdfe;--dawn:#eef3f9;--ink:#1e2329;--muted:#5a6572;--line:#e0e5eb;--accent:#1769d2;--surface:#f1f4f8;--dot-tone:48 62 79;--dot-blue:64 116 238;--dot-violet:88 128 232;--dot-teal:72 140 214;--dot-glow:.3;--dot-base:.07;--dot-wind:1;
+  /* Every public page hangs on one frame: the same measure, edges and heading column from header to footer.
+     --side is where the AI PD panel begins in the editor picture (380 of 1340). */
+  --measure:1240px;--edge:clamp(20px,3.6vw,64px);--side:28.36%;--gap:40px;--frame:max(var(--edge),calc((100% - var(--measure))/2));--shade:0 1px 2px rgb(30 45 65/.05),0 18px 48px -12px rgb(30 45 65/.16)}
+:root[data-theme=dark]{color-scheme:dark;--canvas:#0b0d10;--dawn:#12161c;--ink:#eef1f4;--muted:#a3acb7;--line:#272c33;--accent:#72aaff;--surface:#15191e;--dot-tone:195 211 222;--dot-blue:112 160 255;--dot-violet:120 158 246;--dot-teal:108 170 232;--dot-glow:.26;--shade:0 18px 48px -12px rgb(0 0 0/.6)}
 *{box-sizing:border-box}
-html{background:var(--canvas);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,'SF Pro Text','Apple SD Gothic Neo',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-body{margin:0;min-height:100svh;display:flex;flex-direction:column;isolation:isolate;word-break:keep-all;overflow-wrap:anywhere}
+html{background:var(--canvas);color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,'SF Pro Text','Apple SD Gothic Neo',system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+/* One flat fall of daylight behind the first screen. */
+body{margin:0;min-height:100svh;display:flex;flex-direction:column;position:relative;isolation:isolate;word-break:keep-all;overflow-wrap:anywhere;background:linear-gradient(var(--dawn),var(--canvas) 620px)}
 html[lang=ko] [lang=en],html[lang=en] [lang=ko]{display:none!important}
-a{color:var(--accent);text-underline-offset:4px}
+a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
 button,select{color:inherit;font:inherit;border:none;background:none;cursor:pointer}
-a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-#field,.chat-dot-field{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.skip{position:absolute;left:var(--edge);top:-80px;z-index:5;padding:10px 16px;border-radius:10px;background:var(--ink);color:var(--canvas);font-size:14px;font-weight:600;text-decoration:none}
+.skip:focus{top:12px}
+main:focus{outline:none}
+/* The dots light the empty side of the first screen and scroll away with it, so none sit behind reading text. */
+#field,.chat-dot-field{position:absolute;inset:0 0 auto;width:100%;height:max(100svh,640px);z-index:-1;pointer-events:none}
+#field{mask-image:radial-gradient(ellipse 62% 86% at 100% 0,#000 30%,transparent)}
 #field:empty{background:radial-gradient(circle,rgb(var(--dot-tone)/.14) 1px,transparent 1.2px) center/21px 21px}
-.top{width:100%;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:20px clamp(16px,3.5vw,54px);gap:8px;min-height:76px}
-.tools,.lang,.theme,.home,.logo{display:flex;align-items:center}
-.tools{margin-left:auto;gap:8px;color:var(--muted);font-size:13px;font-weight:530}
-.lang,.theme{height:36px;justify-content:center;position:relative;border-radius:9px}
-.lang:hover,.theme:hover{background:var(--surface);color:var(--ink)}
-.lang svg{position:absolute;pointer-events:none;left:9px}.lang svg:last-child{left:auto;right:7px}
-select{appearance:none;padding:0 25px 0 33px;height:100%;border-radius:9px}
+.top{width:100%;max-width:calc(var(--measure) + 2*var(--edge));margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:0 var(--edge);gap:12px;height:80px;flex:none}
+.consent .top{height:76px}
+.tools,.lang,.theme,.home{display:flex;align-items:center}
+.tools{margin:0 -13px 0 auto;gap:6px;color:var(--muted);font-size:14px;font-weight:500}
+.lang,.theme{height:44px;justify-content:center;position:relative;border-radius:10px}
+
+.lang svg{position:absolute;pointer-events:none;left:10px}.lang svg:last-child{left:auto;right:9px}
+select{appearance:none;padding:0 28px 0 35px;height:100%;border-radius:10px;field-sizing:content}
 option{background:var(--canvas);color:var(--ink)}
-.theme{width:36px}.tools:before{content:'';height:15px;width:1px;background:var(--line);order:1}.lang{order:0}.theme{order:2}
+.theme{width:44px}
+.begin{position:relative;display:flex;align-items:center;height:36px;margin-right:8px;padding:0 15px;border-radius:10px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);background:var(--canvas);font-weight:600;text-decoration:none}
+
+/* 36px to look at, 44px to touch. */
+.begin::after{content:'';position:absolute;inset:-4px 0}
 [data-theme=light] .sun,[data-theme=dark] .moon{display:none}
-.logo{gap:.33em;font-family:'Space Grotesk',system-ui,sans-serif;letter-spacing:-.064em;line-height:1.12;font-weight:450;color:var(--muted);white-space:nowrap}
-.logo b{font-weight:700;color:var(--ink)}
-.mark{display:block;background:var(--ink);mask:url('/site/mark.svg') center/contain no-repeat;width:1.4em;aspect-ratio:1}
-.home{text-decoration:none;font-size:20px;gap:6px}.home .logo{display:inline}
+/* Wordmark: one size and spacing for every page. The mark stands on the baseline of the words. */
+.logo{font-family:'Space Grotesk',system-ui,sans-serif;letter-spacing:-.018em;word-spacing:.05em;line-height:1.2;font-weight:450;color:var(--muted);white-space:nowrap}
+.logo b{font-weight:650;color:var(--ink)}
+.mark{display:block;flex:none;background:var(--ink);mask:url('/site/mark.svg') center/contain no-repeat;width:1.4em;aspect-ratio:1}
+.home{text-decoration:none;font-size:21px;gap:.42em;margin-left:-4px;min-height:44px}
+.home .mark{width:1.34em;margin-top:-.04em}
+/* Arch lockup. Keep the text name for speech, forced colours and print. */
+@media screen and (forced-colors:none){
+  .home{gap:.32em}
+  .home .logo{position:relative;flex:none;width:6.14em;height:.7164em;margin-top:.055em;overflow:hidden;text-indent:-100vw}
+  .home .logo::before{content:"";position:absolute;inset:0;background:var(--ink);mask:url('/site/wordmark.svg') center/100% 100% no-repeat}
+}
 .login main{margin:auto;text-align:center;padding:42px 14px 60px}
-.login .logo{display:block;font-size:14px;letter-spacing:.01em;margin:12px 0 16px}
-.login .mark{width:58px;margin:0 auto}
+.consent .logo{display:block;font-size:14px;letter-spacing:.01em;margin:12px 0 16px}
+.consent .mark{width:58px;margin:0 auto}
 .tagline{font-size:28px;line-height:1.25;letter-spacing:normal;font-weight:580;margin:0;text-wrap:balance}
 .sub{color:var(--muted);font-size:13px;margin:8px 0 24px;letter-spacing:-.015em;text-wrap:balance}
 .sign{color-scheme:light;display:grid;justify-content:center;min-height:44px}
-[role=alert]{font-size:13px;margin:16px auto;color:var(--accent)}
+[role=alert]{font-size:14px;margin:16px auto;color:var(--accent)}
 .consent main{width:min(100%,460px)}
 .consent .sub b{color:var(--ink);font-weight:600}
 .consent-form{display:grid;gap:16px;text-align:left}
@@ -51,49 +73,245 @@ option{background:var(--canvas);color:var(--ink)}
 .consent .primary:hover{background:var(--accent);color:#fff}
 .consent .secondary{border:1px solid var(--line);color:var(--ink)}
 .consent .secondary:hover{background:var(--surface)}
-footer,nav{display:flex;align-items:center;justify-content:center;gap:9px 22px;flex-wrap:wrap}
-footer{padding:20px 20px 28px;font-size:12.5px}
+nav{display:flex;align-items:center;justify-content:center;gap:9px 22px;flex-wrap:wrap}
+/* Links on one side, who runs the service on the other. The two never share a line of look-alike links. */
+footer{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:14px 40px;padding:26px var(--frame) 34px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+footer nav,footer address{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:0 24px}
+footer address{align-items:baseline;gap:4px 14px;font-style:normal}
+footer address span{color:var(--ink);font-weight:600}
+footer a{padding:10px 0}
 footer a,nav a,.back{color:var(--muted);text-decoration:none}
-footer a:hover,nav a:hover,.back:hover{color:var(--ink)}
-.docs .top{max-width:1180px}
-.docs main{width:min(100% - 42px,740px);margin:clamp(12px,5vh,60px) auto 40px;flex:1}
-.docs nav{justify-content:flex-start;border-bottom:1px solid var(--line);gap:6px 20px;font-size:13px;padding-bottom:14px}
-nav [aria-current]{color:var(--ink);font-weight:650;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:7px}
-article{padding:32px 0 16px;background:radial-gradient(ellipse at center,color-mix(in srgb,var(--canvas) 82%,transparent),transparent)}
-article h1,article h2.doc-title{font-size:clamp(27px,4vw,39px);line-height:1.28;letter-spacing:-.05em;margin:0 0 20px;text-wrap:balance}
-article h2{font-size:19px;letter-spacing:-.035em;line-height:1.45;margin:32px 0 7px}
-article p,article li{color:color-mix(in srgb,var(--ink) 73%,var(--muted));margin:0 0 12px;line-height:1.85;letter-spacing:-.012em}
-article p:first-of-type{color:var(--muted)}
-article ul,article ol{padding-left:1.35em}
-article h3{font-size:16px;letter-spacing:-.03em;line-height:1.5;margin:22px 0 5px}
-article pre{margin:0 0 14px;padding:12px 14px;overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:9px;font-size:12.5px;line-height:1.6}
-.explore{margin-top:26px;font-size:13px}
-.back{display:inline-flex;align-items:center;gap:7px;font-size:14px;margin:14px 0}
-.invite{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 20px;margin:8px 0 6px;padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-.invite p{flex:1 1 280px;margin:0;color:var(--muted);font-size:14px;line-height:1.7}.invite b{color:var(--ink)}
-.cta{display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border-radius:9px;background:var(--ink);color:var(--canvas);font-size:14px;font-weight:600;text-decoration:none;white-space:nowrap}
-.cta:hover{background:var(--accent);color:#fff}
-.invite-link{margin:12px 0 0;font-size:13px;color:var(--muted)}
-.crumbs{margin:14px 0 0;font-size:13px;color:var(--muted)}.crumbs a{color:var(--muted);text-decoration:none}.crumbs a:hover{color:var(--ink)}
-article code{font-size:.92em}article pre code{font-size:inherit}
-article table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:14px}article th,article td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}article th{color:var(--ink);font-weight:650}
-.guide-list{list-style:none;padding:0!important}.guide-list li{display:flex;flex-direction:column;margin:0 0 14px}.guide-list a{font-weight:600}.guide-list span{color:var(--muted);font-size:14px}
-.docs footer{border-top:1px solid var(--line);color:var(--muted);gap:10px 20px}
-@media(max-width:760px){.login .mark{width:50px}.tagline{font-size:23px}}
-@media(max-width:540px){.top{padding:14px 12px;min-height:64px}.home{font-size:17px;gap:3px}.tools{gap:3px}.login main{padding-inline:10px}.docs nav{gap:8px 15px}footer{gap:8px 15px}article{padding-top:24px}}
-@media(max-width:350px){.home{font-size:15px}.lang select{padding-left:7px}.lang svg:first-child{display:none}}
-.apple-login{margin-top:10px}
-.apple-login button{display:flex;align-items:center;justify-content:center;gap:8px;width:280px;height:40px;border-radius:4px;background:#000;color:#fff;font-size:14px;font-weight:500}
-:root[data-theme=dark] .apple-login button{background:#fff;color:#000}
-.apple-login svg{height:16px;margin-top:-2px}
+
+.cta{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:12px;background:var(--ink);color:var(--canvas);font-size:16px;font-weight:600;letter-spacing:-.01em;text-decoration:none;white-space:nowrap}
+
+/* Guides, feature pages, policies and 404. Section headings stand in the side column, text in the wide one. */
+.docs main{width:100%;max-width:calc(var(--measure) + 2*var(--edge));margin:0 auto;padding:0 var(--edge) 72px;flex:1}
+/* The 2px active rule and the 1px divider share the same bottom edge. */
+.docs main>nav{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;box-shadow:inset 0 -1px var(--line);gap:0 28px;font-size:15px}
+.docs main>nav::-webkit-scrollbar{display:none}
+.docs main>nav>a{flex:none;display:flex;align-items:center;min-height:48px;white-space:nowrap}
+.docs main>nav>a:focus-visible{outline-offset:-3px}
+.docs main>nav>a[aria-current]{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px var(--accent)}
+@media(forced-colors:active){.docs main>nav>a[aria-current]{text-decoration:underline}}
+.crumbs{margin:28px 0 -28px;font-size:14px;color:var(--muted)}.crumbs a{color:var(--muted);text-decoration:none}.crumbs a:hover{color:var(--ink)}
+article{display:grid;grid-template-columns:minmax(0,1fr);padding:60px 0 24px}
+article>*{min-width:0;max-width:680px}
+article>:is(h1,.doc-title){font-size:clamp(31px,4.1vw,52px);line-height:1.24;letter-spacing:-.036em;font-weight:700;margin:0;max-width:20em;text-wrap:balance}
+article p,article li{color:color-mix(in srgb,var(--ink) 80%,var(--muted));margin:0 0 14px;line-height:1.82;letter-spacing:-.008em;text-wrap:pretty}
+[lang=en] article :is(p,li),article[lang=en] :is(p,li){line-height:1.7}
+article>:is(h1,.doc-title)+p{color:var(--muted);font-size:18px;line-height:1.75;margin-top:20px}
+article h2:not(.doc-title){font-size:22px;letter-spacing:-.03em;line-height:1.42;font-weight:660;margin:60px 0 12px;scroll-margin-top:0;text-wrap:balance}
+article h3{font-size:17px;letter-spacing:-.02em;line-height:1.55;margin:22px 0 6px}
+article ul,article ol{margin:0 0 6px;padding-left:1.3em}
+article li{padding-left:.2em}article li::marker{color:var(--muted)}article ol>li::marker{font-family:'Space Grotesk',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+article b{color:var(--ink);font-weight:640}
+article pre{margin:4px 0 18px;padding:16px 18px;overflow-x:auto;background:var(--surface);border-radius:12px;font-size:13.5px;line-height:1.65}
+article code{font-size:.9em}article pre code{font-size:inherit}
+article table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:15px}article th,article td{padding:13px 18px 13px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}article th{color:var(--muted);font-weight:500;font-size:14px}article td:first-child{color:var(--ink);font-weight:600}
+@media(min-width:1000px){
+  article{grid-template-columns:var(--side) minmax(0,1fr);column-gap:var(--gap)}
+  article>*{grid-column:2}
+  article>:is(h1,.doc-title,.show),article>:is(h1,.doc-title)+p{grid-column:1/-1}
+  /* Two rows, so a heading of several lines never stretches the first paragraph beside it. */
+  article>h2:not(.doc-title){grid-column:1;grid-row:span 2;margin:76px 0 0;padding-right:12px}
+  article>h2:not(.doc-title)+*{margin-top:78px}
+  article>.show.beside{grid-column:2}
+  /* Nothing for the side column to hold (404, contact): stay on the first edge. */
+  article:not(:has(>h2:not(.doc-title)))>*{grid-column:1/-1}
+}
+/* Questions fold up when site.js runs; without it they stay open. */
+.faq{border-top:1px solid var(--line)}.faq details{border-bottom:1px solid var(--line)}
+.faq summary{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:17px 0;cursor:pointer;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary h3{margin:0;font-weight:600}
+.faq summary::after{content:'';flex:none;width:8px;height:8px;margin:-4px 4px 0 0;border:solid var(--muted);border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
+.faq [open] summary::after{transform:rotate(225deg);margin-top:4px}
+
+.faq p{margin:0;padding:0 36px 22px 0}
+.guide-list{list-style:none;padding:0!important;max-width:none!important;border-top:1px solid var(--line)}
+.guide-list li{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:4px 32px;margin:0;padding:19px 0;border-bottom:1px solid var(--line);line-height:1.6}
+.guide-list a{color:var(--ink);font-weight:620;font-size:17px;text-decoration:none;letter-spacing:-.018em}.guide-list a::after{content:'';position:absolute;inset:0}
+.guide-list a:focus-visible{outline:none}.guide-list li:has(a:focus-visible){outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.guide-list span{color:var(--muted);font-size:15px}
+.invite{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px 32px;margin:72px 0 24px;min-height:188px;padding:32px 40px 32px calc(min(27%,334px) + 40px);border-radius:20px;overflow:hidden;background:var(--surface)}
+.invite::before{content:'';position:absolute;inset:0 auto 0 0;width:min(27%,334px);background:url('/site/cut-out.webp') 72% 30%/auto 135% no-repeat}
+.invite p{flex:1 1 280px;max-width:32em;margin:0;color:var(--muted);font-size:16px;line-height:1.7}.invite b{display:block;margin-bottom:4px;color:var(--ink);font-size:20px;letter-spacing:-.025em;line-height:1.45}
+.back{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:15px}
+.invite-link{margin:12px 0 0;font-size:14px;color:var(--muted)}
+
+/* Editing shown on the four cuts of the example project (editor-example/footage). Pictures, not controls, except the
+   horizontal position of .reframe, which moves the crop the way the editor does: focusX is object-position. */
+.show{margin:44px 0 32px;max-width:none!important;color:var(--ink);--x:.71}
+.show img{display:block;width:100%;height:100%;object-fit:cover}
+.show figcaption{margin-top:16px;color:var(--muted);font-size:14px;line-height:1.65}
+.shot{position:relative;display:block;overflow:hidden;border-radius:14px;aspect-ratio:16/9;background:#1b1e22;container-type:inline-size}
+.cap{position:absolute;inset:auto 6% 7%;text-align:center;color:#fff;font-size:5.6cqw;line-height:1.3;font-weight:750;letter-spacing:-.02em;text-shadow:0 .05em 0 rgb(0 0 0/.85),0 .08em .3em rgb(0 0 0/.35)}
+.num{font-family:'Space Grotesk',system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
+.show .tag{display:flex;gap:10px;align-items:baseline;margin:0;color:var(--muted);font-size:14px;line-height:1.5}.show .tag b{color:var(--ink);font-weight:600}
+/* 16:9 and 9:16 at one height: the columns are the two ratios. */
+.reframe-row{display:grid;grid-template-columns:1.7778fr .5625fr;gap:14px 24px;align-items:start}
+.shot.tall{aspect-ratio:9/16}.shot.tall img{object-position:calc(var(--x,.71)*100%) 50%}.shot.tall .cap{bottom:21%;font-size:10.5cqw}
+.crop{position:absolute;inset-block:0;width:31.64%;left:0;transform:translateX(calc(var(--x,.71)*216.06%));box-shadow:0 0 0 200vmax rgb(12 16 22/.5);outline:2px solid #fff;outline-offset:-2px;border-radius:3px}
+.focus{display:flex;align-items:center;gap:16px;min-height:44px;font-size:15px;color:var(--muted)}.focus[hidden]{display:none}
+.focus span{flex:none}.focus output{min-width:2.6em;color:var(--ink);text-align:right}
+.focus input{appearance:none;flex:1;min-width:80px;height:44px;margin:0;background:none;cursor:ew-resize}
+.focus input::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+.focus input::-moz-range-track{height:3px;border-radius:2px;background:color-mix(in srgb,var(--ink) 22%,var(--canvas))}
+.focus input::-webkit-slider-thumb{appearance:none;width:20px;height:20px;margin-top:-8.5px;border:0;border-radius:50%;background:var(--ink)}
+.focus input::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--ink)}
+.reframe-row>.tag{min-height:44px;align-items:center}
+/* Cuts as they lie on the timeline: widths are durations, so both strips share one time scale. */
+.film{display:flex;gap:3px;margin-top:10px}
+.film>span{flex:var(--ms) 1 0;min-width:0}
+.film .shot{aspect-ratio:auto;height:clamp(120px,15.4vw,222px);border-radius:4px}.film>:first-child .shot{border-radius:14px 4px 4px 14px}.film>:last-child .shot{border-radius:4px 14px 14px 4px}
+.film .shot img{object-position:68% 50%}.film .hide img{object-position:44% 50%}.film .cap{font-size:clamp(14px,7cqw,22px)}
+.film small{display:flex;flex-wrap:wrap;gap:0 7px;color:var(--ink);margin-top:9px;font-size:13px;line-height:1.45}.film small .num{color:var(--muted)}
+.was{width:75.4%;margin-bottom:28px}.was .shot{height:clamp(72px,7.6vw,108px)}
+.was .shot img{object-position:68% 14%}
+.strip+.strip:not(.was+.strip){margin-top:32px}
+/* What was asked and changed, beside the frame it changed. */
+.talk{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1fr);gap:24px clamp(28px,4.4vw,64px);align-items:center}
+.talk blockquote{margin:0;font-size:clamp(20px,2.1vw,27px);line-height:1.48;letter-spacing:-.03em;font-weight:620;text-wrap:balance}
+.show .ask{margin:0 0 28px;font-size:clamp(20px,2.1vw,27px);line-height:1.48;letter-spacing:-.03em;font-weight:620;text-wrap:balance}
+.lines{list-style:none;margin:24px 0 0!important;padding:0!important}.lines li{display:grid;grid-template-columns:6.2em minmax(0,1fr);gap:4px 14px;margin:0;padding:11px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.6;color:var(--ink)}
+.lines .num,.lines .key{color:var(--muted);font-size:14px;line-height:1.7}
+.lines del{color:var(--muted);text-decoration-thickness:1px}.lines ins{font-weight:640;text-decoration:none}
+.lines .on{font-weight:640}.lines .on .num{color:var(--accent);font-weight:500}
+.srt li{grid-template-columns:max-content minmax(0,1fr);gap:4px 28px}.srt .num{white-space:nowrap}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,218px));gap:24px}
+.pair .tag{margin-top:10px;display:block}.pair .tag b{display:block}
+/* Where a vertical export puts the whole picture, and its bar colour (agent_runtime/cut_render.py). */
+.whole{background:#101017}.shot.tall.whole img{object-fit:contain;object-position:50% 41%}
+
+/* Signed-out home (/ and /en/). Everything sits under .landing so OAuth consent, which shares .login, is untouched.
+   Wide: the promise on the left, sign-in with the first step beside it, so the edited picture is in the first screen.
+   Narrow: one column in the same order. */
+.login main.landing{width:100%;max-width:calc(var(--measure) + 2*var(--edge));margin:0 auto;padding:0 var(--edge) 104px;text-align:left}
+.stage{padding-top:clamp(20px,4.4svh,48px);scroll-margin-top:12px}
+.landing .tagline{font-size:68px;line-height:1.17;letter-spacing:-.042em;font-weight:700;text-wrap:initial}
+[lang=en] .landing .tagline{letter-spacing:-.036em}
+.landing .lead{max-width:32em;margin:22px 0 0;color:var(--muted);font-size:19px;line-height:1.65;letter-spacing:-.015em;text-wrap:pretty}
+.landing .sign{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:flex-start;gap:12px;padding-top:28px}.landing .apple-login{margin:0}
+ /* Size both columns from the wider localized label without resizing the Google control. */
+.landing .sign:has(.g_id_signin):has(.apple-login){display:grid;width:fit-content;grid-template-columns:repeat(2,1fr);justify-content:start}
+.landing .sign :is(.invite-link,[role=alert],noscript){grid-column:1/-1}
+.landing .apple-login button{font-size:14px;font-weight:500;letter-spacing:0;gap:8px;padding-inline:12px;color:#1f1f1f}
+.landing .apple-login button{position:relative;padding-inline:39px 13px}
+.landing .apple-login svg{position:absolute;left:12px;width:20px;height:20px;margin-top:0}
+/* Google's settings element is empty; without this it takes a gap and pushes the buttons off the headline's edge. */
+.landing #g_id_onload{position:absolute}
+.landing .invite-link,.landing [role=alert]{margin:10px 0 0}
+.landing .invite-link{font-size:14px;line-height:1.6}
+.notes{max-width:760px;margin-top:22px;color:var(--muted);font-size:15px;line-height:1.75;letter-spacing:-.01em}
+.first-step{margin:0;text-wrap:pretty}
+.first-step b,.no-key b{color:var(--ink);font-weight:600}
+.no-key{margin-top:4px}
+.no-key summary{width:max-content;max-width:100%;padding:8px 0;color:var(--ink);cursor:pointer}
+.no-key p{margin:0 0 6px;text-wrap:pretty}
+/* The editor picture (editor-example/). Its own light and dark versions follow the page theme. */
+.desk{margin:44px 0 0}
+.desk-ui{border-radius:18px;overflow:hidden;background:var(--surface);box-shadow:0 0 0 1px var(--line),var(--shade)}
+.desk img{display:block;width:100%;height:auto}
+.desk picture+img,.desk [data-tone]{display:none}
+/* Nothing shows, and so nothing downloads, until site.js has settled the theme. */
+:root[data-theme=light] .desk [data-tone=light],:root[data-theme=dark] .desk [data-tone=dark]{display:block}
+@media(scripting:none){.desk [data-tone=light]{display:block}}
+.desk figcaption{margin-top:18px;color:var(--muted);font-size:14px}
+.landing h2{margin:0;font-size:34px;line-height:1.34;letter-spacing:-.038em;font-weight:680}
+.landing dl{margin:0}.landing dd{margin:0;color:var(--muted);text-wrap:pretty}
+.grow,.facts,.explore{margin-top:clamp(104px,11vw,152px)}
+.grow,.facts{display:grid;grid-template-columns:minmax(330px,var(--side)) minmax(0,1fr);column-gap:var(--gap)}
+.grow dl{display:grid;gap:40px;max-width:680px}
+.grow dt{font-size:21px;font-weight:640;line-height:1.5;letter-spacing:-.025em}
+.grow dd{margin-top:6px;font-size:17px;line-height:1.75;letter-spacing:-.01em}
+.grow .cta{margin-top:40px}
+/* Each feature is its own picture. The three share one height; the middle one is as wide as 16:9 beside 9:16. */
+.explore nav{display:grid;grid-template-columns:minmax(0,1.32fr) auto minmax(0,1fr);gap:28px 24px;margin-top:36px}
+.explore nav a{color:var(--ink);font-size:18px;font-weight:620;letter-spacing:-.02em;line-height:1.5}
+
+.explore .pic{display:flex;gap:4px;height:clamp(140px,16vw,226px);margin-bottom:16px}
+.explore .shot{flex:1;aspect-ratio:auto;height:100%}.explore .shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:70% 50%}
+.explore .shot.hide img{object-position:46% 50%}
+.explore .cap{font-size:clamp(17px,6.4cqw,24px)}
+.explore .pic.cutpair .shot:first-child{border-radius:14px 4px 4px 14px}.explore .pic.cutpair .shot:last-child{flex:1.44;border-radius:4px 14px 14px 4px}
+.explore .pic.ratio{gap:14px}.explore .ratio .shot{flex:none;aspect-ratio:16/9}.explore .shot.tall{aspect-ratio:9/16}
+.explore .shot.tall .cap{font-size:10.5cqw}
+.explore .fix{position:absolute;inset:auto 0 7%;display:grid;gap:2px}.explore .fix .cap{position:static}.explore .fix del{opacity:.8;text-decoration-thickness:2px}
+.explore nav a.more{grid-column:1/-1;margin-top:-4px;width:max-content;font-size:16px;color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px}
+.explore p{margin:20px 0 0;color:var(--muted);font-size:14px}
+.landing .facts h2{font-size:24px;letter-spacing:-.03em;line-height:1.45}
+.facts dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px;font-size:15px;line-height:1.75}
+.facts dt{margin-bottom:3px;font-size:16px;font-weight:640}
+.facts p{display:flex;flex-wrap:wrap;gap:8px 28px;margin:36px 0 0;font-size:15px}
+@media(min-width:1000px){
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) 410px;grid-template-rows:1fr auto;column-gap:var(--gap)}
+  .pitch{grid-area:1/1/3/2}.entry{grid-area:1/2;align-self:end}.notes{grid-area:2/2;max-width:410px;margin-top:16px;padding-bottom:3px}.desk{grid-column:1/-1}
+  .landing .sign{padding-top:0}.landing .no-key summary{padding-block:6px 0}
+  .login:has(.landing) #field{mask-image:radial-gradient(ellipse 21% 62% at 52% 0,#000 25%,transparent)}
+}
+@media(max-width:1099px){:root{--gap:32px}.landing .tagline{font-size:54px}.landing .lead{font-size:18px}.landing h2{font-size:28px}.grow,.facts{grid-template-columns:minmax(270px,var(--side)) minmax(0,1fr)}.facts dl{gap:32px}}
+@media(max-width:859px){
+  /* Text runs the full width here, so the dots stay up beside the wordmark and headline. */
+  #field,.chat-dot-field{height:300px}#field{mask-image:radial-gradient(ellipse 58% 100% at 100% 0,#000 20%,transparent)}
+  .landing .tagline{font-size:clamp(32px,9.6vw,54px);line-height:1.21}
+  .landing .lead{margin-top:14px;font-size:17px;line-height:1.6}
+  .landing .sign{flex-direction:column;padding-top:20px}.landing .sign:has(.g_id_signin),.landing .sign:has(.g_id_signin):has(.apple-login){display:grid;width:min(100%,400px);grid-template-columns:minmax(0,1fr);align-items:stretch}
+  .landing .apple-login,.landing .g_id_signin{min-width:0}
+  .notes{margin-top:16px}.no-key summary{padding-block:10px}
+  /* The editor's phone layout at its own size, then the conversation, from edge to edge. */
+  .desk{margin:28px calc(-1*var(--edge)) 0}.desk figcaption{margin-inline:var(--edge)}
+  .desk-ui{border-radius:0;box-shadow:0 -1px var(--line),0 1px var(--line)}
+  .desk picture+img{display:block;border-top:1px solid var(--line)}
+  .grow,.facts{grid-template-columns:minmax(0,1fr);row-gap:28px}
+  .grow,.facts,.explore{margin-top:88px}
+  .grow dl{gap:32px}.grow dt{font-size:20px}.grow dd{font-size:16px}
+  .explore nav{grid-template-columns:minmax(0,1fr);gap:36px;margin-top:28px}.explore .pic{height:auto;aspect-ratio:16/9;margin-bottom:12px}
+  .explore .pic.ratio{aspect-ratio:auto}.explore .pic.ratio .shot{height:auto;flex:1.7778 1 0}.explore .pic.ratio .shot.tall{flex:.5625 1 0}
+  .invite{padding:0 24px 28px;flex-direction:column;align-items:flex-start}.invite::before{position:static;align-self:stretch;width:auto;height:190px;margin:0 -24px;background-position:70% 24%;background-size:cover}.invite p{flex:none}
+  .guide-list li{grid-template-columns:minmax(0,1fr);padding:16px 0}
+}
+@media(max-width:700px){
+  .timescale{display:none}
+  .begin{display:none}
+  .talk{grid-template-columns:minmax(0,1fr)}.talk .shot{order:-1}
+  .lines{margin-top:18px!important}.srt li{grid-template-columns:minmax(0,1fr);gap:0}
+  .reframe-row{grid-template-columns:minmax(0,1fr);gap:6px}.reframe-row .shot.tall{width:min(68%,260px);margin:4px auto 0}.reframe-row .tall{order:1}.reframe-row>.tag{order:2;justify-content:center;min-height:0}
+  /* Phones keep the order but not the time scale: every cut stays big enough to read. */
+  .film{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 4px}.film .shot,.film>:first-child .shot,.film>:last-child .shot{height:auto;aspect-ratio:16/9;border-radius:8px}.film .shot img{object-position:50% 50%}
+  .film .cap{font-size:clamp(14px,8.6cqw,20px)}.film small{margin-top:6px}
+  .was{width:100%}.was .film{grid-template-columns:repeat(3,minmax(0,1fr))}.was small{display:block}
+}
+@media(max-width:540px){
+  .top,.consent .top{height:68px}.home{font-size:19px;margin-left:-3px}.tools{gap:0}
+  .docs main>nav{gap:0 22px}article{padding-top:36px}.crumbs{margin:20px 0 -14px}article h2:not(.doc-title){margin-top:52px}article>:is(h1,.doc-title)+p{font-size:17px;margin-top:16px}
+  .show{margin-top:32px}article table{font-size:14px}article th,article td{padding-right:12px}
+  .facts dl{grid-template-columns:minmax(0,1fr);gap:26px}
+  footer{flex-direction:column;align-items:flex-start}
+}
+@media(max-width:350px){.home{font-size:17px}.lang select{padding-left:8px}.lang svg:first-child{display:none}.landing .tagline{font-size:30px}}
+/* Pairs with Google's official outline button: 40px high, 4px corners, 1px stroke, centred logo and title. Apple rules:
+   white on dark, white with an outline on light, title 43% of the height, black logo and title. */
+.apple-login{margin-top:12px}
+.apple-login button{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-width:199px;height:40px;padding:0 16px 0 10px;border-radius:4px;background:#fff;color:#000;box-shadow:inset 0 0 0 1px #dadce0;font:500 17px/1 -apple-system,BlinkMacSystemFont,'SF Pro Text','Apple SD Gothic Neo',system-ui,sans-serif;letter-spacing:-.02em;white-space:nowrap}
+.apple-login svg{flex:none;height:20px;margin-top:-2px}
 .dev-login{display:grid;gap:6px;justify-items:center;margin-top:12px}
 .dev-login button{width:280px;height:40px;border:1px dashed var(--accent);border-radius:4px;color:var(--accent);font-weight:600;background:var(--canvas)}
 .dev-login small{color:var(--muted);font-size:12px}
 
-.login .workflow{width:min(920px,92%);margin:12px auto 32px;padding:24px 0;border-top:1px solid var(--line)}
-.workflow h2{font-size:18px;margin:0 0 18px;text-align:center;text-wrap:balance}
-.workflow ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr));gap:20px;padding:0;margin:0;list-style:none;counter-reset:step}
-.workflow li{counter-increment:step}
-.workflow li::before{content:'0' counter(step);color:var(--muted);font-size:12px;margin-right:8px}
-.workflow a{font-size:14px;font-weight:650;text-underline-offset:4px}
-.workflow p{font-size:13px;line-height:1.65;color:var(--muted);margin:9px 0 0;word-break:keep-all}
+@media(forced-colors:active),print{.chat-dot-field,#field{display:none}}
+/* Motion answers a hand and nothing else: colour under a pointer, a small give under a press, the arrow of a question.
+   No entrances, nothing on tabs or keyboard focus. Google's and Apple's buttons keep their own behaviour. */
+.begin,.theme,.cta{transition:transform .16s cubic-bezier(.23,1,.32,1),background-color .15s ease,color .15s ease,box-shadow .15s ease}
+.faq summary::after{transition:transform .18s cubic-bezier(.23,1,.32,1)}
+:is(.begin,.theme,.cta):active:not(:focus-visible){transform:scale(.97)}
+@media(hover:hover) and (pointer:fine){
+  .lang:hover,.theme:hover{background:var(--surface);color:var(--ink)}
+  .begin:hover{box-shadow:inset 0 0 0 1px var(--ink)}
+  footer a:hover,nav a:hover,.back:hover{color:var(--ink)}
+  .cta:hover{background:var(--accent);color:#fff}:root[data-theme=dark] .cta:hover{color:#0b0d10}
+  .faq summary:hover h3,.guide-list li:hover a,.explore nav a:hover{color:var(--accent)}
+}
+.faq summary:focus-visible::after{transition:none}
+@media(prefers-reduced-motion:reduce){.begin,.theme,.cta{transition-property:background-color,color,box-shadow}.faq summary::after{transition:none}:is(.begin,.theme,.cta):active{transform:none!important}}
+/* A click on the start link glides back to sign-in; a keyboard jump lands at once. */
+@media(prefers-reduced-motion:no-preference){html:has(.landing):not(:has(:focus-visible)){scroll-behavior:smooth}}

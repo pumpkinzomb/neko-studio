@@ -1,7 +1,7 @@
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
 import {loginSite,devLoginEnabled} from './login-site.mjs';
-import {crawlerFile,landingFile,noindex,withSiteOrigin} from './site-pages.mjs';
+import {canonicalRedirect,crawlerFile,isIndexable,landingFile,noindex,withSiteOrigin} from './site-pages.mjs';
 import {appleLogin,socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
@@ -214,7 +214,9 @@ async function password(req){
   for await(const chunk of req){raw+=chunk.toString();if(raw.length>2048)throw Error()}
   return new URLSearchParams(raw);
 }
-const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain','favicon.svg':'image/svg+xml','og.png':'image/png'};
+const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','wordmark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain','favicon.svg':'image/svg+xml','og.png':'image/png',
+  ...Object.fromEntries(['ko','en'].flatMap(lang=>['light','dark'].flatMap(tone=>['wide','phone','chat'].map(size=>[`editor-${lang}-${tone}-${size}.webp`,'image/webp'])))),
+  ...Object.fromEntries(['hide','peek','paw','out'].map(cut=>[`cut-${cut}.webp`,'image/webp']))};
 async function handle(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -225,7 +227,7 @@ async function handle(req,res){
   const send=(code,text='')=>{res.writeHead(code,{'Content-Type':'text/html;charset=utf-8'});res.end(text)};
   const redirect=(location,code=303)=>{res.writeHead(code,{Location:location});res.end()};
   // Signed out: API calls get 401 (the app sends itself to sign-in); other pages get the noindex 404 page.
-  const signedOut=async()=>req.method==='GET'&&!req.url.startsWith('/api/')?send(404,await readFile(new URL('./public/site/404.html',import.meta.url),'utf8')):send(401);
+  const signedOut=async()=>['GET','HEAD'].includes(req.method)&&!req.url.startsWith('/api/')?send(404,await readFile(new URL('./public/site/404.html',import.meta.url),'utf8')):send(401);
   try{
     const host=req.headers.host, p=server.address().port;
     if(!host||!req.url.startsWith('/')||req.url.startsWith('//'))return send(400);
@@ -246,10 +248,11 @@ async function handle(req,res){
       return send(old&&valid.test(old)&&await stores.accounts.get(old)?200:403);
     }
     if(host===new URL(mediaOrigin()).host)return await serveMedia(req,res,new URL(req.url,mediaOrigin()),{signer:media,workHome:accountPaths(base).workHome,appOrigin:appOrigin()});
-    // Old per-account hosts: permanent redirect to the same path on the single origin, never indexed.
+    // Old hosts: permanent redirect to the same path on the single origin. Account hosts are never indexed.
     const oldHost=domain?underLegacy(host)||(host.endsWith('.'+domain)&&legacyHost.test(host)):host.endsWith('.localhost:'+p);
     if(oldHost){
-      res.setHeader('X-Robots-Tag','noindex, nofollow');
+      // A moved public page must not say noindex: its 301 is what passes the old URL's standing to the new one.
+      if(!legacyDomains.includes(host)||!isIndexable(true,new URL(req.url,appOrigin())))res.setHeader('X-Robots-Tag','noindex, nofollow');
       return redirect(appOrigin()+(req.method==='GET'||req.method==='HEAD'?req.url:'/'),301);
     }
     // Local: 127.0.0.1 and localhost are different origins; pages use localhost.
@@ -263,10 +266,8 @@ async function handle(req,res){
     if(req.method==='GET'||req.method==='HEAD'){
       const crawler=await crawlerFile(url.pathname);
       if(crawler)return publicText(crawler.type,crawler.body);
-      // The English home's canonical URL is /en/.
-      if(url.pathname.length>1&&url.pathname.endsWith('/')&&landingFile(url.pathname.slice(0,-1)))
-        return redirect(url.pathname.slice(0,-1)+url.search,301);
-      if(url.pathname==='/en')return redirect('/en/'+url.search,301);
+      const canonical=canonicalRedirect(url.pathname);
+      if(canonical)return redirect(canonical+url.search,301);
       const landingName=landingFile(url.pathname);
       if(landingName)return publicText('text/html;charset=utf-8',withSiteOrigin(await sitePage(landingName)));
     }

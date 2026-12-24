@@ -1,0 +1,100 @@
+/* 공개 헤더 값은 web/public/site/studio.css(23e37bb)에서 옮긴 사본이다. 실제 사이트는 이 파일을 쓰지 않는다. */
+@font-face{font-family:Space Grotesk;src:url('./space-grotesk.woff2') format('woff2');font-weight:400 700}
+:root,.light{color-scheme:light;--canvas:#fcfdfe;--dawn:#eef3f9;--ink:#1e2329;--muted:#5a6572;--line:#e0e5eb;--guide:#1769d2;--a-stem:112;--c-stem:108}
+/* 어두운 바탕의 밝은 획은 번져 보이므로 선으로 그린 A와 C는 조금 가늘게 한다. */
+.dark{color-scheme:dark;--canvas:#0b0d10;--dawn:#12161c;--ink:#eef1f4;--muted:#a3acb7;--line:#272c33;--guide:#72aaff;--a-stem:106;--c-stem:102}
+*{box-sizing:border-box}
+html{background:#fcfdfe;color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,'SF Pro Text','Apple SD Gothic Neo',system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+body{margin:0 auto;max-width:1368px;padding:40px clamp(20px,3.6vw,64px) 96px;word-break:keep-all;overflow-wrap:anywhere}
+svg{display:block}
+
+/* ---------- 워드마크 ---------- */
+.home{display:flex;align-items:center;min-height:44px;font-size:21px;gap:.42em;margin-left:-4px;color:var(--ink);width:max-content}
+.mark{flex:none;width:1.34em;height:1.34em;margin-top:-.04em}
+/* 기존안: 실제 헤더와 같은 글자 */
+.logo{font-family:'Space Grotesk',system-ui,sans-serif;letter-spacing:-.018em;word-spacing:.05em;line-height:1.2;font-weight:450;color:var(--muted);white-space:nowrap}
+.logo b{font-weight:650;color:var(--ink)}
+/* 새 안: 심볼의 턱이 글자 기준선에 닿도록 여백을 준다. 턱은 가운데에서 .4406em 아래에 있다. */
+.word{flex:none;overflow:visible;width:auto;height:var(--h);margin-top:calc(.8812em - var(--h))}
+.a .word,.b .word{--h:.762em}.c .word{--h:.7em}
+.a,.b,.c{gap:.34em}
+.pen-a,.pen-c{fill:none;stroke:currentColor}
+.pen-a{stroke-width:var(--a-stem);stroke-linecap:round;stroke-linejoin:round}
+.pen-c{stroke-width:var(--c-stem)}
+
+/* 현재 C: 2c8f7c2의 .home .logo와 같은 값 */
+.live{gap:.32em}.live .word{width:6.04em;height:.87em;margin-top:-.08em}
+/* 새 시안. 세로 위치는 심볼 머리의 무게중심에 맞춘 값이다. */
+.arch{gap:0.32em}.arch .word{width:6.140em;height:0.7164em;margin-top:0.0550em}
+.human{gap:0.32em}.human .word{width:5.814em;height:0.8305em;margin-top:-0.0460em}
+.ear{gap:0.28em}.ear .word{width:5.793em;height:0.8489em;margin-top:-0.0643em}
+
+/* ---------- 실제 헤더 ---------- */
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;height:80px;padding:0 clamp(20px,3.6vw,52px);background:linear-gradient(var(--dawn),var(--canvas) 620px);color:var(--ink)}
+.tools{display:flex;align-items:center;margin:0 -13px 0 auto;gap:6px;color:var(--muted);font-size:14px;font-weight:500;white-space:nowrap}
+.lang,.theme{position:relative;display:flex;align-items:center;justify-content:center;height:44px}
+.lang{padding:0 28px 0 35px}.lang svg{position:absolute;left:10px}.lang svg:last-child{left:auto;right:9px}
+.theme{width:44px}.light .sun,.dark .moon{display:none}
+.begin{display:flex;align-items:center;height:36px;margin-right:8px;padding:0 15px;border-radius:10px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);background:var(--canvas);font-weight:600}
+.w390 .top,.w320 .top{height:68px;padding:0 20px}
+.w390 .home,.w320 .home{font-size:19px;margin-left:-3px}.w390 .tools,.w320 .tools{gap:0}
+.w390 .begin,.w320 .begin{display:none}
+.w320 .home{font-size:17px}.w320 .lang{padding-left:8px}.w320 .lang svg:first-child{display:none}
+
+/* ---------- 보드 ---------- */
+h1{margin:0;font-size:clamp(28px,3.4vw,40px);line-height:1.25;letter-spacing:-.035em}
+h2{margin:88px 0 6px;font-size:24px;line-height:1.4;letter-spacing:-.03em}
+h3,h4{margin:0;font-size:18px;line-height:1.5;letter-spacing:-.02em}
+.archive{margin-top:120px;border-top:1px solid var(--line)}.archive h2{margin-top:56px}.archive h3{margin:64px 0 6px;font-size:21px}.archive h3+p{margin-bottom:24px;color:var(--muted)}
+p{margin:0;max-width:44em}
+.intro{margin-top:16px;font-size:18px;line-height:1.7}
+h2+p{margin-bottom:24px;color:var(--muted)}
+.set{border:1px solid var(--line);background:var(--canvas)}
+.set+.set{margin-top:20px}
+.row{display:grid;grid-template-columns:132px minmax(0,1fr);background:var(--canvas);color:var(--ink)}
+.row+.row{border-top:1px solid var(--line)}
+.name{display:flex;align-items:center;padding:0 16px;border-right:1px solid var(--line);color:var(--muted);font-size:14px;line-height:1.4}
+.scroll{overflow-x:auto}
+.phones{display:grid;grid-template-columns:auto auto auto;justify-content:start;gap:16px 20px;width:max-content}
+.phones>.name{border:0;padding:0;width:112px}
+.phones .top{border:1px solid var(--line)}
+.w390 .top{width:390px}.w320 .top{width:320px}
+.zoom{display:grid;grid-template-columns:1fr 1fr;margin-top:16px;border:1px solid var(--line)}
+.panel{container-type:inline-size;background:var(--canvas);color:var(--ink);overflow:hidden}
+.panel>.home{position:relative;margin:0 auto;padding:0;min-height:0;height:26cqw;font-size:11.4cqw}
+/* 정수리·눈·턱: 심볼에서 읽은 세 높이 */
+.panel i{position:absolute;left:-50cqw;width:200cqw;height:1px;background:var(--guide);opacity:.42;top:calc(50% + var(--y))}
+.crown{--y:-.3214em}.eye{--y:-.087em}.chin{--y:.4406em}
+.option{margin-top:56px}.option p{margin-top:6px}
+.sizes{min-width:920px;border-collapse:collapse;width:100%;background:var(--canvas);color:var(--ink)}
+.sizes td,.sizes th{padding:12px 20px;border-bottom:1px solid var(--line);text-align:left;font-weight:400;font-size:14px;color:var(--muted)}
+.sizes .home{margin:0;min-height:32px}
+.data{min-width:760px;width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+.data th,.data td{padding:12px 20px 12px 0;border-bottom:1px solid var(--line);text-align:right}
+.data :is(th,td):first-child{text-align:left}.data thead th{color:var(--muted);font-weight:500;font-size:14px;vertical-align:bottom}
+.note{margin-top:16px;color:var(--muted);font-size:14px}
+.scroll:focus-visible{outline:2px solid var(--guide);outline-offset:3px}
+@media(max-width:760px){
+  .row{grid-template-columns:minmax(0,1fr)}.name{padding:10px 16px 0;border:0}
+  .row .begin{display:none}.zoom{grid-template-columns:minmax(0,1fr)}
+  .phones{grid-template-columns:auto auto}.phones>.name{grid-column:1/-1;width:auto}
+}
+@media(max-width:400px){.row .lang{display:none}}
+
+/* ---------- 새 비교 ---------- */
+.cmp{display:grid;grid-template-columns:1fr 1fr;margin-top:24px;border:1px solid var(--line)}
+.col{background:var(--canvas);color:var(--ink)}
+.item+.item{border-top:1px solid var(--line)}
+.tag{display:block;padding:8px clamp(20px,3.6vw,52px) 0;background:var(--dawn);color:var(--muted);font-size:13px;line-height:20px}
+.fixed{display:inline-grid;grid-template-columns:auto auto;gap:20px;margin:0;border:0}
+.fixed .col{border:1px solid var(--line)}.fixed .tag{padding:8px 20px 0}
+.w390{width:392px}.w320{width:322px}.w390 .top,.w320 .top{width:auto}.archive .w390 .top{width:390px}.archive .w320 .top{width:320px}
+h2+.scroll{margin-top:20px}
+@media(max-width:1080px){.cmp:not(.fixed){grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.cmp:not(.fixed) .begin{display:none}}
+@media(max-width:540px){
+  body{padding-top:20px}h1{font-size:22px}
+  .cmp:not(.fixed){margin:12px calc(-1*clamp(20px,3.6vw,64px)) 0;border-width:1px 0}
+  .cmp:not(.fixed) .top{height:68px;padding:0 20px}.cmp:not(.fixed) .home{font-size:19px;margin-left:-3px}.cmp:not(.fixed) .tools{gap:0}
+}
+@media(max-width:350px){.cmp:not(.fixed) .home{font-size:17px}.cmp:not(.fixed) .lang{padding-left:8px}.cmp:not(.fixed) .lang svg:first-child{display:none}}

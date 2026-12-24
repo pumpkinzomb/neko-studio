@@ -38,9 +38,11 @@ import {
   PRESET_IDS,
   PROMPT_TARGETS,
   presetPlan,
+  readTarget,
   samePlan,
   validatePlan,
   writeDraft,
+  writeTarget,
   type DraftStorage,
   type PlanIssue,
   type PresetId,
@@ -49,7 +51,6 @@ import {
   type ShotPlan,
 } from './shotPlan';
 
-const TARGET_STORAGE_KEY = 'neko-studio.shot-plan.target';
 const PERSIST_DELAY = 400;
 
 type Confirm =
@@ -65,15 +66,6 @@ function browserStorage(): DraftStorage | undefined {
     return window.localStorage;
   } catch {
     return undefined;
-  }
-}
-
-function readTarget(): PromptTarget {
-  try {
-    const stored = window.localStorage.getItem(TARGET_STORAGE_KEY);
-    return (PROMPT_TARGETS as readonly string[]).includes(stored ?? '') ? stored as PromptTarget : 'magi';
-  } catch {
-    return 'magi';
   }
 }
 
@@ -115,7 +107,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const [baseline, setBaseline] = useState<ShotPlan>(initial.baseline);
   const [hasSaved, setHasSaved] = useState(initial.hasSaved);
   const [restored, setRestored] = useState(initial.restored);
-  const [target, setTarget] = useState<PromptTarget>(readTarget);
+  const [target, setTarget] = useState<PromptTarget>(() => readTarget(storage));
   const [confirm, setConfirm] = useState<Confirm>();
   const [notice, setNotice] = useState<{text: string; tone: 'ok' | 'error'}>();
   // The editor content before the last AI plan was applied, for one-step undo.
@@ -341,7 +333,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
 
   function chooseTarget(next: PromptTarget) {
     setTarget(next);
-    try { window.localStorage.setItem(TARGET_STORAGE_KEY, next); } catch { /* storage unavailable */ }
+    writeTarget(storage, next);
   }
 
   async function copy() {

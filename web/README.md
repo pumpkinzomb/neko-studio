@@ -67,6 +67,17 @@ cd ..
 ./vimax web start
 ```
 
+### Editor pictures on the signed-out home
+
+The home page and the share image show the real editor with an example project (`editor-example/`), as static files.
+`editor-example/pictures.json` records which build of that page they were taken from.
+
+- **Docker** (CI and release): if the editor changed, the image build takes new pictures with a headless Chromium. If it cannot, the build fails. If nothing changed, no browser is installed or started.
+- **`npm run editor-example`** takes all 13 again and updates the record; commit both. It needs a `chrome-headless-shell`: Playwright's is found by itself, or set `CHROME_HEADLESS_SHELL`. Until you commit, every image build after an editor change takes its own.
+- **`npm run build`** only warns, and `npm run dev` does not check. When you ship a host build, use **`npm run build:release`**, which fails on old pictures.
+
+The editor uses system fonts, so pictures from an image build show Inter and Noto Sans CJK, and ones taken on a Mac show Apple's fonts.
+
 Agent credentials continue to come from ViMax environment variables or `configs/agent.local.yaml`.
 
 ## AI director
@@ -93,7 +104,7 @@ Under the project title, **Build storyboard** turns the saved plan into ViMax st
 
 In an applied production, use **Captions** to add shot-relative cues and preview them over a local video. Changing a saved shot's length shifts later cues. Captions remain local to this browser. Export them as SRT or WebVTT. These files are separate: previewing subtitles does not burn them into the MP4.
 
-**Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for private YouTube uploads and TikTok inbox drafts. Connections are optional and posting is never automatic.
+**Upload** accepts a finished MP4, not a plan or a subtitle file. See [channel setup](publishing/README.md) for YouTube uploads (private by default) and TikTok inbox drafts. Connections are optional and posting is never automatic.
 
 ### Local account preview (BYOK)
 Use the managed studio-accounts service (http://localhost:4174, built web/dist).
@@ -117,7 +128,8 @@ in production, `http://localhost:4174` locally (`127.0.0.1:4174` page loads redi
 session decides the account; per-account worker processes stay. Old `id-*.<domain>` hosts, and
 every host under `NEKO_LEGACY_DOMAINS` (comma-separated earlier domains, e.g. `studio.nekochat.xyz`
 after the move to `nekostudio.app`), answer 301 to the same path on the single origin with
-`X-Robots-Tag: noindex`. Canonical URLs, the sitemap and structured data follow `NEKO_DOMAIN`
+`X-Robots-Tag: noindex` (left out for a public page on an earlier domain, so its 301 passes to the
+new URL). Canonical URLs, the sitemap and structured data follow `NEKO_DOMAIN`
 (`site-pages.mjs`; local runs use `https://nekostudio.app`).
 
 Uploaded and generated media is never served from the app origin. `GET /api/artifact` answers 302
@@ -187,8 +199,20 @@ To rehearse on a copy of the old layout: `node web/test/legacy-fixture.mjs /tmp/
 Password accounts use a password-derived AES-GCM vault, Google and dev accounts a key
 derived from NEKO_LOGIN_MASTER (locally `.vimax/login-master.key` when unset), not the personal YAML. The AI director
 requires the signed-in account's LLM connection and explicit BYOK request. Provider usage
-is paid to the provider. Image/video credentials can be stored but are not wired to paid
-generation here. Local shell agent and shot actions are disabled in this mode.
+is paid to the provider. Local shell agent and shot actions are disabled in this mode, so the
+ViMax pipeline never uses the **Video generation** credentials here. Separate routes do call paid
+providers from account mode, each after a confirmation in the UI and with the account's own keys:
+
+- Shot video (`/api/motion`, `motion.mjs`): the Seedance and MAGI-2 keys under **Shot generation**. New shots start on
+  Seedance 2.5 (`shot-models.mjs`) unless this browser already chose a provider. BytePlus
+  [accepts](https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api) only `ratio: adaptive` when a
+  first frame is sent to 2.5 and fails the task later for any other ratio, so the reviewed request already says
+  `adaptive`. A saved BytePlus endpoint ID replaces the model and stays at 4–15 seconds: the ID does not tell Studio
+  which version runs behind it.
+- Shot start frames (`/api/motion`) and thumbnail art (`/api/thumbnail`, `thumbnail.mjs`): the
+  **Image generation** model and key, OpenRouter only.
+
+This describes the code. Paid calls from the hosted service have not been verified.
 Local process separation is not a sandbox against an untrusted tenant or OS user.
 
 ### AI PD chat and MCP connections (account mode)
@@ -216,8 +240,9 @@ Each approval or manual token in Settings → "MCP 연결" is one device (grant)
 TTLs are per grant type (`TOKEN_TTL_MS` in `mcp-auth-store.mjs`): OAuth access 1 hour, manual
 access 7 days, refresh 30 days for both. Refresh rotates both tokens; reusing a rotated refresh
 token revokes the device. There is no absolute lifetime cap. Every `/mcp` request re-reads the
-grant, so "연결 해제" takes effect on the next call. Scopes are read and edit; `render` is
-reserved and exposes no tools.
+grant, so "연결 해제" takes effect on the next call. Scopes are read and edit. `render` is
+only for render PCs, cannot be combined with the others and gives no access to `/mcp`.
+
 ### Agent-first production skills
 
 No Studio provider key is needed for this path. Start with `project_read` and
@@ -262,7 +287,7 @@ and data limits. Single edits go through `applyTimeline()` in `timeline.mjs`, wh
 so an agent can build a whole edit: `timeline_import` saves a complete timeline as a new revision
 (`dry_run` returns every problem first; sources are media IDs or device content IDs), and
 `timeline_edit` covers single changes such as clip add, split, trim and move, zoom, grade, clip audio,
-the end fade, markers, tracks and layers. Rendering stays in the browser. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
+the end fade, markers, tracks and layers. Rendering is started from Studio, not over MCP. Browser cookies are never accepted on `/mcp`, and nothing is proxied to
 media, shell, generation or publishing routes. The PostgreSQL stores are in `db/stores.mjs`.
 
 ### Project knowledge (account mode)

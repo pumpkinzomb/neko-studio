@@ -9,14 +9,16 @@ const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const source=p=>p.file?'web/public/site/'+p.file:'web/google-entry.mjs';
 export function datesFor(pages,latest){
   return Object.fromEntries(pages.map(p=>{
+    // The home shares its source with sign-in code, so a commit there does not date its content.
+    if(!p.file)return [p.path,p.lastmod];
     const date=latest(source(p));
     if(!/^\d{4}-\d\d-\d\d$/.test(date))throw Error('Missing page history: '+p.path);
     return [p.path,date>p.lastmod?date:p.lastmod];
   }));
 }
 export function changedPaths(pages,files){
-  const all=files.has('web/site-pages.mjs');
-  return pages.filter(p=>all||files.has(source(p))).map(p=>p.path);
+  // site-pages.mjs writes the head of the two homes; no other page's HTML comes from it.
+  return pages.filter(p=>files.has(source(p))||(!p.file&&files.has('web/site-pages.mjs'))).map(p=>p.path);
 }
 async function main(){
   const dates=datesFor(sitePages,file=>git('log','-1','--format=%cs','--',file));

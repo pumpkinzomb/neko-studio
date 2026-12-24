@@ -1,6 +1,6 @@
-# Neko Studio 렌더러 (내 PC에서 출력)
+# Neko Studio 렌더러 (내 PC에서 렌더)
 
-Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 출력**을 누르면 이 프로그램이 작업을 받아
+Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 렌더**을 누르면 이 프로그램이 작업을 받아
 이 PC에서 렌더한다. 서버는 편집 지시서와 작업 큐만 관리하고, PC는 서버로 나가는 요청만 보낸다(열린 포트 없음).
 설계와 API: [docs/local-render-design.ko.md](../../docs/local-render-design.ko.md).
 
@@ -15,7 +15,7 @@ Neko Studio 계정 서버(https://nekostudio.app)에서 **내 PC에서 출력**�
 
 - `login`: 브라우저 승인 화면이 열리는 주소를 출력한다. Studio에 로그인한 브라우저에서 **렌더 PC 연결 승인**을 누른다.
   권한은 `render` 하나뿐이라 프로젝트·대화·타임라인을 읽거나 고칠 수 없다. `--name`으로 기기 이름을 바꾼다.
-- `folders add|list|remove`: "내 기기에서 연결"한 원본을 찾을 폴더. 내용 해시로만 찾으며 링크와 숨김 폴더는 건너뛴다.
+- `folders add|list|remove`: "이 PC에서 연결"한 원본을 찾을 폴더. 내용 해시로만 찾으며 링크와 숨김 폴더는 건너뛴다.
 - `serve`: 작업을 하나씩 받아 렌더한다. `--once`는 한 작업(또는 대기 시간 동안 작업 없음) 뒤 끝난다. Ctrl+C로 멈추면 진행 중 작업은 실패로 보고한다.
 - `status`, `logout`(서버 연결 해제 후 자격 증명 삭제).
 

@@ -14,6 +14,8 @@ import {
   parsePlan,
   PRESET_IDS,
   PROMPT_TARGETS,
+  readTarget,
+  writeTarget,
   presetPlan,
   readDraft,
   samePlan,
@@ -24,6 +26,7 @@ import {
   type IssueCode,
   type ShotPlan,
 } from './shotPlan';
+import {shotModel} from '../shot-models.mjs';
 
 function ids() {
   let n = 0;
@@ -312,5 +315,30 @@ describe('openDraft', () => {
     writeDraft(storage, 'p1', 'unsaved', plan());
     expect(openDraft(storage, 'p1', 'en').restored).toBe(false);
     expect(storage.data.has(draftKey('p1', 'unsaved'))).toBe(false);
+  });
+});
+
+describe('shot provider choice', () => {
+  const KEY = 'neko-studio.shot-plan.target';
+  const store = (data: Record<string, string> = {}) => ({
+    getItem: (key: string) => data[key] ?? null,
+    setItem: (key: string, value: string) => { data[key] = value; },
+  });
+  it('starts new shots on Seedance, with or without storage', () => {
+    expect(readTarget(store())).toBe('seedance');
+    expect(readTarget(undefined)).toBe('seedance');
+    expect(readTarget(store({[KEY]: 'gone'}))).toBe('seedance');
+    expect(readTarget({getItem() { throw new Error('blocked'); }})).toBe('seedance');
+  });
+  it('keeps a provider someone chose, including MAGI chosen before the default changed', () => {
+    expect(readTarget(store({[KEY]: 'magi'}))).toBe('magi');
+    const storage = store();
+    writeTarget(storage, 'magi');
+    expect(readTarget(storage)).toBe('magi');
+  });
+  it('names a version and allows 30 seconds only when Studio knows the model', () => {
+    expect(shotModel('seedance')).toEqual({name: 'Seedance 2.5', model: 'dreamina-seedance-2-5-260628', max: 30});
+    expect(shotModel('seedance', 'ep-mine')).toEqual({name: 'Seedance', model: 'ep-mine', max: 15});
+    expect(shotModel('magi', 'ep-mine')).toEqual({name: 'MAGI-2', model: 'magi-2', max: 30});
   });
 });

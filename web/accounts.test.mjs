@@ -512,3 +512,93 @@ it('official landing: Apple appears only when fully configured, and Google alway
   expect(partial.stderr()).toContain('Apple sign-in is off: missing NEKO_APPLE_PRIVATE_KEY');
   expect(partial.stderr()+on.stderr()).not.toContain('PRIVATE KEY-----');
 },60000);
+
+it('release output: every public page, link, redirect and private route as a crawler gets them',async()=>{
+  const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-seo-'));
+  const pg=await database(),site='nekostudio.app',origin='https://'+site;
+  const child=spawn(process.execPath,[accountsFile],{cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_DATABASE_URL:pg.url,PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',
+    NEKO_DOMAIN:site,NEKO_MEDIA_ORIGIN:'https://media.nekostudio.app',NEKO_LEGACY_DOMAINS:'studio.nekochat.xyz',NEKO_LOGIN_MODE:'google',
+    NEKO_GOOGLE_CLIENT_ID:'test.apps.googleusercontent.com',NEKO_LOGIN_MASTER:'ca'.repeat(32)},stdio:['ignore','pipe','inherit']});
+  try{
+    const port=Number(String((await once(child.stdout,'data'))[0]).trim().split(':').at(-1));
+    const get=(route,{method='GET',host=site}={})=>new Promise((resolve,reject)=>{
+      request({hostname:'127.0.0.1',port,method,path:route,headers:{host}},res=>{
+        let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,text,location:res.headers.location,robots:res.headers['x-robots-tag'],type:res.headers['content-type']}));
+      }).on('error',reject).end();
+    });
+    const {sitePages}=await import('./site-pages.mjs');
+    const all=(html,re)=>[...html.matchAll(re)].map(m=>m[1]);
+    const pages=new Map(await Promise.all(sitePages.map(async page=>[page.path,{...page,...await get(page.path)}])));
+
+    // The sitemap lists exactly the served pages, with the same hreflang set as each page's head.
+    const sitemap=await get('/sitemap.xml');
+    expect(sitemap.type).toMatch(/^application\/xml/);
+    const entries=new Map(sitemap.text.split('<url>').slice(1).map(x=>[x.match(/<loc>([^<]+)/)[1],x]));
+    expect([...entries.keys()].sort()).toEqual([...pages.keys()].map(p=>origin+p).sort());
+    const langs=(text,re)=>Object.fromEntries([...text.matchAll(re)].map(m=>[m[1],m[2]]));
+    const titles=new Set(),descriptions=new Set();
+    for(const [route,page] of pages){
+      expect([page.status,page.robots,page.type],route).toEqual([200,undefined,'text/html;charset=utf-8']);
+      expect(all(page.text,/<link rel="canonical" href="([^"]+)"/g),route).toEqual([origin+route]);
+      expect(page.text,route).not.toMatch(/<meta name="robots"|studio\.nekochat\.xyz/);
+      const entry=entries.get(origin+route);
+      expect(entry.match(/<lastmod>([^<]+)/)[1],route).toMatch(/^\d{4}-\d\d-\d\d$/);
+      const head=langs(page.text,/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g);
+      expect(langs(entry,/hreflang="([^"]+)" href="([^"]+)"/g),route).toEqual(head);
+      if(page.alternates){
+        const ko=page.alternates.ko,en=page.alternates.en;
+        expect(head,route).toEqual({ko:origin+ko,en:origin+en,'x-default':origin+ko});
+        expect(page.text,route).toContain('<html lang="'+(route===en?'en':'ko')+'"');
+        expect(all(page.text,/<h1[^>]*>([\s\S]*?)<\/h1>/g),route).toHaveLength(1);
+      }
+      titles.add(all(page.text,/<title>([^<]+)<\/title>/g)[0]);descriptions.add(all(page.text,/<meta name="description" content="([^"]+)"/g)[0]);
+      for(const json of all(page.text,/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)){
+        const crumbs=JSON.parse(json)['@graph']?.find(n=>n['@type']==='BreadcrumbList')?.itemListElement??[];
+        for(const crumb of crumbs)expect(entries.has(crumb.item),route+' breadcrumb '+crumb.item).toBe(true);
+        if(crumbs.length)expect(crumbs[0].item,route).toBe(origin+(page.alternates.en===route?'/en/':'/'));
+      }
+    }
+    expect([titles.size,descriptions.size]).toEqual([pages.size,pages.size]);
+
+    // Links go straight to a public page in the reader's language (no redirect), and every #section exists.
+    const links=new Map();
+    for(const [route,page] of pages){
+      const out=all(page.text,/<a [^>]*href="([^"]+)"/g).filter(h=>!/^(https?|mailto):/.test(h)).map(h=>new URL(h,origin+route));
+      for(const url of out){
+        expect(pages.has(url.pathname),route+' → '+url.pathname).toBe(true);
+        if(url.hash)expect(pages.get(url.pathname).text,route+' → '+url.pathname+url.hash).toContain('id="'+url.hash.slice(1)+'"');
+      }
+      if(page.alternates?.en===route)for(const url of out)
+        expect(/^\/(en|site)\//.test(url.pathname)||(route==='/en/'&&url.pathname==='/'),route+' → '+url.pathname).toBe(true);
+      links.set(route,new Set(out.map(url=>url.pathname)));
+    }
+    // From its own home, each landing and guide is at most two links away and leads back to sign-in.
+    for(const lang of ['ko','en']){
+      const start=lang==='en'?'/en/':'/',first=links.get(start),second=new Set([...first].flatMap(p=>[...links.get(p)]));
+      for(const [route,page] of pages)if(page.alternates?.[lang]===route&&page.file){
+        expect(first.has(route)||second.has(route),start+' ⇒ '+route).toBe(true);
+        expect(links.get(route).has(start),route).toBe(true);
+      }
+    }
+
+    const see=async(route,options)=>{const r=await get(route,options);return [r.status,r.location,r.robots]};
+    const hidden='noindex, nofollow';
+    const checks=[
+      // Campaign links keep the page indexable; its canonical is the clean URL.
+      ...['/?utm_source=x','/en/?gclid=1','/shorts-editor?utm_source=naver','/guides?fbclid=1'].map(r=>[r,[200,undefined,undefined]]),
+      ...['/?error=login','/en/?return_to=%2Foauth','/?signup=1&utm_source=x'].map(r=>[r,[200,undefined,hidden]]),
+      ['/en?utm_source=x',[301,'/en/?utm_source=x',undefined]],['/guides/',[301,'/guides',undefined]],['/en/shorts-editor/',[301,'/en/shorts-editor',undefined]],
+      ...['/shorts-editor.html','/guides/nope','/SHORTS-EDITOR','/projects/p1','/internal/cert?domain=x'].map(r=>[r,[404,undefined,hidden]]),
+      ...['/api/account','/mcp'].map(r=>[r,[401,undefined,hidden]]),
+    ];
+    await Promise.all(checks.flatMap(([route,want])=>['GET','HEAD'].map(async method=>expect(await see(route,{method}),method+' '+route).toEqual(want))));
+    // The old domain hands its public pages over; private paths and account hosts stay out of the index.
+    const old='studio.nekochat.xyz';
+    expect(await see('/shorts-editor?x=1',{host:old})).toEqual([301,origin+'/shorts-editor?x=1',undefined]);
+    expect(await see('/projects/p1',{host:old})).toEqual([301,origin+'/projects/p1',hidden]);
+    expect(await see('/shorts-editor',{host:'id-abcdef.'+old})).toEqual([301,origin+'/shorts-editor',hidden]);
+  }finally{
+    if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
+    await rm(cwd,{recursive:true,force:true});
+  }
+},60000);

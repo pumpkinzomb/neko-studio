@@ -1,0 +1,240 @@
+# Neko Studio 내부 기능 지도
+
+기능을 고치거나 소개 문구를 쓰기 전에 보는 지도다. `b0d6a9d`(2026-12-24)의 코드를 읽고 적었다. 운영 서버에서 눌러 본 결과가 아니다.
+
+- 표시가 없는 문장은 코드로 확인한 동작이다. **[미검증]** 은 코드만으로 알 수 없는 것, **[계획]** 은 아직 없는 것이다.
+- 링크 글자가 코드 이름이면 그 파일 안에 있는 심볼이다. 자세한 설계는 각 절의 문서가 원본이고, 여기서는 되풀이하지 않는다.
+- 바꿀 때는 [변경 체크리스트](#변경-체크리스트)를 따른다.
+
+## 누가 무엇을 하나
+
+| 주체 | 하는 일 | 모델 비용 | 하지 않는 일 | 코드 |
+| --- | --- | --- | --- | --- |
+| 웹에서 직접 | 컷·자막·레이어 편집, 출력, 게시, 설정 | 없음. AI 생성 버튼을 승인할 때만 발생 | — | [`ManualEditor`](../web/src/ManualEditor.tsx) |
+| AI 감독 | 아이디어를 샷 또는 작품 기획으로. 편집기의 **편집안 요청**도 같은 API를 쓴다 | 내 LLM 키. 요청마다 호출 1회 | 저장, 이미지·영상 생성. 결과는 적용 전까지 후보다 | [`createDirectorRoute`](../web/director.mjs), [`EditPD`](../web/src/EditPD.tsx) |
+| 내장 AI PD | 프로젝트 채팅에서 서버 타임라인을 읽고 편집·검수 | 내 LLM 키. 요청 하나에 호출 최대 12회 | 렌더, 미디어 생성, 게시 | [`createPdChat`](../web/pd-chat.mjs), [`LIMITS`](../web/pd-loop.mjs) |
+| 원격 MCP | 쓰던 에이전트가 계정의 프로젝트를 읽고 편집 | Studio 키를 쓰지 않는다. 에이전트 쪽 요금은 별도 | 렌더 시작, 유료 생성, 게시 | [`createStudioMcp`](../web/studio-mcp.mjs), [`TOOL_DEFINITIONS`](../web/project-tools.mjs) |
+| 로컬 브리지 | 원격 MCP를 stdio로 중계. 맥에서 켜면 로컬 원본 도구 4개 추가 | 없음. 음성 인식도 맥에서 실행. 결과를 읽는 에이전트 요금은 별도 | 원본 업로드 | [`createForwarder`](../integrations/neko-studio-mcp-bridge/bridge.mjs) |
+| 렌더러 | 웹에서 맡긴 출력 작업을 내 PC에서 렌더 | 없음 | 프로젝트·대화 읽기, 편집, 결과 업로드 | [`renderer.mjs`](../integrations/neko-studio-renderer/renderer.mjs) |
+
+AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/project-tools.mjs))을 쓴다. 한쪽 도구를 바꾸면 다른 쪽도 바뀐다.
+
+이름이 비슷하지만 다른 것: [`main_mcp.py`](../main_mcp.py)와 [ViMax 플러그인](../integrations/README.md)은 원본 ViMax 작업용이고 확인을 받으면 유료 렌더를 시작할 수 있다. [`main_timeline_mcp.py`](../main_timeline_mcp.py)는 개인용 서버의 프로젝트 하나만 다룬다.
+
+### 실행 모드
+
+| | 계정 서버 (nekostudio.app, 로컬 4174) | 개인용 Studio (4173) |
+| --- | --- | --- |
+| 진입점 | [`accounts.mjs`](../web/accounts.mjs)가 계정마다 [`server.mjs`](../web/server.mjs) 프로세스를 띄운다 | `server.mjs` 직접 실행 |
+| 편집 이력·대화 | PostgreSQL ([`createPgStores`](../web/db/stores.mjs)) | 로컬 SQLite ([`createLocalStores`](../web/local-stores.mjs)) |
+| 채팅 | AI PD | ViMax 에이전트, Code to Video |
+| 막힌 것 | 로컬 셸 에이전트, 샷 재생성, **이 Mac에서 렌더** | MCP 연결 설정, PD 기억, 프로젝트 자료 |
+
+아래 설명은 계정 서버 기준이다.
+
+## 기능별 동선
+
+### 1. 첫 사용
+
+로그인 → **새 프로젝트** → 촬영본이 있으면 **영상 편집 › 가져오기**, 아이디어만 있으면 **작품 전체 기획**.
+
+- Google 로그인이 기본이다. Apple 버튼은 운영 설정 네 개가 모두 있을 때만 나온다([`appleLogin`](../web/social-login.mjs)). 운영에서 켜져 있는지는 **[미검증]**.
+- 키 없이 되는 것: 직접 편집, 자막, 출력, MCP 연결. 키가 필요한 것: AI PD, AI 감독, 이미지·영상 생성, 의미 검색.
+- 키는 **설정 › 모델 제공자**에 저장하고 계정별로 암호화한다([`saveAgentConfig`](../web/config-store.mjs)).
+- 테스트: [accounts](../web/accounts.test.mjs), [google-entry](../web/google-entry.test.mjs), [social-login](../web/social-login.test.mjs), [config-store](../web/config-store.test.mjs)
+
+### 2. 기획
+
+**작품 전체 기획** → **AI로 기획**(전송 내용 확인) 또는 **지시문 복사 › 결과 붙여넣기** → 후보 검토 → **새 프로젝트로 적용** → 샷 편집 → 스토리보드 생성.
+
+- 5~300초, 씬 12개, 샷 40개까지([`PRODUCTION_LIMITS`](../web/production-core.mjs)). 이 범위를 넘는 편집은 타임라인 마커로 관리한다.
+- 전송: 아이디어, 유형, 길이, 언어만 LLM 제공자로 간다. 주제 검색은 검색어와 기간을 Google 뉴스로 보낸다([`createTrendSearch`](../web/trends.mjs)).
+- 스토리보드는 저장된 기획을 바꾼 텍스트 콘티다. 모델 호출도 그림 생성도 없다([`runStoryboard`](../web/production-storyboard.mjs)).
+- 샷 영상·시안 생성은 샷 편집 화면에 있다([`createMotion`](../web/motion.mjs)). 전용 키와 건별 승인이 필요하고, 샷 설명과 연결 이미지가 제공자로 간다. 원본 ViMax의 샷 재생성과는 별도 경로라서 계정 서버에서도 막혀 있지 않다. 진입점은 작업 공간의 **샷 기획**(기획 프로젝트는 샷의 **기획 수정**) › **샷 편집** › **샷 영상 생성**이고 열린 프로젝트가 필요하다. 공개 페이지는 외부 제공자 키, 건별 승인, 금액 미표시, 채팅과 별도라는 조건을 붙여 소개한다. 운영 서버에서의 유료 호출은 **[미검증]**이다.
+- 문서: [기획과 ViMax 경계](studio-pipeline.ko.md), [세로 연출 포인트](short-edit.ko.md)
+- 테스트: [production](../web/production.test.mjs), [director](../web/director.test.mjs), [storyboard](../web/production-storyboard.test.mjs), [motion](../web/motion.test.mjs)
+
+### 3. 편집
+
+직접 고치면 브라우저에 바로 저장된다. **타임라인 동기화 › 서버에 저장**을 눌러야 AI PD, MCP, 다른 기기가 같은 편집을 본다.
+
+- 저장마다 새 버전이 생기고 이전 버전은 지우지 않는다. 저장 시점의 버전이 다르면 충돌로 거절한다([`createPgEditStore`](../web/db/stores.mjs)).
+- 서버가 바뀌면 편집기가 약 2초마다 확인한다. 브라우저에 다른 변경이 없을 때만 자동 반영한다([`canPull`](../web/src/timelinePull.ts)).
+- 편집 규칙은 [`applyTimeline`](../web/timeline.mjs) 한곳에 있고 편집기, AI PD, MCP가 함께 쓴다.
+- AI PD에게 가는 것: 메시지, 대화 요약과 최근 대화, 컷 정보, 자막. 프레임은 **화면 보여주기**를 켠 메시지에서 서버에 있는 파일만 보낸다. PC에서 연결만 한 원본은 보지 못한다.
+- AI PD와 MCP의 공개 이미지 찾기는 정해진 단어만 Wikimedia Commons로 보낸다([`discover`](../web/visual-research.mjs)).
+- 얼굴 자동 추적과 박자 자동 컷은 없다. 가로 초점은 직접 정하거나 AI에 맡긴다.
+- 문서: [로컬 엔진과 동기화](local-engine.ko.md), [영상 제작 코어](video-core.ko.md)
+- 테스트: [pd-chat](../web/pd-chat.test.mjs), [pd-workflow](../web/pd-workflow.test.mjs), [edit-store](../web/edit-store.test.mjs), [timelinePull](../web/src/timelinePull.test.ts), [manualModel](../web/src/manualModel.test.ts)
+
+### 4. 자막
+
+웹에서는 직접 입력하거나 **＋ SRT / VTT**로 불러온다. 기준은 선택 클립 또는 전체 영상이다([`SubtitleImport`](../web/src/SubtitleImport.tsx), [`parseSubtitles`](../web/timeline.mjs)). 내보내기는 SRT·WebVTT이고, 출력하면 영상에 입혀진다.
+
+**음성 인식과 자막 저장은 별개다.** 에이전트가 인식한 대사를 확인한 뒤 별도 편집 요청으로 자막을 저장한다. 인식 도구는 실행 환경에 따라 다르다.
+
+| 환경 | 음성 인식 |
+| --- | --- |
+| 웹 편집기 | 없음 |
+| 기본 배포(저장소의 Docker 이미지) | 없음. 의존성에 faster-whisper가 없어([pyproject.toml](../pyproject.toml)) 서버 도구 `media_evidence`의 `speech`는 `unavailable`을 돌려준다 |
+| 맥의 로컬 브리지(별도 설치) | `local_screening`, `local_source_scan`으로 PC의 원본을 인식 |
+| 직접 구성한 서버(선택 설치) | Studio의 Python 환경에 faster-whisper와 모델을 갖추면 `media_evidence`의 `speech`가 프로젝트 파일을 한 번에 60초까지 인식([`listen`](../agent_runtime/media_evidence.py)) |
+
+어느 도구로 인식하든 순서는 같다.
+
+1. **인식**: 결과는 도구를 부른 에이전트(서버 도구는 AI PD 포함)에게 문장과 시각으로 간다. 타임라인은 그대로다.
+2. **확인**: 에이전트와 제작자가 원본 소리와 대조한다. 인식 결과는 초안이고, 빈 구간이 무음이라는 뜻도 아니다([`review`](../agent_runtime/dialogue_timing.py)).
+3. **반영**: 에이전트가 `timeline_edit`의 `caption_direct`를 따로 호출해야 자막이 새 버전으로 저장된다([`caption_direct`](../web/project-tools.mjs)). `dry_run`으로 먼저 검사할 수 있다.
+
+맥의 로컬 브리지에서 인식할 때:
+
+- 조건: macOS, 브리지 로그인(편집 권한), `enable-local-projects`, `uv`, Python 3.12, FFmpeg, 미리 받은 faster-whisper 모델. 인식은 오프라인으로 실행되고 파일은 매번 맥의 선택 창에서 고른다.
+- 컷에 넣은 구간은 `local_screening`의 `speech`로 원본 72초씩 인식하고 `nextOffsetMs`로 이어 간다([`screening`](../integrations/neko-studio-mcp-bridge/local-review.mjs), [`scan`](../agent_runtime/speech_review.py)). 서버에 저장된 타임라인이 필요하다.
+- 컷에 넣기 전의 원본은 프로젝트에 등록한 뒤 `local_source_scan`의 `speech`로 24초씩 듣는다([`scanOriginal`](../integrations/neko-studio-mcp-bridge/local-source.mjs)).
+- 이미 있는 자막과 대조할 때는 `local_screening`의 `dialogue`를 쓴다. 대조 결과를 `timeline_read`의 `caption_check`로 보내면 그 문장은 Studio로 간다.
+- 모델은 `NEKO_SPEECH_MODEL`로 정하며 기본은 `small`이다([`model_name`](../agent_runtime/speech_review.py)).
+- 설치 순서: [브리지 README](../integrations/neko-studio-mcp-bridge/README.md)
+- 테스트: [local-review](../integrations/neko-studio-mcp-bridge/test/local-review.test.mjs), [local-source](../integrations/neko-studio-mcp-bridge/test/local-source.test.mjs), [dialogue_review](../tests/test_dialogue_review.py), [dialogueImport](../web/src/dialogueImport.test.ts), [captionModel](../web/src/captions/captionModel.test.ts). 인식 정확도는 이 테스트로 알 수 없다 **[미검증]**.
+
+### 5. 검수와 기억
+
+검수는 모두 선택이다. 건너뛰어도 편집하고 출력할 수 있다.
+
+- 렌더 대조는 화면·소리·자막 시각만 비교한다. 서버에서 내보낸 `exports/cut-*.mp4`가 대상이다([`createExportReviewer`](../web/studio-tools.mjs), [`reviewTools`](../web/edit-review.mjs)).
+- 근거 등급과 표본의 한계는 [영상 제작 코어](video-core.ko.md#검수-근거-등급)에 있다.
+
+| 기억 | 만들어지는 때 | 쓰이는 범위 | 지우는 법 |
+| --- | --- | --- | --- |
+| 대화 요약 | 채팅할 때 자동 | 같은 프로젝트 | 화면에 없음 |
+| PD 기억 | **제작 검토**에서 개선을 채택하고 **PD 기억**에서 승인 | 이 프로젝트, 같은 채널, 내 모든 프로젝트 중 선택 | PD 기억에서 삭제·사용 중지 |
+| 제작 스타일 및 스킬 | 설정에서 직접 저장하거나, 요청받은 에이전트가 저장 | 프로젝트 또는 계정 전체 | 초기화, 변경 전으로 |
+| 프로젝트 자료 | PDF·텍스트·자막 업로드(20 MB, 50개) | 같은 프로젝트 | 자료별 삭제 |
+
+- 다른 프로젝트에도 쓰는 가장 짧은 길은 **설정 › 제작 스타일 및 스킬**의 ‘내 계정 전체’다. 요청과 관련된 스킬이 골라질 때 참고한다([`composeSkills`](../web/production-director.mjs)). MCP는 모든 프로젝트로 승인한 연결만 계정 설정을 읽는다.
+- PD 기억에서 다른 프로젝트로 넘어가는 원칙은 렌더 대조를 통과한 개선뿐이다([`createPdMemory`](../web/db/pd-memory.mjs)).
+- 임베딩 모델을 설정하면 자료와 검색어가 그 제공자로 가고 요금이 생긴다. 설정하지 않으면 키워드로 찾는다. MCP 검색은 항상 키워드 방식이다([`createKeywordKnowledge`](../web/knowledge.mjs)).
+- 테스트: [edit-review](../web/edit-review.test.mjs), [pd-memory](../web/db/pd-memory.test.mjs), [knowledge](../web/knowledge.test.mjs), [render_compare](../tests/test_render_compare.py), [export_review](../tests/test_export_review.py)
+
+### 6. 원본
+
+| | 이 PC에서 연결 | 서버에 업로드 |
+| --- | --- | --- |
+| 원본 파일 | PC에 남는다 | 서버에 저장된다. 파일당 100 MB까지. 한도를 바꾸는 `VIMAX_WEB_UPLOAD_MAX_BYTES`는 개인용 Studio에만 통한다 |
+| 서버에 가는 것 | 타임라인을 저장하면 파일명, 내용 식별자, 컷, 자막 | 파일 전체 |
+| AI PD가 화면 보기 | 안 됨 | 화면 보여주기를 켜면 가능 |
+| 서버 출력 | 안 됨 | 가능 |
+
+- **가져오기** 버튼의 기본 동작은 연결이다. 업로드는 옆 메뉴에서 고른다([`EditorMedia`](../web/src/EditorMedia.tsx), [`localId`](../web/src/localMedia.ts)).
+- 채팅 첨부, 프로젝트 자료, 썸네일 이미지는 업로드된다.
+- 로컬 브리지가 돌려주는 프레임, 소리, 인식 문장은 Studio가 아니라 연결된 에이전트에게 간다. 그 에이전트의 모델 제공자에게도 전달될 수 있다.
+- 업로드한 파일은 10분짜리 서명 주소로 열린다([`createMediaSigner`](../web/media-origin.mjs)). 주소를 가진 사람은 만료 전까지 열 수 있다.
+- 테스트: [localMedia](../web/src/localMedia.test.ts), [media-origin](../web/media-origin.test.mjs), [rendererLinks](../web/src/rendererLinks.test.ts), [bridge](../integrations/neko-studio-mcp-bridge/test/bridge.test.mjs)
+
+### 7. 출력
+
+**내보내기**에서 형식과 렌더 위치를 고른다([`exportDestinations`](../web/src/editorLayout.ts)).
+
+| 위치 | 조건 | 결과가 남는 곳 |
+| --- | --- | --- |
+| 서버에서 내보내기 | 모든 원본 업로드, 500클립 이하([`SERVER_SHOTS`](../web/cut-route.mjs)) | 서버의 프로젝트 폴더 |
+| 내 PC에서 렌더 / 대기열 | 렌더러 연결. 원본은 등록한 폴더에서 찾는다 | PC의 `~/Movies/Neko Studio/`. 서버에는 파일 이름·해시·경로 같은 정보만 |
+| 이 Mac에서 렌더 | 개인용 Studio를 같은 맥의 localhost로 열었을 때([`localAllowed`](../web/cut-route.mjs)) | 프로젝트 `exports` 폴더 |
+
+- 렌더러는 소스 체크아웃, Node 24, Python, FFmpeg가 필요하다. 설치 프로그램, 결과 업로드, MCP로 렌더 시작은 **[계획]**.
+- 문서: [내 PC 렌더 설계](local-render-design.ko.md), [렌더러 README](../integrations/neko-studio-renderer/README.md)
+- 테스트: [cut-route](../web/cut-route.test.mjs), [render-jobs](../web/render-jobs.test.mjs), [renderer](../integrations/neko-studio-renderer/test/renderer.test.mjs), [e2e](../integrations/neko-studio-renderer/test/e2e.test.mjs), [local_render](../tests/test_local_render.py), [cut_render](../tests/test_cut_render.py)
+
+### 8. 게시
+
+**설정 › 채널 연결**(로그인과 별도 승인) → **작품 전체 기획**으로 만든 프로젝트의 **업로드**에서 MP4 선택 → 대상·제목 확인 → 전송. 자동 게시와 예약은 없다.
+
+| 채널 | 결과 | 코드 |
+| --- | --- | --- |
+| YouTube | 기본 비공개. 일부 공개·전체 공개는 추가 확인 후 가능 | [`youtube.mjs`](../web/publishing/youtube.mjs) |
+| TikTok | 보관함 초안. 게시는 TikTok 앱에서 | [`tiktok.mjs`](../web/publishing/tiktok.mjs) |
+| Instagram | 확인하면 릴스로 바로 게시 | [`instagram.mjs`](../web/publishing/instagram.mjs) |
+
+- 게시 문안의 참고 영상 찾기는 검색어만 YouTube로 보낸다. 문안 제안을 요청하면 프로젝트 글과 참고 문안이 내 LLM 제공자로 간다.
+- 전송을 확정하면 플랫폼으로 영상, 제목과 채널별 입력 항목이 간다. 채널 토큰은 계정별로 암호화한다([`channelGateway`](../web/publishing/gateway.mjs)).
+- AI PD와 MCP는 채널 사용 가능 여부와 YouTube 한도만 읽는다(`publish_status`).
+- 운영에서 어떤 채널이 켜져 있고 앱 심사를 마쳤는지는 **[미검증]**. 설정은 [게시 README](../web/publishing/README.md)에 있다.
+- 썸네일은 레이어로 편집해 JPG로 저장한다. AI 이미지는 OpenRouter 키와 건별 승인이 필요하다([`generateCover`](../web/thumbnail.mjs)).
+- 테스트: [publishing](../web/publishing/publishing.test.mjs), [gateway](../web/publishing/gateway.test.mjs), [uploadQuota](../web/publishing/uploadQuota.test.mjs), [publishCore](../web/src/publishing/publishCore.test.ts). 모두 가짜 제공자를 쓴다.
+
+### 9. 계정과 삭제
+
+- 세션은 마지막 사용 후 14일, 로그인 후 최대 30일이다([`createSessionStore`](../web/session-store.mjs)). **모든 기기에서 로그아웃**해도 MCP와 렌더 PC 연결은 남는다. **설정 › MCP 연결**에서 따로 해제한다.
+- 계정을 지우는 화면이나 API는 없다. [데이터 삭제 안내](../web/public/site/data-deletion.html)대로 이메일로 요청받아 운영자가 처리한다.
+
+**프로젝트 삭제**는 [`server.mjs`의 `DELETE /api/sessions`](../web/server.mjs#L298)가 처리한다. 폴더와 목록은 [`deleteSession`](../web/server-lib.mjs)이 지우고, 이어서 PD 기억과 스킬 저장소의 `clear`를 부른다. 다른 저장소는 부르지 않는다.
+
+아래 표는 PostgreSQL을 쓰는 계정 서버 기준이다. PostgreSQL 없이는 계정 서버가 시작되지 않는다([`openDatabase`](../web/db/database.mjs)).
+
+| 지워짐 | 서버에 남음 |
+| --- | --- |
+| 프로젝트 폴더(업로드, 출력본, 기획, 썸네일) | 타임라인 버전 이력. DB가 개별 삭제를 막는다([`edit_revisions_no_delete`](../web/db/migrations/001_core.sql)) |
+| PD 기억. 이 프로젝트에서 승인해 다른 프로젝트에 쓰던 원칙도 함께 | 대화와 요약, 사용량 기록 |
+| 프로젝트 스킬 설정 | 프로젝트 자료와 검색 조각. 먼저 자료별로 지워야 한다 |
+| | 연결한 원본의 식별자, 렌더 작업 기록 |
+
+개인용 Studio는 DB 대신 로컬 SQLite를 쓰고 PD 기억·스킬·프로젝트 자료 저장소가 없다. 프로젝트 폴더는 지우지만 SQLite의 타임라인 이력, 대화, 사용량 기록은 지우지 않는다([`createLocalStores`](../web/local-stores.mjs)).
+
+PC의 원본과 렌더 결과, 게시한 영상, 서버 백업은 프로젝트 삭제와 무관하다. 테스트: [session-store](../web/session-store.test.mjs), [server-lib](../web/server-lib.test.mjs), [stores](../web/db/stores.test.mjs). 삭제 후 DB에 남는 자료를 확인하는 테스트는 찾지 못했다.
+
+## 권한
+
+| 연결 | 권한 | 수명과 해제 |
+| --- | --- | --- |
+| 브라우저 | 계정 전체 | 위 세션 규칙 |
+| 원격 MCP·브리지 | `read`, `edit`. 프로젝트를 골라 제한할 수 있다 | 접근 토큰 1시간(수동 토큰 7일), 갱신 토큰 30일([`TOKEN_TTL_MS`](../web/mcp-auth-store.mjs)). 해제하면 다음 요청부터 거절 |
+| 로컬 원본 도구 | `edit` 권한, 맥에서 `enable-local-projects`, 파일 선택 창 | `disable-local-projects` |
+| 렌더러 | `render` 하나. `read`·`edit`와 섞을 수 없다 | MCP 연결 화면에서 해제 |
+| 채널 | 플랫폼별 게시 권한 | 채널 연결에서 해제. Meta 권한은 Meta에서도 철회 |
+
+편집 권한이 있는 MCP 도구는 Studio에서 다시 묻지 않고 실행된다. 실행 전 확인은 에이전트 앱의 승인 설정이 맡는다. 테스트: [studio-mcp](../web/studio-mcp.test.mjs), [oauth](../web/oauth.test.mjs)
+
+## 비용
+
+- 결제와 Studio 크레딧은 없다. AI 요금은 키 주인에게 제공자가 청구한다([`fundingPlan`](../web/config-store.mjs), [funding 테스트](../web/funding.test.mjs)).
+- 요금이 생기는 동작: AI PD 채팅, AI 감독과 편집안 요청, 게시 문안 제안, 임베딩·리랭커 검색, 이미지·썸네일·샷 영상 생성.
+- 사용량 화면은 제공자가 알려 준 금액이나 가격을 아는 모델만 금액을 보여 준다. 나머지는 "모름"이지 무료가 아니다([`measure`](../web/pd-usage.mjs)).
+
+## 공개 문구 동기화
+
+기능 범위가 바뀌면 아래를 함께 본다. 문구의 사실 기준은 [RESEARCH의 사실 표](seo/RESEARCH.ko.md#제품-사실-기준-페이지-문구는-이-범위-안에서만)다.
+
+| 대상 | 특히 확인할 내용 |
+| --- | --- |
+| [`LLMS_INTRO`](../web/site-pages.mjs) | 할 수 있는 일과 없는 일 전체 |
+| [첫 화면](../web/google-entry.mjs) | 시작 순서, API 키, MCP 안내 |
+| [소개](../web/public/site/index.html), [AI 편집](../web/public/site/ai-video-editor.html), [쇼츠](../web/public/site/shorts-editor.html), [MCP](../web/public/site/mcp-video-editing.html) | 본문, FAQ, JSON-LD |
+| [가이드](../web/public/site/guides.html): [자막](../web/public/site/guides/ai-subtitle-editing.html), [Claude](../web/public/site/guides/claude-video-editing.html), [Codex·Cursor](../web/public/site/guides/codex-cursor-video-editing.html), [세로 변환](../web/public/site/guides/horizontal-to-vertical-video.html) | 단계별 버튼 이름 |
+| [영어 페이지](../web/public/site/en/guides.html) | 한국어와 같은 사실 |
+| [개인정보](../web/public/site/privacy.html), [약관](../web/public/site/terms.html), [데이터 삭제](../web/public/site/data-deletion.html) | 전송·저장·삭제 범위. 운영자 검토 필요 |
+| [앱 문구](../web/src/i18n.ts), [MCP 안내문](../web/studio-mcp.mjs) | 권한과 비용 설명 |
+| [readme](../readme.md), [web README](../web/README.md), 브리지·렌더러 README | 설치와 제한 |
+
+### 유지보수 확인 항목
+
+문구와 코드가 자주 갈라지는 곳이다. 관련 기능을 바꾸거나 문구를 손볼 때 왼쪽을 기준으로 오른쪽을 맞춘다.
+
+| 코드에서 확인할 것 | 맞출 문서 |
+| --- | --- |
+| AI PD·MCP의 편집 범위: [`OPERATIONS`](../web/project-tools.mjs), [`NOT_IN_CHAT`](../web/pd-chat.mjs) | [SEO 체크리스트](seo/CHECKLIST.ko.md#지켜야-할-문구-원칙), RESEARCH의 사실 표, `LLMS_INTRO`, MCP 페이지 |
+| 계정 서버의 유료 생성 경로: [`createMotion`](../web/motion.mjs), [`generateCover`](../web/thumbnail.mjs). 코드에 있다는 것과 운영에서 확인했다는 것을 나눠 적는다 | [web README](../web/README.md), RESEARCH의 사실 표, 개인정보 |
+| YouTube 공개 범위: [`visibilityName`](../web/src/publishing/ReleaseFields.tsx) | `LLMS_INTRO`, 쇼츠 페이지, 게시 README |
+| 프로젝트 삭제가 지우는 저장소: [`server.mjs`](../web/server.mjs#L298) | 9절 표, 데이터 삭제 안내, 개인정보 |
+| 편집기 버튼 이름: [`EditorMedia`](../web/src/EditorMedia.tsx), [`ExportDialog`](../web/src/ExportDialog.tsx), [`TimelineSync`](../web/src/TimelineSync.tsx) | [로컬 엔진](local-engine.ko.md), [렌더러 README](../integrations/neko-studio-renderer/README.md), 가이드 |
+| 음성 인식이 되는 환경: [pyproject.toml](../pyproject.toml), [`listen`](../agent_runtime/media_evidence.py) | 4절, 자막 가이드, `LLMS_INTRO` |
+
+## 변경 체크리스트
+
+- [ ] 어느 주체의 기능인지 정했다. 도구 계층을 바꿨다면 AI PD와 MCP 양쪽을 확인했다.
+- [ ] 계정 서버와 개인용 Studio에서 각각 어떻게 되는지 확인했다.
+- [ ] 새로 밖으로 나가는 데이터, 받는 곳, 사용자가 동의하는 시점을 적었다.
+- [ ] 요금이 생기면 건별 승인이나 BYOK 확인이 있다.
+- [ ] 새로 저장하는 자료가 프로젝트 삭제 때 지워지는지 확인하고 9절 표를 고쳤다.
+- [ ] 해당 절의 테스트를 실행했다. DB 테스트는 `NEKO_TEST_DATABASE_URL`이 없으면 건너뛴다.
+- [ ] 위 공개 문구를 한국어와 영어 모두 맞추고, 바뀐 페이지의 `lastmod`를 올렸다.
+- [ ] 아직 안 된 것은 **[계획]**, 확인하지 못한 것은 **[미검증]** 으로 남겼다.
+- [ ] 이 문서의 링크와 심볼 이름이 그대로인지 확인했다.

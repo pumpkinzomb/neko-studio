@@ -162,10 +162,11 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
 
 // The signed-out home in one language per URL: / (Korean) and /en/ (English), each with its hreflang twin.
 const HOME_TEXT={
-  ko:{tagline:'한 장면에서 시작해, 한 편으로.',sub:'AI PD와 이야기를 기획하고, 장면을 고르고, 편집본을 함께 다듬어요.',
+  ko:{tagline:'찍어 둔 영상,<br>이제 같이 편집해요',lead:'첫 장면부터 내 담당 AI PD와 함께 골라요.<br>다음 영상에선 내가 저장한 편집 기준을 참고해요.',
     invite:'아직 초대받지 않았나요? <a href="/site/contact.html#invite">초대 신청</a>',
-    start:'Google 계정만 있으면 바로 시작할 수 있어요. 처음 로그인하면 작업 공간이 만들어집니다.',
-    startBoth:'Google과 Apple은 작업 공간이 따로 만들어져요. 다음에도 같은 방법으로 로그인해 주세요.',
+    start:'Google 계정만 있으면 바로 시작할 수 있어요.',
+    first:'찍어 둔 영상은 <b>새 프로젝트 › 영상 편집 › 가져오기</b>로 불러오세요. 아이디어만 있다면 <b>작품 전체 기획</b>에 한 줄부터 적어 보세요.<br>스튜디오 내 AI PD 채팅에는 본인의 API 키가 필요해요.',
+    noKey:['쓰던 AI 에이전트로 편집하기 · MCP','Neko Agent, Claude, Codex를 이미 쓰고 있다면 같은 프로젝트의 컷과 자막을 이어서 맡길 수 있어요. 스튜디오에 API 키를 넣지 않아도 돼요. 로그인 후 <b>설정 › MCP 연결</b>에서 서버 주소를 복사해 에이전트에 추가하고, 브라우저에서 프로젝트 접근을 승인하세요. <a href="/mcp-video-editing">MCP 연결 가이드</a>'],
     apple:'Apple로 계속하기',
     error:{login:'Google 계정을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
       apple:'Apple 계정을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
@@ -177,11 +178,12 @@ const HOME_TEXT={
     unconfigured:'이 로컬 서버에는 로그인이 설정되지 않았어요. web/.env.local 을 만들거나 NEKO_DEV_LOGIN=1 로 시작하세요.',
     explore:['기능 둘러보기',[['/ai-video-editor','AI 영상 편집'],['/shorts-editor','쇼츠·릴스 세로 편집'],['/mcp-video-editing','MCP로 AI 에이전트와 편집'],['/guides','가이드']]],
     noscript:'Google 로그인에는 JavaScript가 필요합니다.',
-    footer:[['/site/index.html','소개'],['/site/privacy.html','개인정보처리방침'],['/site/terms.html','이용약관'],['/site/data-deletion.html','데이터 삭제'],['/site/contact.html','문의']]},
-  en:{tagline:'From one scene to a finished film.',sub:'Plan the story with an AI PD, choose your scenes and refine the cut together.',
+    footer:[['/site/index.html','소개'],['/site/privacy.html','개인정보처리방침'],['/site/terms.html','이용약관'],['/site/contact.html','문의']]},
+  en:{tagline:'Let’s edit what<br>you’ve filmed.',lead:'Pick your opening shot with your own AI PD.<br>It uses your saved preferences on the next edit.',
     invite:'Not invited yet? <a href="/site/contact.html#invite">Request an invite</a>',
-    start:'All you need is a Google account. Your workspace is created the first time you sign in.',
-    startBoth:'Google and Apple sign-ins open separate workspaces. Use the same one next time.',
+    start:'All you need is a Google account.',
+    first:'Already filmed? <b>New project › Edit video › Import</b>. Only have an idea? Start in <b>Plan a full production</b>.<br>Studio’s built-in AI PD chat requires your own API key.',
+    noKey:['Edit with the AI agent you already use','If you use Neko Agent, Claude or Codex, it can pick up the cuts and captions in the same project over MCP, with no API key in Studio. Sign in, copy the server URL from <b>Settings › MCP connections</b> and add it to your agent, then approve project access in your browser. <a href="/en/mcp-video-editing">MCP setup guide</a>'],
     apple:'Continue with Apple',
     error:{login:'We couldn’t verify your Google account. Please try again in a moment.',
       apple:'We couldn’t verify your Apple account. Please try again in a moment.',
@@ -192,43 +194,96 @@ const HOME_TEXT={
     unconfigured:'Sign-in is not configured on this local server. Create web/.env.local or start with NEKO_DEV_LOGIN=1.',
     explore:['Explore features',[['/en/ai-video-editor','AI video editor'],['/en/shorts-editor','Shorts &amp; Reels editor'],['/en/mcp-video-editing','Edit with AI agents over MCP'],['/en/guides','Guides']]],
     noscript:'Enable JavaScript to sign in with Google.',
-    footer:[['/site/index.html','About'],['/site/privacy.html','Privacy'],['/site/terms.html','Terms'],['/site/data-deletion.html','Data deletion'],['/site/contact.html','Contact']]},
+    footer:[['/site/index.html','About'],['/site/privacy.html','Privacy'],['/site/terms.html','Terms'],['/site/contact.html','Contact']]},
 };
 const links=list=>list.map(([href,label])=>`<a href="${href}">${label}</a>`).join('');
-function workflow(lang){
+// Each feature on the cuts of the example project (public/site/cut-*.webp): two cuts in order, 16:9 to 9:16, a caption fixed.
+const cut=(name,over='',kind='')=>`<span class="shot ${name}${kind}"><img src="/site/cut-${name}.webp" width="${name==='peek'?1672:1200}" height="${name==='peek'?941:675}" alt="" loading="lazy" decoding="async">${over}</span>`;
+const cap=text=>`<span class="cap">${text}</span>`;
+function explore(lang,[title,[ai,shorts,mcp,guides]]){
+  const [hiding,found,typo,note]=lang==='ko'?['어디 갔지?','어, 찾았다!','어, 차잤다!','그림은 위 예시 프로젝트의 컷으로 만들었어요.']:['Where did you go?','Oh, there you are!','Oh, their you are!','The pictures use cuts from the example project above.'];
+  const tile=([href,label],kind,pictures)=>`<a href="${href}"><span class="pic ${kind}" aria-hidden="true">${pictures}</span>${label}</a>`;
+  return `<section class="explore"><h2 id="explore">${title}</h2><nav aria-labelledby="explore">${tile(ai,'cutpair',cut('hide',cap(hiding))+cut('peek',cap(found)))}${
+    tile(shorts,'ratio',cut('peek','<span class="crop"></span>')+cut('peek',cap(found),' tall'))}${
+    tile(mcp,'',cut('peek',`<span class="fix"><del class="cap">${typo}</del>${cap(found)}</span>`))}<a class="more" href="${guides[0]}">${guides[1]}</a></nav><p>${note}</p></section>`;
+}
+// The real editor on a made-up project, photographed by editor-example/capture.mjs: src/ManualEditor.tsx with its own
+// player, timeline, waveforms and AI PD chat. Phones get the editor's phone layout, then the conversation.
+// It is a picture, not a demo: no controls, and one text alternative for the whole thing.
+const DESK={
+  ko:{alt:'Neko Studio 편집 화면. 어디서 시작할지 모르겠다며 고양이가 나타나는 순간을 살리고 싶다고 하자, AI PD가 ‘봉투 뒤에 숨기’ 컷을 맨 앞에 놓고 바로 다음에 ‘얼굴 빼꼼’을 이었다고 답합니다. 타임라인도 그 순서이고, 모니터에는 창가 바닥의 종이봉투 옆으로 얼굴을 내민 아기 고양이가 보입니다.',
+    note:'실제 편집기에 예시 프로젝트를 연 화면이에요. 영상과 대화, 파형은 예시로 만들었어요.'},
+  en:{alt:'The Neko Studio editor. Someone says they don’t know where to start and want to make the most of the moment the kitten shows up. The AI PD answers that it put “Hiding” first and “Peekaboo” right after it. The timeline is in that order, and the monitor shows a kitten peeking around a paper bag on the floor by a window.',
+    note:'The real editor with an example project open. The footage, conversation and waveforms are made up.'},
+};
+// Lazy, so the theme that is not shown is never downloaded.
+const deskImage=(name,[width,height],media='')=>media?`<source media="${media}" srcset="/site/${name}.webp" width="${width}" height="${height}">`:`<img src="/site/${name}.webp" width="${width}" height="${height}" alt="" loading="lazy" decoding="async">`;
+function desk(lang){
+  const d=DESK[lang];
+  const tones=['light','dark'].map(tone=>{
+    const name=size=>`editor-${lang}-${tone}-${size}`;
+    return `<div data-tone="${tone}"><picture>${deskImage(name('phone'),[390,571],'(max-width:859px)')}${deskImage(name('wide'),[1340,860])}</picture>${deskImage(name('chat'),[390,452])}</div>`;
+  }).join('');
+  return `<figure class="desk"><div class="desk-ui" role="img" aria-label="${d.alt}">${tones}</div><figcaption>${d.note}</figcaption></figure>`;
+}
+// How one video leads to the next. Only what the creator saves or adopts carries over: no automatic learning.
+const GROW={
+  ko:{title:'함께 편집하고,<br>내 기준은 다음 작업으로',rows:[
+    ['첫 컷부터 같이, 마무리는 내 손으로','“어디서 시작할지 모르겠어”라고 말하면 AI PD가 첫 장면과 순서를 제안하고, 마음에 들면 초벌 컷을 놓아요. “여기는 조금 더 천천히”처럼 말로 고치고, 직접 손보거나 이전 버전으로 되돌릴 수도 있어요.'],
+    ['남길 기준은 내가 골라요','“자막은 두 줄까지만”, “대답 뒤에는 표정을 한 호흡 남기기”처럼 계속 쓰고 싶은 기준을 저장해요. 출력한 영상에서 효과를 확인한 수정을 채택할 수도 있어요.'],
+    ['다음 작업은 그 기준에서','2편을 시작하면 AI PD가 저장해 둔 기준을 참고해 편집을 제안해요. 같은 설명을 처음부터 다시 하지 않아도 되고, 이번 편만 다르게 가도 돼요.']],
+    go:'시작하기'},
+  en:{title:'Edit together,<br>keep your standards',rows:[
+    ['Start together, finish by hand','Say “I don’t know where to begin” and the AI PD suggests an opening and an order, then lays out a rough cut when you like it. Ask for changes such as “a little slower here”, adjust it yourself or go back to an earlier version.'],
+    ['You choose what to keep','Save the standards you want to keep, such as “two caption lines at most” or “leave a beat on the face after an answer”. You can also adopt a fix you saw work in an export.'],
+    ['The next video starts from there','When you begin episode two, the AI PD draws on the standards you saved. You don’t explain everything from scratch again, and you can still do this one differently.']],
+    go:'Get started'},
+};
+const grow=lang=>`<section class="grow"><h2>${GROW[lang].title}</h2><div><dl>${GROW[lang].rows.map(([name,body])=>`<div><dt>${name}</dt><dd>${body}</dd></div>`).join('')}</dl><a class="cta" href="#start">${GROW[lang].go}</a></div></section>`;
+function facts(lang){
   const ko=lang==='ko';
   const base=ko?'':'/en';
-  const steps=ko?[
-    ['ai-video-editor','인터뷰에서 핵심 장면 고르기','“만들면서 가장 힘들었던 순간부터 시작해 줘.” AI PD와 도입부를 정하고, 타임라인에서 질문과 답변 사이의 여백을 조절하세요.'],
-    ['guides/ai-subtitle-editing','말의 리듬에 맞춰 자막 나누기','긴 답변은 호흡이 바뀌는 곳에서 나눠 보세요. 한 단어를 강조할 때는 그 구간만 글자 크기와 위치를 바꿀 수 있습니다.'],
-    ['guides/horizontal-to-vertical-video','가로 영상을 세로 쇼츠로','9:16 화면에서 화자가 바뀔 때마다 구도를 조절하고, 자막이 재생 버튼과 겹치지 않는지 가이드로 확인하세요.']
+  const rows=ko?[
+    ['기획','찍어 둔 영상이 있다면 기획 없이 바로 편집해도 돼요. 아이디어만 있다면 작품 전체 기획에서 장면과 샷부터 정리해 보세요. 그 계획대로 찍거나 가진 영상과 이미지를 넣어 편집을 이어 가면 돼요.'],
+    ['없는 장면','찍지 못한 장면은 샷 편집에서 짧은 영상으로 생성할 수 있어요. 외부 제공자의 전용 API 키가 필요하고, 한 건씩 확인해 승인하면 제공자가 요금을 청구해요. <a href="/ai-video-editor#generate">샷 영상 만드는 순서</a>'],
+    ['자막','Mac에서 로컬 MCP 브리지와 Whisper를 설정하면, 에이전트가 받아쓴 대사를 확인하고 자막으로 넣을 수 있어요. 웹에서는 직접 쓰거나 SRT·VTT 파일을 불러오세요. <a href="/guides/ai-subtitle-editing#speech">Mac에서 대사 받아쓰는 순서</a>'],
+    ['AI','직접 편집은 AI 없이도 할 수 있어요. Studio의 AI PD와 AI 감독을 쓰려면 본인의 API 키가 필요하고, 사용료는 제공자가 청구할 수 있어요. MCP로 연결한 Neko Agent, Claude, Codex는 Studio에 키가 없어도 되고, 이용 조건은 그 에이전트를 따라요.'],
+    ['피드백','대화에서 정한 내용은 그 프로젝트에서 참고해요. 다음 프로젝트에도 쓸 기준은 설정의 제작 스타일 및 스킬에 저장하거나, 출력본에서 확인한 수정 중에 직접 골라요.'],
+    ['원본','PC에서 연결한 원본은 업로드되지 않아요. 이때 AI PD는 컷 정보와 자막만 읽고 화면은 보지 못해요.'],
+    ['출력','서버에서 출력하려면 원본을 업로드해야 해요. 원본을 PC에만 두려면 렌더러를 따로 설치해야 해요.']
   ]:[
-    ['ai-video-editor','Choose the opening line','Ask the AI PD to open on the hardest moment in the interview. Adjust the pause between the question and the answer on the timeline.'],
-    ['guides/ai-subtitle-editing','Time captions to the speaker','Split a long answer at a breath. Move or enlarge one phrase without changing the rest of the captions.'],
-    ['guides/horizontal-to-vertical-video','Cut a vertical Short','Reframe for each speaker in 9:16. Check the safe area so playback controls won’t cover the captions.']
+    ['Planning','If you already have footage, you can edit without a plan. With only an idea, lay out scenes and shots in Plan a full production, then film from the plan or add the footage and images you have.'],
+    ['Missing shots','Generate a short video for a shot you never filmed in the shot editor. It needs an outside provider’s API key, you approve each one, and the provider bills you. <a href="/en/ai-video-editor#generate">How shot generation works</a>'],
+    ['Captions','On a Mac with the local MCP bridge and Whisper set up, your agent can transcribe dialogue and add it as captions once you’ve checked it. On the web, type them or import an SRT or VTT file. <a href="/en/guides/ai-subtitle-editing#speech">How to transcribe dialogue on a Mac</a>'],
+    ['AI','You can edit by hand without AI. Studio’s AI PD and AI director need your own API key, and your provider may charge for usage. Neko Agent, Claude and Codex connect over MCP without a key in Studio; your agent’s own terms apply.'],
+    ['Feedback','Decisions from your conversation are used within that project. For your next project, save standards in Production style &amp; skills in Settings, or choose from fixes you checked in an export.'],
+    ['Footage','Footage linked from your PC is not uploaded. The AI PD then reads cut details and captions, but cannot see the picture.'],
+    ['Export','Exporting on the server requires uploaded footage. To keep footage on your PC only, you need to install a separate renderer.']
   ];
-  return '<section class="workflow"><h2>'+(ko?'인터뷰 한 편을 쇼츠로 편집하는 방법':'Turn an interview into a Short')+'</h2><ol>'+
-    steps.map(([slug,title,body])=>'<li><a href="'+base+'/'+slug+'">'+title+'</a><p>'+body+'</p></li>').join('')+
-    '</ol></section>';
+  return '<section class="facts"><h2>'+(ko?'시작하기 전에':'Before you start')+'</h2><div><dl>'+
+    rows.map(([name,body])=>'<div><dt>'+name+'</dt><dd>'+body+'</dd></div>').join('')+
+    '</dl><p><a href="'+base+'/ai-video-editor#footage">'+(ko?'원본 연결과 출력 방법':'How linking and export work')+'</a><a href="'+base+'/guides/ai-subtitle-editing">'+(ko?'자막 다듬기 가이드':'Caption editing guide')+'</a></p></div></section>';
 }
 
 function screen({client,nonce,origin,error,open,apple,dev,env,lang='ko'}){
   const t=HOME_TEXT[lang];
   return `<!doctype html><html lang="${lang}" data-lang-fixed><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${homeHead(env,lang)}<link rel="stylesheet" href="/site/studio.css"></head>
-<body class="login"><div id="field" aria-hidden="true"></div><header class="top"></header>
-<main><span aria-hidden="true" class="mark"></span>
-<h1 class="logo" translate="no"><b>Neko</b> Studio</h1>
-<div><p class="tagline">${t.tagline}</p><p class="sub">${t.sub}</p></div>
-<section class="sign">${client?`<div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
-<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-text="continue_with" data-width="280" data-locale="${lang}"></div>`:''}${apple?`<form class="apple-login" method="post" action="/auth/social/apple/start"><button><svg viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>${t.apple}</button></form>`:''}${dev?`<form class="dev-login" method="post" action="/auth/dev/start"><button>${t.dev[0]}</button><small>${t.dev[1]}</small></form>`:''}</section>
-<p class="invite-link">${open?(apple?t.startBoth:t.start):t.invite}</p>
+<body class="login"><div id="field" aria-hidden="true"></div><header class="top"><a class="home" href="${lang==='ko'?'/':'/en/'}"><span class="mark" aria-hidden="true"></span><span class="logo" translate="no"><b>Neko</b> Studio</span></a></header>
+<main class="landing"><div class="stage" id="start"><div class="pitch"><h1 class="tagline">${t.tagline}</h1><p class="lead">${t.lead}</p></div>
+<div class="entry"><section class="sign">${client?`<div id="g_id_onload" data-client_id="${client}" data-nonce="${nonce}" data-ux_mode="redirect" data-login_uri="${origin}/auth/social/google/callback" data-auto_prompt="false"></div>
+<div class="g_id_signin" data-type="standard" data-theme="outline" data-size="large" data-shape="rectangular" data-logo_alignment="left" data-text="continue_with" data-width="199" data-locale="${lang}"></div>`:''}${apple?`<form class="apple-login" method="post" action="/auth/social/apple/start"><button><svg viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>${t.apple}</button></form>`:''}${dev?`<form class="dev-login" method="post" action="/auth/dev/start"><button>${t.dev[0]}</button><small>${t.dev[1]}</small></form>`:''}</section>
+${open&&apple?'':`<p class="invite-link">${open?t.start:t.invite}</p>`}
 ${client||dev?'':`<div role="alert">${t.unconfigured}</div>`}
 ${error===null?'':`<div role="alert">${Object.hasOwn(t.error,error)?t.error[error]:t.error.login}</div>`}
-<nav class="explore" aria-label="${t.explore[0]}">${links(t.explore[1])}</nav>
-<noscript>${t.noscript}</noscript></main>
-${workflow(lang)}
-<footer>${links(t.footer)}<a href="${lang==='ko'?'/en/':'/'}" hreflang="${lang==='ko'?'en':'ko'}">${lang==='ko'?'English':'Korean'}</a></footer>
-<script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?'<script src="https://accounts.google.com/gsi/client" async defer></script>':''}
+<noscript>${t.noscript}</noscript></div>
+<div class="notes"><p class="first-step">${t.first}</p>
+<details class="no-key"><summary>${t.noKey[0]}</summary><p>${t.noKey[1]}</p></details></div>
+${desk(lang)}</div>
+${grow(lang)}
+${explore(lang,t.explore)}
+${facts(lang)}</main>
+<footer><nav aria-label="${lang==='ko'?'소개와 정책':'About and policies'}">${links(t.footer)}<a href="${lang==='ko'?'/en/':'/'}" hreflang="${lang==='ko'?'en':'ko'}">${lang==='ko'?'English':'Korean'}</a></nav><address><span translate="no">NekoChat Co., Ltd.</span><a href="mailto:zombcat@nekochat.xyz">zombcat@nekochat.xyz</a></address></footer>
+<script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?`<script src="https://accounts.google.com/gsi/client?hl=${lang}" async defer></script>`:''}
 </body></html>`;
 }

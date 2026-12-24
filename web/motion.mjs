@@ -8,6 +8,7 @@ import {storeWorkspaceUpload} from './server-lib.mjs';
 import {sameOriginJson} from './director.mjs';
 
 import {providers,motionBody,legacy,imageLimits} from './motion-providers.mjs';
+import {shotModel} from './shot-models.mjs';
 import {readSeedEndpoint,legacySandKey} from './config-store.mjs';
 import {readdir} from 'node:fs/promises';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -171,7 +172,12 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        }
        if(linked||data.frame)await checkedFrame(root,data);
        const source=linked?{session,shot:data.shot,prompt:data.prompt,ratio:data.ratio,references:data.references,frame:data.frame}:undefined;
-       if(provider==='seedance')body.model=(await readSeedEndpoint(root))||body.model;
+       if(provider==='seedance'){
+         const target=shotModel(provider,await readSeedEndpoint(root));
+         if(data.duration>target.max)throw problem(400,'invalid');
+         body.model=target.model;
+       }
+       if(source)body.ratio=providers[provider].frameRatio||body.ratio;
        const key=await readKey(root,provider);
        if(!key)throw problem(409,'missing_key');
        const ticket=randomUUID(),expires=Date.now()+300000;
@@ -179,7 +185,7 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        if(tickets.size>100)throw problem(409,'busy');
        tickets.set(ticket,{body,source,expires,session,key:keyId(key),provider,ratio:data.ratio,shot:data.shot||'draft'});
        const {host,resolution}=providers[provider],model=body.model;
-       return {ticket,host,model,resolution,expires};
+       return {ticket,host,model,resolution,ratio:body.ratio,duration:body.duration,audio:body.generate_audio,expires};
      }
      if(action!=='submit'||data.confirmed!==true)throw problem(400,'consent');
      const t=tickets.get(data.ticket);

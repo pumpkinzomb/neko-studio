@@ -2,6 +2,9 @@ import {it,expect} from 'vitest';
 import {generateKeyPair,SignJWT} from 'jose';
 import {Readable} from 'node:stream';
 import {googleEntry,safeReturnPath} from './google-entry.mjs';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {homeHead,sitePages} from './site-pages.mjs';
 const domain='studio.example.test',origin='https://'+domain,client='test.apps.googleusercontent.com';
 const keys=await generateKeyPair('RS256');
 const cfg={NEKO_LOGIN_EMAILS:'user@nekochat.xyz',NEKO_LOGIN_MASTER:'ca'.repeat(32),NEKO_GOOGLE_CLIENT_ID:client};
@@ -91,7 +94,7 @@ it('local mode: same landing, http localhost URLs, host-only Lax cookies and CSP
  expect(page.status).toBe(200);
  expect(page.html).toContain('data-login_uri="'+localOrigin+'/auth/social/google/callback"');
  expect(page.html).toContain('data-client_id="'+client+'"');
- for(const part of ['<body class="login">','<div id="field"','class="explore"','<footer>','/site/site.js','https://accounts.google.com/gsi/client'])expect(page.html).toContain(part);
+ for(const part of ['<body class="login">','<main class="landing">','class="explore"','<footer><nav','/site/site.js','https://accounts.google.com/gsi/client'])expect(page.html).toContain(part);
  expect(page.html).not.toMatch(/https:\/\/studio\.example|NEKO STUDIO|계정 이름|password|dev-login/);
  const set=page.headers['Set-Cookie'];
  expect(set).toMatch(/^studio_nonce=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600$/);
@@ -171,10 +174,11 @@ it('serves the home in Korean at / and in English at /en/, each with hreflang an
   expect(page.html).not.toContain('<span lang=');
  }
  // One language per URL: crawlers see only that language.
- expect(ko.html).toContain('한 장면에서 시작해, 한 편으로.');
- expect(ko.html).not.toContain('From one scene to a finished film.');
- expect(en.html).toContain('From one scene to a finished film.');
- expect(en.html).toContain('<title>Neko Studio · AI Video Editing Studio');
+ expect(ko.html).toContain('<h1 class="tagline">찍어 둔 영상,<br>이제 같이 편집해요</h1>');
+ expect(ko.html.match(/<h1/g).length).toBe(1);
+ expect(ko.html).not.toContain('video editing studio');
+ expect(en.html).toContain('<h1 class="tagline">Let’s edit what<br>you’ve filmed.</h1>');
+ expect(en.html).toContain('<title>Neko Studio · AI Video Editor');
  // Only the company's Korean alternate name in the Organization data stays Korean.
  expect(en.html.replace('"alternateName":"네코챗"','')).not.toMatch(/[가-힣]/);
  expect(en.html).toContain('href="/en/guides"');
@@ -272,6 +276,9 @@ it('official domain: any verified Google account signs in, even with old invitat
   expect(html,route+code).not.toMatch(/초대|#invite|invited|an invite|invitation/i);
   expect(html.includes('role="alert"'),route+code).toBe(code!=='');
   expect(html.includes('/auth/social/apple/start')).toBe(apple);
+  // Separate workspaces are explained on the contact page, and nothing takes that place under the buttons.
+  expect(html).not.toMatch(/작업 공간이 따로|separate workspaces/);
+  expect(html.includes('class="invite-link"')).toBe(!apple);
   expect(html).toContain('id="g_id_onload"');
  }
 });
@@ -308,4 +315,80 @@ it('NEKO_LOGIN_ACCESS is the one explicit switch; other hosts and local runs sta
  expect(page.html).toContain('초대받은 계정만');
  // Unknown codes never reach the page.
  expect((await harness(googleEntry(domain,cfg,keys.publicKey),origin)('/?error=constructor')).html).toContain('Google 계정을 확인하지 못했어요');
+});
+
+it('home editor picture: a capture of the real editor per language and theme, marked as an example, with one text alternative',async()=>{
+ for(const [route,lang,note,first,second] of [['/','ko','예시 프로젝트','봉투 뒤에 숨기','얼굴 빼꼼'],['/en/','en','example project','Hiding','Peekaboo']]){
+  const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
+  const desk=html.match(/<figure class="desk">[\s\S]*<\/figure>/)[0];
+  const files=[...desk.matchAll(/(?:src|srcset)="\/site\/([^"]+)"/g)].map(m=>m[1]);
+  expect(files.sort()).toEqual(['light','dark'].flatMap(tone=>['wide','phone','chat'].map(size=>`editor-${lang}-${tone}-${size}.webp`)).sort());
+  for(const file of files){
+   // The space reserved for a picture has the shape of the picture. Extended WebP keeps its size, less one, from byte 24.
+   const bytes=readFileSync(new URL('./public/site/'+file,import.meta.url)),[,width,height]=desk.match(new RegExp(file.replace('.','\\.')+'" width="(\\d+)" height="(\\d+)"'));
+   expect(bytes.toString('latin1',8,16),file).toBe('WEBPVP8X');
+   expect((bytes.readUIntLE(24,3)+1)/(bytes.readUIntLE(27,3)+1),file).toBeCloseTo(width/height,2);
+  }
+  const alt=desk.match(/role="img" aria-label="([^"]{40,})"/)[1];
+  // The opening the AI PD describes is the order in the timeline that was photographed.
+  expect(alt.indexOf(first)).toBeGreaterThan(-1);
+  expect(alt.indexOf(second)).toBeGreaterThan(alt.indexOf(first));
+  expect(desk).toContain(note);
+  expect(desk.match(/<img /g).length).toBe(desk.match(/ alt="" loading="lazy"/g).length);
+  // A picture of the editor: nothing in it can be pressed or typed into, and it carries no account data.
+  expect(desk).not.toMatch(/<(button|a|input|textarea|select|form|video|script)\b|\son\w+="|@/);
+ }
+});
+it('home: easy start and the AI PD first, the brand mark once, with the first step and conditions still on the page',async()=>{
+ for(const [route,parts] of [['/',['내 담당 AI\u00a0PD','작품 전체 기획','설정 › MCP 연결','href="/mcp-video-editing"','프로젝트 접근을 승인','본인의 API 키','시작하기 전에','사용료는 제공자가','렌더러를 따로 설치','제작 스타일 및 스킬','한 건씩 확인해 승인','href="/ai-video-editor#generate"','Whisper']],
+  ['/en/',['your own AI\u00a0PD','Plan a full production','Settings › MCP connections','href="/en/mcp-video-editing"','approve project access','your own API key','Before you start','may charge for usage','install a separate renderer','Production style &amp; skills','you approve each one','href="/en/ai-video-editor#generate"','Whisper']]]){
+  const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
+  for(const part of [...parts,'<div id="field"','/site/motion.js','href="#start"','id="start"'])expect(html).toContain(part);
+  expect(html.match(/class="mark"/g).length).toBe(1);
+  const mcpHelp=html.match(/<details class="no-key">([\s\S]*?)<\/details>/)?.[1]??'';
+  expect(mcpHelp).toContain('MCP');
+  expect(mcpHelp).toContain('Codex');
+  expect(mcpHelp).not.toMatch(/지시문 복사|결과 붙여넣기|Copy brief|Paste result/);
+  expect(html.indexOf('class="mark"')).toBeLessThan(html.indexOf('</header>'));
+  expect(html).not.toMatch(/aria-pressed|class="(story|idea|mood)|어떤 이야기부터|다음 제안|Next suggestion/);
+  expect(html).not.toMatch(/자동으로 (학습|배)|쓸수록|learns? (from|your) .*automatically/i);
+ }
+});
+it('home sign-in: official Google options, labels in the page language and Apple as an equal pair',async()=>{
+ for(const [route,lang] of [['/','ko'],['/en/','en']]){
+  const {html,headers}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
+  // The desktop fallback and the responsive renderer use Google's official left logo option.
+  for(const part of ['data-theme="outline"','data-size="large"','data-shape="rectangular"','data-logo_alignment="left"','data-width="199"'])expect(html).toContain(part);
+  expect(html).toContain('src="https://accounts.google.com/gsi/client?hl='+lang+'"');
+  expect(html.indexOf('class="entry"')).toBeLessThan(html.indexOf('class="desk"'));
+  expect(headers['Content-Security-Policy']).toContain("script-src 'self' https://accounts.google.com/gsi/client;");
+  expect(html).not.toMatch(/<script>(?!<)/);
+ }
+});
+it('home: the first step differs for footage and for an idea, and an existing agent needs no key in Studio',async()=>{
+ for(const [route,headline,steps,agent,noKey] of [
+  ['/','찍어 둔 영상,<br>이제 같이 편집해요',['<b>새 프로젝트 › 영상 편집 › 가져오기</b>','<b>작품 전체 기획</b>','본인의 API 키'],['Neko Agent','Claude','Codex','설정 › MCP 연결'],'API 키를 넣지 않아도 돼요'],
+  ['/en/','Let’s edit what<br>you’ve filmed.',['<b>New project › Edit video › Import</b>','<b>Plan a full production</b>','your own API key'],['Neko Agent','Claude','Codex','Settings › MCP connections'],'no API key in Studio']]){
+  const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
+  expect(html).toContain('<h1 class="tagline">'+headline+'</h1>');
+  const step=html.match(/<p class="first-step">([\s\S]*?)<\/p>/)[1],help=html.match(/<details class="no-key">([\s\S]*?)<\/details>/)[1];
+  for(const part of steps)expect(step).toContain(part);
+  for(const part of [...agent,noKey])expect(help).toContain(part);
+  // The lead stays two short lines: the first cut together, then the standards the creator chose.
+  const lead=html.match(/<p class="lead">([\s\S]*?)<\/p>/)[1].split('<br>');
+  expect(lead.length).toBe(2);
+  for(const line of lead)expect(line.length).toBeLessThanOrEqual(route==='/'?34:60);
+ }
+});
+
+it('the home content and its sitemap date change together',async()=>{
+ const call=harness(googleEntry(loginSite({port}),cfg,keys.publicKey),localOrigin);
+ const seen=[];
+ for(const [route,lang] of [['/','ko'],['/en/','en']]){
+  const main=(await call(route)).html.match(/<main[\s\S]*<\/main>/)[0].replace(/<div class="entry">[\s\S]*?<\/noscript><\/div>/,'');
+  seen.push([sitePages.find(p=>p.path===route).lastmod,createHash('sha256').update(homeHead({},lang)+main).digest('hex').slice(0,12)]);
+ }
+ // Failing here? The words, links or metadata of the home changed. After a significant change set `lastmod` of the home in
+ // site-pages.mjs to the release date; for a cosmetic one keep it. Then copy the new values here.
+ expect(seen).toEqual([['2026-12-24','497ee4547de5'],['2026-12-24','5004217067e1']]);
 });

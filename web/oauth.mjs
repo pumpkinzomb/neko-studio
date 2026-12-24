@@ -248,8 +248,8 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
       body: `<form class="consent-form" method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrf)}">
   ${targetBlock}
   <fieldset><legend>${both('권한', 'Access')}</legend>
-    <label><input type="checkbox" checked disabled> ${both('읽기 · 프로젝트, 타임라인, 대화', 'Read · projects, timeline, conversation')}</label>
-    <label><input type="checkbox" name="grant_edit" value="1"${request.wantsEdit ? ' checked' : ''}> ${both('편집 · 제목, 자막, 화면 초점, 대화 메모', 'Edit · titles, captions, framing, conversation notes')}</label>
+    <label><input type="checkbox" checked disabled> ${both('읽기 · 프로젝트, 타임라인, 대화, 참고 자료와 서버 미디어', 'Read · projects, timelines, conversations, references and server media')}</label>
+    <label><input type="checkbox" name="grant_edit" value="1"${request.wantsEdit ? ' checked' : ''}> ${both('편집 · 컷 추가·삭제, 자막과 화면 조정, 기획안·썸네일 저장, 대화 메모 등', 'Edit · add or remove clips, adjust captions and framing, save plans and thumbnails, add conversation notes and more')}</label>
     <p class="note">${both('유료 생성, 렌더, 게시는 MCP로 할 수 없어요.', 'Paid generation, rendering and publishing are not available over MCP.')}</p>
   </fieldset>
   <fieldset><legend>${both('프로젝트', 'Projects')}</legend>

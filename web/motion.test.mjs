@@ -1,5 +1,5 @@
 import {it,expect,vi} from 'vitest';
-import {mkdtemp,mkdir,rm,readFile,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,readFile,readdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {createMotion,buildMotion} from './motion.mjs';
@@ -28,7 +28,7 @@ for(const provider of ['magi','seedance']){
      expect(new URL(url).hostname).toBe(magi?'api.sand.ai':'ark.ap-southeast.bytepluses.com');
      expect(init.headers.Authorization).toBe(magi?'Bearer mock-key-one':'Bearer mock-key-two');
      if(init.method==='POST'){
-       expect(JSON.parse(init.body).model).toBe(magi?'magi-2':'dreamina-seedance-2-0-260128');
+       expect(JSON.parse(init.body).model).toBe(magi?'magi-2':'dreamina-seedance-2-5-260628');
        return Response.json({id:'task-1'});
      }
      return Response.json({id:'task-1',status:'succeeded',content:{video_url:file}});
@@ -97,9 +97,14 @@ it('restores alternatives and sends only the reviewed still, never the sheet',()
  await expect(submit(stale.ticket)).rejects.toThrow('reference');
  expect(calls).toHaveLength(2);
  await write(1);
- await submit((await run({...data,frame})).ticket);
+ const reviewed=await run({...data,frame});
+ expect(reviewed).toMatchObject({model:'dreamina-seedance-2-5-260628',ratio:'adaptive',duration:5,resolution:'720p',audio:true});
+ await submit(reviewed.ticket);
  expect(calls[2].content[1]).toEqual({type:'image_url',role:'first_frame',image_url:{url:'data:image/jpeg;base64,'+jpg(2).toString('base64')}});
  expect(calls[2].content).toHaveLength(2);
+ // What was reviewed is what is sent, and nothing else.
+ const {content,...options}=calls[2];
+ expect(options).toEqual({model:reviewed.model,ratio:reviewed.ratio,duration:reviewed.duration,resolution:reviewed.resolution,generate_audio:reviewed.audio});
 }));
 it('binds the reviewed BytePlus endpoint to the ticket and rejects a URL',()=>fixture(async deps=>{
  const set=endpoint=>saveAgentConfig(deps.root,{sections:{},motion:{seedance:{endpoint}}});
@@ -119,6 +124,34 @@ it('binds the reviewed BytePlus endpoint to the ticket and rejects a URL',()=>fi
  await expect(submit(a)).rejects.toThrow('stale');
  expect(fetcher).not.toHaveBeenCalled();
  expect((await submit(await quote())).job.status).toBe('pending');
+}));
+it('sends a text-only Seedance 2.5 shot of up to 30 seconds at the chosen ratio, exactly as reviewed',()=>fixture(async deps=>{
+ const sent=[];
+ const {run}=createMotion({...deps,fetcher:async(_,init)=>{sent.push(JSON.parse(init.body));return Response.json({id:'job'})}});
+ const {ticket,model,ratio,duration,resolution,audio}=await run({...input,provider:'seedance',duration:30,ratio:'9:16',audio:false});
+ expect({model,ratio,duration,resolution,audio}).toEqual({model:'dreamina-seedance-2-5-260628',ratio:'9:16',duration:30,resolution:'720p',audio:false});
+ await run({session:input.session,action:'submit',confirmed:true,ticket});
+ expect(sent).toEqual([{model,ratio,duration,resolution,generate_audio:audio,content:[{type:'text',text:input.prompt}]}]);
+}));
+it('keeps a custom BytePlus endpoint at 15 seconds, which Seedance 2.0 also accepts',()=>fixture(async deps=>{
+ await saveAgentConfig(deps.root,{sections:{},motion:{seedance:{endpoint:'ep-mine'}}});
+ const {run}=createMotion({...deps,fetcher:vi.fn()});
+ await expect(run({...input,provider:'seedance',duration:16})).rejects.toThrow('invalid');
+ expect(await run({...input,provider:'seedance',duration:15})).toMatchObject({model:'ep-mine',ratio:'16:9'});
+ expect((await run({...input,duration:30})).model).toBe('magi-2');
+}));
+it('finishes a job sent to Seedance 2.0 before the default changed and keeps its recorded model',()=>fixture(async deps=>{
+ const old='dreamina-seedance-2-0-260128',file='https://ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com/old';
+ const bytes=Buffer.alloc(64);bytes.write('ftyp',4);
+ const fetcher=vi.fn(async(url,init)=>url===file?new Response(bytes):Response.json(init.method==='POST'?{id:'old-task'}:{id:'old-task',status:'succeeded',content:{video_url:file}}));
+ const {run}=createMotion({...deps,fetcher});
+ const {ticket}=await run({...input,provider:'seedance'});
+ const {job}=await run({session:input.session,action:'submit',confirmed:true,ticket});
+ const folder=path.join(deps.root,'.vimax'),name=(await readdir(folder)).find(n=>/^motion-.*\.json$/.test(n));
+ await writeFile(path.join(folder,name),JSON.stringify({...JSON.parse(await readFile(path.join(folder,name),'utf8')),model:old}));
+ const restarted=createMotion({...deps,fetcher}).run;
+ expect((await restarted({session:input.session,action:'poll',token:job.token})).job.status).toBe('ready');
+ expect((await restarted({session:input.session,action:'history'})).versions[0]).toMatchObject({model:old,status:'ready'});
 }));
 it('never forwards an old SandBase key to Sand AI',()=>fixture(async deps=>{
  await writeFile(path.join(deps.root,'configs','agent.local.yaml'),'studio_motion:\n  magi: old-test-key\n');
@@ -164,7 +197,8 @@ it('applies live image limits with the nine-slot Studio ceiling and rejects unsu
 });
 it('rejects parameter overrides and unsupported lengths',()=>{
  expect(()=>buildMotion({...input,duration:31})).toThrow();
- expect(()=>buildMotion({...input,provider:'seedance',duration:16})).toThrow();
+ expect(()=>buildMotion({...input,provider:'seedance',duration:31})).toThrow();
+ expect(()=>buildMotion({...input,provider:undefined})).toThrow('provider');
  expect(()=>buildMotion({...input,prompt:'test --dur 12'})).toThrow();
 });
 it('routes the metadata-only PD request through one completion',async()=>{

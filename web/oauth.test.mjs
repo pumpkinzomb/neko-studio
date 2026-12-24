@@ -8,7 +8,7 @@ import path from 'node:path';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
 import {createPgAuthStore} from './db/stores.mjs';
 import {CODE_TTL_MS, TOKEN_TTL_MS} from './mcp-auth-store.mjs';
-import {checkRedirectUri, pkceChallenge} from './oauth.mjs';
+import {checkRedirectUri, pkceChallenge, createClientIds, createOAuth} from './oauth.mjs';
 import {createStudioMcp, isPublicMcpPath} from './studio-mcp.mjs';
 import {safeReturnPath} from './google-entry.mjs';
 
@@ -17,6 +17,22 @@ const REDIRECT = 'http://127.0.0.1:33418/callback';
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+
+it('explains media access and destructive editing on the MCP consent screen without changing the requested scope', async () => {
+  const secretKey = randomBytes(32);
+  const clientId = createClientIds(secretKey).issue({name:'Test editor', redirectUris:[REDIRECT], issuedAt:Date.now()});
+  const oauth = createOAuth({secretKey, listProjects:async () => []});
+  for (const scope of ['read', 'read edit', '']) {
+    const url = new URL('/oauth/authorize', ORIGIN);
+    url.search = new URLSearchParams({client_id:clientId, redirect_uri:REDIRECT, response_type:'code',
+      code_challenge_method:'S256', code_challenge:pkceChallenge(verifierFor()), scope}).toString();
+    let html = '';
+    await oauth.authorize({method:'GET'}, {writeHead:code=>expect(code).toBe(200), end:body=>{html=body}}, url, {accountId:'test'});
+    for (const label of ['컷 추가·삭제', '서버 미디어', 'add or remove clips', 'save plans and thumbnails']) expect(html).toContain(label);
+    expect(html.includes('name="grant_edit" value="1" checked')).toBe(scope !== 'read');
+    expect(html).toContain('name="project_mode" value="all" checked');
+  }
+});
 
 /** An account folder plus a test server that routes like accounts.mjs. */
 async function setup() {
@@ -246,6 +262,7 @@ describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
     const {page, params, csrf} = await consent(call, clientId, verifier);
     expect(page.text).toContain('127.0.0.1:33418');
     expect(page.text).toContain('&lt;b&gt;Two&lt;/b&gt;');
+    for (const label of ['컷 추가·삭제', '서버 미디어', 'add or remove clips', 'save plans and thumbnails']) expect(page.text).toContain(label);
     expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     expect((await decide(call, params, [['decision', 'allow']])).status).toBe(403);
     expect((await decide(call, params, [['csrf', 'a'.repeat(64)], ['decision', 'allow']])).status).toBe(403);

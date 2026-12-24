@@ -56,6 +56,7 @@ import {GeneralSettings} from './GeneralSettings';
 import {SkillSettings} from './SkillSettings';
 import {McpSettings} from './McpSettings';
 import {PdChatComposer, PdChatContext, PdChatStream, usePdChat} from './PdChat';
+import {shotModel} from '../shot-models.mjs';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
@@ -1244,10 +1245,10 @@ function MotionKeys({config,update}:{config:AgentConfig;update:(value:AgentConfi
   return <section className="config-section">
     <header><h2>{ko?'샷 영상 생성':'Shot generation'}</h2><p>{ko?'영상 생성에 사용할 개인 API 키를 등록하세요.':'Use your own API keys for video generation.'}</p></header>
     {!motion?<small>{ko?'영상 생성 서버 업데이트가 필요해요.':'Update the Studio server to enable generation.'}</small>:
-    <div className="config-fields">{(['magi','seedance'] as const).map(provider=>{
+    <div className="config-fields">{(['seedance','magi'] as const).map(provider=>{
       const entry=motion[provider];
       function edit(key:string,remove=false){update({...config,motion:{...motion!,[provider]:{...entry,key,remove}}})}
-      return <label key={provider}><span>{provider==='magi'?'MAGI-2 · Sand AI':'Seedance 2.0 · BytePlus'}</span>
+      return <label key={provider}><span>{shotModel(provider,motion.seedance.endpoint?.trim()).name} · {provider==='magi'?'Sand AI':'BytePlus'}</span>
         <input type="password" autoComplete="new-password" value={entry.key??''} disabled={entry.remove}
           placeholder={entry.configured?(ko?'연결 키 저장됨':'Key saved'):'API key'} onChange={e=>edit(e.target.value)}/>
         {entry.configured&&<button type="button" onClick={()=>edit('',!entry.remove)}>{entry.remove?(ko?'삭제 취소':'Undo removal'):(ko?'저장 시 키 삭제':'Remove on save')}</button>}
@@ -1255,7 +1256,7 @@ function MotionKeys({config,update}:{config:AgentConfig;update:(value:AgentConfi
     })}
     <label><span>BytePlus · Inference Endpoint ID</span>
       <input placeholder="ep-…" value={motion.seedance.endpoint??''} onChange={e=>update({...config,motion:{...motion,seedance:{...motion.seedance,endpoint:e.target.value}}})}/>
-      <small>{ko?'비워 두면 Seedance 기본 모델을 사용합니다.':'Leave blank to use the default Seedance model.'}</small>
+      <small>{ko?'비워 두면 Seedance 2.5를 사용합니다. 입력하면 그 엔드포인트의 모델로 4~15초 샷을 만듭니다.':'Leave blank to use Seedance 2.5. An endpoint runs its own model, for shots of 4–15 seconds.'}</small>
     </label></div>}
   </section>
 }

@@ -42,7 +42,7 @@ media.nekostudio.app {
     }
 }
 # The old domain (NEKO_LEGACY_DOMAINS=studio.nekochat.xyz): the app answers every path with
-# 301 to https://nekostudio.app and X-Robots-Tag noindex.
+# 301 to https://nekostudio.app, with X-Robots-Tag noindex except for the public pages.
 studio.nekochat.xyz {
     import studio_headers
     @private path /internal/*

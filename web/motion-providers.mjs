@@ -1,9 +1,13 @@
+import {shotModels} from './shot-models.mjs';
 // Provider hosts are fixed. An inference endpoint is a model selector, never a URL.
 const ark='/api/v3/contents/generations/tasks';
 export const providers={
- magi:{model:'magi-2',host:'api.sand.ai',route:'/compatible/ark'+ark,max:30,resolution:'1080p',
+ magi:{...shotModels.magi,host:'api.sand.ai',route:'/compatible/ark'+ark,resolution:'1080p',
    options:{enhance_prompt:false},media:h=>h.endsWith('.sand.ai')},
- seedance:{model:'dreamina-seedance-2-0-260128',host:'ark.ap-southeast.bytepluses.com',route:ark,max:15,resolution:'720p',
+ seedance:{...shotModels.seedance,host:'ark.ap-southeast.bytepluses.com',route:ark,resolution:'720p',
+   // Seedance 2.5 takes only `adaptive` with a first frame and keeps that image's shape; another ratio fails after the
+   // task is accepted. 2.0 endpoints accept `adaptive` too. docs.byteplus.com/en/docs/modelark/create-video-generation-task-api
+   frameRatio:'adaptive',
    media:h=>/^ark-content-generation-[a-z0-9-]+\.tos-[a-z0-9-]+\.(volces\.com|bytepluses\.com)$/.test(h)}
 };
 // Poll pre-migration jobs only. Never submit a new job or use a Sand AI key here.

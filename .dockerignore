@@ -58,6 +58,15 @@ web/src/**
 !web/src/**/*.ts
 !web/src/**/*.css
 !web/src/tempo.wasm
+!web/editor-example/
+web/editor-example/**
+!web/editor-example/*.ts
+!web/editor-example/*.tsx
+!web/editor-example/*.mjs
+!web/editor-example/*.html
+!web/editor-example/pictures.json
+!web/editor-example/footage/
+!web/editor-example/footage/*.webp
 !web/public/
 web/public/**
 !web/public/*.svg
@@ -86,6 +95,8 @@ ops/**
 !web/public/site/en/guides/
 !web/public/site/en/guides/*.html
 !web/public/site/og.png
+!web/public/site/editor-*.webp
+!web/public/site/cut-*.webp
 
 !web/public/site/*.woff2
 !web/public/site/*.css

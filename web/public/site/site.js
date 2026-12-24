@@ -19,7 +19,51 @@
     const moon=svg('<path d="M20.6 14A9 9 0 0 1 10 3.4 9 9 0 1 0 20.6 14Z"/>','moon',18);
     top.insertAdjacentHTML('beforeend','<div class="tools"><label class="lang">'+world+'<select><option value="ko">한국어</option><option value="en">English</option></select>'+down+'</label><button class="theme" type="button">'+sun+moon+'</button></div>');
     const select=top.querySelector('select'), theme=top.querySelector('button');
+    const main=document.querySelector('main');
+    let skip=null,begin=null;
+    if(main){
+      main.id||='main';main.tabIndex=-1;
+      document.body.insertAdjacentHTML('afterbegin','<a class="skip" href="#'+main.id+'"></a>');
+      skip=document.body.firstElementChild;
+    }
+    if(doc){
+      top.querySelector('.tools').insertAdjacentHTML('afterbegin','<a class="begin"></a>');
+      begin=top.querySelector('.begin');
+    }
+    // The page's own h3 + p question pairs fold into <details>. Without this script they read as plain text.
+    for(const heading of document.querySelectorAll('article>h2')){
+      const pairs=[];
+      let node=heading.nextElementSibling;
+      while(node?.tagName==='H3'&&node.nextElementSibling?.tagName==='P'){pairs.push([node,node.nextElementSibling]);node=node.nextElementSibling.nextElementSibling}
+      if(node||pairs.length<2)continue;
+      const list=document.createElement('div');list.className='faq';heading.after(list);
+      for(const [question,answer] of pairs){
+        const item=document.createElement('details'),summary=document.createElement('summary');
+        summary.append(question);item.append(summary,answer);list.append(item);
+      }
+    }
+    // The vertical frame follows the horizontal position, as in the editor. It moves only with the person's hand.
+    for(const figure of document.querySelectorAll('.reframe')){
+      const label=figure.querySelector('.focus'),range=label.querySelector('input'),shown=label.querySelector('output');
+      label.hidden=false;
+      const place=()=>{figure.style.setProperty('--x',range.value);shown.textContent=Number(range.value).toFixed(2)};
+      range.oninput=place;
+      place(); // A reload keeps the slider where it was left.
+    }
+    const tabs=document.querySelector('.docs main>nav');
+    function revealCurrent(){
+      const link=tabs?.querySelector('a[aria-current]');
+      if(!link)return;
+      const row=tabs.getBoundingClientRect(),item=link.getBoundingClientRect();
+      if(item.right>row.right)tabs.scrollLeft+=Math.ceil(item.right-row.right);
+      else if(item.left<row.left)tabs.scrollLeft-=Math.ceil(row.left-item.left);
+    }
+    if(tabs){
+      new ResizeObserver(revealCurrent).observe(tabs);
+      document.fonts?.ready.then(revealCurrent);
+    }
     function update(){
+      revealCurrent();
       const ko=root.lang==='ko',dark=root.dataset.theme==='dark';
       select.value=root.lang;
       select.setAttribute('aria-label',ko?'언어':'Language');
@@ -32,20 +76,28 @@
       if(nav&&!fixed)nav.setAttribute('aria-label',ko?'서비스 안내':'Studio information');
       const home=top.querySelector('.home');
       if(home)home.title=ko?'메인으로 돌아가기':'Back to Studio';
+      if(skip)skip.textContent=ko?'본문으로 건너뛰기':'Skip to content';
+      if(begin){begin.textContent=ko?'시작하기':'Get started';begin.href=ko?'/':'/en/'}
     }
-    const themeName=()=>root.dataset.theme==='dark'?'filled_black':'outline';
+    // Set the HTML API width before GIS loads. Re-render only on width/locale changes.
+    const el=doc?null:document.querySelector('.landing .g_id_signin');
+    const narrow=matchMedia('(max-width:859px)');
     function renderGoogle(){
-      if(doc)return;
-      const el=document.querySelector('.g_id_signin');
-      // Pages that share this script without the Google button (OAuth consent, notices).
       if(!el)return;
+      const width=narrow.matches?Math.min(400,Math.floor(el.parentElement.getBoundingClientRect().width)):199;
+      if(!width||(+el.dataset.width===width&&el.dataset.locale===root.lang))return;
+      el.dataset.width=String(width);
       el.dataset.locale=root.lang;
-      el.dataset.theme=themeName();
       if(!window.google?.accounts?.id)return;
       el.replaceChildren();
-      google.accounts.id.renderButton(el,{type:'standard',theme:themeName(),size:'large',shape:'rectangular',text:'continue_with',width:280,locale:root.lang});
+      google.accounts.id.renderButton(el,{type:'standard',theme:'outline',size:'large',shape:'rectangular',text:'continue_with',logo_alignment:'left',width,locale:root.lang});
     }
-    theme.onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';write(themeKey,root.dataset.theme);update();renderGoogle()};
+    if(el){
+      const resize=new ResizeObserver(renderGoogle);
+      resize.observe(el.closest('.entry'));
+      narrow.addEventListener('change',renderGoogle);
+    }
+    theme.onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';write(themeKey,root.dataset.theme);update()};
     select.onchange=()=>{
       write(localeKey,select.value);
       if(fixed){

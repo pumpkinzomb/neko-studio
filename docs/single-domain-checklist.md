@@ -8,7 +8,7 @@ Target layout:
 | --- | --- |
 | `nekostudio.app` | App, sign-in, `/mcp`, `/oauth/*`, `/.well-known/*`, marketing pages (`NEKO_DOMAIN`) |
 | `media.nekostudio.app` | User media through signed URLs only (`NEKO_MEDIA_ORIGIN`) |
-| `studio.nekochat.xyz`, `id-*.studio.nekochat.xyz` | 301 to the same path on `https://nekostudio.app`, `X-Robots-Tag: noindex` (`NEKO_LEGACY_DOMAINS`) |
+| `studio.nekochat.xyz`, `id-*.studio.nekochat.xyz` | 301 to the same path on `https://nekostudio.app`, `X-Robots-Tag: noindex` except for public pages on `studio.nekochat.xyz` (`NEKO_LEGACY_DOMAINS`) |
 
 ## 1. Before the deploy window
 

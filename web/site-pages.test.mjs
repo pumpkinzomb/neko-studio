@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {readFile} from 'node:fs/promises';
-import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
+import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,canonicalRedirect,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
 
 // The home pages have no file; google-entry.mjs renders them around homeHead() (its own test covers the body).
 const homeLang=path=>({'/':'ko','/en/':'en'})[path];
@@ -61,11 +61,14 @@ it('robots.txt allows every sitemap URL and still blocks private endpoints',()=>
   for(const page of sitePages)expect(page.path).not.toMatch(/^\/(api|auth|oauth|mcp|internal|\.well-known)(\/|$)/);
 });
 
-it('indexes listed root-host URLs only, without query strings',()=>{
+it('indexes listed root-host URLs only, and no sign-in state of the home',()=>{
   const url=path=>new URL(path,'https://studio.nekochat.xyz');
   expect(isIndexable(true,url('/'))).toBe(true);
   expect(isIndexable(true,url('/shorts-editor'))).toBe(true);
-  expect(isIndexable(true,url('/?error=login'))).toBe(false);
+  for(const path of ['/?error=login','/en/?return_to=x','/?utm_source=x&signup=1'])expect(isIndexable(true,url(path)),path).toBe(false);
+  // Tracking parameters rely on the canonical, not on noindex.
+  for(const path of ['/?utm_source=x','/guides?fbclid=1']){expect(isIndexable(true,url(path)),path).toBe(true);expect(noindex(true,url(path)),path).toBe(false)}
+  expect(['/en','/guides/','/en/shorts-editor/','/','/en/','/guides','//','/site/','/nope/'].map(canonicalRedirect)).toEqual(['/en/','/guides','/en/shorts-editor',null,null,null,null,null,null]);
   expect(isIndexable(true,url('/api/config'))).toBe(false);
   expect(isIndexable(false,url('/'))).toBe(false);
   expect(landingFile('/en/mcp-video-editing')).toBe('en/mcp-video-editing.html');
@@ -111,7 +114,7 @@ it('every public page has unique metadata, a matching canonical and valid JSON-L
     if(page.alternates&&page.file){
       expect(html).toMatch(/<html lang="(ko|en)" data-lang-fixed>/);
       expect(html.match(/<h1>/g).length).toBe(1);
-      expect(html).toContain(page.path.startsWith('/en/')?'<a class="cta" href="/en/">Get started</a>':'<a class="cta" href="/">시작하기</a>');
+      expect(html).toContain(page.path.startsWith('/en/')?'<a class="cta" href="/en/">Start with your video</a>':'<a class="cta" href="/">내 영상으로 시작하기</a>');
       const [data]=jsonLd(html);
       const types=data['@graph'].map(node=>node['@type']);
       expect(types).toContain('BreadcrumbList');
@@ -250,6 +253,9 @@ it('MCP copy matches the shipped tool scope',async()=>{
   for(const file of ['mcp-video-editing.html','en/mcp-video-editing.html','ai-video-editor.html','en/ai-video-editor.html'])expect(await read(file),file).toMatch(/키프레임|keyframes/);
   for(const file of ['guides/claude-video-editing.html','en/guides/claude-video-editing.html'])
     for(const tool of ['timeline_restore','timeline_history','captions_export','media_list','media_link'])expect(await read(file),file+' '+tool).toContain(tool);
+  // timeline_edit cuts clips and caption_direct retimes captions, so no page may deny either.
+  for(const page of sitePages.filter(p=>p.file))
+    expect(await read(page.file),page.path).not.toMatch(/컷을 자르거나 순서를 바꾸지|컷 편집(과|, )렌더링|does not cut or reorder|Cutting(,| and) rendering|자막 문구만 바꿉니다|caption text only/);
   const llms=(await crawlerFile('/llms.txt',{})).body;
   expect(llms).toContain('restore earlier revisions');
   expect(llms).toContain('AI PD chat: edits the video title, caption text (including SRT/VTT replacement)');
@@ -257,12 +263,35 @@ it('MCP copy matches the shipped tool scope',async()=>{
   expect(llms).toContain('build or replace a whole edit in one call');
 });
 
+it('separates project memory from adopted standards and never promises automatic learning',async()=>{
+  for(const [file,parts] of Object.entries({
+    'ai-video-editor.html':['id="feedback"','실제 제안은 달라질 수 있습니다','이 프로젝트에서','<b>제작 스타일 및 스킬</b>','내 계정 전체','직접 저장하거나 승인한 것','자동으로 학습하거나 모든 대화를 영구히 기억하지는 않습니다'],
+    'en/ai-video-editor.html':['id="feedback"','actual suggestions vary','in this project','<b>Production style &amp; skills</b>','My account','what you saved or approved','does not learn from every video automatically']})){
+    const html=await read(file);
+    for(const part of parts)expect(html,file).toContain(part);
+  }
+  for(const page of sitePages)expect(await pageHtml(page),page.path).not.toMatch(/쓸수록 (더 )?(똑똑|좋아)|gets (smarter|better) (every|with)/i);
+});
+
+it('states the footage, frame sharing and export conditions in both languages',async()=>{
+  for(const [file,parts] of Object.entries({
+    'ai-video-editor.html':['id="footage"','이 PC에서 연결','화면은 보지 못합니다','화면 보여주기','서버에 업로드','아직 설치 프로그램이 없습니다','파일 크기 제한'],
+    'en/ai-video-editor.html':['id="footage"','Link from this PC','cannot see the picture','Show pictures','Upload to server','There is no installer yet','file size limit']})){
+    const html=await read(file);
+    for(const part of parts)expect(html,file).toContain(part);
+    // The upload limit is configurable and unverified in production: no figure in public copy.
+    expect(html,file).not.toMatch(/\d+ ?(MB|MiB|GB)/);
+    expect(html).not.toContain('내 기기에서 연결');
+  }
+});
+
 it('serves llms.txt and llms-full.txt as plain text with every public page and the product limits',async()=>{
   const llms=await crawlerFile('/llms.txt',{});
   expect(llms.type).toBe('text/plain;charset=utf-8');
   expect(llms.body.startsWith('# Neko Studio\n\n> ')).toBe(true);
   for(const page of sitePages.filter(p=>p.alternates&&p.file))expect(llms.body).toContain('('+SITE_ORIGIN+page.path+'):');
-  expect(llms.body).toContain('There is no speech-to-text captioning.');
+  expect(llms.body).toContain('The web editor and the remote MCP endpoint have no speech-to-text.');
+  expect(llms.body).toContain('Captions from speech: on a Mac with the local MCP bridge');
   expect(llms.body).toContain('Anyone can sign in with a Google account.');
   expect(llms.body).toContain('['+'클로드로 영상 편집하기 - MCP 연결 가이드 · Neko Studio]');
   expect(llms.body).not.toContain('studio.nekochat.xyz');
@@ -306,15 +335,307 @@ it('emits only well formed Bing ownership tags',()=>{
 it('the about page leads with the story, keeps goals apart from current features and never claims Apple is live',async()=>{
   const html=await read('index.html');
   for(const [lang,parts] of Object.entries({
-    ko:['만들고 싶은 이야기에서 시작하세요','무대사','광고','단편','유튜브','쇼츠','지금 할 수 있는 일','음성을 받아써 자막을 만드는 기능은 아직 없습니다','앞으로 만들고 싶은 것'],
-    en:['Start with the story you want to tell','Wordless','Commercials','Films','YouTube','Shorts','What you can do today','is not available yet','Where we are heading']})){
+    ko:['만들고 싶은 이야기에서 시작하세요','무대사','광고','단편','유튜브','쇼츠','지금 할 수 있는 일','Mac에서 로컬 MCP 브리지와 Whisper를 설정하고','웹 편집기에서는 자막을 직접 쓰거나 SRT·VTT 파일을 불러옵니다','한 건씩 확인하고 승인합니다','앞으로 만들고 싶은 것'],
+    en:['Start with the story you want to tell','Wordless','Commercials','Films','YouTube','Shorts','What you can do today','on a Mac with the local MCP bridge and Whisper set up','In the web editor, type captions or import SRT or VTT','reviewing and approving each one','Where we are heading']})){
     const article=html.match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1];
     const at=parts.map(part=>article.indexOf(part));
     expect(at,lang).not.toContain(-1);
     expect([...at].sort((a,b)=>a-b),lang).toEqual(at);
   }
   for(const page of sitePages.filter(p=>p.file&&p.file!=='privacy.html'))expect(await read(page.file),page.path).not.toMatch(/Apple (계정|로그인|ID)|Apple (sign-in|account)/);
+  // Account help covers both sign-ins conditionally: Apple shows only where it is configured.
+  const contact=await read('contact.html');
+  expect(contact).toContain('Google과 Apple이 함께 표시되는 경우, 두 방법의 작업 공간은 따로 만들어집니다');
+  expect(contact).toContain('Where both Google and Apple are offered, each opens its own workspace');
   expect(await read('privacy.html')).toContain('로그인 화면에 Apple이 표시되는 경우');
   const llms=(await crawlerFile('/llms.txt',{})).body;
-  expect(llms).not.toMatch(/invite|\bbeta\b|Apple/i);
+  expect(llms).not.toMatch(/invite|\bbeta\b/i);
+  expect(llms).toContain('Google or, where available, Apple');
+});
+
+const COMPANY='<address><span translate="no">NekoChat Co., Ltd.</span><a href="mailto:zombcat@nekochat.xyz">zombcat@nekochat.xyz</a></address></footer>';
+it('every footer keeps the company and its email in one group, apart from the links',async()=>{
+  for(const file of [...sitePages.filter(p=>p.file).map(p=>p.file),'404.html']){
+    const footer=(await read(file)).match(/<footer>[\s\S]*?<\/footer>/)[0];
+    expect(footer.endsWith(COMPANY),file).toBe(true);
+    expect(footer.replace(COMPANY,''),file).not.toMatch(/mailto:|NekoChat/);
+  }
+});
+it('data deletion is a section of the terms, still linked from the privacy policy, and its own page stays',async()=>{
+  for(const page of sitePages.filter(p=>p.file)){
+    const html=await read(page.file);
+    for(const menu of [...html.matchAll(/<(nav|footer)[\s>][\s\S]*?<\/\1>/g)])expect(menu[0],page.path).not.toContain('data-deletion');
+  }
+  const terms=await read('terms.html');
+  for(const [lang,title,sign] of [['ko','계정 및 데이터 삭제','Google 또는 Apple 버튼'],['en','Deleting your account and data','Google or Apple']]){
+    const article=terms.match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1];
+    expect(article).toContain(title+'</h2>');
+    expect(article).toContain(sign);
+    expect(article).toContain('href="data-deletion.html"');
+    expect((await read('privacy.html')).match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1]).toContain('href="data-deletion.html"');
+  }
+  expect(sitePages.some(p=>p.path==='/site/data-deletion.html')).toBe(true);
+});
+
+const pairOf=async slug=>({ko:await read(slug+'.html'),en:await read('en/'+slug+'.html')});
+const aboutArticle=(html,lang)=>html.match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1];
+it('getting-started copy names the real buttons, for footage and for an idea alone',async()=>{
+  // i18n.ts holds English first, then Korean; a renamed button has to be renamed here too.
+  const i18n=await readFile(new URL('./src/i18n.ts',import.meta.url),'utf8');
+  const labels=key=>{const [en,ko]=[...i18n.matchAll(new RegExp("'"+key.replaceAll('.','\\.')+"': '([^']+)'",'g'))].map(m=>m[1]);return {en,ko}};
+  const media=await readFile(new URL('./src/EditorMedia.tsx',import.meta.url),'utf8');
+  expect(media).toContain("t('가져오기', 'Import')");
+  const page=await pairOf('ai-video-editor'),about=await read('index.html');
+  for(const lang of ['ko','en']){
+    for(const key of ['nav.newProject','production.videoEdit','production.open']){
+      const label='<b>'+labels(key)[lang]+'</b>';
+      expect(page[lang],lang+' '+key).toContain(label);
+      expect(aboutArticle(about,lang),lang+' '+key).toContain(label);
+    }
+    for(const key of ['production.apply','director.copyBrief'])expect(page[lang],lang+' '+key).toContain('<b>'+labels(key)[lang]+'</b>');
+    expect(page[lang]).toContain('<b>'+{ko:'가져오기',en:'Import'}[lang]+'</b>');
+  }
+  const review=await readFile(new URL('./src/ProductionReviewPanel.tsx',import.meta.url),'utf8'),memory=await readFile(new URL('./src/PdMemory.tsx',import.meta.url),'utf8');
+  expect(review).toContain("t('제작 검토','Production review')");
+  expect(memory).toContain("t('PD 기억','PD memory')");
+  for(const part of ['<b>제작 검토</b>','<b>PD 기억</b>','같은 채널'])expect(page.ko).toContain(part);
+  for(const part of ['<b>Production review</b>','<b>PD memory</b>','the same channel'])expect(page.en).toContain(part);
+});
+it('links to a section of a page land on a section that exists',async()=>{
+  const files=new Map(sitePages.filter(p=>p.file).map(p=>[p.path,p.file]));
+  let seen=0;
+  for(const page of sitePages.filter(p=>p.file))for(const [,path,id] of (await read(page.file)).matchAll(/href="(\/[^"#?]*)?#([^"]+)"/g)){
+    expect(await read(path?files.get(path):page.file),page.path+' → '+(path??'')+'#'+id).toContain('id="'+id+'"');seen++;
+  }
+  expect(seen).toBeGreaterThan(8);
+});
+it('the opening shot example matches the home kitten and uses filmed footage',async()=>{
+  const {ko,en}=await pairOf('ai-video-editor');
+  for(const part of ['종이봉투','어디 갔지?','빼꼼','촬영본에 있는 컷만으로 고친 예시'])expect(ko).toContain(part);
+  for(const part of ['paper bag','Where did you go?','kitten','uses only cuts from existing footage'])expect(en).toContain(part);
+  expect(ko+en).not.toMatch(/대답하기 전|표정 2초|before she answers|two-second expression/);
+});
+it('an agent over MCP needs no AI key in Studio, while the built-in AI PD runs on the creator’s own',async()=>{
+  const mcp=await pairOf('mcp-video-editing'),ai=await pairOf('ai-video-editor');
+  for(const html of [mcp.ko,mcp.en,ai.ko,ai.en])for(const name of ['Neko Agent','Claude','Codex'])expect(html).toContain(name);
+  expect(mcp.ko).toContain('Studio에 AI 키를 따로 넣지 않아도 됩니다');
+  expect(mcp.en).toContain('you don’t need to add an AI key to Studio');
+  expect(mcp.ko).toContain('그 에이전트의 이용 조건');
+  expect(mcp.en).toContain('your agent’s own terms');
+  expect(ai.ko).toMatch(/본인의 API 키를 연결하세요\(BYOK\)\. 사용료는 제공자가 별도로 청구할 수 있습니다/);
+  expect(ai.en).toContain('connect your own API key. Your provider may charge for usage separately.');
+  // The agent works on the saved timeline, so connecting alone is not the last step.
+  expect(mcp.ko).toContain('<b>서버에 저장</b>');
+  expect(mcp.en).toContain('<b>Save to server</b>');
+});
+it('search, share and structured descriptions say the same thing on every page',async()=>{
+  for(const page of sitePages.filter(p=>p.alternates)){
+    const html=await pageHtml(page),description=meta(html,'name','description');
+    expect(meta(html,'property','og:description'),page.path).toBe(description);
+    expect(meta(html,'name','twitter:description'),page.path).toBe(description);
+    if(page.file){
+      const described=jsonLd(html)[0]['@graph'].filter(node=>node.description);
+      expect(described.length,page.path).toBeGreaterThan(0);
+      for(const node of described)expect(escText(node.description),page.path+' '+node['@type']).toBe(description);
+    }
+    expect(description.length,page.path).toBeLessThanOrEqual(page.path.startsWith('/en/')?170:140);
+  }
+});
+it('privacy names the same sign-in choices as the terms',async()=>{
+  const privacy=await read('privacy.html'),terms=await read('terms.html');
+  const ko='온라인 서비스는 로그인 화면에 표시되는 Google 또는 Apple 버튼으로 로그인해 이용할 수 있';
+  expect(terms).toContain(ko);expect(privacy).toContain(ko);
+  expect(terms).toContain('sign in with Google or Apple as offered on the sign-in page');
+  expect(privacy).toContain('signs in with Google or Apple, as offered on the sign-in page');
+  expect(privacy).not.toMatch(/Google 계정으로 로그인해 이용|signs in with a Google account/);
+});
+const bothLangs=async slug=>[await read(slug+'.html'),await read('en/'+slug+'.html')];
+it('offers transcription only through the Mac bridge, with its conditions and what is shared',async()=>{
+  const bridge=await readFile(new URL('../integrations/neko-studio-mcp-bridge/bridge.mjs',import.meta.url),'utf8');
+  const review=await readFile(new URL('../integrations/neko-studio-mcp-bridge/local-review.mjs',import.meta.url),'utf8');
+  const tools=await readFile(new URL('./project-tools.mjs',import.meta.url),'utf8');
+  expect(bridge).toContain("process.platform==='darwin'");
+  expect(bridge).toContain('enable-local-projects');
+  expect(review).toContain("name:'local_screening'");
+  expect(review).toMatch(/enum:\[[^\]]*'speech'/);
+  expect(tools).toMatch(/OPERATIONS = \['caption_direct'/);
+  const [ko,en]=await bothLangs('guides/ai-subtitle-editing');
+  const section=html=>html.match(/<h2 id="speech">[\s\S]*?(?=<h2>)/)[0];
+  for(const html of [section(ko),section(en)])for(const part of ['Mac','uv','Python 3.12','FFmpeg','Whisper','enable-local-projects','local_screening','timeline_edit','caption_direct'])expect(html).toContain(part);
+  for(const part of ['원격 MCP 주소만으로는 쓸 수 없습니다','편집 권한','<b>이 PC에서 연결</b>','서버에 업로드한 클립에는 쓸 수 없습니다','인식 결과는 초안','원본 영상은 업로드되지 않습니다','받아쓴 글은 연결한 에이전트에 전달'])expect(section(ko)).toContain(part);
+  for(const part of ['the remote MCP address alone cannot do this','Edit access','<b>Link from this PC</b>','Clips uploaded to the server are not supported','The result is a draft','the original video is not uploaded','The transcript goes to your connected agent'])expect(section(en)).toContain(part);
+  // No page may still deny it outright, or promise it without the Mac condition.
+  for(const page of sitePages.filter(p=>p.file)){
+    const html=await read(page.file);
+    expect(html,page.path).not.toMatch(/자동 자막은 아직 없|만드는 기능(은|이|도) (아직 )?없|There is no speech-to-text|not available yet|does not transcribe speech into captions/);
+    if(/받아쓰|받아쓴|transcri/i.test(html))expect(html,page.path).toContain('Mac');
+  }
+});
+it('describes both caption import timings and the real caption styles',async()=>{
+  const source=await readFile(new URL('./src/SubtitleImport.tsx',import.meta.url),'utf8');
+  const [ko,en]=await bothLangs('guides/ai-subtitle-editing');
+  for(const [k,e] of [['선택 클립','Selected clip'],['전체 영상','Full edit']]){
+    expect(source).toContain("t('"+k+"','"+e+"')");
+    expect(ko).toContain('<b>'+k+'</b>');expect(en).toContain('<b>'+e+'</b>');
+  }
+  const track=await readFile(new URL('./src/TrackStack.tsx',import.meta.url),'utf8');
+  for(const [k,e] of [['대사','Dialogue'],['강조','Emphasis'],['보조','Aside']])expect(track).toContain("t('"+k+"','"+e+"')");
+  for(const page of sitePages.filter(p=>p.file))expect(await read(page.file),page.path).not.toMatch(/4가지 (자막 )?스타일|four (caption )?(looks|styles)/);
+});
+it('says Edit may be pre-ticked and all projects is the default on the approval page',async()=>{
+  const oauth=await readFile(new URL('./oauth.mjs',import.meta.url),'utf8');
+  expect(oauth).toContain("requested.includes('edit') || !requested.length");
+  expect(oauth).toContain('name="project_mode" value="all" checked');
+  for(const slug of ['mcp-video-editing','guides/claude-video-editing','guides/codex-cursor-video-editing']){
+    const [ko,en]=await bothLangs(slug);
+    expect(ko,slug).toMatch(/미리 체크되어 있을 수 있/);expect(ko,slug).toMatch(/기본값은 모든 프로젝트/);
+    expect(en,slug).toMatch(/may already be ticked/);expect(en,slug).toContain('All projects is the default');
+    expect(ko+en,slug).not.toMatch(/체크할 때만|체크해야만|only if you tick/);
+  }
+});
+it('limits channel upload to planned projects and discloses what MCP and deletion leave behind',async()=>{
+  const panel=await readFile(new URL('./src/ProductionPanel.tsx',import.meta.url),'utf8');
+  expect(panel).toContain('<PublishPanel key={projectId}');
+  for(const slug of ['shorts-editor','guides/horizontal-to-vertical-video']){
+    const [ko,en]=await bothLangs(slug);
+    expect(ko,slug).toMatch(/작품 전체 기획(<\/b>)?으로 만든 프로젝트/);
+    expect(en,slug).toMatch(/projects made with (<b>)?Plan a full production/);
+  }
+  const privacy=await read('privacy.html'),deletion=await read('data-deletion.html');
+  for(const part of ['MCP로 앱을 연결하면','받아쓴 글은 연결한 앱에 전달','When you connect an app over MCP','the transcript goes to the connected app'])expect(privacy).toContain(part);
+  expect(privacy.match(/Wikimedia Commons/g).length).toBe(2);
+  for(const part of ['버전 이력, AI PD와의 대화와 요약, 프로젝트 자료에서 추출한 텍스트','데이터베이스에 남을 수 있습니다','“남은 데이터 삭제”','Saved timeline versions, AI PD conversations and summaries, text extracted from project files','may remain on the server','“delete remaining data”'])expect(deletion).toContain(part);
+});
+it('answers what the AI PD can do with the work itself, never a bare no, on every page and in its FAQ data',async()=>{
+  const [ko,en]=await bothLangs('ai-video-editor');
+  for(const part of ['AI PD와 어디까지 함께 만들 수 있나요?','초벌 컷을 타임라인에 놓은 뒤','다시 검토하는 일까지'])expect(ko).toContain(part);
+  for(const part of ['What can the AI PD help me make?','rough cut laid out on the timeline','review it again'])expect(en).toContain(part);
+  for(const page of sitePages.filter(p=>p.alternates&&p.file)){
+    const html=await read(page.file);
+    expect(html,page.path).not.toMatch(/영상을 자동으로 만들어 주나요|make the video for me/);
+    for(const node of jsonLd(html)[0]['@graph'].filter(n=>n['@type']==='FAQPage'))for(const q of node.mainEntity)
+      expect(q.acceptedAnswer.text,page.path+' '+q.name).not.toMatch(/^(아니요|네|No|Yes)[.,]/);
+  }
+});
+it('introduces shot generation where it really is, with its key, approval, cost and limits, apart from chat and MCP',async()=>{
+  const src=file=>readFile(new URL('./src/'+file,import.meta.url),'utf8');
+  const [motion,app,planner,media,i18n]=await Promise.all([src('ShotMotion.tsx'),src('App.tsx'),src('ShotPlanner.tsx'),src('EditorMedia.tsx'),src('i18n.ts')]);
+  const {providers}=await import('./motion-providers.mjs'),{buildMotion}=await import('./motion.mjs');
+  // The entry point: Shot planner > Shot editor > Generate shot, on an open project.
+  expect(app).toContain("onClick={() => openPlanner('shot')}");
+  expect(planner).toContain('<ShotMotion key={projectId} session={projectId}');
+  for(const pair of ["'planner.open': 'Shot planner'","'planner.open': '샷 기획'","'production.tab.shot': 'Shot editor'","'production.tab.shot': '샷 편집'","'production.planEdit': 'Edit plan'","'production.planEdit': '기획 수정'"])expect(i18n).toContain(pair);
+  expect(motion).toContain("t('샷 영상 생성','Generate shot')");
+  expect(motion).toContain("t('요청 검토 · 무료','Review request · free')");
+  expect(motion).toContain("t('유료 생성 1건 승인','Approve 1 paid generation')");
+  expect(motion).toContain('비용 미확정');
+  expect(app).toContain("ko?'샷 영상 생성':'Shot generation'");
+  expect(media).toContain("ai: t('AI 생성', 'AI')");
+  for(const [provider,max] of [['magi',30],['seedance',30]]){
+    expect(providers[provider].max).toBe(max);
+    const make=duration=>buildMotion({provider,prompt:'x',duration,ratio:'16:9',audio:false});
+    expect(()=>make(3)).toThrow();expect(()=>make(4)).not.toThrow();expect(()=>make(max+1)).toThrow();
+  }
+  const section=html=>html.match(/<h2 id="generate">[\s\S]*?(?=<h2>)/)[0];
+  const [ko,en]=(await bothLangs('ai-video-editor')).map(section);
+  for(const part of ['<b>샷 기획</b>','<b>기획 수정</b>','<b>샷 편집</b>','<b>샷 영상 생성</b>','<b>요청 검토</b>','<b>유료 생성 1건 승인</b>','<b>AI 생성</b>','Seedance 2.5와 MAGI-2 모두 한 샷에 4~30초','이 시안의 화면비를 그대로','채팅과는 별도','전용 API 키','정확한 금액은 승인 화면에 나오지 않습니다','제공자에게 전송됩니다','OpenRouter'])expect(ko).toContain(part);
+  for(const part of ['<b>Shot planner</b>','<b>Edit plan</b>','<b>Shot editor</b>','<b>Generate shot</b>','<b>Review request</b>','<b>Approve 1 paid generation</b>','<b>AI</b>','4–30 seconds with either Seedance 2.5 or MAGI-2','keeps that still’s aspect ratio','separately from the chat','API key','does not show an exact price','sent to the provider','OpenRouter'])expect(en).toContain(part);
+  const [mcpKo,mcpEn]=await bothLangs('mcp-video-editing');
+  expect(mcpKo).toContain('이 일들과 결제는 MCP로 할 수 없습니다');
+  expect(mcpEn).toContain('None of these, nor any payment, can be started over MCP');
+  const llms=(await crawlerFile('/llms.txt',{})).body;
+  expect(llms).toContain('Shot generation (separate from the chat)');
+  expect(llms).toContain('Not available through the AI PD chat or MCP.');
+  // The version named in public is the one Studio sends by default.
+  expect(providers.seedance).toMatchObject({name:'Seedance 2.5',model:'dreamina-seedance-2-5-260628'});
+  for(const text of [...await bothLangs('ai-video-editor'),llms,(await crawlerFile('/llms-full.txt',{})).body]){
+    expect(text).toContain(providers.seedance.name);expect(text).not.toContain('Seedance 2.0');
+  }
+});
+it('shows how a style reaches the next video through the setting that really does it',async()=>{
+  const skills=await readFile(new URL('./src/SkillSettings.tsx',import.meta.url),'utf8');
+  expect(skills).toContain("t('제작 스타일 및 스킬','Production style & skills')");
+  expect(skills).toContain("t('내 계정 전체','My account')");
+  // Personal guidance reaches any project's brief, and a connection limited to some projects cannot read it.
+  const {catalog}=await import('./production-skills.mjs');
+  expect(catalog({personal:{rules:{dialogue:{guidance:'two lines'}}}}).find(s=>s.id==='dialogue').personal).toBe('two lines');
+  expect(await readFile(new URL('./project-tools.mjs',import.meta.url),'utf8')).toContain('Personal settings require an all-project connection');
+  for(const slug of ['ai-video-editor','shorts-editor','guides/ai-subtitle-editing']){
+    const [ko,en]=await bothLangs(slug);
+    expect(ko,slug).toContain('제작 스타일 및 스킬');expect(ko,slug).toContain('내 계정 전체');
+    expect(en,slug).toContain('Production style &amp; skills');expect(en,slug).toContain('My account');
+  }
+  const [ko,en]=await bothLangs('mcp-video-editing');
+  expect(ko).toContain('모든 프로젝트로 연결을 승인하세요');
+  expect(en).toContain('approve the connection for all projects');
+});
+it('puts the transcription flow before typing and importing on the caption guide',async()=>{
+  for(const html of await bothLangs('guides/ai-subtitle-editing')){
+    expect(html.indexOf('id="speech"')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="speech"')).toBeLessThan(html.indexOf('id="polish"'));
+    expect(html.indexOf('caption_direct')).toBeLessThan(html.indexOf('enable-local-projects'));
+  }
+});
+
+it('shot generation and Mac transcription are named in title, description and heading, and linked from the home, hub and about page',async()=>{
+  const about=await read('index.html');
+  const home=async lang=>{const {googleEntry}=await import('./google-entry.mjs');let html='';
+    await googleEntry('nekostudio.app',{NEKO_GOOGLE_CLIENT_ID:'test.apps.googleusercontent.com',NEKO_LOGIN_MASTER:'ca'.repeat(32)}).handle({req:{method:'GET',headers:{}},
+      res:{setHeader(){},getHeader(){}},url:new URL(lang==='en'?'/en/':'/','https://nekostudio.app'),send:(_,body)=>{html=body}});return html};
+  for(const [lang,slug,id,title,summary,heading] of [
+    ['ko','ai-video-editor','generate',/샷 영상 생성/,/Seedance 2\.5·MAGI-2/,/AI 샷 영상으로 생성/],
+    ['en','ai-video-editor','generate',/Shot Generation/,/Seedance 2\.5 or MAGI-2/,/Generate it with AI/],
+    ['ko','guides/ai-subtitle-editing','speech',/Mac 영상 대사 받아쓰기/,/Mac에서 .*대사를 받아쓰게/,/Mac에서 영상 대사를 받아써/],
+    ['en','guides/ai-subtitle-editing','speech',/Transcribe Video on a Mac/,/on your Mac transcribe/,/Transcribe video dialogue .*on a Mac/]]){
+    const prefix=lang==='en'?'en/':'',html=await read(prefix+slug+'.html');
+    expect(html.match(/<title>([^<]+)/)[1]).toMatch(title);
+    expect(meta(html,'name','description')).toMatch(summary);
+    expect(html.match(new RegExp('<h2 id="'+id+'">([^<]+)'))[1]).toMatch(heading);
+    const href='href="/'+prefix+slug+'#'+id+'"';
+    for(const [name,source] of [['home',await home(lang)],['hub',await read(prefix+'guides.html')],['about',aboutArticle(about,lang)]])expect(source,name+' '+href).toContain(href);
+  }
+});
+
+it('feature pages and guides show the work on the example cuts, say so, and ship every picture',async()=>{
+  const cuts=['hide','peek','paw','out'],accounts=await readFile(new URL('./accounts.mjs',import.meta.url),'utf8'),ignore=await readFile(new URL('../.dockerignore',import.meta.url),'utf8');
+  // Served from an allowlist, and copied into the image by name.
+  expect(accounts).toContain("['hide','peek','paw','out'].map(cut=>[`cut-${cut}.webp`,'image/webp'])");
+  expect(ignore).toContain('!web/public/site/cut-*.webp\n');
+  const size=Object.fromEntries(await Promise.all(cuts.map(async cut=>{
+    const bytes=await readFile(new URL('./public/site/cut-'+cut+'.webp',import.meta.url));
+    expect(bytes.toString('latin1',8,15)).toBe('WEBPVP8');
+    const extended=bytes[15]===0x58;
+    return [cut,extended?[bytes.readUIntLE(24,3)+1,bytes.readUIntLE(27,3)+1]:[bytes.readUInt16LE(26)&0x3fff,bytes.readUInt16LE(28)&0x3fff]];
+  })));
+  for(const page of sitePages.filter(p=>p.alternates&&p.file)){
+    const html=await read(page.file),figures=[...html.matchAll(/<figure class="show[\s\S]*?<\/figure>/g)].map(m=>m[0]);
+    expect(figures.length,page.path).toBeGreaterThan(0);
+    for(const figure of figures){
+      expect(figure.match(/<figcaption>([\s\S]*?)<\/figcaption>/)[1],page.path).toMatch(page.path.startsWith('/en/')?/example/:/예시/);
+      for(const [,cut,width,height] of figure.matchAll(/cut-(\w+)\.webp" width="(\d+)" height="(\d+)"/g))expect([+width,+height],page.path+' '+cut).toEqual(size[cut]);
+      if(page.path.startsWith('/en/'))expect(figure,page.path).not.toMatch(/[가-힣]/);
+    }
+  }
+  // The plain-text version has the words of the page, not the labels inside its pictures.
+  const full=(await crawlerFile('/llms-full.txt',{})).body;
+  expect(full).not.toMatch(/4\.6(초|s)|어, 차잤다|their you are/);
+  expect(full).toContain('원하는 구간을 세로 화면으로');
+});
+it('one stylesheet carries one wordmark, and motion only answers a pointer or a press',async()=>{
+  const css=await readFile(new URL('./public/site/studio.css',import.meta.url),'utf8'),js=await readFile(new URL('./public/site/site.js',import.meta.url),'utf8');
+  const wordmark=await readFile(new URL('./public/site/wordmark.svg',import.meta.url),'utf8');
+  expect(wordmark).toContain('<title>Neko Studio</title>');
+  expect(wordmark).toContain('viewBox="0 -715 6265 731"');
+  expect(wordmark).toMatch(/<path id="w-arch" d="M[^"]+Z"\s*\/>/);
+  expect(css).toMatch(/\.mark\{[^}]*background:var\(--ink\)/);
+  expect(css).toMatch(/\.home \.logo::before\{[^}]*background:var\(--ink\)/);
+  expect(css).not.toMatch(/\.home \.mark\{[^}]*background/);
+  expect(css).toContain("url('/site/wordmark.svg')");
+  expect(await readFile(new URL('./accounts.mjs',import.meta.url),'utf8')).toContain("'wordmark.svg':'image/svg+xml'");
+  // One size on wide screens and one per phone step, on .home alone: no page type sets its own.
+  expect(css.match(/\.home\{[^}]*font-size:\d+px/g).length).toBe(3);
+  expect(css).not.toMatch(/\.(login|docs|landing)[^{}]*\.home[^{}]*\{/);
+  expect(css).not.toMatch(/@keyframes|transition:all|animation:/);
+  expect(css).toContain('prefers-reduced-motion:reduce');
+  expect(js).not.toMatch(/IntersectionObserver|\.animate\(/);
 });

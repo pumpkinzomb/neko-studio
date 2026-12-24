@@ -2,9 +2,10 @@ import {useEffect,useState,useRef} from 'react';
 import {getAgentConfig} from './api';
 import type {PromptTarget} from './shotPlan';
 import {initPreviewVolume} from './previewVolume';
+import {shotModel} from '../shot-models.mjs';
 type Version={token:string;created:number;status:string;shot:string;kind:string;model:string;file?:string;prompt?:string;references?:{path:string}[];cost:number|null;usage?:number};
 type Job={kind?:string;token:string;status:string;provider:string;duration:number;ratio:string;shot:string;file?:string};
-type Ticket={ticket:string;model:string;host:string;resolution:string;signature:string};
+type Ticket={ticket:string;model:string;host:string;resolution:string;ratio:string;duration:number;audio:boolean;signature:string};
 type Props={session:string;shot?:string;provider:PromptTarget;prompt:string;duration:number;blocked:boolean;ko:boolean;references:import('./direction/references').ResolvedReference[]};
 export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,references}:Props){
  const t=(k:string,e:string)=>ko?k:e;
@@ -15,13 +16,16 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
  const [ticket,prepare]=useState<Ticket>(),[job,record]=useState<Job>(),[error,fail]=useState('');
  const [busy,wait]=useState(false),lock=useRef(false);
  const [check,recheck]=useState(0);
+ const [endpoint,routeTo]=useState('');
  const [keyState,keyStatus]=useState<'checking'|'missing'|'ready'|'offline'>('checking');
  useEffect(()=>{
    if(!session)return;
    let current=true;
    keyStatus('checking');
    getAgentConfig().then(config=>{
-     if(current)keyStatus(config.motion?.[provider]?.configured===true?'ready':config.motion?.[provider]?.configured===false?'missing':'offline');
+     if(!current)return;
+     routeTo(config.motion?.seedance?.endpoint??'');
+     keyStatus(config.motion?.[provider]?.configured===true?'ready':config.motion?.[provider]?.configured===false?'missing':'offline');
    }).catch(()=>{if(current)keyStatus('offline')});
    const refresh=()=>recheck(x=>x+1);
    window.addEventListener('focus',refresh);
@@ -39,7 +43,7 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
  const readyFrame=!linked||!!(supported&&frame);
  const src=(path:string)=>'/api/artifact?session='+encodeURIComponent(session)+'&path='+encodeURIComponent(path);
  const quote=ticket?.signature===signature?ticket:undefined;
- const max=provider==='magi'?30:15;
+ const {name,max}=shotModel(provider,endpoint);
  const valid=duration>=4&&duration<=max&&Number.isInteger(duration);
  const pending=job?.status==='pending',uncertain=job?.status==='uncertain';
  async function call(action:string,restore?:string){
@@ -90,7 +94,7 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
  },[pending,job,busy,error]);
  if(!session)return <small>{t('프로젝트를 먼저 열어 주세요.','Open a project to generate video.')}</small>;
  return <section className="motion-box">
-   <strong>{t('샷 영상 생성','Generate shot')} · {provider==='magi'?'MAGI-2':'Seedance 2.0'}</strong>
+   <strong>{t('샷 영상 생성','Generate shot')} · {name}</strong>
    <div><select aria-label={t('화면비','Aspect ratio')} value={ratio} onChange={e=>aspect(e.target.value)}>{['16:9','9:16','1:1'].map(r=><option key={r}>{r}</option>)}</select>
    <label><input type="checkbox" checked={audio} onChange={e=>sound(e.target.checked)}/>{t('생성 음향','Generated audio')}</label></div>
    <small>{duration}s · {!linked?t('텍스트만 전송','Text only'):t('참조 '+refs.length+'장 → 키프레임 → 영상',refs.length+' references → Keyframe → Video')}</small>
@@ -155,7 +159,7 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
     {keyState!=='checking'&&<button type="button" className="planner-button" onClick={()=>recheck(x=>x+1)}>{t('다시 확인','Recheck')}</button>}
    </div>}
    {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy||!readyFrame} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
-   {quote&&keyState==='ready'&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {ratio} · {duration}s</small>
+   {quote&&keyState==='ready'&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {quote.ratio==='adaptive'?t('첫 프레임 비율 그대로 (adaptive)','First frame’s ratio (adaptive)'):quote.ratio} · {quote.duration}s · {quote.audio?t('음향 포함','With audio'):t('무음','Silent')}</small>
     <pre>{prompt}</pre><strong>{t('비용 미확정 · 개인 API 키로 제공사가 직접 과금합니다.','Price unknown · provider bills your API key directly.')}</strong>
     <button type="button" className="planner-button is-primary" disabled={busy||blocked||!readyFrame} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
     <button type="button" disabled={busy} className="planner-button" onClick={()=>prepare(undefined)}>{t('취소','Cancel')}</button></>}

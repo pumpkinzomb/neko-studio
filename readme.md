@@ -7,7 +7,7 @@ An AI video production workspace for short films, animation, and commercials, bu
 - Preview and copy prompts for MAGI and Seedance. Previewing prompts does not generate or purchase video.
 - Switch between English and Korean in the web interface.
 
-See the [web setup guide](web/README.md) for local development. Keep provider keys and private production assets outside version control.
+See the [web setup guide](web/README.md) for local development. For who does what, data flow, limits and code links per feature, see the [internal feature map](docs/feature-map.ko.md) (Korean). Keep provider keys and private production assets outside version control.
 
 Neko Studio retains the [MIT license](LICENSE) and the original ViMax documentation below. Upstream commands and model examples refer to ViMax.
 
