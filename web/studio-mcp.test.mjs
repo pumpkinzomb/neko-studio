@@ -262,7 +262,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(init.json.result).toMatchObject({protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'neko-studio'}});
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).toEqual(['source_read', 'design_read', 'reference_compare', 'benchmark_read', 'skill_proposals', 'edit_compare', 'visual_search', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
+    expect(readTools).toEqual(['source_read', 'design_read', 'reference_compare', 'benchmark_read', 'skill_proposals', 'edit_compare', 'work_trace', 'visual_search', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
       'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'visual_board_read', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(readTools).not.toContain('source_record');
@@ -341,7 +341,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
     visual_search:'read readOnly - idempotent openWorld',
     source_read:'read readOnly - idempotent -',source_record:'edit - - - -',
-    edit_compare:'read readOnly - idempotent -',edit_review:'edit - - - -',
+    work_trace:'read readOnly - idempotent -',edit_compare:'read readOnly - idempotent -',edit_review:'edit - - - -',
     media_evidence:'read readOnly - idempotent -',viewer_packet:'read readOnly - idempotent -',design_read:'read readOnly - idempotent -',design_save:'edit - - - -',
     reference_compare:'read readOnly - idempotent -',benchmark_read:'read readOnly - idempotent -',benchmark_record:'edit - - - -',skill_proposals:'read readOnly - idempotent -',
     project_source_register:'edit - - idempotent -',

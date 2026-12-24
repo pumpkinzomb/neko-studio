@@ -344,7 +344,7 @@ it('freezes the blind viewer before the intent enters the turn',async()=>{
   expect(JSON.stringify(model.requests[1].body.messages)).not.toContain('secret');
   expect(JSON.stringify(model.requests[2].body.messages.at(-1))).toContain('secret joke');
   expect(stores.edits('review').read('p1').data.viewers).toMatchObject([{basis:'caption_timing',isolation:'separate_context',observations}]);
-  expect(turn.messages[1].meta.reviews).toEqual([{role:'editor',reply:'0ms: greeting',used:[],basis:'blind_caption_timing',degraded:'no_media_access'}]);
+  expect(turn.messages[1].meta.reviews).toEqual([{role:'editor',reply:'0ms: greeting',used:[],revision:1,basis:'blind_caption_timing',degraded:'no_media_access'}]);
   expect(turn.revision).toBe(1);
  }finally{stores.close()}
 });
@@ -354,7 +354,7 @@ it('consults one requested specialist once and never dispatches their actions',a
   const model=scriptedModel([consult,{reply:'layout',used:['invented'],actions:[{tool:'timeline_edit'}]},consult,{reply:'result',actions:[]}]);
   const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
   const turn=await chat.runTurn('p1','review typography',{revision:1});
-  expect(turn.messages[1].meta.reviews).toEqual([{role:'designer',reply:'layout',used:[]}]);
+  expect(turn.messages[1].meta.reviews).toEqual([{role:'designer',reply:'layout',used:[],revision:1,basis:'timeline_static',degraded:'no_media_access'}]);
   expect(model.requests).toHaveLength(4);
   expect(turn.revision).toBe(1);
 });

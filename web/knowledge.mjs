@@ -83,6 +83,12 @@ export function chunkText(text, {size = CHUNK_CHARS, overlap = CHUNK_OVERLAP} = 
   return chunks.filter((c) => c.length >= 2);
 }
 
+/** Asked words found in a passage. None with a vector hit means related by meaning only: read it before citing it. */
+export function matchedTerms(query, text) {
+  const body = text.toLowerCase();
+  return [...new Set(query.toLowerCase().split(/[\s,.;:!?"'()[\]{}]+/).filter((t) => t.length >= 2 && body.includes(t)))].slice(0, 6);
+}
+
 const trimUrl = (base) => String(base).replace(/\/+$/, '');
 async function postJson(fetchImpl, url, apiKey, body, timeoutMs, signal) {
   const response = await fetchImpl(url, {method: 'POST', redirect: 'error',
@@ -219,6 +225,8 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
         } catch { /* A failing reranker keeps the vector order. */ }
       }
       return {mode, results: candidates.slice(0, limit).map(({text, source, name, score, meta}) => ({text, source, name, score: Math.round(score * 1000) / 1000,
+        // Where the passage is in its file, and which asked words it really holds.
+        ...(source === 'file' && Number.isSafeInteger(meta?.part) ? {part: meta.part} : {}), matched: matchedTerms(q, text),
         ...(source === 'conversation' && meta ? {messages: [meta.firstId, meta.lastId]} : {})}))};
     },
 

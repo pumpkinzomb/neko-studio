@@ -1,6 +1,6 @@
 # Visual benchmarks
 
-Use the visual skill through skills_resolve or chat. For a precise film, channel or campaign use the client's authorized search. For generic location, casting, lighting and product leads, visual_search({project_id,subject:"laundromat",detail:"night"}) queries Wikimedia Commons with enumerated terms. No project text goes to Commons. Preview URLs may go to the configured chat provider. Follow the source link to check relevance and rights. Discovery is not validation or permission to reuse.
+Use the visual skill through skills_resolve or chat. For a precise film, channel or campaign use the client's authorized search. For generic location, casting, lighting and product leads, visual_search({project_id,subject:"laundromat",detail:"night"}) queries Wikimedia Commons with enumerated terms. Add also, medium, era or page to vary a search; a search with three or more terms that finds nothing is tried once more with the first two and marked broadened. No project text goes to Commons. Preview URLs may go to the configured chat provider. Follow the source link to check relevance and rights. Discovery is not validation or permission to reuse.
 
 A blind edit stays source-only until the draft is frozen. For a normal brief, keep source URL/ID, time or frame, observation, adaptation, and the change to check. Capture comparisons against the actual output revision. A text-only response, candidate choice or stale review is not approval.
 
