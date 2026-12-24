@@ -8,8 +8,8 @@
 ## 연결과 권한
 - 렌더러는 MCP 브리지와 같은 OAuth 2.1(PKCE S256, DCR, 루프백 콜백, 회전 refresh token)으로 연결한다.
   요청 scope는 `render` 하나다. 동의 화면은 렌더 전용 문구를 보여 준다.
-- `render` grant는 `read`/`edit`와 섞을 수 없다. 렌더 grant로 `/mcp`를 부르면 `insufficient_scope`(403),
-  `read`/`edit` grant로 렌더 API를 부르면 403이다. 수동 토큰은 렌더 scope를 받을 수 없다.
+- `render` grant는 다른 scope와 섞을 수 없다. 렌더 grant로 `/mcp`를 부르면 `insufficient_scope`(403),
+  에이전트 grant로 렌더 API를 부르면 403이다. 수동 토큰은 렌더 scope를 받을 수 없다.
 - 토큰은 기존 `mcp_tokens`에 SHA-256 해시만 저장한다. 기기는 설정 › MCP 연결에 "렌더 PC"로 보이고 거기서 해제한다.
   해제하면 다음 요청부터 401이고, 잡고 있던 작업은 임대가 끝나면 큐로 돌아간다.
 

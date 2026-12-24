@@ -47,7 +47,7 @@ async function studio(){
    if(!body)return reply(200,await stores.pdMemory().read(id));
    try{return reply(200,await stores.pdMemory().change(id,body))}catch(e){return reply(e.statusCode??500,{code:e.code})}
   }
-  const {session,...args}=body??{},call=(name,a)=>tools.call(name,{...a,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio',author:'Studio'});
+  const {session,...args}=body??{},call=(name,a)=>tools.call(name,{...a,project_id:id},{source:'studio',author:'Studio'});
   const result=await (body?call('edit_review',args):call('edit_compare',{}));
   return reply({conflict:409,busy:409,not_found:404,invalid:400,forbidden:400,unavailable:422,failed:422}[result.status]??200,result);
  });
@@ -123,7 +123,7 @@ pg('links nothing but a full render of the cut that is saved and on screen',asyn
   expect(await link('cut-new.mp4',draftAt(2),foreign)).toEqual({problem:'different'});
   await s.stores.pdMemory().change('p1',{type:'settings',revision:(await s.memory()).revision,channel:'',paused:true});
   expect(await link('cut-new.mp4')).toEqual({problem:'paused'});
-  const pd=await s.tools.call('edit_review',{project_id:'p1',action:'print_attach',review_revision:0,revision:2,memory_revision:1,name:'cut-new.mp4'},{projects:['p1'],scopes:['read','edit'],source:'pd'});
+  const pd=await s.tools.call('edit_review',{project_id:'p1',action:'print_attach',review_revision:0,revision:2,memory_revision:1,name:'cut-new.mp4'},{source:'pd'});
   expect(pd.status).toBe('forbidden');
  }finally{await s.done()}
 },20000);

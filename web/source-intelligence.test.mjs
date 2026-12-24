@@ -58,7 +58,7 @@ function setup(){
     read:async id=>db.get(scope+id)??{revision:0,data:{}},
     save:async(id,revision,data)=>{const row={revision:revision+1,data};db.set(scope+id,row);return row;}
   })}});
- const call=(name,args={},source='mcp',scopes=['read','edit'])=>tools.call(name,{project_id:'p',...args},{scopes,source,projects:['p','q']});
+ const call=(name,args={},source='mcp')=>tools.call(name,{project_id:'p',...args},{source});
  return {db,call,save:(items,revision=0)=>call('source_record',{revision,items})};
 }
 it('links context beyond the trim and reuses one observation in different concepts',async()=>{
@@ -74,12 +74,11 @@ it('links context beyond the trim and reuses one observation in different concep
  expect(await save([{...response,text:'웃는 표정'}],1)).toMatchObject({revision:2});
  expect(await call('source_read',{kind:'concept'})).toMatchObject({total:2});
 });
-it('rejects invalid references, unregistered media, empty ranges and read-only writes',async()=>{
+it('rejects invalid references, unregistered media and empty ranges',async()=>{
  const {call,save}=setup();
  for(const x of [concept,{...observation,end_ms:0},{...observation,source_id:'local/'+'f'.repeat(64)+'.mp4'},
   {...concept,refs:['story']},{...observation,refs:[]},{...observation,path:'/tmp'}]){
    expect(await save([x])).toMatchObject({status:'invalid'});
  }
- expect(await call('source_record',{revision:0,items:[observation]},'mcp',['read'])).toMatchObject({status:'forbidden'});
  expect(await call('source_read')).toMatchObject({revision:0,total:0});
 });

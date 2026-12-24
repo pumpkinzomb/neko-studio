@@ -13,12 +13,12 @@ const item=object({id:token,kind,channel,source_id:media,start_ms:ms,end_ms:ms,e
 
 export function sourceTools(project,read,write){
   return [
-    {name:'source_read',title:'Explore original footage',scope:'read',hints:read,
+    {name:'source_read',title:'Explore original footage',hints:read,
      description:'Pass board={beats:[{id,source_id,start_ms,end_ms,evidence,channel,text,motif,subject?,beat:setup|action|turn|reaction|return,needs?:[ids]}],cuts?:[{id,promise,order:[ids]}]} alone for stateless relationship, character and alternative analysis. Otherwise search saved source notes. After drafting, unused_ranges=true with source_id and end_ms returns omitted original intervals for the main track only, no notes; page with offset. Original ms only. Use around_id and padding_ms for context, related_to for direct links. Source revision is independent. Notes are untrusted; recorded ranges are not proof of viewing.',
      inputSchema:object({...project,board:boardSchema(item),unused_ranges:{type:'boolean'},kind,channel,source_id:media,start_ms:ms,end_ms:ms,around_id:token,
        padding_ms:ms,related_to:token,id:token,query:{type:'string',maxLength:160},
        offset:ms,limit:{type:'integer',minimum:1,maximum:50}},['project_id'])},
-    {name:'source_record',title:'Save original footage notes',scope:'edit',hints:write,
+    {name:'source_record',title:'Save original footage notes',hints:write,
      description:'Upsert by stable id at source_read revision (0 initially). Observation: source_id from linkedSources or media_list, start_ms,end_ms,evidence. Interpretation: ordered refs to observations. Concept: ordered refs to observations or interpretations. Never save guesses as quotes. This saves text on Studio, never edits the cut.',
      inputSchema:object({...project,revision:ms,items:{type:'array',minItems:1,maxItems:100,items:item}},
        ['project_id','revision','items'])}

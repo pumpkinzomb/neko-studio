@@ -8,10 +8,11 @@
 // and revokes the whole grant (both access and refresh tokens).
 import {createHash} from 'node:crypto';
 
-export const MCP_SCOPES = ['read', 'edit', 'render'];
-export const GRANTABLE_SCOPES = ['read', 'edit'];
-// A render device (integrations/neko-studio-renderer) holds `render` alone: it
-// pulls render jobs and never sees MCP tools, and read/edit grants never pull jobs.
+// Two kinds of connection. An agent can use every project tool in all of the account's projects.
+// A render device (integrations/neko-studio-renderer) holds `render` alone: it pulls render jobs
+// and never sees MCP tools, and agents never pull jobs.
+// Agents keep the scope names OAuth clients and installed bridges already ask for and store.
+export const AGENT_SCOPES = ['read', 'edit'];
 export const RENDER_SCOPE = 'render';
 export const isRenderGrant = (grant) => grant?.scopes?.length === 1 && grant.scopes[0] === RENDER_SCOPE;
 // Per grant type. OAuth clients refresh on their own, so their access tokens
@@ -24,8 +25,6 @@ export const TOKEN_TTL_MS = {
 };
 export const CODE_TTL_MS = 5 * 60_000;
 export const MAX_ACTIVE_GRANTS = 50;
-export const MAX_PROJECTS = 100;
-const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 
 export const hashSecret = (value) => createHash('sha256').update(value).digest('hex');
 const invalid = (message) => Object.assign(new Error(message), {statusCode: 400, code: 'MCP_GRANT_INVALID'});
@@ -38,19 +37,9 @@ export function summarizeUserAgent(ua) {
   return text.split(' ').slice(0, 2).join(' ').slice(0, 80);
 }
 
-/** Normalizes scopes and an optional project allowlist. Throws 400. */
-export function checkAccess({scopes, projects = null}) {
-  if (!Array.isArray(scopes) || scopes.some((s) => !MCP_SCOPES.includes(s))) throw invalid('Invalid scopes.');
-  if (scopes.includes(RENDER_SCOPE)) {
-    if (scopes.some((s) => s !== RENDER_SCOPE) || projects !== null) throw invalid('The render scope cannot be combined.');
-    return {scopes: [RENDER_SCOPE], projects: null};
-  }
-  const granted = GRANTABLE_SCOPES.filter((s) => scopes.includes(s));
-  if (!granted.includes('read')) throw invalid('The read scope is required.');
-  if (projects !== null) {
-    if (!Array.isArray(projects) || !projects.length || projects.length > MAX_PROJECTS ||
-        projects.some((p) => typeof p !== 'string' || !PROJECT_ID.test(p))) throw invalid('Invalid project list.');
-    projects = [...new Set(projects)];
-  }
-  return {scopes: granted, projects};
+/** The scopes a connection holds: `render` when it asked for exactly that, else the agent scopes. Throws 400 on a mix. */
+export function connectionScopes(scopes) {
+  if (!scopes.includes(RENDER_SCOPE)) return AGENT_SCOPES;
+  if (scopes.length > 1) throw invalid('The render scope cannot be combined.');
+  return [RENDER_SCOPE];
 }

@@ -18,19 +18,21 @@ const HOUR = 3600_000, DAY = 24 * HOUR;
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-it('explains media access and destructive editing on the MCP consent screen without changing the requested scope', async () => {
+it('explains media access and destructive editing on the MCP consent screen, the same for every requested scope', async () => {
   const secretKey = randomBytes(32);
   const clientId = createClientIds(secretKey).issue({name:'Test editor', redirectUris:[REDIRECT], issuedAt:Date.now()});
-  const oauth = createOAuth({secretKey, listProjects:async () => []});
-  for (const scope of ['read', 'read edit', '']) {
+  const oauth = createOAuth({secretKey});
+  for (const scope of ['read', 'edit', 'read edit', '']) {
     const url = new URL('/oauth/authorize', ORIGIN);
     url.search = new URLSearchParams({client_id:clientId, redirect_uri:REDIRECT, response_type:'code',
       code_challenge_method:'S256', code_challenge:pkceChallenge(verifierFor()), scope}).toString();
     let html = '';
     await oauth.authorize({method:'GET'}, {writeHead:code=>expect(code).toBe(200), end:body=>{html=body}}, url, {accountId:'test'});
     for (const label of ['컷 추가·삭제', '서버 미디어', 'add or remove clips', 'save plans and thumbnails']) expect(html).toContain(label);
-    expect(html.includes('name="grant_edit" value="1" checked')).toBe(scope !== 'read');
-    expect(html).toContain('name="project_mode" value="all" checked');
+    expect(html).toContain('모든 Studio 프로젝트를 읽고 편집');
+    expect(html).toContain('read and edit all Studio projects');
+    // Nothing to choose but the decision.
+    expect([...html.matchAll(/<(?:input|button)[^>]* name="([^"]+)"/g)].map((m) => m[1]).filter((n) => !url.searchParams.has(n))).toEqual(['csrf', 'decision', 'decision']);
   }
 });
 
@@ -96,8 +98,8 @@ function authorizeQuery(clientId, challenge, extra = {}) {
 }
 
 /** Opens consent as the signed-in user. Returns the query params and the page's CSRF token. */
-async function consent(call, clientId, verifier) {
-  const query = authorizeQuery(clientId, pkceChallenge(verifier));
+async function consent(call, clientId, verifier, extra) {
+  const query = authorizeQuery(clientId, pkceChallenge(verifier), extra);
   const page = await call(query, {headers: signedIn});
   expect(page.status).toBe(200);
   return {page, params: new URL(query, ORIGIN).searchParams, csrf: /name="csrf" value="([a-f0-9]{64})"/.exec(page.text)[1]};
@@ -105,10 +107,10 @@ async function consent(call, clientId, verifier) {
 const decide = (call, params, fields, headers = consentHeaders) =>
   call('/oauth/authorize', {method: 'POST', form: new URLSearchParams([...params, ...fields]), headers});
 
-/** Approves with edit access for all projects and returns the redirect URL. */
+/** Approves and returns the redirect URL. */
 async function approve(call, clientId, verifier) {
   const {params, csrf} = await consent(call, clientId, verifier);
-  const res = await decide(call, params, [['csrf', csrf], ['decision', 'allow'], ['grant_edit', '1']]);
+  const res = await decide(call, params, [['csrf', csrf], ['decision', 'allow']]);
   expect(res.status).toBe(303);
   return new URL(res.headers.get('location'));
 }
@@ -201,7 +203,7 @@ describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
     const init = await call('/mcp', {method: 'POST', token: tokens.json.access_token, body: rpc(1, 'initialize', {protocolVersion: '2025-11-25', clientInfo: {name: 'claude-code'}})});
     expect(init.json.result.serverInfo.name).toBe('neko-studio');
     const [device] = await devices(call);
-    expect(device).toMatchObject({clientName: 'Claude Code', mcpClientName: 'claude-code', source: 'oauth', status: 'active', scopes: ['read', 'edit'], projects: null});
+    expect(device).toMatchObject({clientName: 'Claude Code', mcpClientName: 'claude-code', source: 'oauth', status: 'active', scopes: ['read', 'edit']});
     expect(device.accessExpiresAt - device.createdAt).toBe(HOUR);
     expect(device.refreshExpiresAt - device.createdAt).toBe(30 * DAY);
   });
@@ -255,13 +257,12 @@ describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
     }
   });
 
-  it('protects the consent POST with origin and CSRF checks, and supports deny and project allowlists', async () => {
+  it('protects the consent POST with origin and CSRF checks, and supports deny', async () => {
     const {call} = await setup();
     const clientId = await register(call);
     const verifier = verifierFor();
     const {page, params, csrf} = await consent(call, clientId, verifier);
     expect(page.text).toContain('127.0.0.1:33418');
-    expect(page.text).toContain('&lt;b&gt;Two&lt;/b&gt;');
     for (const label of ['컷 추가·삭제', '서버 미디어', 'add or remove clips', 'save plans and thumbnails']) expect(page.text).toContain(label);
     expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     expect((await decide(call, params, [['decision', 'allow']])).status).toBe(403);
@@ -270,16 +271,27 @@ describe.skipIf(!testDatabaseUrl)('authorization code flow', () => {
     expect((await decide(call, params, [['csrf', csrf], ['decision', 'allow']], {origin: ORIGIN})).status).toBe(401);
     const denied = await decide(call, params, [['csrf', csrf], ['decision', 'deny']]);
     expect(new URL(denied.headers.get('location')).searchParams.get('error')).toBe('access_denied');
+  });
 
-    const allowed = await decide(call, params, [['csrf', csrf], ['decision', 'allow'], ['project_mode', 'selected'], ['project', 'p1'], ['project', 'ghost']]);
-    const tokens = await exchange(call, clientId, new URL(allowed.headers.get('location')).searchParams.get('code'), verifier);
-    expect(tokens.json.scope).toBe('read');
-    const projects = await call('/mcp', {method: 'POST', token: tokens.json.access_token, body: rpc(2, 'tools/call', {name: 'projects_list', arguments: {}})});
-    expect(projects.json.result.structuredContent.projects.map((p) => p.id)).toEqual(['p1']);
-    const edit = await call('/mcp', {method: 'POST', token: tokens.json.access_token, body: rpc(3, 'tools/call', {name: 'timeline_edit', arguments: {}})});
-    expect(edit.status).toBe(403);
-    expect(edit.headers.get('www-authenticate')).toContain('error="insufficient_scope"');
-    expect((await devices(call))[0]).toMatchObject({scopes: ['read'], projects: ['p1']});
+  it('gives an app full agent access whichever scopes it asks for, now and after a refresh', async () => {
+    const {call, pg} = await setup();
+    const clientId = await register(call);
+    for (const [n, scope] of ['read', 'edit', 'read edit', ''].entries()) {
+      const verifier = verifierFor();
+      const {params, csrf} = await consent(call, clientId, verifier, {scope});
+      // Fields the page does not have change nothing.
+      const allowed = await decide(call, params, [['csrf', csrf], ['decision', 'allow'], ...(n ? [] : [['project_mode', 'selected'], ['project', 'p1']])]);
+      const tokens = await exchange(call, clientId, new URL(allowed.headers.get('location')).searchParams.get('code'), verifier);
+      expect(tokens.json.scope).toBe('read edit');
+      const use = async (token, name, args) => (await call('/mcp', {method: 'POST', token, body: rpc(2, 'tools/call', {name, arguments: args})})).json.result.structuredContent;
+      expect((await use(tokens.json.access_token, 'projects_list', {})).projects.map((p) => p.id)).toEqual(['p1', 'p2']);
+      expect(await use(tokens.json.access_token, 'timeline_edit', {project_id: 'p1', revision: 2 * n + 1, operation: 'title', text: 'a' + n})).toMatchObject({status: 'saved'});
+      // An older stored string refreshes into the same access.
+      await pg.db.query('UPDATE mcp_grants SET scopes = $1', ['["read"]']);
+      const next = await refresh(call, clientId, tokens.json.refresh_token);
+      expect(next.json.scope).toBe('read edit');
+      expect(await use(next.json.access_token, 'timeline_edit', {project_id: 'p1', revision: 2 * n + 2, operation: 'title', text: 'b' + n})).toMatchObject({status: 'saved'});
+    }
   });
 });
 
@@ -362,8 +374,8 @@ describe.skipIf(!testDatabaseUrl)('manual connections and storage', () => {
   it('issues a 7-day access + 30-day refresh pair once, refreshable at the token endpoint, storing only hashes', async () => {
     const {call, pg, clock} = await setup();
     expect(TOKEN_TTL_MS.manual).toEqual({access: 7 * DAY, refresh: 30 * DAY});
-    expect((await call('/api/mcp-connections', {method: 'POST', body: {name: 'x', scopes: ['read']}})).status).toBe(403);
-    const made = await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: {name: 'Neko Agent', scopes: ['read', 'edit']}});
+    expect((await call('/api/mcp-connections', {method: 'POST', body: {name: 'x'}})).status).toBe(403);
+    const made = await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: {name: 'Neko Agent'}});
     expect(made.status).toBe(201);
     expect(made.json).toMatchObject({clientId: 'manual', endpoint: ORIGIN + '/mcp', tokenEndpoint: ORIGIN + '/oauth/token',
       expires_in: 7 * 86400, refresh_expires_in: 30 * 86400, device: {source: 'manual', clientName: 'Neko Agent', status: 'active'}});
@@ -382,7 +394,7 @@ describe.skipIf(!testDatabaseUrl)('manual connections and storage', () => {
     expect((await call('/api/mcp-connections')).text).not.toContain(made.json.access_token);
     const dump = JSON.stringify((await pg.db.query('SELECT * FROM mcp_tokens')).rows) + JSON.stringify((await pg.db.query('SELECT * FROM mcp_codes')).rows);
     for (const t of [made.json.refresh_token, next.json.access_token, next.json.refresh_token]) expect(dump).not.toContain(t.slice(4));
-    for (const bad of [{name: '', scopes: ['read']}, {name: 'x', scopes: ['edit']}, {name: 'x', scopes: ['read'], projects: ['../x']}, {name: 'x', scopes: ['read'], extra: 1}])
+    for (const bad of [{}, {name: ''}, {name: 'x', projects: ['p1']}, {name: 'x', scopes: ['read']}, {name: 'x', extra: 1}])
       expect((await call('/api/mcp-connections', {method: 'POST', headers: {origin: ORIGIN}, body: bad})).status).toBe(400);
   });
 
@@ -417,15 +429,12 @@ describe.skipIf(!testDatabaseUrl)('render devices', () => {
     expect(page.status).toBe(200);
     expect(page.text).toContain('렌더 PC 연결 승인');
     expect(page.text).toContain('Approve render PC');
-    expect(page.text).not.toContain('name="grant_edit"');
-    expect(page.text).not.toContain('name="project"');
     const csrf = /name="csrf" value="([a-f0-9]{64})"/.exec(page.text)[1];
-    // Edit and a project list in the form are ignored for a render request.
-    const res = await decide(call, new URL(query, ORIGIN).searchParams, [['csrf', csrf], ['decision', 'allow'], ['grant_edit', '1'], ['project_mode', 'selected'], ['project', 'p1']]);
+    const res = await decide(call, new URL(query, ORIGIN).searchParams, [['csrf', csrf], ['decision', 'allow']]);
     expect(res.status).toBe(303);
     const tokens = await exchange(call, clientId, new URL(res.headers.get('location')).searchParams.get('code'), verifier);
     expect(tokens.json.scope).toBe('render');
-    expect((await devices(call)).find((d) => d.clientName === 'Neko Studio Renderer')).toMatchObject({scopes: ['render'], projects: null});
+    expect((await devices(call)).find((d) => d.clientName === 'Neko Studio Renderer')).toMatchObject({scopes: ['render']});
     const mcp = await list(call, tokens.json.access_token);
     expect(mcp.status).toBe(403);
     expect(mcp.headers.get('www-authenticate')).toContain('error="insufficient_scope"');

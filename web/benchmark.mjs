@@ -16,10 +16,10 @@ const entry=(mediaId,sourceId)=>object({role:{type:'string',enum:roles},name:{ty
   effort:text(120,'Budget: rounds, time or tools.'),skills:text(200,'Skill versions or set.')},['brief','source_ids','agent','effort','skills'])},['role','conditions']);
 export function benchmarkTools(project,read,write,mediaId,sourceId){
  return [
-  {name:'benchmark_read',title:'Read blind benchmarks',scope:'read',hints:read,
+  {name:'benchmark_read',title:'Read blind benchmarks',hints:read,
    description:'List blind comparisons. Until a run is revealed only its state is shown, never which file is which. Results are for evaluation only: not lessons, preferences or approval.',
    inputSchema:object({...project,run_id:benchmarkId},['project_id'])},
-  {name:'benchmark_record',title:'Run a blind benchmark',scope:'edit',hints:write,
+  {name:'benchmark_record',title:'Run a blind benchmark',hints:write,
    description:'At the revision from benchmark_read (0 when none). create: two entries, each a server export (name) or project video (media_id) with its conditions, and varied = the one condition under test. To compare alternate cuts use varied=approach with the same nonempty source_ids, brief, agent, effort and skills, and a different approach on each side. Use prior for different footage. before/after must match in every other condition and in output format. Roles reference (someone else\'s edit) and prior (an earlier weak version) are allowed for evaluation, but are marked not comparable. '+
     'judge: run_id, packets from viewer_packet(run_id,label) for BOTH labels over the same windows (their frames then sit at the same times), and votes {criterion, choice x|y|even|cannot_tell, seen:[{label,start_ms,end_ms,text}]}. Judge in a fresh context that knows neither the files nor the task. For each verdict except cannot_tell, cite a sampled moment from each label. Sound cannot be judged from levels. '+
     'reveal: ends judging and shows which was which. remove: run_id.',

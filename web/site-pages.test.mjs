@@ -476,8 +476,8 @@ it('offers transcription only through the Mac bridge, with its conditions and wh
   const [ko,en]=await bothLangs('guides/ai-subtitle-editing');
   const section=html=>html.match(/<h2 id="speech">[\s\S]*?(?=<h2>)/)[0];
   for(const html of [section(ko),section(en)])for(const part of ['Mac','uv','Python 3.12','FFmpeg','Whisper','enable-local-projects','local_screening','timeline_edit','caption_direct'])expect(html).toContain(part);
-  for(const part of ['원격 MCP 주소만으로는 쓸 수 없습니다','편집 권한','<b>이 PC에서 연결</b>','서버에 업로드한 클립에는 쓸 수 없습니다','인식 결과는 초안','원본 영상은 업로드되지 않습니다','받아쓴 글은 연결한 에이전트에 전달'])expect(section(ko)).toContain(part);
-  for(const part of ['the remote MCP address alone cannot do this','Edit access','<b>Link from this PC</b>','Clips uploaded to the server are not supported','The result is a draft','the original video is not uploaded','The transcript goes to your connected agent'])expect(section(en)).toContain(part);
+  for(const part of ['원격 MCP 주소만으로는 쓸 수 없습니다','<b>이 PC에서 연결</b>','서버에 업로드한 클립에는 쓸 수 없습니다','인식 결과는 초안','원본 영상은 업로드되지 않습니다','받아쓴 글은 연결한 에이전트에 전달'])expect(section(ko)).toContain(part);
+  for(const part of ['the remote MCP address alone cannot do this','<b>Link from this PC</b>','Clips uploaded to the server are not supported','The result is a draft','the original video is not uploaded','The transcript goes to your connected agent'])expect(section(en)).toContain(part);
   // No page may still deny it outright, or promise it without the Mac condition.
   for(const page of sitePages.filter(p=>p.file)){
     const html=await read(page.file);
@@ -496,15 +496,14 @@ it('describes both caption import timings and the real caption styles',async()=>
   for(const [k,e] of [['대사','Dialogue'],['강조','Emphasis'],['보조','Aside']])expect(track).toContain("t('"+k+"','"+e+"')");
   for(const page of sitePages.filter(p=>p.file))expect(await read(page.file),page.path).not.toMatch(/4가지 (자막 )?스타일|four (caption )?(looks|styles)/);
 });
-it('says Edit may be pre-ticked and all projects is the default on the approval page',async()=>{
+it('says an approved MCP connection reads and edits every project, with nothing to choose',async()=>{
   const oauth=await readFile(new URL('./oauth.mjs',import.meta.url),'utf8');
-  expect(oauth).toContain("requested.includes('edit') || !requested.length");
-  expect(oauth).toContain('name="project_mode" value="all" checked');
+  expect(oauth).toContain('모든 Studio 프로젝트를 읽고 편집');
   for(const slug of ['mcp-video-editing','guides/claude-video-editing','guides/codex-cursor-video-editing']){
     const [ko,en]=await bothLangs(slug);
-    expect(ko,slug).toMatch(/미리 체크되어 있을 수 있/);expect(ko,slug).toMatch(/기본값은 모든 프로젝트/);
-    expect(en,slug).toMatch(/may already be ticked/);expect(en,slug).toContain('All projects is the default');
-    expect(ko+en,slug).not.toMatch(/체크할 때만|체크해야만|only if you tick/);
+    expect(ko,slug).toContain('내 모든 프로젝트를 읽고 편집할 수 있습니다');
+    expect(en,slug).toContain('can read and edit all your projects');
+    expect(ko+en,slug).not.toMatch(/체크|프로젝트 범위|선택한 프로젝트만|읽기만|ticked|project scope|selected projects|Read only/);
   }
 });
 it('limits channel upload to planned projects and discloses what MCP and deletion leave behind',async()=>{
@@ -570,18 +569,14 @@ it('shows how a style reaches the next video through the setting that really doe
   const skills=await readFile(new URL('./src/SkillSettings.tsx',import.meta.url),'utf8');
   expect(skills).toContain("t('제작 스타일 및 스킬','Production style & skills')");
   expect(skills).toContain("t('내 계정 전체','My account')");
-  // Personal guidance reaches any project's brief, and a connection limited to some projects cannot read it.
+  // Personal guidance reaches any project's brief.
   const {catalog}=await import('./production-skills.mjs');
   expect(catalog({personal:{rules:{dialogue:{guidance:'two lines'}}}}).find(s=>s.id==='dialogue').personal).toBe('two lines');
-  expect(await readFile(new URL('./project-tools.mjs',import.meta.url),'utf8')).toContain('Personal settings require an all-project connection');
   for(const slug of ['ai-video-editor','shorts-editor','guides/ai-subtitle-editing']){
     const [ko,en]=await bothLangs(slug);
     expect(ko,slug).toContain('제작 스타일 및 스킬');expect(ko,slug).toContain('내 계정 전체');
     expect(en,slug).toContain('Production style &amp; skills');expect(en,slug).toContain('My account');
   }
-  const [ko,en]=await bothLangs('mcp-video-editing');
-  expect(ko).toContain('모든 프로젝트로 연결을 승인하세요');
-  expect(en).toContain('approve the connection for all projects');
 });
 it('puts the transcription flow before typing and importing on the caption guide',async()=>{
   for(const html of await bothLangs('guides/ai-subtitle-editing')){

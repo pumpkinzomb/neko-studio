@@ -29,7 +29,7 @@ IDs need an initial link; an existing timeline continues to work without registr
 
 ## Local screening (optional, macOS)
 
-With local projects enabled, edit scope and a restarted bridge, local_screening reads
+With local projects enabled and a restarted bridge, local_screening reads
 the current timeline revision before reading any file. Frame and blind_viewer modes use the newest
 render made on this Mac from exactly that revision, without a dialog, after checking its bytes
 against the record the renderer kept. The result names it under `export`: name, revision,

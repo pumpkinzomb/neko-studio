@@ -152,14 +152,14 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
   return {
     // Keep BYOK credentials in the worker. One bounded provider request per
     // search, with the query first and only previously unindexed rules after it.
-    async recallLessons(memory,id,text,allowed=null,signal,rememberQuery){
+    async recallLessons(memory,id,text,signal,rememberQuery){
       const q=String(text??'').trim().slice(0,500);
       if(!q)return [];
       try{
         const client=await embedder();
         if(client){
           const model=createHash('sha256').update(JSON.stringify([client.endpointId,client.model])).digest('hex');
-          const rows=await memory.pendingRules(id,model,allowed);
+          const rows=await memory.pendingRules(id,model);
           if(rows.length){
             const missing=rows.filter(r=>r.missing);
             const timeout=AbortSignal.timeout(1800);
@@ -167,15 +167,15 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
             const [query,...vectors]=await client.embed([q,...missing.map(r=>r.missing)],{signal:bound});
             const valid=v=>Array.isArray(v)&&v.length>=8&&v.length<=4096&&v.every(Number.isFinite)&&Math.hypot(...v)>0;
             if(!valid(query)||vectors.length!==missing.length||vectors.some(v=>!valid(v)||v.length!==query.length))throw Error('Invalid vectors');
-            if(missing.length)await memory.indexRules(id,model,missing.map(({id,source},i)=>({id,source,embedding:vectors[i]})),allowed);
+            if(missing.length)await memory.indexRules(id,model,missing.map(({id,source},i)=>({id,source,embedding:vectors[i]})));
             const semantic={model,embedding:query};
-            const found=await memory.recall(id,q,allowed,semantic);
+            const found=await memory.recall(id,q,semantic);
             rememberQuery?.(semantic);
             return found;
           }
         }
       }catch(e){if(signal?.aborted)throw e}
-      return memory.recall(id,q,allowed);
+      return memory.recall(id,q);
     },
     list: (projectId) => store.list(projectId),
     remove: (projectId, id) => store.remove(projectId, id),

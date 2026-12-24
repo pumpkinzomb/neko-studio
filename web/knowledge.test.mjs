@@ -146,7 +146,7 @@ describe.skipIf(!testDatabaseUrl)('project knowledge in PostgreSQL', () => {
     expect((await knowledge.search('p1', 'title short red', {kinds: ['conversation'], before: first.id})).results.every((r) => !r.text.includes('title stays'))).toBe(true);
   });
 
-  it('exposes knowledge_list and knowledge_search to MCP as keyword search, with project allowlists', async () => {
+  it('exposes knowledge_list and knowledge_search to MCP as keyword search', async () => {
     const pg = await setup();
     const home = await mkdtemp(path.join(tmpdir(), 'studio-knowledge-'));
     cleanup.push(() => rm(home, {recursive: true, force: true}));
@@ -155,11 +155,10 @@ describe.skipIf(!testDatabaseUrl)('project knowledge in PostgreSQL', () => {
     const stores = pg.stores.forAccount('alice');
     await createKnowledge({store: stores.knowledge(), embedder: async () => fakeEmbedder()}).ingest('p1', {name: 'script.txt', buffer: Buffer.from('INT. KITCHEN - NIGHT. The cat plays the drum.')});
     const tools = createProjectTools({home, stores});
-    const reader = {scopes: ['read'], projects: null, author: 'MCP', source: 'mcp'};
+    const reader = {author: 'MCP', source: 'mcp'};
     expect(await tools.call('knowledge_list', {project_id: 'p1'}, reader)).toMatchObject({status: 'ok', files: [{name: 'script.txt', chunks: 1, embedded: 1}]});
     const found = await tools.call('knowledge_search', {project_id: 'p1', query: 'drum kitchen'}, reader);
     expect(found).toMatchObject({status: 'ok', mode: 'keyword', results: [{source: 'file', name: 'script.txt'}]});
-    expect(await tools.call('knowledge_search', {project_id: 'p1', query: 'drum'}, {...reader, projects: ['p2']})).toEqual({status: 'not_found'});
     expect((await tools.call('knowledge_search', {project_id: 'p1', query: ''}, reader)).status).toBe('invalid');
     expect((await tools.call('knowledge_search', {project_id: 'p1', query: 'x', source: 'web'}, reader)).status).toBe('invalid');
   });

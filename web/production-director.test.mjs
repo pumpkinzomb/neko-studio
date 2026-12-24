@@ -9,7 +9,7 @@ const tools=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1
  stores:{edits:()=>({read:async()=>({revision:1,data:{heading:'',version:1,clips:[
   {id:'c',path:'uploads/a.mp4',startMs:0,durationMs:5000,cues:[]}]}})}),
  pdMemory:()=>({recall:async()=>lessons})}});
-const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{scopes:['read'],projects:['p1'],source:'mcp'});
+const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{source:'mcp'});
 it('scopes each specialist on both read-only MCP paths',async()=>{
  const pools={writer:['planning','dialogue','reaction'],sound:['sound'],art_director:['visual','camera','layout'],researcher:['analysis','channel']};
  const ids=Object.values(pools).flat();
@@ -29,7 +29,7 @@ it('builds a source-only brief without touching prior edits, notes or learned gu
  const isolated=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1',projectName:'광고'}]}),
    stores:{edits:trap,skills:trap,pdMemory:trap,conversations:trap}});
  const res=await isolated.call('skills_resolve',{project_id:'p1',intent:'게임 실황 하이라이트',blind_source:true},
-   {source:'mcp',scopes:['read'],projects:['p1']});
+   {source:'mcp'});
  expect(res).toMatchObject({mode:'blind_source',lessons:[],strategy:{modes:['streamer']}});
  expect(res.skills.find(s=>s.id==='analysis')).toMatchObject({version:5});
  expect(res.strategy.streamerReview.listenFirst).toEqual([]);

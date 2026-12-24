@@ -70,7 +70,7 @@ it('renders a server upload plus a device-linked file on this PC', {timeout: 300
   let approved;
   const login = run(['login', '--url', studio.origin, '--name', 'Test render PC'], env, (out) => {
     const m = /^(http\S+\/oauth\/authorize\?\S+)$/m.exec(out);
-    if (m && !approved) approved = studio.approve(m[1], {edit: false});
+    if (m && !approved) approved = studio.approve(m[1]);
   });
   const loggedIn = await login.done;
   assert.equal(loggedIn.code, 0, loggedIn.stderr);

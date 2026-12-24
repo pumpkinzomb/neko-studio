@@ -127,10 +127,10 @@ function steps(legacy, now) {
     // per-account host, which no longer exists. Tokens and codes are not copied.
     ['mcp-auth.sqlite3', legacy.grants, legacy.grants?.length ?? 0, async (q) => {
       for (const g of legacy.grants) {
-        await q.query(`INSERT INTO mcp_grants (id, account_id, client_id, client_name, mcp_client_name, user_agent, scopes, projects, resource, source,
+        await q.query(`INSERT INTO mcp_grants (id, account_id, client_id, client_name, mcp_client_name, user_agent, scopes, resource, source,
             created_at, last_used_at, last_refresh_at, revoked_at, revoke_reason)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (id) DO NOTHING`,
-        [g.id, account, g.client_id, g.client_name, g.mcp_client_name, g.user_agent, g.scopes, g.projects, g.resource, g.source,
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (id) DO NOTHING`,
+        [g.id, account, g.client_id, g.client_name, g.mcp_client_name, g.user_agent, g.scopes, g.resource, g.source,
           Number(g.created_at), g.last_used_at, g.last_refresh_at, g.revoked_at ?? now, g.revoke_reason ?? MOVED_REASON]);
       }
     }],

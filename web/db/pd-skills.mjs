@@ -19,8 +19,8 @@ function clean(patch){
 export function createSkills(db,account){
  const where='account_id=$1 AND project_id=$2';
  return {
-  async read(id,personal=true){
-   const ids=[...(personal?['']:[]),...(id?[id]:[])];
+  async read(id){
+   const ids=['',...(id?[id]:[])];
    const {rows}=await db.query('SELECT project_id, revision, rules FROM pd_skill_sets WHERE account_id=$1 AND project_id=ANY($2::text[])',[account,ids]);
    return Object.fromEntries(ids.map(key=>{
     const found=rows.find(r=>r.project_id===key);

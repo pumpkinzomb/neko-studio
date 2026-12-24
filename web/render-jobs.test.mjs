@@ -13,7 +13,7 @@ import {createPgRenderStore, MAX_ATTEMPTS, MAX_OPEN_JOBS, RENDER_LEASE_MS} from 
 import {editDigest} from './edit-review.mjs';
 import {makeJob} from './src/manualModel';
 import {checkResult, createRenderJobs, mediaId, prepareJob} from './render-jobs.mjs';
-import {checkAccess} from './mcp-auth-store.mjs';
+import {connectionScopes} from './mcp-auth-store.mjs';
 
 const it = test.skipIf(!testDatabaseUrl);
 const ORIGIN = 'http://localhost:4174';
@@ -184,9 +184,9 @@ test('results keep a loopback play link and a location, never anything else', ()
 });
 
 test('the render scope stands alone', () => {
-  expect(checkAccess({scopes: ['render']})).toEqual({scopes: ['render'], projects: null});
-  expect(() => checkAccess({scopes: ['read', 'render']})).toThrow();
-  expect(() => checkAccess({scopes: ['render'], projects: ['p1']})).toThrow();
+  expect(connectionScopes(['render'])).toEqual(['render']);
+  expect(() => connectionScopes(['read', 'render'])).toThrow();
+  for (const asked of [['read', 'edit'], ['read'], ['edit'], []]) expect(connectionScopes(asked)).toEqual(['read', 'edit']);
 });
 
 /** Account server routes for render jobs over a real database, with a controllable clock. */
@@ -219,7 +219,7 @@ async function setup({readDraft} = {}) {
     return {status: res.status, json: text ? JSON.parse(text) : undefined, headers: res.headers};
   }
   const grant = async (accountId, scopes) => (await auth.createGrant({accountId, clientId: 'dcr.test', clientName: 'PC ' + scopes.join('+'), userAgent: 'test',
-    scopes, projects: null, resource: ORIGIN + '/mcp', source: 'oauth'}));
+    scopes, resource: ORIGIN + '/mcp', source: 'oauth'}));
   const upload = (account, name, data) => writeFile(path.join(base, account, 'work', '.working_dir/p1/uploads', name), data);
   return {call, grant, clock, signed, upload, auth, renders,stores:pg.stores,base};
 }
@@ -235,7 +235,7 @@ describe('render job API', () => {
     expect((await call(route,{method,account,body})).json).toEqual({added:false});
     const {createProjectTools}=await import('./project-tools.mjs');
     const tools=createProjectTools({home:path.join(base,account,'work'),stores:stores.forAccount(account)});
-    expect(await tools.call('media_list',{project_id:'p1'},{source:'mcp',scopes:['read'],projects:['p1']})).toMatchObject({linkedSources:[DEVICE],total:0});
+    expect(await tools.call('media_list',{project_id:'p1'},{source:'mcp'})).toMatchObject({linkedSources:[DEVICE],total:0});
   });
   it('links a local original through MCP and streams it before a first edit without uploading',async()=>{
     const {call,grant,stores,base}=await setup();
@@ -251,7 +251,7 @@ describe('render job API', () => {
     const linked=await link('link',file);
     const result=await registerLinked(linked,'p1',async msg=>{
       expect(Object.keys(msg.arguments).sort()).toEqual(['contentId','project_id']);
-      const data=await tools.call(msg.name,msg.arguments,{scopes:['read','edit'],projects:['p1'],source:'mcp'});
+      const data=await tools.call(msg.name,msg.arguments,{source:'mcp'});
       return [{result:{structuredContent:data}}];
     });
     expect(result.registered).toBe(true);

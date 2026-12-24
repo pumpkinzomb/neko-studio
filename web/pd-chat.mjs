@@ -149,7 +149,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const earlier = await tools.conversation(async (db) => ({recent: await db.recent(projectId, RECENT_TURNS), summary: (await db.summary(projectId)).text}));
     // Older than the recent window: found by knowledge_search (and the automatic recall below).
     const loop = createLoop({limits}), repairs = createRepairs(), evidence = createEvidence();
-    const ctx = {scopes: ['read', 'edit'], projects: [projectId], author: PD_AUTHOR, source: 'pd', memoryBefore: earlier.recent[0]?.id, evidence, signal};
+    const ctx = {author: PD_AUTHOR, source: 'pd', memoryBefore: earlier.recent[0]?.id, evidence, signal};
     let recalled = null;
     if (knowledge && earlier.recent.length >= RECENT_TURNS) {
       try {
@@ -159,7 +159,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     }
     const timeline = await tools.call('timeline_read', {project_id: projectId}, ctx);
     if (expectedRevision !== undefined && expectedRevision !== timeline.revision) return {code:'timeline_changed'};
-    const layers=await stores?.skills?.().read(projectId,true)??{};
+    const layers=await stores?.skills?.().read(projectId)??{};
     // Follow-up requests like “fix the last cut” inherit the latest creator brief, never model output.
     let flow=collaboration(earlier.recent,timeline.revision);
     // Nothing cut and nothing linked: start from the idea instead of a survey of footage.
@@ -173,7 +173,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const skills=composeSkills(layers,{intent:text,regression,starting_point:start},plan);
     let lessons = [], turnVector=null;
     try { if (stores?.pdMemory) lessons = knowledge?.recallLessons
-      ? await knowledge.recallLessons(stores.pdMemory(), projectId, text, null, signal, value=>{turnVector=value})
+      ? await knowledge.recallLessons(stores.pdMemory(), projectId, text, signal, value=>{turnVector=value})
       : await stores.pdMemory().recall(projectId, text); }
     catch { /* Keep editing available during a memory outage. */ }
     lessons=relevantLessons(lessons,plan);
@@ -311,7 +311,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
           // Reuse only the query vector for this turn. Visibility and role
           // filters are re-evaluated at consultation time, never after top-k.
           let matches=[];
-          try{if(stores?.pdMemory)matches=await stores.pdMemory().recall(projectId,text,null,turnVector,role)}catch{/* review without unavailable evidence */}
+          try{if(stores?.pdMemory)matches=await stores.pdMemory().recall(projectId,text,turnVector,role)}catch{/* review without unavailable evidence */}
           const brief=reviewBrief(role,relevantLessons(matches,plan));
           const report=await review(role,brief.focus,brief.lessons);
           for(const l of brief.lessons)if(report.used.includes(l.id)&&!lessons.some(x=>x.id===l.id))lessons.push(l);
@@ -596,11 +596,10 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
   }
 
   async function restore(projectId, messageId, expected) {
-    const ctx = {scopes: ['read', 'edit'], projects: [projectId], author: USER_AUTHOR, source: 'pd'};
     const message = await tools.conversation((db) => db.get(projectId, messageId));
     const target = message?.meta?.revisionBefore;
     if (!Number.isSafeInteger(target) || target < 1) return {status: 'not_found'};
-    const result = await tools.restoreTimeline(projectId, target, ctx, expected);
+    const result = await tools.restoreTimeline(projectId, target, expected);
     if (result.status !== 'saved') return result;
     const note = await tools.conversation((db) => db.append(projectId, {role: 'note', author: USER_AUTHOR,
       text: `이전 버전 복원: v${target} 내용을 v${result.revision}으로 다시 저장했어요.`,
@@ -630,8 +629,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const read = req.method === 'GET' && url.pathname === '/api/pd-chat';
     if (!read && (req.method !== 'POST' || req.headers.origin !== url.origin)) return send(res, 403, {error: 'origin'});
     const body = read ? {session: url.searchParams.get('session')} : await readJson(req, 8192);
-    const ctx = {scopes: ['read', 'edit'], projects: null};
-    const project = body ? await tools.project(ctx, body.session) : null;
+    const project = body ? await tools.project(body.session) : null;
     if (!project) return send(res, 404, {error: 'project'});
     const id = project.sessionId;
     if (read) {

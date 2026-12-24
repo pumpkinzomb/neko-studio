@@ -46,8 +46,7 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     const tools=createProjectTools({home:work,stores});
     const args={project_id:'p2',contentId:'local/'+'e'.repeat(64)+'.mp4'};
     const register=(ctx,data=args)=>tools.call('project_source_register',data,ctx);
-    expect((await register(reader)).status).toBe('forbidden');
-    expect((await register({...editor,projects:['p1']})).status).toBe('not_found');
+    expect((await register(editor,{...args,project_id:'p9'})).status).toBe('not_found');
     expect((await register(editor,{...args,contentId:'/Users/a.mov'})).status).toBe('invalid');
     expect((await register(editor)).status).toBe('saved');
     expect((await register(editor)).status).toBe('unchanged');
@@ -63,7 +62,7 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
   it('directs dialogue atomically, round-trips editor changes and protects locks', async()=>{
     const {work,stores}=await fakeAccount();
     const tools=createProjectTools({home:work,stores});
-    const ctx={scopes:['read','edit'],projects:['p1'],author:'PD',source:'mcp'};
+    const ctx={author:'PD',source:'mcp'};
     const read=()=>tools.call('timeline_read',{project_id:'p1',detail:'full'},ctx);
     const edit=(lines,revision=1,dry_run=false)=>tools.call('timeline_edit',
       {project_id:'p1',operation:'caption_direct',lines,revision,dry_run},ctx);
@@ -93,17 +92,12 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect((await read()).clips[0].cues[1]).toMatchObject({point:move.point,typography:{face:'gaegu',outline:3}});
   });
 
-  it('enforces scope and project allowlist, checks revisions and restores as a new save', async () => {
+  it('reads every project, checks revisions and restores as a new save', async () => {
     const {work, stores} = await fakeAccount();
     const tools = createProjectTools({home: work, stores});
-    const reader = {scopes: ['read'], projects: null, author: 'Reader', source: 'mcp'};
-    const limited = {scopes: ['read', 'edit'], projects: ['p2'], author: 'Limited', source: 'mcp'};
-    const editor = {scopes: ['read', 'edit'], projects: null, author: 'Editor', source: 'mcp'};
-
     expect((await tools.call('projects_list', {}, reader)).projects.map((p) => [p.id, p.revision])).toEqual([['p2', 0], ['p1', 1]]);
-    expect((await tools.call('projects_list', {}, limited)).projects.map((p) => p.id)).toEqual(['p2']);
-    expect(await tools.call('project_read', {project_id: 'p1'}, limited)).toEqual({status: 'not_found'});
-    expect(await tools.call('timeline_read', {project_id: 'p2'}, limited)).toEqual({status: 'not_shared', revision: 0});
+    expect(await tools.call('project_read', {project_id: 'p9'}, reader)).toEqual({status: 'not_found'});
+    expect(await tools.call('timeline_read', {project_id: 'p2'}, reader)).toEqual({status: 'not_shared', revision: 0});
     const timeline = await tools.call('timeline_read', {project_id: 'p1'}, reader);
     expect(timeline.review_brief).toBeUndefined();
     for(const role of ['editor','designer','writer','sound','art_director','researcher'])expect(await tools.call('timeline_read',{project_id:'p1',review_role:role,review_query:'type'},{...reader,source:'mcp'}))
@@ -112,8 +106,6 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     expect(JSON.stringify(timeline)).not.toContain('uploads/');
 
     const edit = {project_id: 'p1', revision: 1, operation: 'caption', clip_id: 'c1', cue_index: 0, text: 'hi there'};
-    expect(await tools.call('timeline_edit', edit, reader)).toEqual({status: 'forbidden', reason: 'scope'});
-    expect(await tools.call('conversation_append', {project_id: 'p1', text: 'x'}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
     expect((await tools.call('timeline_edit', {...edit, extra: 1}, editor)).status).toBe('invalid');
     expect((await tools.call('timeline_edit', {...edit, cue_index: -1}, editor)).status).toBe('invalid');
     expect((await tools.call('timeline_edit', {...edit, clip_id: 'missing'}, editor)).status).toBe('invalid');
@@ -126,8 +118,7 @@ describe.skipIf(!testDatabaseUrl)('project tools', () => {
     const thread = await tools.call('conversation_read', {project_id: 'p1'}, reader);
     expect(thread.messages).toEqual([expect.objectContaining({role: 'note', author: 'Editor', text: '컷 2는 유지'})]);
 
-    expect(await tools.restoreTimeline('p1', 1, reader)).toEqual({status: 'forbidden', reason: 'scope'});
-    expect(await tools.restoreTimeline('p1', 1, editor)).toEqual({status: 'saved', restoredFrom: 1, revisionBefore: 2, revision: 3});
+    expect(await tools.restoreTimeline('p1', 1)).toEqual({status: 'saved', restoredFrom: 1, revisionBefore: 2, revision: 3});
     expect((await tools.call('timeline_read', {project_id: 'p1'}, reader)).clips[0].cues[0].text).toBe('hello');
     expect((await stores.edits('timeline').readRevision('p1', 2)).data.clips[0].cues[0].text).toBe('hi there');
   });
@@ -158,8 +149,8 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
 
   it('hands off a directed scene between two independent MCP connections without model keys',async()=>{
     const account=await fakeAccount(),call=await serve(account);
-    async function client(name,projects=null){
-      const {access_token:token}=(await call('/api/mcp-connections',{body:{name,scopes:['read','edit'],projects},headers:{origin:'http://alice.localhost'}})).json;
+    async function client(name){
+      const {access_token:token}=(await call('/api/mcp-connections',{body:{name},headers:{origin:'http://alice.localhost'}})).json;
       let seq=0;
       return async(tool,args={})=>(await call('/mcp',{token,body:rpc(++seq,'tools/call',{name:tool,arguments:{project_id:'p1',...args}})})).json.result.structuredContent;
     }
@@ -224,27 +215,25 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const project=await b('project_read',{intent:'대사'});
     expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
     expect((await b('timeline_read',{detail:'full'})).clips[0].cues[1]).toMatchObject({text:'내가 했어',direction:{placement:'middle'}});
-    const limited=await client('Guest',['p1']);
-    expect(JSON.stringify(await limited('skills_list'))).not.toContain(patch.patch.guidance);
-    expect((await limited('skills_update',patch)).status).toBe('forbidden');
-    expect((await limited('skills_history',{scope:'personal'})).status).toBe('forbidden');
-    expect((await limited('skills_list',{project_id:'p2'})).status).toBe('not_found');
+    // Every connection reads the account-wide layer and any project.
+    expect((await b('skills_history',{scope:'personal'})).history).toHaveLength(1);
+    expect((await b('skills_list',{project_id:'p2'})).status).toBe('ok');
     expect((await b('skills_history',{scope:'project'})).history).toHaveLength(1);
     expect(await b('skills_update',{scope:'project',key:'dialogue',action:'restore',target:1,revision:1})).toMatchObject({revision:2});
     expect((await b('skills_resolve',{intent:'대사'})).skills[0].project).toBeUndefined();
     expect((await account.pg.stores.forAccount('bobby').skills().read('p1')).personal.rules).toEqual({});
   });
 
-  it('handles initialize, tools/list and tools/call per connection scope, and stops after revoke', async () => {
+  it('handles initialize, tools/list and tools/call for every agent connection, and stops after revoke', async () => {
     const call = await serve(await fakeAccount());
     const origin = {origin: 'http://alice.localhost'};
-    expect((await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://evil.localhost'}})).status).toBe(403);
+    expect((await call('/api/mcp-connections', {body: {name: 'x'}, headers: {origin: 'http://evil.localhost'}})).status).toBe(403);
     const issue = async (body) => {
       const made = (await call('/api/mcp-connections', {body, headers: origin})).json;
       return {...made, token: made.access_token};
     };
-    const reader = await issue({name: 'Neko Agent', scopes: ['read']});
-    const editor = await issue({name: 'Codex', scopes: ['read', 'edit'], projects: ['p1']});
+    const reader = await issue({name: 'Neko Agent'});
+    const editor = await issue({name: 'Codex'});
     expect(reader.endpoint).toBe('http://alice.localhost/mcp');
     const listed = (await call('/api/mcp-connections', {method: 'GET'})).json.devices;
     expect(listed.map((c) => c.clientName).sort()).toEqual(['Codex', 'Neko Agent']);
@@ -261,23 +250,16 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const init = await call('/mcp', {body: rpc(1, 'initialize', {protocolVersion: '2025-06-18'}), token: reader.token});
     expect(init.json.result).toMatchObject({protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'neko-studio'}});
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
-    const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).toEqual(['source_read', 'design_read', 'reference_compare', 'benchmark_read', 'skill_proposals', 'edit_compare', 'work_trace', 'visual_search', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
-      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'visual_board_read', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
-    const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).not.toContain('source_record');
-    expect(editTools).toContain('source_record');
-    expect(editTools).toContain('timeline_edit');
-    expect(editTools).toContain('conversation_append');
-    expect(editTools).toContain('production_save');
+    // The same full set for every agent: all tools this host can run.
+    const hosted = TOOL_DEFINITIONS.filter((t) => !t.needs || t.needs === 'readSettings').map((t) => t.name);
+    expect(hosted).toEqual(expect.arrayContaining(['source_record', 'timeline_edit', 'conversation_append', 'production_save', 'timeline_read']));
+    for (const {token} of [reader, editor]) expect((await call('/mcp', {body: rpc(2, 'tools/list'), token})).json.result.tools.map((t) => t.name)).toEqual(hosted);
     expect(init.json.result.instructions).toContain('production_save');
 
-    const denied = await call('/mcp', {body: rpc(3, 'tools/call', {name: 'timeline_edit', arguments: {}}), token: reader.token});
-    expect(denied.status).toBe(403);
     expect((await call('/mcp', {body: rpc(3, 'tools/call', {name: 'shell', arguments: {}}), token: reader.token})).json.error.code).toBe(-32602);
     const list = await call('/mcp', {body: rpc(4, 'tools/call', {name: 'projects_list', arguments: {}}), token: editor.token});
-    expect(JSON.parse(list.json.result.content[0].text).projects.map((p) => p.id)).toEqual(['p1']);
-    const hidden = await call('/mcp', {body: rpc(5, 'tools/call', {name: 'timeline_read', arguments: {project_id: 'p2'}}), token: editor.token});
+    expect(JSON.parse(list.json.result.content[0].text).projects.map((p) => p.id)).toEqual(['p2', 'p1']);
+    const hidden = await call('/mcp', {body: rpc(5, 'tools/call', {name: 'timeline_read', arguments: {project_id: 'p9'}}), token: editor.token});
     expect(hidden.json.result).toMatchObject({isError: true, structuredContent: {status: 'not_found'}});
     const edited = await call('/mcp', {body: rpc(6, 'tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, confirmed: true, operation: 'title', text: 'New title'}}), token: editor.token});
     expect(edited.json.result).toMatchObject({isError: false, structuredContent: {status: 'saved', revision: 2}});
@@ -304,11 +286,9 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const created = [];
     const account = await fakeAccount();
     const call = await serve(account, {python: () => ({command: process.env.VIMAX_PYTHON_CMD || 'python3', args: []}), onProject: (id) => created.push(id)});
-    const connect = async (scopes, projects) => (await call('/api/mcp-connections', {body: {name: 'x', scopes, projects}, headers: {origin: 'http://alice.localhost'}})).json.access_token;
+    const connect = async () => (await call('/api/mcp-connections', {body: {name: 'x'}, headers: {origin: 'http://alice.localhost'}})).json.access_token;
     const use = (token, name, args) => call('/mcp', {token, body: rpc(1, 'tools/call', {name, arguments: args})});
-    const token = await connect(['read', 'edit'], null);
-    expect((await use(await connect(['read'], null), 'project_create', {name: 'No'})).status).toBe(403);
-    expect((await use(await connect(['read', 'edit'], ['p1']), 'project_create', {name: 'No'})).json.result).toMatchObject({isError: true, structuredContent: {status: 'forbidden'}});
+    const token = await connect();
     const made = (await use(token, 'project_create', {name: '--help $(x) "Trailer"'})).json.result;
     expect(made).toMatchObject({isError: false, structuredContent: {status: 'saved', name: '--help $(x) "Trailer"', revision: 0}});
     const {id} = made.structuredContent;
@@ -319,12 +299,11 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect((await use(token, 'project_read', {project_id: id})).json.result.structuredContent).toMatchObject({status: 'ok', name: '--help $(x) "Trailer"', stage: 'created', revision: 0});
     const names = (await use(token, 'projects_list', {})).json.result.structuredContent.projects.map((p) => p.name);
     expect(names).toHaveLength(4);
-    expect(names).not.toContain('No');
   });
 
   it('refuses oversized and non-JSON bodies', async () => {
     const call = await serve(await fakeAccount());
-    const {access_token: token} = (await call('/api/mcp-connections', {body: {name: 'x', scopes: ['read']}, headers: {origin: 'http://alice.localhost'}})).json;
+    const {access_token: token} = (await call('/api/mcp-connections', {body: {name: 'x'}, headers: {origin: 'http://alice.localhost'}})).json;
     expect((await call('/mcp', {body: {jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(10 * 1024 * 1024 + 1)}, token})).status).toBe(413);
     expect((await call('/mcp', {body: rpc(1, 'ping'), token, headers: {'content-type': 'text/plain'}})).status).toBe(415);
   });
@@ -351,15 +330,13 @@ const LAYERED = {version: 1, heading: 'Layered', clips: [
   {id: 'c1', path: 'uploads/a.mp4', startMs: 0, durationMs: 4000, cues: [{text: 'hello', startMs: 0, endMs: 1000}], join: {type: 'dissolve', durationMs: 400, to: 'c2'}},
   {id: 'c2', path: 'uploads/b.mp4', startMs: 1000, durationMs: 3000, cues: [{text: 'world', startMs: 500, endMs: 1500}]},
 ], overlays: [{lane: 2, path: 'uploads/logo.mp4', at: 0, duration: 2000}]};
-const editor = {scopes: ['read', 'edit'], projects: null, author: 'Editor', source: 'mcp'};
-const reader = {scopes: ['read'], projects: null, author: 'Reader', source: 'mcp'};
+const editor = {author: 'Editor', source: 'mcp'};
+const reader = {author: 'Reader', source: 'mcp'};
 
-it('creates a project by name with edit scope, all projects and a valid name only', async () => {
+it('creates a project by a valid name only', async () => {
   const made = [];
   const tools = createProjectTools({home: tmpdir(), stores: {}, readProjects: async () => ({sessions: []}),
     services: {createProject: async (name) => { made.push(name); return 'new-1'; }}});
-  expect(await tools.call('project_create', {name: 'Film'}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
-  expect(await tools.call('project_create', {name: 'Film'}, {...editor, projects: ['p1']})).toMatchObject({status: 'forbidden'});
   for (const args of [{}, {name: ''}, {name: '   '}, {name: 'x'.repeat(65)}, {name: 7}, {name: 'a', id: 'mine'}])
     expect((await tools.call('project_create', args, editor)).status, JSON.stringify(args)).toBe('invalid');
   expect(made).toEqual([]);
@@ -369,26 +346,26 @@ it('creates a project by name with edit scope, all projects and a valid name onl
 });
 
 it('annotates every tool for client-side approval (snapshot)', () => {
-  const hints = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, [t.scope, ...['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']
-    .map((k) => t.annotations[k] ? k.replace('Hint', '') : '-')].join(' ')]));
+  const hints = Object.fromEntries(TOOL_DEFINITIONS.map((t) => [t.name, ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']
+    .map((k) => t.annotations[k] ? k.replace('Hint', '') : '-').join(' ')]));
   expect(hints).toEqual({
-    projects_list: 'read readOnly - idempotent -', project_read: 'read readOnly - idempotent -', timeline_read: 'read readOnly - idempotent -',
-    knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
-    timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
-    visual_search:'read readOnly - idempotent openWorld',
-    source_read:'read readOnly - idempotent -',source_record:'edit - - - -',
-    work_trace:'read readOnly - idempotent -',edit_compare:'read readOnly - idempotent -',edit_review:'edit - - - -',
-    media_evidence:'read readOnly - idempotent -',viewer_packet:'read readOnly - idempotent -',design_read:'read readOnly - idempotent -',design_save:'edit - - - -',
-    reference_compare:'read readOnly - idempotent -',benchmark_read:'read readOnly - idempotent -',benchmark_record:'edit - - - -',skill_proposals:'read readOnly - idempotent -',
-    project_source_register:'edit - - idempotent -',project_create:'edit - - - -',
-    media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
-    visual_board_read:'read readOnly - idempotent -',visual_board_update:'edit - - - -',
-    thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',
-    production_save:'edit - destructive - -', storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
-    usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
-    screening_record:'edit - - - -',skills_list:'read readOnly - idempotent -',skills_resolve:'read readOnly - idempotent -',skills_history:'read readOnly - idempotent -',skills_update:'edit - - - -',
+    projects_list: 'readOnly - idempotent -', project_read: 'readOnly - idempotent -', timeline_read: 'readOnly - idempotent -',
+    knowledge_list: 'readOnly - idempotent -', knowledge_search: 'readOnly - idempotent -', conversation_read: 'readOnly - idempotent -',
+    timeline_history: 'readOnly - idempotent -', timeline_read_revision: 'readOnly - idempotent -', captions_export: 'readOnly - idempotent -',
+    visual_search:'readOnly - idempotent openWorld',
+    source_read:'readOnly - idempotent -',source_record:'- - - -',
+    work_trace:'readOnly - idempotent -',edit_compare:'readOnly - idempotent -',edit_review:'- - - -',
+    media_evidence:'readOnly - idempotent -',viewer_packet:'readOnly - idempotent -',design_read:'readOnly - idempotent -',design_save:'- - - -',
+    reference_compare:'readOnly - idempotent -',benchmark_read:'readOnly - idempotent -',benchmark_record:'- - - -',skill_proposals:'readOnly - idempotent -',
+    project_source_register:'- - idempotent -',project_create:'- - - -',
+    media_list: 'readOnly - idempotent -', media_link: 'readOnly - - -', production_read: 'readOnly - idempotent -',
+    visual_board_read:'readOnly - idempotent -',visual_board_update:'- - - -',
+    thumbnail_read:'readOnly - idempotent -',thumbnail_save:'- - - -',thumbnail_asset:'- - - -',
+    production_save:'- destructive - -', storyboard_status: 'readOnly - idempotent -', render_jobs_list: 'readOnly - idempotent -', publish_status: 'readOnly - idempotent -',
+    usage_summary: 'readOnly - idempotent -', settings_read: 'readOnly - idempotent -', export_review: 'readOnly - idempotent -',
+    screening_record:'- - - -',skills_list:'readOnly - idempotent -',skills_resolve:'readOnly - idempotent -',skills_history:'readOnly - idempotent -',skills_update:'- - - -',
     // Versioned edits: never destructive, never open-world.
-    timeline_edit: 'edit - - - -', timeline_import: 'edit - - - -', timeline_restore: 'edit - - - -', conversation_append: 'edit - - - -',
+    timeline_edit: '- - - -', timeline_import: '- - - -', timeline_restore: '- - - -', conversation_append: '- - - -',
   });
   for (const tool of TOOL_DEFINITIONS) {
     expect(tool.annotations.title).toBe(tool.title);
@@ -461,7 +438,7 @@ describe.skipIf(!testDatabaseUrl)('timeline parity tools', () => {
     expect(old).toMatchObject({status: 'ok', revision: 1, clips: [{cues: [{text: 'hello'}]}, {}]});
     expect(await tools.call('timeline_read_revision', {project_id: 'p2', revision: 99}, reader)).toEqual({status: 'not_found'});
 
-    expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1}, reader)).toEqual({status: 'forbidden', reason: 'scope'});
+    expect(await tools.call('timeline_restore', {project_id: 'p9', revision: 1}, reader)).toEqual({status: 'not_found'});
     expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1, current_revision: 6}, editor)).toEqual({status: 'conflict', revision: 7});
     expect(await tools.call('timeline_restore', {project_id: 'p2', revision: 1, current_revision: 7}, editor))
       .toEqual({status: 'saved', restoredFrom: 1, revisionBefore: 7, revision: 8});
@@ -527,7 +504,7 @@ describe.skipIf(!testDatabaseUrl)('read-only parity tools', () => {
     expect(signed).toEqual([['p1', 'uploads/a.mp4']]);
     expect(await tools.call('media_link', {project_id: 'p1', media_id: 'm_' + '0'.repeat(24)}, reader)).toEqual({status: 'not_found'});
     expect((await tools.call('media_link', {project_id: 'p1', media_id: '../../etc/passwd'}, reader)).status).toBe('invalid');
-    expect(await tools.call('media_link', {project_id: 'p2', media_id: clip.id}, {...reader, projects: ['p1']})).toEqual({status: 'not_found'});
+    expect(await tools.call('media_link', {project_id: 'p2', media_id: clip.id}, reader)).toEqual({status: 'not_found'});
     const plain = createProjectTools({home: work, stores});
     expect(await plain.call('media_link', {project_id: 'p1', media_id: clip.id}, reader)).toMatchObject({status: 'unavailable'});
     expect(plain.available('media_link')).toBe(false);
@@ -572,7 +549,7 @@ describe.skipIf(!testDatabaseUrl)('read-only parity tools', () => {
 });
 
 describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
-  it.skipIf(!canDecode)('sends decoded frames as MCP images over HTTP, only to a grant for that project', async () => {
+  it.skipIf(!canDecode)('sends decoded frames as MCP images over HTTP', async () => {
     const {base, work, pg} = await fakeAccount();
     await mkdir(path.join(work, '.working_dir', 'p1', 'uploads'), {recursive: true});
     film(path.join(work, '.working_dir', 'p1', 'uploads', 'private-name.mp4'), ['red', 'blue'], 1);
@@ -588,16 +565,15 @@ describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
     cleanup.push(dropFilms);
     const post = async (route, body, headers) => (await fetch('http://127.0.0.1:' + server.address().port + route,
       {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)})).json();
-    const device = async (projects) => (await post('/api/mcp-connections', {name: 'Viewer', scopes: ['read'], projects}, {origin: 'http://alice.localhost'})).access_token;
+    const device = async () => (await post('/api/mcp-connections', {name: 'Viewer'}, {origin: 'http://alice.localhost'})).access_token;
     const media_id = mediaIdFor('p1', 'uploads/private-name.mp4');
     const look = async (token) => (await post('/mcp', {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'media_evidence', arguments: {project_id: 'p1', media_id, frames: 2}}},
       {authorization: 'Bearer ' + token})).result;
-    const seen = await look(await device(['p1']));
+    const seen = await look(await device());
     expect(seen.isError, JSON.stringify(seen.structuredContent)).toBe(false);
     expect(seen.content.filter((c) => c.type === 'image').map((c) => [c.mimeType, c.data.slice(0, 3)])).toEqual([['image/jpeg', '/9j'], ['image/jpeg', '/9j']]);
     expect(seen.structuredContent.images).toEqual([0, 1].map((index) => ({index, at_ms: expect.any(Number), mime: 'image/jpeg'})));
     expect(JSON.stringify([seen.structuredContent, seen.content[0]])).not.toContain('private-name');
-    expect((await look(await device(['p2']))).structuredContent).toEqual({status: 'not_found'});
   }, 60_000);
 
   it('lists capability tools only when the host provides them, signs media and rate-limits export review', async () => {
@@ -619,8 +595,7 @@ describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
       const res = await fetch('http://127.0.0.1:' + server.address().port + route, {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)});
       return res.json();
     };
-    // A grant made before these tools existed (read+edit) sees them with no new consent.
-    const {access_token: token} = await post('/api/mcp-connections', {name: 'Paseo', scopes: ['read', 'edit']}, {origin: 'http://alice.localhost'});
+    const {access_token: token} = await post('/api/mcp-connections', {name: 'Paseo'}, {origin: 'http://alice.localhost'});
     const rpc = (id, method, params) => post('/mcp', {jsonrpc: '2.0', id, method, params}, {authorization: 'Bearer ' + token});
     const init = await rpc(1, 'initialize', {protocolVersion: '2025-06-18'});
     expect(init.result.instructions).not.toMatch(/Confirm timeline edits/);
@@ -670,47 +645,43 @@ it('lays out the timeline like the editor (arrangement parity)', async () => {
   ]) expect(arrangeTimeline(clips)).toEqual(arrangement(clips));
 });
 
-describe.skipIf(!testDatabaseUrl)('connection access from Settings', () => {
-  it('adds or removes edit on a live connection without reconnecting; render PCs and other accounts are refused', async () => {
+describe.skipIf(!testDatabaseUrl)('agent connections', () => {
+  it('cannot be created with, or changed to, less than full access; a stored scope string of any age works', async () => {
     const {base, pg} = await fakeAccount();
     const mcp = createStudioMcp({auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32)});
     const server = createServer((req, res) => {
       const url = new URL(req.url, 'http://alice.localhost');
-      (url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, req.headers['x-account'] || 'alice')).catch(() => { res.statusCode = 500; res.end(); });
+      (url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, 'alice')).catch(() => { res.statusCode = 500; res.end(); });
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     cleanup.push(async () => server.close());
-    const call = async (route, {method = 'POST', body, headers = {}} = {}) => {
+    const origin = {origin: 'http://alice.localhost'};
+    const call = async (route, {method = 'POST', body, headers = origin} = {}) => {
       const res = await fetch('http://127.0.0.1:' + server.address().port + route, {method, headers: {'content-type': 'application/json', ...headers},
         body: body === undefined ? undefined : JSON.stringify(body)});
       const text = await res.text();
       return {status: res.status, json: text ? JSON.parse(text) : undefined};
     };
-    const origin = {origin: 'http://alice.localhost'};
-    const made = (await call('/api/mcp-connections', {body: {name: 'Paseo', scopes: ['read']}, headers: origin})).json;
-    const token = made.access_token, id = made.device.id;
-    const rpc = (n, method, params) => call('/mcp', {body: {jsonrpc: '2.0', id: n, method, params}, headers: {authorization: 'Bearer ' + token}});
-    const edit = {name: 'timeline_edit', arguments: {project_id: 'p1', revision: 1, operation: 'title', text: 'Now editable'}};
-    expect((await rpc(1, 'tools/call', edit)).status).toBe(403);
-    expect((await call('/api/mcp-connections', {method: 'GET'})).json.grantableScopes).toEqual(['read', 'edit']);
+    for (const extra of [{scopes: ['read']}, {scopes: ['read', 'edit']}, {scopes: ['render']}, {projects: ['p1']}, {projects: null}])
+      expect((await call('/api/mcp-connections', {body: {name: 'x', ...extra}})).status, JSON.stringify(extra)).toBe(400);
+    const made = await call('/api/mcp-connections', {body: {name: 'Paseo'}});
+    expect(made).toMatchObject({status: 201, json: {device: {scopes: ['read', 'edit'], status: 'active'}}});
+    expect(made.json.device).not.toHaveProperty('projects');
+    const {access_token: token, device: {id}} = made.json;
+    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read']}})).status).toBe(405);
+    expect(Object.keys((await call('/api/mcp-connections', {method: 'GET'})).json).sort()).toEqual(['devices', 'endpoint', 'tokenEndpoint']);
 
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: {origin: 'http://evil.localhost'}})).status).toBe(403);
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: {...origin, 'x-account': 'bobby'}})).status).toBe(404);
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['edit']}, headers: origin})).status).toBe(400);
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'render']}, headers: origin})).status).toBe(400);
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read'], projects: null}, headers: origin})).status).toBe(400);
-    const granted = await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: origin});
-    expect(granted).toMatchObject({status: 200, json: {device: {id, scopes: ['read', 'edit'], status: 'active'}}});
-    expect(granted.json.device.accountId).toBeUndefined();
-    // The same token, no reconnect: edit tools appear and run.
-    expect((await rpc(2, 'tools/list')).json.result.tools.map((t) => t.name)).toContain('timeline_edit');
-    expect((await rpc(3, 'tools/call', edit)).json.result.structuredContent).toMatchObject({status: 'saved', revision: 2});
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read']}, headers: origin})).json.device.scopes).toEqual(['read']);
-    expect((await rpc(4, 'tools/call', edit)).status).toBe(403);
-
-    await call('/api/mcp-connections?id=' + id, {method: 'DELETE', headers: origin});
-    expect((await call('/api/mcp-connections?id=' + id, {method: 'PATCH', body: {scopes: ['read', 'edit']}, headers: origin})).status).toBe(404);
+    const rpc = (method, params) => call('/mcp', {body: {jsonrpc: '2.0', id: 1, method, params}, headers: {authorization: 'Bearer ' + token}});
+    let revision = 1;
+    for (const stored of [undefined, '["read","edit"]', '["read"]', '["edit"]']) {
+      if (stored) await pg.db.query('UPDATE mcp_grants SET scopes = $1 WHERE id = $2', [stored, id]);
+      expect((await rpc('tools/list')).json.result.tools.map((t) => t.name)).toContain('timeline_edit');
+      expect((await rpc('tools/call', {name: 'timeline_edit', arguments: {project_id: 'p1', revision, operation: 'title', text: 'Cut ' + revision}}))
+        .json.result.structuredContent).toMatchObject({status: 'saved', revision: ++revision});
+    }
+    await pg.db.query('UPDATE mcp_grants SET scopes = $1 WHERE id = $2', ['["render"]', id]);
+    for (const [method, params] of [['tools/list'], ['tools/call', {name: 'timeline_read', arguments: {project_id: 'p1'}}]]) expect((await rpc(method, params)).status).toBe(403);
   });
 });
 
@@ -743,17 +714,15 @@ describe.skipIf(!testDatabaseUrl)('building a timeline over MCP', () => {
     expect(book.plan.scenes[0].id).toBe('full');
   });
 
-  it('allows scoped rough cuts and a one-call screening without fabricating approval', async () => {
+  it('allows rough cuts and a one-call screening without fabricating approval', async () => {
     const {work,stores}=await fakeAccount();
     const tools=createProjectTools({home:work,stores});
-    const ctx={...editor,projects:['p2']};
-    const call=(name,args,client=ctx)=>tools.call(name,{project_id:'p2',...args},client);
+    const call=(name,args,client=editor)=>tools.call(name,{project_id:'p2',...args},client);
     const plan={title:'Quiz',goal:'Reversal',scenes:[{id:'q',seconds:25,intent:'reaction'}]};
     expect(await call('screening_record',{action:'submit',revision:0,review_revision:0,plan,note:'brief'})).toMatchObject({phase:'review'});
     const args={revision:0,timeline:builtEdit(3)};
     const preview=await call('timeline_import',{...args,dry_run:true,production_modes:['streamer']});
     expect(preview).toMatchObject({status:'valid',revision:0,strategy:{streamerReview:{listenFirst:expect.any(Array)}}});
-    expect(await call('timeline_import',args,reader)).toMatchObject({status:'forbidden'});
     expect(await call('timeline_import',{...args,dry_run:true})).toMatchObject({status:'valid'});
     expect(await call('timeline_import',args)).toMatchObject({status:'saved',revision:1});
     expect(await call('timeline_restore',{revision:1,current_revision:1})).toMatchObject({status:'saved',revision:2});

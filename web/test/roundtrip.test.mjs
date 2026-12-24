@@ -21,7 +21,7 @@ it('round trips a reviewed timeline through real local storage without computed 
  const db=createEditStore(home,'timeline');
  try{
   const tools=createProjectTools({home,readProjects:async()=>({sessions:[{sessionId:'edit1'}]}),stores:{edits:()=>db}});
-  const call=(name,args)=>tools.call(name,{project_id:'edit1',...args},{scopes:['read','edit'],projects:['edit1'],source:'mcp'});
+  const call=(name,args)=>tools.call(name,{project_id:'edit1',...args},{source:'mcp'});
   const timeline={heading:'check',fadeOutMs:800,peakNormalize:true,clips:[
     {id:'a',contentId:'local/'+'a'.repeat(64)+'.mp4',durationMs:3000,cues:[{startMs:0,endMs:1200,text:'적었어요'}]}]};
   expect(await call('timeline_import',{revision:0,timeline})).toMatchObject({status:'saved'});
@@ -29,8 +29,7 @@ it('round trips a reviewed timeline through real local storage without computed 
   let n=0;
   const {production}=checkProductionAnswer(sampleAnswer('en'),sampleRequest('en'),kind=>kind+(++n));
   const args={revision:'new',production};
-  expect(await tools.call('production_save',{project_id:'edit1',...args},{scopes:['read'],projects:null})).toMatchObject({status:'forbidden'});
-  expect(await tools.call('production_save',{project_id:'edit1',...args},{scopes:['edit'],projects:['other']})).toMatchObject({status:'not_found'});
+  expect(await tools.call('production_save',{project_id:'other',...args},{source:'mcp'})).toMatchObject({status:'not_found'});
   expect(await call('production_save',{...args,production:{}})).toMatchObject({status:'invalid'});
   const created=await call('production_save',args);
   expect(created.status).toBe('saved');

@@ -255,9 +255,14 @@ it('runs a whole local job through the bridge without a dialog and never sends t
   await rm(file);
   assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).error);
   assert.equal(asked,1);
-  // Without edit access or the local opt-in the call stops here, path and all.
+  // Any agent connection will do, whatever scope string it was saved with.
+  for(const scope of ['read',undefined]){
+    await login(scope);
+    assert.ok((await call('local_project_media',{action:'bind',path:root})).result);
+  }
+  // For a render connection, or without the local opt-in, the call stops here, path and all.
   const before=seen.length;
-  await login('read');
+  await login('render');
   assert.match((await call('local_project_media',{action:'bind',path:root})).error.message,/Local projects are off/);
   await login('read edit');
   process.env.NEKO_LOCAL_PROJECTS='0';

@@ -116,7 +116,6 @@ export function createPdMemory(db,account){
   const where='account_id=$1 AND project_id=$2';
   const visible=`l.account_id=$1 AND state='approved' AND NOT s.paused
         AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused)
-        AND ($4::text[] IS NULL OR (l.project_id=ANY($4) AND $2=ANY($4)))
         AND (l.project_id=$2 OR scope='creator' OR (scope='channel' AND l.channel<>'' AND l.channel=s.channel
           AND l.channel=(SELECT channel FROM pd_reviews WHERE account_id=$1 AND project_id=$2)))`;
   const opted='s.semantic AND EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND semantic)';
@@ -205,30 +204,30 @@ export function createPdMemory(db,account){
     }),
     // Only the account worker can request embeddings. Re-check visibility on
     // every read, including after a provider call (rules may have changed).
-    async pendingRules(id,model,allowed=null){
+    async pendingRules(id,model){
       check(string(model)&&model.length<=200);
       return (await db.query(`SELECT l.id,l.project_id AS source,
         CASE WHEN v.id IS NULL THEN l.rule END AS missing
         FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id)
         LEFT JOIN pd_vectors v ON v.account_id=l.account_id AND v.project_id=l.project_id AND v.id=l.id AND v.model=$3
         WHERE ${visible} AND ${opted}
-        ORDER BY (v.id IS NULL) DESC,l.created_at DESC LIMIT 12`,[account,id,model,allowed])).rows;
+        ORDER BY (v.id IS NULL) DESC,l.created_at DESC LIMIT 12`,[account,id,model])).rows;
     },
-    async indexRules(id,model,items,allowed=null){
+    async indexRules(id,model,items){
       check(string(model)&&model.length<=200&&Array.isArray(items)&&items.length<=12);
       const values=items.map(x=>({id:x.id,source:x.source,vec:vector(x.embedding)}));
       await db.query(`INSERT INTO pd_vectors(account_id,project_id,id,model,embedding)
         SELECT l.account_id,l.project_id,l.id,$3,x.vec::vector
         FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id)
-        JOIN jsonb_to_recordset($5) AS x(id uuid,source text,vec text) ON x.id=l.id AND x.source=l.project_id
+        JOIN jsonb_to_recordset($4) AS x(id uuid,source text,vec text) ON x.id=l.id AND x.source=l.project_id
         WHERE ${visible} AND ${opted}
         ON CONFLICT(account_id,project_id,id) DO UPDATE SET model=excluded.model,embedding=excluded.embedding`,
-        [account,id,model,allowed,JSON.stringify(values)]);
+        [account,id,model,JSON.stringify(values)]);
     },
     /** Approved rules this project may see, each with whether a render check really proved its fix. */
-    async adopted(id,allowed=null){
+    async adopted(id){
       const {rows}=await db.query(`SELECT l.id,l.project_id AS source,l.rule,l.scope,l.evidence FROM pd_lessons l
-        JOIN pd_reviews s USING(account_id,project_id) WHERE ${visible.replaceAll('$4','$3')} ORDER BY l.created_at,l.id LIMIT 200`,[account,id,allowed]);
+        JOIN pd_reviews s USING(account_id,project_id) WHERE ${visible} ORDER BY l.created_at,l.id LIMIT 200`,[account,id]);
       // Fixes adopted before the proof was written down are checked against the stored renders.
       const proofs=new Map();
       const proofOf=source=>{
@@ -249,16 +248,16 @@ export function createPdMemory(db,account){
         return {...l,role:e.role,scene:e.scene,seconds:e.at,verified};
       }));
     },
-    async recall(id,query,allowed=null,semantic=null,role=null){
+    async recall(id,query,semantic=null,role=null){
       if(!string(query))return [];
       check(role===null||isSpecialist(role));
-      const args=[account,id,query.slice(0,500),allowed];
+      const args=[account,id,query.slice(0,500)];
       if(semantic)args.push(semantic.model,vector(semantic.embedding));
       const filter=role===null?'':`AND evidence->>'role' = ANY($${args.push(evidenceKinds(role))}::text[])`;
       const join=semantic?`LEFT JOIN pd_vectors v ON v.account_id=l.account_id AND v.project_id=l.project_id
-        AND v.id=l.id AND v.model=$5`:'';
-      const sim=semantic?`CASE WHEN ${opted} AND vector_dims(v.embedding)=vector_dims($6::vector)
-        THEN 1-(v.embedding <=> $6::vector) ELSE 0 END`:'0';
+        AND v.id=l.id AND v.model=$4`:'';
+      const sim=semantic?`CASE WHEN ${opted} AND vector_dims(v.embedding)=vector_dims($5::vector)
+        THEN 1-(v.embedding <=> $5::vector) ELSE 0 END`:'0';
       // Restrict candidates BEFORE top-k. Fuse ranks, not incompatible cosine
       // and trigram scores. The lexical-only path performs no vector joins.
       const lexical='greatest(word_similarity($3,l.rule),word_similarity(l.rule,$3))';

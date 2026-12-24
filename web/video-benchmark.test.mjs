@@ -30,7 +30,7 @@ it('sets out what two edits of one original share, omit and reorder',()=>{
 it('takes device matches for a linked original only, saves nothing and works before any cut exists',async()=>{
  const s=await setup({timeline:{version:1,heading:'x',clips:[clip('a',2000,2000)]}});
  const args={original,shots};
- const r=await s.call('reference_compare',args,{scopes:['read']});
+ const r=await s.call('reference_compare',args);
  expect(r).toMatchObject({status:'ok',use:'evaluation_only',basis:'reported_from_device',shared:{total_ms:2000}});
  expect((await s.call('reference_compare',{original,shots:[{...shots[0],unplaced:'not_found'}]})).status).toBe('invalid');
  expect((await s.call('reference_compare',{...args,project_id:'p2'})).status).toBe('not_found');
@@ -209,7 +209,7 @@ it.skipIf(!canDecode)('refuses to judge a file that was replaced after the run w
 
 const lesson=(id,rule,more={})=>({id,source:'p1',rule,scope:'project',role:'cut',scene:'s1',seconds:1,verified:true,...more});
 const layers={project:{revision:3,rules:{}},personal:{revision:5,rules:{cuts:{guidance:'Keep breaths.'}}}};
-const reach=(rows,personal=true,l=layers)=>proposals(rows,l,'p1',personal);
+const reach=(rows,l=layers)=>proposals(rows,l,'p1');
 it('proposes only as far as the evidence reaches',()=>{
  const r=reach([lesson('a','Hold the reaction'),lesson('b','Land on the look',{scope:'creator'}),lesson('c','land it',{verified:false}),
   lesson('d','Let the light change first [genre:commercial]',{scope:'creator'}),lesson('e','Trim entries',{scope:'channel',source:'p2'})]);
@@ -222,11 +222,10 @@ it('proposes only as far as the evidence reaches',()=>{
 it('never crosses genres, projects or a connection limited to one project',()=>{
  const genre=lesson('d','Cut on the beat [genre:montage]',{scope:'creator'});
  expect(reach([genre]).proposals.every(p=>p.skill==='genre-montage')).toBe(true);
- expect(reach([genre],false)).toEqual({proposals:[],held:[{id:'d',source:'p1',reason:'needs_account_access'}]});
  expect(reach([lesson('x','r',{source:'p2'})]).proposals).toEqual([]);
  expect(reach([lesson('x','r [genre:opera]')]).held[0].reason).toBe('unknown_genre');
  const off={...layers,project:{revision:1,rules:{'genre-montage':{enabled:false}}}};
- expect(reach([genre],true,off).held[0].reason).toBe('skill_is_off');
+ expect(reach([genre],off).held[0].reason).toBe('skill_is_off');
  expect(reach([lesson('k','Keep breaths.',{scope:'creator'}),lesson('l','Keep breaths.',{scope:'creator',source:'p2'})]).proposals).toEqual([]);
  expect(reach([lesson('m','x'.repeat(790),{scope:'creator'}),lesson('n','x'.repeat(790),{scope:'creator',source:'p2'})]).held[0].reason).toBe('guidance_is_full');
 });
@@ -237,7 +236,7 @@ it('changes nothing by itself, in chat or over MCP, and reads no benchmark',asyn
  s.stores.pdMemory=()=>({adopted:async()=>[lesson('a','Hold the reaction')],recall:async()=>[],read:async()=>({book:null})});
  const edits=s.stores.edits;
  s.stores.edits=scope=>{if(scope==='benchmark')throw Error('benchmark read');return edits(scope)};
- expect((await s.call('skill_proposals',{},{scopes:['read']})).proposals).toHaveLength(1);
+ expect((await s.call('skill_proposals',{})).proposals).toHaveLength(1);
  const act=(tool,args)=>({collaboration_intent:'direct',reply:'',actions:[{tool,arguments:args}]});
  const model=scripted(act('skill_proposals',{}),act('skills_update',{scope:'project',key:'cuts',revision:3,action:'patch',patch:{guidance:'x'}}),{collaboration_intent:'direct',reply:'제안이에요.',actions:[]});
  await createPdChat({home:s.home,stores:s.stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl}).runTurn('p1','스킬 개선해줘');

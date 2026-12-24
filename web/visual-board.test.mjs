@@ -21,7 +21,7 @@ it('keeps board decisions scoped, versioned and independent of thumbnail layers'
   await add('uploads/mood.png');
   await add('uploads/audio.mp3');
   const tools=createProjectTools({home,stores:{edits:()=>({read:async()=>({revision:0,data:{clips:[{path:'idea2video/character_portraits/0_A/turnaround.png'}],overlays:[{path:'uploads/audio.mp3'}]}})})},readProjects:async()=>({sessions:[{sessionId:'p1'}]})});
-  const call=(name,args={},source='mcp',scopes=['read','edit'])=>tools.call(name,{project_id:'p1',...args},{projects:['p1'],scopes,source});
+  const call=(name,args={},source='mcp')=>tools.call(name,{project_id:'p1',...args},{source});
   const read=()=>call('visual_board_read');
   const b=await read();
   expect(b.items.map(i=>i.category).sort()).toEqual(['character','keyframe','location','prop','reference']);
@@ -30,7 +30,6 @@ it('keeps board decisions scoped, versioned and independent of thumbnail layers'
   const {mediaId,updatedAt}=b.items.find(i=>i.category==='character');
   const choice={revision:0,mediaId,updatedAt,category:'character',decision:'adopted'};
   const save='visual_board_update';
-  expect((await call(save,choice,'mcp',['read'])).status).toBe('forbidden');
   expect((await call(save,{...choice,project_id:'p2'})).status).toBe('not_found');
   expect((await Promise.all([call(save,choice),call(save,choice)])).map(x=>x.status).sort()).toEqual(['conflict','saved']);
   const view=await call('visual_board_read',{decision:'adopted'},'studio');

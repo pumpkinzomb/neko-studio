@@ -38,7 +38,6 @@ it.skipIf(!canDecode)('binds real frames and sound of a wordless upload on one c
  // Another project can neither see the file nor its cache.
  expect((await s.call('media_evidence',{project_id:'p2',media_id})).status).toBe('not_found');
  expect(await readdir(s.at('p2'))).not.toContain('.evidence-cache');
- expect((await s.call('media_evidence',{media_id},{projects:['p2']})).status).toBe('not_found');
 });
 it('refuses a path outside the project and reports a decoder that is busy or missing',async()=>{
  const s=await setup();
@@ -123,7 +122,7 @@ it.skipIf(!canDecode)('sends no project picture to the provider unless the creat
 it.skipIf(!canDecode)('lets an outside agent review the render, bound to the packets it was given',async()=>{
  const draft=cut('Secret heading',4000,2000),s=await setup({timeline:draft,memory:hidden});
  await s.exported('cut-a.mp4',['red','blue','green'],3,draft);
- const packet=await s.call('viewer_packet',{name:'cut-a.mp4',duration_ms:3000},{scopes:['read']});
+ const packet=await s.call('viewer_packet',{name:'cut-a.mp4',duration_ms:3000});
  expect(packet,packet.reason).toMatchObject({status:'ok',basis:'sampled_media',total_ms:6000,uncovered_ms:[[3000,6000]]});
  expect(JSON.stringify({...packet,images:[]})).not.toMatch(secrets);
  const record={action:'viewer_record',review_revision:0,revision:1,basis:'sampled_media',packets:[packet.packet_id]};
@@ -145,7 +144,7 @@ it.skipIf(!canDecode)('lets an outside agent review the render, bound to the pac
 it.skipIf(!canDecode)('samples a long wordless film to its end, then looks closer where something was missed, within the same frame budget',async()=>{
  const draft=cut('Secret heading',400_000),s=await setup({timeline:draft});
  await s.exported('cut-long.mp4',lateFilm(),undefined,draft);
- const wide=await s.call('viewer_packet',{name:'cut-long.mp4'},{scopes:['read']});
+ const wide=await s.call('viewer_packet',{name:'cut-long.mp4'});
  expect(wide,wide.reason).toMatchObject({status:'ok',start_ms:0,end_ms:400_000,next_start_ms:null,coverage:{picture_basis:'keyframes'}});
  expect(wide.images).toHaveLength(12);
  expect(wide.images.some(f=>f.at_ms>=380_000&&f.at_ms<381_500)).toBe(true);
@@ -210,13 +209,12 @@ const idea={starting_point:'idea',purpose:'30s perfume film',beats:[
 it('designs situations, feelings and clues from an idea alone, without footage or a timeline',async()=>{
  const s=await setup({timeline:false});
  expect(await s.call('design_read')).toMatchObject({status:'ok',revision:0,design:null});
- expect(await s.call('design_read',{draft:idea},{scopes:['read']})).toMatchObject({status:'ok',notes:[],summary:{planned:2,observed:0,without_words:true}});
+ expect(await s.call('design_read',{draft:idea})).toMatchObject({status:'ok',notes:[],summary:{planned:2,observed:0,without_words:true}});
  expect(await s.call('design_save',{revision:0,design:idea})).toMatchObject({status:'saved',revision:1});
  expect(await s.call('design_save',{revision:0,design:idea})).toMatchObject({status:'conflict',revision:1});
  expect((await s.call('design_read')).design).toEqual(idea);
  expect((await s.call('design_read',{project_id:'p2'})).revision).toBe(0);
  expect((await s.call('timeline_read')).revision).toBe(0);
- expect((await s.call('design_save',{revision:1,design:idea},{scopes:['read']})).status).toBe('forbidden');
 });
 it('keeps observation, inference and intention apart in mixed work',async()=>{
  const s=await setup({timeline:{version:1,heading:'x',clips:[{id:'c1',path:device,startMs:0,durationMs:2000,fit:true,focusX:.5,cues:[]}]}});

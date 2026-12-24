@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {catalog} from './production-skills.mjs';
 import {genreKey,genreIds} from './genre-skills.mjs';
 
-export const proposalTool=(project,read)=>({name:'skill_proposals',title:'Suggest skill improvements',scope:'read',hints:read,
+export const proposalTool=(project,read)=>({name:'skill_proposals',title:'Suggest skill improvements',hints:read,
  description:'Suggest guidance for project, genre or general skills from verified fixes the creator adopted and approved. Never from candidates, benchmarks, reference edits, earlier versions or chat. Read-only: show a suggestion with its evidence and use skills_update only when the creator says yes to that one. held lists rules whose evidence does not reach further yet.',
  inputSchema:{type:'object',properties:{...project},required:['project_id'],additionalProperties:false}});
 
@@ -15,10 +15,9 @@ const tidy=s=>s.normalize('NFC').replace(/\[genre:[a-z-]+\]/gi,'').trim().replac
 const tags=rule=>[...new Set([...rule.matchAll(/\[genre:([a-z-]+)\]/gi)].map(m=>m[1].toLowerCase()))];
 
 /**
- * lessons: approved rows {id, source, rule, scope, role, verified}. personal: whether this
- * connection may see the account-wide skills at all.
+ * lessons: approved rows {id, source, rule, scope, role, verified}.
  */
-export function proposals(lessons,layers,projectId,personal){
+export function proposals(lessons,layers,projectId){
  const skills=new Map(catalog(layers).map(s=>[s.id,s])),groups=new Map(),held=[];
  for(const l of lessons){
   const hold=reason=>held.push({id:l.id,source:l.source,reason});
@@ -28,7 +27,6 @@ export function proposals(lessons,layers,projectId,personal){
   // Rules for one project or channel say nothing about other work.
   if(l.scope!=='creator'&&l.source!==projectId){hold('belongs_to_another_project');continue}
   const scope=l.scope==='creator'?'personal':'project';
-  if(scope==='personal'&&!personal){hold('needs_account_access');continue}
   for(const key of known.length?known.map(genreKey):[REMEDY[l.role]??'planning']){
    const rule=tidy(l.rule),id=JSON.stringify([scope,key,rule]);
    const g=groups.get(id)??{scope,key,rule,general:!known.length,evidence:[]};

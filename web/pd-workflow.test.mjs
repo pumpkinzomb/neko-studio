@@ -359,7 +359,7 @@ it('researches several terms within a budget, records what was really seen and r
 // ---------------------------------------------------------------- MCP
 
 async function mcpFor(s,grants){
- const auth={verifyAccess:async token=>grants[token]?{status:'ok',grant:{id:token,accountId:'a',clientName:token,resource:base+'/mcp',projects:null,...grants[token]}}:{status:'invalid'},setClientInfo:async()=>{}};
+ const auth={verifyAccess:async token=>grants[token]?{status:'ok',grant:{id:token,accountId:'a',clientName:token,resource:base+'/mcp',scopes:['read','edit'],...grants[token]}}:{status:'invalid'},setClientInfo:async()=>{}};
  let base='';
  const mcp=createStudioMcp({auth,storesFor:()=>s.stores,workHome:()=>s.home,secretKey:Buffer.alloc(32,1)});
  const server=createServer((q,r)=>void mcp.handlePublic(q,r,new URL(q.url,base)));
@@ -372,13 +372,12 @@ async function mcpFor(s,grants){
  };
 }
 it('hands a chat review to an MCP client and back, on the same record and the same revision rules',async()=>{
- const s=await setup(),mcp=await mcpFor(s,{writer:{scopes:['read','edit']},reader:{scopes:['read']},guest:{scopes:['read','edit'],projects:['p2']}});
+ const s=await setup(),mcp=await mcpFor(s,{writer:{},reader:{},pc:{scopes:['render']}});
  await chatFor(s,scripted(act('review',review()),saw({issue:'첫 컷이 길다',clip_id:'c1'}),say('review'))).runTurn('p1','검수해줘');
  const seen=(await mcp('reader','work_trace')).structuredContent,[{id}]=seen.findings;
  expect(seen).toMatchObject({revision:1,findings:[{state:'open',found:{basis:'timeline_static'}}],chat:[{reviews:[{role:'editor',revision:1,basis:'timeline_static'}],trace:{render:'none'}}]});
  const check={action:'finding_check',review_revision:seen.review_revision,revision:2,basis:'timeline_static',checks:[{id,result:'resolved'}]};
- expect((await mcp('reader','edit_review',check)).http).toBe(403);
- expect((await mcp('guest','work_trace')).structuredContent.status).toBe('not_found');
+ expect((await mcp('pc','work_trace')).http).toBe(403);
  expect((await mcp('writer','edit_review',check)).structuredContent).toEqual({status:'conflict',revision:1});
  expect((await mcp('writer','timeline_edit',{operation:'clip_trim',revision:1,clip_id:'c1',duration_ms:3000})).structuredContent.revision).toBe(2);
  expect((await mcp('writer','edit_review',{...check,basis:'sampled_media'})).structuredContent.status).toBe('invalid');
@@ -393,7 +392,7 @@ it('hands a chat review to an MCP client and back, on the same record and the sa
  expect(turn.revision).toBe(2);
 });
 it('keeps research before any timeline exists, and refuses unsafe or unknown sources',async()=>{
- const s=await setup({timeline:false}),mcp=await mcpFor(s,{writer:{scopes:['read','edit']}});
+ const s=await setup({timeline:false}),mcp=await mcpFor(s,{writer:{}});
  const save=(source,review_revision=0)=>mcp('writer','edit_review',{action:'research_save',review_revision,sources:[source]}).then(r=>r.structuredContent);
  for(const ref of ['http://plain.example/x','https://user:pw@example.org/','file:///etc/passwd','nonsense'])expect((await save({kind:'web',ref,basis:'read'})).status).toBe('invalid');
  expect((await save({kind:'project_media',ref:'m_'+'0'.repeat(24),basis:'seen'})).status).toBe('invalid');

@@ -9,7 +9,7 @@ const object=(properties,required=[])=>({type:'object',properties,required,addit
 const shot=object({start_ms:ms,end_ms:ms,source_start_ms:ms,source_end_ms:ms,likeness:{type:'number',minimum:0,maximum:1.01},loose_ms:ms,
  unplaced:{type:'string',enum:['too_short','no_detail','outside_window','not_found','several_places']}},['start_ms','end_ms']);
 export function referenceTools(project,read,mediaId,sourceId){
- return [{name:'reference_compare',title:'Compare with a reference edit',scope:'read',hints:read,
+ return [{name:'reference_compare',title:'Compare with a reference edit',hints:read,
   description:'Compare how a reference edit and the saved cut use the SAME original. Pass original with reference_media_id (both project files), or original with shots from local_reference_match for files on the creator\'s device. Up to 1800000 ms of original per call from start_ms; follow next_start_ms. Returns the original time of each reference shot, ranges both use, only the reference or only this cut uses, order and shot lengths. unplaced is unknown, not proof of new material. Evaluation only: do not copy it as a rule, a lesson or a project preference, and keep it away from blind work.',
   inputSchema:object({...project,original:sourceId,reference_media_id:mediaId,shots:{type:'array',minItems:1,maxItems:400,items:shot},start_ms:ms,
    duration_ms:{type:'integer',minimum:1000,maximum:1_800_000}},['project_id','original'])}];

@@ -29,7 +29,7 @@ const tools=createProjectTools({
  stores:{edits:()=>({read:async()=>({revision:5,data:{version:1,heading:'',clips}})})}
 });
 const read=(extra={})=>tools.call('timeline_read',{project_id:'p1',...extra},
- {source:'mcp',projects:['p1'],scopes:['read']});
+ {source:'mcp'});
 it('flags missing context and changed words without rewriting dialogue',async()=>{
  const lines=[{clip_id:'a',cue_index:0,heard:'적었어요'}];
  const r=await read({detail:'full',caption_check:{revision:5,lines}});

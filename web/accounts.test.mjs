@@ -234,7 +234,7 @@ it('keeps account MCP connections across logout and process restart until revoke
   try{
     // A device approved on an old per-account host: revoked at startup because its resource URL moved.
     await pg.stores.accounts.ensure('alice');
-    const old=await pg.stores.auth.createGrant({accountId:'alice',clientId:'manual',clientName:'Old host',scopes:['read'],projects:null,
+    const old=await pg.stores.auth.createGrant({accountId:'alice',clientId:'manual',clientName:'Old host',scopes:['read','edit'],
       resource:'http://alice.localhost:'+server.port+'/mcp',source:'manual'});
     await stop(server.child);
     server=await start(server.port);
@@ -247,8 +247,8 @@ it('keeps account MCP connections across logout and process restart until revoke
     expect((await call('/api/mcp-connections')).status).toBe(401);
     expect((await call('/api/account')).status).toBe(401);
     expect((await call('/api/account',{cookie})).json()).toEqual({name:'alice',provider:'password'});
-    expect((await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'x',scopes:['read']},origin:false})).status).toBe(403);
-    const issued=await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'Claude Desktop',scopes:['read','edit']}});
+    expect((await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'x'},origin:false})).status).toBe(403);
+    const issued=await call('/api/mcp-connections',{cookie,method:'POST',body:{name:'Claude Desktop'}});
     expect(issued.status).toBe(201);
     const {access_token:token,refresh_token:refreshToken,endpoint}=issued.json();
     const registered=await call('/oauth/register',{method:'POST',origin:false,body:{client_name:'Codex',redirect_uris:['http://127.0.0.1:9999/cb']}});

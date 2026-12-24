@@ -63,7 +63,6 @@ option{background:var(--canvas);color:var(--ink)}
 .consent-form label{display:flex;align-items:center;gap:9px;font-size:14px}
 .consent input{margin:0;accent-color:var(--accent)}
 .consent .note{margin:0;color:var(--muted);font-size:12.5px;line-height:1.6}
-.consent .projects{display:grid;gap:6px;max-height:200px;overflow:auto;padding-left:26px}
 .consent .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .consent-form .actions{padding-top:16px;border-top:1px solid var(--line)}
 .consent .actions.single{grid-template-columns:1fr;margin-bottom:12px}

@@ -11,7 +11,7 @@
 // Registration is stateless: a client_id is a signed copy of the registered
 // name and redirect URIs, so an anonymous /oauth/register never writes anything.
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {GRANTABLE_SCOPES, RENDER_SCOPE, checkAccess} from './mcp-auth-store.mjs';
+import {AGENT_SCOPES, RENDER_SCOPE} from './mcp-auth-store.mjs';
 
 export const MANUAL_CLIENT_ID = 'manual';
 const MAX_REDIRECTS = 5;
@@ -55,7 +55,7 @@ export function protectedResourceMetadata(origin) {
   return {
     resource: resourceUrl(origin),
     authorization_servers: [origin],
-    scopes_supported: [...GRANTABLE_SCOPES, RENDER_SCOPE],
+    scopes_supported: [...AGENT_SCOPES, RENDER_SCOPE],
     bearer_methods_supported: ['header'],
     resource_name: 'Neko Studio',
   };
@@ -74,7 +74,7 @@ export function authorizationServerMetadata(origin) {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     revocation_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [...GRANTABLE_SCOPES, RENDER_SCOPE],
+    scopes_supported: [...AGENT_SCOPES, RENDER_SCOPE],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: false,
   };
@@ -173,10 +173,9 @@ const REFUSED = ['요청을 거부했어요', 'Request refused'];
 
 /**
  * auth -> createPgAuthStore (db/stores.mjs): one store for every account.
- * listProjects(account) -> [{sessionId, projectName}].
  * Consent takes the signed-in session: {accountId, label, oauthCsrf}.
  */
-export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
+export function createOAuth({secretKey, auth, now = Date.now}) {
   const clients = createClientIds(secretKey);
   const registerLimit = limiter(10, 10 * 60_000, now);
   const registerGlobal = limiter(100, 10 * 60_000, now);
@@ -200,11 +199,11 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
     const resource = params.get('resource');
     if (resource !== null && !matchesResource(resource, url.origin)) return back('invalid_target', 'resource must be this server\'s /mcp URL');
     const requested = get('scope').split(' ').filter(Boolean);
-    // A render device asks for `render` alone (see mcp-auth-store.mjs).
+    // A render device asks for `render` alone; any other request is for an agent connection, whatever scopes it names.
     const render = requested.includes(RENDER_SCOPE);
     if (render && requested.some((s) => s !== RENDER_SCOPE)) return back('invalid_scope', 'render cannot be combined with other scopes');
     return {ok: true, request: {clientId, clientName: clean(registered.name, 80) || 'MCP 앱', redirectUri, state,
-      challenge: get('code_challenge'), resource: resourceUrl(url.origin), render, wantsEdit: !render && (requested.includes('edit') || !requested.length)}};
+      challenge: get('code_challenge'), resource: resourceUrl(url.origin), render}};
   }
 
   function redirectTo(res, {redirectUri, state, ...params}, origin) {
@@ -216,14 +215,11 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
     res.end();
   }
 
-  function consentPage(res, {request, label, projects, csrf, params}) {
+  function consentPage(res, {request, label, csrf, params}) {
     const target = new URL(request.redirectUri);
     const loopback = LOOPBACK.includes(target.hostname);
     const hidden = ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']
       .filter((k) => params.has(k)).map((k) => `<input type="hidden" name="${k}" value="${esc(params.get(k))}">`).join('');
-    const list = projects.length
-      ? projects.map((p) => `<label><input type="checkbox" name="project" value="${esc(p.sessionId)}"> ${esc(p.projectName || p.sessionId)}</label>`).join('')
-      : `<p class="note">${both('프로젝트가 없어요.', 'No projects yet.')}</p>`;
     const app = `<b>${esc(request.clientName)}</b>`;
     const targetBlock = `<div class="target">${both('승인 후 돌아갈 주소', 'Returns to')}<b>${esc(target.host)}</b>
     ${loopback ? `<p class="note">${both('이 컴퓨터에서 실행 중인 앱으로 돌아갑니다. 직접 시작한 연결이 아니라면 거부하세요.', 'This returns to an app running on this computer. Deny if you did not start this connection.')}</p>` : ''}</div>`;
@@ -243,19 +239,14 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
 </form>`});
     page(res, 200, {formTarget: target.origin,
       title: ['앱 연결 승인', 'Approve app connection'],
-      lead: [`${app} 앱이 <b>${esc(label)}</b> 계정의 Studio 프로젝트에 접근하려고 해요. 앱 이름은 앱이 직접 밝힌 것으로 확인되지 않았어요.`,
-        `${app} wants to access the Studio projects of <b>${esc(label)}</b>. The name is provided by the app and not verified.`],
+      lead: [`${app} 앱이 <b>${esc(label)}</b> 계정의 모든 Studio 프로젝트를 읽고 편집하려고 해요. 앱 이름은 앱이 직접 밝힌 것으로 확인되지 않았어요.`,
+        `${app} wants to read and edit all Studio projects of <b>${esc(label)}</b>. The name is provided by the app and not verified.`],
       body: `<form class="consent-form" method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(csrf)}">
   ${targetBlock}
   <fieldset><legend>${both('권한', 'Access')}</legend>
     <label><input type="checkbox" checked disabled> ${both('읽기 · 프로젝트, 타임라인, 대화, 참고 자료와 서버 미디어', 'Read · projects, timelines, conversations, references and server media')}</label>
-    <label><input type="checkbox" name="grant_edit" value="1"${request.wantsEdit ? ' checked' : ''}> ${both('편집 · 컷 추가·삭제, 자막과 화면 조정, 기획안·썸네일 저장, 대화 메모 등', 'Edit · add or remove clips, adjust captions and framing, save plans and thumbnails, add conversation notes and more')}</label>
+    <label><input type="checkbox" checked disabled> ${both('편집 · 컷 추가·삭제, 자막과 화면 조정, 기획안·썸네일 저장, 대화 메모 등', 'Edit · add or remove clips, adjust captions and framing, save plans and thumbnails, add conversation notes and more')}</label>
     <p class="note">${both('유료 생성, 렌더, 게시는 MCP로 할 수 없어요.', 'Paid generation, rendering and publishing are not available over MCP.')}</p>
-  </fieldset>
-  <fieldset><legend>${both('프로젝트', 'Projects')}</legend>
-    <label><input type="radio" name="project_mode" value="all" checked> ${both('모든 프로젝트', 'All projects')}</label>
-    <label><input type="radio" name="project_mode" value="selected"> ${both('선택한 프로젝트만', 'Only selected projects')}</label>
-    <div class="projects">${list}</div>
   </fieldset>
   <div class="actions"><button class="secondary" name="decision" value="deny">${both('거부', 'Deny')}</button><button class="primary" name="decision" value="allow">${both('승인', 'Approve')}</button></div>
   <p class="note">${both("승인하면 이 기기가 '설정 › MCP 연결'에 추가돼요. 앱은 1시간짜리 접근 토큰을 스스로 갱신하고, 30일 동안 쓰지 않으면 다시 승인해야 해요. 언제든 연결을 해제할 수 있어요.",
@@ -281,7 +272,7 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
             `<a href="${esc(url.pathname + url.search)}">${both('로그인했어요 · 다시 시도', 'Signed in · try again')}</a></p>`});
       }
       session.oauthCsrf ??= randomBytes(32).toString('hex');
-      return consentPage(res, {request: checked.request, label: session.label || session.accountId, projects: checked.request.render ? [] : await listProjects(session.accountId),
+      return consentPage(res, {request: checked.request, label: session.label || session.accountId,
         csrf: session.oauthCsrf, params: url.searchParams});
     }
     if (req.method !== 'POST') { res.writeHead(405, {Allow: 'GET, POST'}); return res.end(); }
@@ -300,15 +291,8 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
     if (checked.fail === 'redirect') return redirectTo(res, {redirectUri: checked.redirectUri, state: checked.state, error: checked.error, error_description: checked.description}, url.origin);
     const {request} = checked;
     if (form.get('decision') !== 'allow') return redirectTo(res, {redirectUri: request.redirectUri, state: request.state, error: 'access_denied'}, url.origin);
-    let projects = null;
-    if (!request.render && form.get('project_mode') === 'selected') {
-      const known = new Set((await listProjects(session.accountId)).map((p) => p.sessionId));
-      projects = form.getAll('project').filter((p) => known.has(p));
-      if (!projects.length) return notice(res, 400, ['프로젝트를 하나 이상 고르세요', 'Choose at least one project'], ['뒤로 가서 다시 선택해 주세요.', 'Go back and choose again.']);
-    }
-    const access = checkAccess({scopes: request.render ? [RENDER_SCOPE] : form.get('grant_edit') === '1' ? ['read', 'edit'] : ['read'], projects});
     const code = await auth.createCode(session.accountId, {clientId: request.clientId, clientName: request.clientName, redirectUri: request.redirectUri,
-      challenge: request.challenge, resource: request.resource, ...access});
+      challenge: request.challenge, resource: request.resource, scopes: request.render ? [RENDER_SCOPE] : AGENT_SCOPES});
     return redirectTo(res, {redirectUri: request.redirectUri, state: request.state, code}, url.origin);
   }
 
@@ -338,7 +322,7 @@ export function createOAuth({secretKey, auth, listProjects, now = Date.now}) {
       if (!VERIFIER.test(verifier) || pkceChallenge(verifier) !== data.challenge) return oauthError(res, 400, 'invalid_grant', 'PKCE verification failed');
       try {
         const issued = await auth.createGrant({accountId: redeemed.accountId, clientId, clientName: data.clientName, userAgent: req.headers['user-agent'],
-          scopes: data.scopes, projects: data.projects, resource: data.resource, source: 'oauth'});
+          scopes: data.scopes, resource: data.resource, source: 'oauth'});
         await redeemed.bind(issued.grant.id);
         return reply(issued);
       } catch (error) {

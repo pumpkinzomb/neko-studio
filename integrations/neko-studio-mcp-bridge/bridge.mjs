@@ -432,10 +432,10 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
     try {
       let creds = await validCredentials(file);
       const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
-        creds.scope?.split(/\s+/).includes('edit')&&await localEnabled(file);
+        !creds.scope?.split(/\s+/).includes('render')&&await localEnabled(file);
       // Its arguments can hold a path of this Mac, so the call never travels to Studio.
       if(msg.method==='tools/call'&&msg.params?.name==='local_project_media'&&!(local&&isRequest))
-        return fail(-32602,'Local projects are off. They need macOS, edit access and enable-local-projects.');
+        return fail(-32602,'Local projects are off. They need macOS and enable-local-projects.');
       if(local&&isRequest&&msg.method==='tools/call'&&['local_source_scan','local_reference_match'].includes(msg.params?.name)){
         const args=msg.params.arguments??{};
         const [read]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
@@ -486,7 +486,7 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       }
       if (res.status === 202 || res.status === 204) return [];
       if (res.status === 403 && challengeError(res.headers) === 'insufficient_scope') {
-        return fail(-32003, 'This Neko Studio connection lacks the edit permission. ' + LOGIN_HINT(file).replace('reconnect', 'reconnect with edit access'));
+        return fail(-32003, 'This Neko Studio connection is for a render PC and has no project tools. ' + LOGIN_HINT(file));
       }
       if (res.status === 429) return fail(-32004, 'Neko Studio rate limit reached; retry in a minute.');
       const messages = parseResponse(res);

@@ -16,13 +16,13 @@ const basis=['caption_timing','sampled_media','watched','timeline_static'];
 
 export function reviewTools(project,read,write,editPlan){
  return [
-  {name:'edit_compare',title:'Compare edit alternatives',scope:'read',hints:read,
+  {name:'edit_compare',title:'Compare edit alternatives',hints:read,
    description:'Saved alternatives of the cut with before/after, affected scenes, conflicts and evidence. Alternatives are compared only when they share a base revision. Nothing here changes the timeline. All results are for comparison only. Pass viewer_id only AFTER independent observations are saved, to reveal the intent beside them. A viewer who should stay blind must not call this tool; use timeline_read blind_viewer.',
    inputSchema:object({...project,viewer_id:id},['project_id'])},
-  {name:'work_trace',title:'Read review notes and research',scope:'read',hints:read,
+  {name:'work_trace',title:'Read review notes and research',hints:read,
    description:'What was looked up and what reviews found, each tied to the revision it is about. state: open, unverified (a reviewer could not tell), recheck (that part changed after the last look), resolved, dismissed. basis timeline_static means the edit data was read; nobody watched it. render says whether a full render of the current cut exists to look at. Notes are not requests to edit. A viewer or judge who should stay blind must not call this. brief=true leaves out the chat history.',
    inputSchema:object({...project,brief:{type:'boolean'}},['project_id'])},
-  {name:'edit_review',title:'Save edit alternative or review evidence',scope:'edit',hints:write,
+  {name:'edit_review',title:'Save edit alternative or review evidence',hints:write,
    description:'Every action is optional, in any order, at the review_revision from edit_compare. '+
     'variant_save: label + edit_plan (same shape as timeline_read; only_clips limits changes to the selected scenes). Never touches the timeline. To apply, send that edit_plan and plan_id with timeline_edit operation workflow. '+
     'variant_remove: variant_id. '+

@@ -45,7 +45,7 @@ export async function startStudio({account = 'alice', projects = [{id: 'demo-sho
     sessions: Object.fromEntries(projects.map((p) => [p.id, {session_id: p.id, project_name: p.name, stage: 'created', created_at: now, updated_at: now}]))}));
 
   /** Approves a printed authorization URL like a signed-in user would; returns the callback response. */
-  async function approve(authUrl, {decision = 'allow', edit = true} = {}) {
+  async function approve(authUrl, {decision = 'allow'} = {}) {
     const page = await http(authUrl, {headers: {Cookie: cookie}});
     if (page.status !== 200) throw new Error('Consent page HTTP ' + page.status);
     const fields = new URLSearchParams();
@@ -54,8 +54,6 @@ export async function startStudio({account = 'alice', projects = [{id: 'demo-sho
     }
     if (!fields.get('csrf')) throw new Error('No CSRF token on the consent page');
     fields.set('decision', decision);
-    fields.set('project_mode', 'all');
-    if (edit) fields.set('grant_edit', '1');
     const posted = await http(origin + '/oauth/authorize', {method: 'POST', body: fields.toString(),
       headers: {Cookie: cookie, Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded'}});
     if (posted.status !== 303) throw new Error('Consent POST HTTP ' + posted.status);
@@ -75,7 +73,7 @@ export async function startStudio({account = 'alice', projects = [{id: 'demo-sho
 }
 
 /** Runs `bridge.mjs login` as a user would and approves the printed URL. */
-export async function runLogin(studio, env, {decision = 'allow', edit = true} = {}) {
+export async function runLogin(studio, env, {decision = 'allow'} = {}) {
   const child = spawn(process.execPath, [BRIDGE, 'login', '--url', studio.mcpUrl], {env: {PATH: process.env.PATH, ...env}, stdio: ['ignore', 'pipe', 'pipe']});
   let stdout = '', stderr = '';
   child.stderr.on('data', (c) => { stderr += c; });
@@ -88,7 +86,7 @@ export async function runLogin(studio, env, {decision = 'allow', edit = true} = 
     });
     exit.then((code) => reject(new Error(`login exited early (${code}): ${stderr}`)));
   });
-  const callback = await studio.approve(authUrl, {decision, edit});
+  const callback = await studio.approve(authUrl, {decision});
   const code = await exit;
   return {code, stdout, stderr, authUrl, callback};
 }

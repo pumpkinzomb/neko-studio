@@ -26,7 +26,7 @@ it('shares original evidence between MCP and chat after reopen without advancing
     const item={id:'face',kind:'observation',channel:'image',evidence:'frame',
       source_id:mediaIdFor('p1','uploads/a.mp4'),start_ms:8500,end_ms:9800,text:'laugh-after-the-cut'};
     const saved=await tools.call('source_record',{project_id:'p1',revision:0,items:[item]},
-      {source:'mcp',projects:['p1'],scopes:['read','edit']});
+      {source:'mcp'});
     expect(saved).toMatchObject({status:'saved',revision:1});
   }finally{stores.close();}
   const reopened=createLocalStores(home);
@@ -54,7 +54,7 @@ it('uses only public visual facets, passes previews to vision, degrades on rejec
     }))}});
   };
   const tools=createProjectTools({home,services:{publicImageFetch}});
-  const ctx={source:'mcp',projects:['p1'],scopes:['read']};
+  const ctx={source:'mcp'};
   const call=args=>tools.call('visual_search',args,ctx);
   expect((await call({project_id:'p2',subject:'radio'})).status).toBe('not_found');
   expect((await call({project_id:'p1',subject:'secret brief'})).status).toBe('invalid');

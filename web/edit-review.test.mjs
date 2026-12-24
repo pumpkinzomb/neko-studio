@@ -11,7 +11,7 @@ import path from 'node:path';
 const clip=(id,extra={})=>({id,path:'uploads/private.mp4',name:id,startMs:0,durationMs:2000,fit:true,focusX:.5,cues:[],...extra});
 const draft=(...clips)=>({version:1,heading:'Test',clips});
 const start=()=>draft(clip('a',{cues:[{startMs:500,endMs:1500,text:'hello'}]}),clip('b',{startMs:2000}),clip('c',{startMs:9000,muted:true}));
-const ctx={projects:['p1'],scopes:['read','edit'],source:'mcp',author:'Editor'};
+const ctx={source:'mcp',author:'Editor'};
 const plan={title:'T',goal:'Secret goal',scenes:[{id:'s1',seconds:3,intent:'hidden joke'},{id:'s2',seconds:3,intent:'late regret'}]};
 
 async function studio(services={},memory){
@@ -164,11 +164,10 @@ it('never calls caption timing alone a match',()=>{
  expect(changedClips(start(),start())).toEqual([]);
  expect(clipDifferences(start(),draft(...start().clips.slice(1)))).toEqual([{clip:'a',fields:['removed']},{clip:'b',fields:['order']}]);
 });
-it('needs edit scope to save and has no ordering requirement',async()=>{
+it('has no ordering requirement',async()=>{
  const s=await studio();
  try{
   const save={action:'variant_save',review_revision:0,label:'x',edit_plan:trimB};
-  expect((await s.call('edit_review',save,{...ctx,scopes:['read']})).status).toBe('forbidden');
   expect((await s.call('edit_review',{...save,variant_id:'v-000000000000'})).status).toBe('invalid');
   // Editing works with no alternative, viewer or render check in sight.
   const direct=await s.call('timeline_read',{edit_plan:trimB});

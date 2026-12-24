@@ -88,7 +88,7 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 
 맥의 로컬 브리지에서 인식할 때:
 
-- 조건: macOS, 브리지 로그인(편집 권한), `enable-local-projects`, `uv`, Python 3.12, FFmpeg, 미리 받은 faster-whisper 모델. 인식은 오프라인으로 실행되고 프로젝트 폴더에 연결한 원본은 내용 해시로 찾아 선택 창 없이 읽는다([`linkedFile`](../integrations/neko-studio-mcp-bridge/local-media.mjs)). 찾지 못하면 맥의 선택 창이 열린다.
+- 조건: macOS, 브리지 로그인, `enable-local-projects`, `uv`, Python 3.12, FFmpeg, 미리 받은 faster-whisper 모델. 인식은 오프라인으로 실행되고 프로젝트 폴더에 연결한 원본은 내용 해시로 찾아 선택 창 없이 읽는다([`linkedFile`](../integrations/neko-studio-mcp-bridge/local-media.mjs)). 찾지 못하면 맥의 선택 창이 열린다.
 - 출력 확인(`frames`, `blind_viewer`): 이 Mac에서 요청한 버전으로 렌더한 파일을 기록과 내용 해시로 찾아 선택 창 없이 연다([`findExport`](../integrations/neko-studio-renderer/exports.mjs)). 여러 개면 가장 최근 것을 쓰고 결과에 이름과 완료 시각을 적는다. 기록이 없는 예전 출력, 저장하지 않은 편집의 출력, 바뀐 파일, 서버에서 내려받은 파일은 선택 창에서 고른다.
 - 컷에 넣은 구간은 `local_screening`의 `speech`로 원본 72초씩 인식하고 `nextOffsetMs`로 이어 간다([`screening`](../integrations/neko-studio-mcp-bridge/local-review.mjs), [`scan`](../agent_runtime/speech_review.py)). 서버에 저장된 타임라인이 필요하다.
 - 컷에 넣기 전의 원본은 프로젝트에 등록한 뒤 `local_source_scan`의 `speech`로 24초씩 듣는다([`scanOriginal`](../integrations/neko-studio-mcp-bridge/local-source.mjs)).
@@ -130,7 +130,7 @@ GitHub 저장소 단위의 대략적인 스타 수이며 스킬 단독 평가가
 | 제작 스타일 및 스킬 | 설정에서 직접 저장하거나, 요청받은 에이전트가 저장 | 프로젝트 또는 계정 전체 | 초기화, 변경 전으로 |
 | 프로젝트 자료 | PDF·텍스트·자막 업로드(20 MB, 50개) | 같은 프로젝트 | 자료별 삭제 |
 
-- 다른 프로젝트에도 쓰는 가장 짧은 길은 **설정 › 제작 스타일 및 스킬**의 ‘내 계정 전체’다. 요청과 관련된 스킬이 골라질 때 참고한다([`composeSkills`](../web/production-director.mjs)). MCP는 모든 프로젝트로 승인한 연결만 계정 설정을 읽는다.
+- 다른 프로젝트에도 쓰는 가장 짧은 길은 **설정 › 제작 스타일 및 스킬**의 ‘내 계정 전체’다. 요청과 관련된 스킬이 골라질 때 참고한다([`composeSkills`](../web/production-director.mjs)).
 - PD 기억에서 다른 프로젝트로 넘어가는 원칙은 렌더 대조를 통과한 개선뿐이다([`createPdMemory`](../web/db/pd-memory.mjs)).
 - 임베딩 모델을 설정하면 자료와 검색어가 그 제공자로 가고 요금이 생긴다. 설정하지 않으면 키워드로 찾는다. MCP 검색은 항상 키워드 방식이다([`createKeywordKnowledge`](../web/knowledge.mjs)).
 - 테스트: [edit-review](../web/edit-review.test.mjs), [pd-memory](../web/db/pd-memory.test.mjs), [knowledge](../web/knowledge.test.mjs), [render_compare](../tests/test_render_compare.py), [export_review](../tests/test_export_review.py)
@@ -206,14 +206,14 @@ PC의 원본과 렌더 결과, 게시한 영상, 서버 백업은 프로젝트 �
 | 연결 | 권한 | 수명과 해제 |
 | --- | --- | --- |
 | 브라우저 | 계정 전체 | 위 세션 규칙 |
-| 원격 MCP·브리지 | `read`, `edit`. 프로젝트를 골라 제한할 수 있다 | 접근 토큰 1시간(수동 토큰 7일), 갱신 토큰 30일([`TOKEN_TTL_MS`](../web/mcp-auth-store.mjs)). 해제하면 다음 요청부터 거절 |
-| 로컬 원본 도구 | `edit` 권한, 맥에서 `enable-local-projects`. 프로젝트에 연결한 원본과 기록된 출력이 아니면 파일 선택 창 | `disable-local-projects` |
+| 원격 MCP·브리지 | 계정의 모든 프로젝트를 읽고 편집한다. scope 문자열은 `read edit`이고 하나만 요청해도 같은 연결이 된다 | 접근 토큰 1시간(수동 토큰 7일), 갱신 토큰 30일([`TOKEN_TTL_MS`](../web/mcp-auth-store.mjs)). 해제하면 다음 요청부터 거절 |
+| 로컬 원본 도구 | 렌더러가 아닌 브리지 연결, 맥에서 `enable-local-projects`. 프로젝트에 연결한 원본과 기록된 출력이 아니면 파일 선택 창 | `disable-local-projects` |
 | 렌더러 | `render` 하나. `read`·`edit`와 섞을 수 없다 | MCP 연결 화면에서 해제 |
 | 채널 | 플랫폼별 게시 권한 | 채널 연결에서 해제. Meta 권한은 Meta에서도 철회 |
 
-새 프로젝트는 `project_create`로 만든다. 편집 권한이 필요하고, 일부 프로젝트로 제한한 연결은 쓸 수 없다.
+새 프로젝트는 `project_create`로 만든다.
 
-편집 권한이 있는 MCP 도구는 Studio에서 다시 묻지 않고 실행된다. 실행 전 확인은 에이전트 앱의 승인 설정이 맡는다. 테스트: [studio-mcp](../web/studio-mcp.test.mjs), [oauth](../web/oauth.test.mjs)
+MCP 도구는 Studio에서 다시 묻지 않고 실행된다. 실행 전 확인은 에이전트 앱의 승인 설정이 맡는다. 테스트: [studio-mcp](../web/studio-mcp.test.mjs), [oauth](../web/oauth.test.mjs)
 
 ## 비용
 

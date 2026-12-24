@@ -144,10 +144,10 @@ const server = createServer(async (request, response) => {
       if(!id||!(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))return sendJson(response,404,{error:'project'});
       const {createProjectTools,mediaIdFor}=await import('./project-tools.mjs');
       const tools=createProjectTools({home:repoRoot,stores});
-      const call=(action,args={})=>tools.call('thumbnail_'+action,{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio'});
+      const call=(action,args={})=>tools.call('thumbnail_'+action,{...args,project_id:id},{source:'studio'});
       if(request.method==='GET'){
         response.setHeader('Cache-Control','no-store');
-        if(url.searchParams.get('view')==='board')return sendJson(response,200,await tools.call('visual_board_read',{project_id:id},{projects:[id],scopes:['read'],source:'studio'}));
+        if(url.searchParams.get('view')==='board')return sendJson(response,200,await tools.call('visual_board_read',{project_id:id},{source:'studio'}));
         const files=(await readSessionArtifacts(repoRoot,id)).artifacts.filter(f=>f.kind==='image');
         return sendJson(response,200,{...await call('read'),images:files.map(f=>({mediaId:mediaIdFor(id,f.path),url:f.url,name:f.name}))});
       }
@@ -170,7 +170,7 @@ const server = createServer(async (request, response) => {
       }
       if(body?.action==='board'){
         const {action,...args}=body;
-        const result=await tools.call('visual_board_update',{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio'});
+        const result=await tools.call('visual_board_update',{...args,project_id:id},{source:'studio'});
         return sendJson(response,result.status==='saved'?200:result.status==='conflict'?409:400,result);
       }
       if(!['asset','save'].includes(body?.action))return sendJson(response,400,{error:'action'});
@@ -807,7 +807,7 @@ async function handleEditReview(request,response,url) {
   const {createProjectTools}=await import('./project-tools.mjs');
   const tools=createProjectTools({home:repoRoot,stores,services:{compareExport,inspectMedia}});
   const code=r=>r.status==='conflict'||r.status==='busy'?409:r.status==='not_found'?404:['invalid','forbidden','broken'].includes(r.status)?400:['failed','unavailable'].includes(r.status)?422:200;
-  const call=(id,name,args)=>tools.call(name,{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio',author:'Studio'});
+  const call=(id,name,args)=>tools.call(name,{...args,project_id:id},{source:'studio',author:'Studio'});
   if(request.method==='GET'){
     const viewer=url.searchParams.get('viewer');
     const result=await call(url.searchParams.get('session')||'','edit_compare',viewer?{viewer_id:viewer}:{});

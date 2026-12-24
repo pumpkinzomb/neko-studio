@@ -105,11 +105,10 @@ it.each(['source', 'installed'])('creates one real project per production, reads
   // Agent artwork and editable type survive a web edit, including the installed runtime.
   const {createProjectTools}=await import('./project-tools.mjs');
   const tools=createProjectTools({home:project.root,stores:{}});
-  const call=(name,args={},scopes=['read','edit'])=>tools.call('thumbnail_'+name,{project_id:sessionId,...args},{scopes,projects:[sessionId],source:'mcp'});
+  const call=(name,args={})=>tools.call('thumbnail_'+name,{project_id:sessionId,...args},{source:'mcp'});
   const endpoint=api.base+'/api/thumbnail?session='+sessionId;
   const send=body=>fetch(endpoint,{method:'POST',headers:{origin:api.base,'content-type':'application/json'},body:JSON.stringify(body)});
   expect((await send({action:'generate',prompt:'test'})).status).toBe(403);
-  expect((await call('asset',{},['read'])).status).toBe('forbidden');
   const asset=await call('asset',{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z9eYAAAAASUVORK5CYII='});
   expect(asset.status).toBe('saved');
   const layers=[{kind:'image',mediaId:asset.mediaId,id:'art',x:50,y:50,opacity:100,size:100},

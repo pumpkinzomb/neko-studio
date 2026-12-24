@@ -66,7 +66,7 @@ export async function studio({timeline=true,services={},memory,projects=['p1','p
  const inspectMedia=createMediaInspector({python:()=>({command:'python3',args:[]}),env:inspectorEnv});
  const all={...(canDecode?{inspectMedia:(...a)=>inspectMedia(home,...a)}:{}),...services};
  const tools=createProjectTools({home,stores,services:all});
- const ctx={projects:null,scopes:['read','edit'],source:'mcp',author:'Agent'};
+ const ctx={source:'mcp',author:'Agent'};
  if(timeline)local.edits('timeline').save('p1',0,timeline===true?cut('Secret heading',4000,2000):timeline);
  return {home,stores,services:all,tools,ctx,at:(p,...f)=>path.join(home,'.working_dir',p,...f),
   call:(name,args={},who={})=>tools.call(name,{project_id:'p1',...args},{...ctx,...who}),

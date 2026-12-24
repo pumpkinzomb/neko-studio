@@ -29,10 +29,10 @@ export function designSchema(source_id){
 export function designTools(project,read,write,source_id){
  const design=designSchema(source_id);
  return [
-  {name:'design_read',title:'Read scene design',scope:'read',hints:read,
+  {name:'design_read',title:'Read scene design',hints:read,
    description:'Read the saved design of situations, feelings, planted clues and visual direction, with notes on what is unsupported. Pass draft alone to check a design without saving. Needs no footage or timeline.',
    inputSchema:object({...project,draft:design},['project_id'])},
-  {name:'design_save',title:'Save scene design',scope:'edit',hints:write,
+  {name:'design_save',title:'Save scene design',hints:write,
    description:'Save the whole design at the revision from design_read (0 when none). Use it for a text concept, stills, generated or mixed material, or one part of an existing cut; only starting_point and beats are required and their order is yours. Keep observed beats (with a source) apart from planned ones, and put every reading in inferences with the beats it rests on. Notes in the reply never block. Changes no timeline and generates nothing.',
    inputSchema:object({...project,revision:{type:'integer',minimum:0,maximum:2147483646},design},['project_id','revision','design'])},
  ];

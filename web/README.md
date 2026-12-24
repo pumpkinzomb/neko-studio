@@ -228,7 +228,8 @@ resource metadata at `/.well-known/oauth-protected-resource[/mcp]`, server metad
 `/.well-known/oauth-authorization-server`, one issuer (the Studio origin), authorization code
 with PKCE S256 only, `resource` bound to `https://<domain>/mcp`, dynamic client registration for
 public clients (https or loopback redirect URIs, exact match), and `/oauth/revoke`. Clients
-connect by URL; the signed-in Studio session sees a consent page (scopes, project allowlist).
+connect by URL; the signed-in Studio session sees a consent page. An approved agent
+can read and edit every project of the account.
 The account comes from the session at consent and from the code or token afterwards, never from
 the URL. At startup, live grants bound to any other resource URL (the old per-account hosts) are
 revoked with reason `resource_moved`; those devices reconnect.
@@ -240,8 +241,10 @@ Each approval or manual token in Settings → "MCP 연결" is one device (grant)
 TTLs are per grant type (`TOKEN_TTL_MS` in `mcp-auth-store.mjs`): OAuth access 1 hour, manual
 access 7 days, refresh 30 days for both. Refresh rotates both tokens; reusing a rotated refresh
 token revokes the device. There is no absolute lifetime cap. Every `/mcp` request re-reads the
-grant, so "연결 해제" takes effect on the next call. Scopes are read and edit. `render` is
-only for render PCs, cannot be combined with the others and gives no access to `/mcp`.
+grant, so "연결 해제" takes effect on the next call. There are two kinds of
+connection. An agent uses every tool in all projects; its stored and advertised scope string stays
+`read edit`, and a client that asks for only one of them, or none, still gets an agent connection.
+`render` is only for render PCs, cannot be combined with the others and gives no access to `/mcp`.
 
 ### Agent-first production skills
 
@@ -255,8 +258,7 @@ Read `timeline_read` for the full cut, validate mutations, then read back the ne
 revision. A new agent can resume from Studio without importing provider history.
 
 `skills_list` exposes available layers, versioned defaults and revisions.
-All-project access is required for the personal layer; a project-only connection
-gets defaults and the shared project's deltas. To save an explicitly requested
+It covers defaults, the personal layer and the project's deltas. To save an explicitly requested
 preference, for example:
 ```json
 {"project_id":"example","scope":"project","key":"dialogue","revision":0,"action":"patch","patch":{"guidance":"Hold the reaction before the answer."}}

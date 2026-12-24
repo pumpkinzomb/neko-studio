@@ -18,7 +18,7 @@ function fixture(answers=[]){
    const content=JSON.stringify(answers.shift());
    return new Response(JSON.stringify({choices:[{message:{content}}]}),{status:200});
   }});
- const call=(name,args)=>api.call(name,{project_id:'p1',...args},{source:'mcp',author:'Agent',projects:['p1'],scopes:['read','edit']});
+ const call=(name,args)=>api.call(name,{project_id:'p1',...args},{source:'mcp',author:'Agent'});
  return {call,chat,log,prompts,bump:()=>rev++};
 }
 it('discusses missing content without writes, then carries a proposal from chat into MCP',async()=>{

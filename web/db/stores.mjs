@@ -10,7 +10,7 @@ import {createSkills} from './pd-skills.mjs';
 import {createPdMemory} from './pd-memory.mjs';
 import {createPgKnowledgeStore} from './knowledge-store.mjs';
 import {createPgRenderStore} from './render-store.mjs';
-import {CODE_TTL_MS, MAX_ACTIVE_GRANTS, TOKEN_TTL_MS, checkAccess, hashSecret, summarizeUserAgent} from '../mcp-auth-store.mjs';
+import {CODE_TTL_MS, MAX_ACTIVE_GRANTS, TOKEN_TTL_MS, connectionScopes, hashSecret, summarizeUserAgent} from '../mcp-auth-store.mjs';
 
 const ACCOUNT_ID = /^[a-z][a-z0-9-]{2,29}$/;
 const invalid = (message, code = 'STORE_INVALID') => Object.assign(new Error(message), {statusCode: 400, code});
@@ -210,7 +210,7 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
     const revokedAt = num(row.revoked_at);
     return {
       id: row.id, accountId: row.account_id, clientId: row.client_id, clientName: row.client_name, mcpClientName: row.mcp_client_name ?? null,
-      userAgent: row.user_agent ?? '', scopes: JSON.parse(row.scopes), projects: row.projects ? JSON.parse(row.projects) : null,
+      userAgent: row.user_agent ?? '', scopes: connectionScopes(JSON.parse(row.scopes)),
       resource: row.resource, source: row.source, createdAt: Number(row.created_at),
       lastUsedAt: num(row.last_used_at), lastRefreshAt: num(row.last_refresh_at),
       accessExpiresAt: revokedAt ? null : expiry.access ?? null,
@@ -219,7 +219,8 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
       status: revokedAt ? 'revoked' : (expiry.access || expiry.refresh) ? 'active' : 'expired',
     };
   }
-  const grantCols = 'id, account_id, client_id, client_name, mcp_client_name, user_agent, scopes::text AS scopes, projects::text AS projects, resource, source, created_at, last_used_at, last_refresh_at, revoked_at, revoke_reason';
+  // mcp_grants.projects is an unused column: dropping it would block a rollback to the previous release.
+  const grantCols = 'id, account_id, client_id, client_name, mcp_client_name, user_agent, scopes::text AS scopes, resource, source, created_at, last_used_at, last_refresh_at, revoked_at, revoke_reason';
   const grantRow = async (q, id, lock = false) => (await q.query(`SELECT ${grantCols} FROM mcp_grants WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id])).rows[0];
   const revoke = (q, id, reason) => q.query('UPDATE mcp_grants SET revoked_at = $1, revoke_reason = $2 WHERE id = $3 AND revoked_at IS NULL', [now(), reason, id]);
   async function issuePair(q, grantId, source) {
@@ -239,9 +240,9 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
   }
 
   return {
-    async createGrant({accountId, clientId, clientName, userAgent, scopes, projects, resource, source}) {
+    async createGrant({accountId, clientId, clientName, userAgent, scopes, resource, source}) {
       checkAccount(accountId);
-      const access = checkAccess({scopes, projects});
+      const granted = connectionScopes(scopes);
       const name = cleanName(clientName, 80);
       if (!name || typeof clientId !== 'string' || !clientId || typeof resource !== 'string') throw invalid('Invalid grant.', 'MCP_GRANT_INVALID');
       return db.tx(async (q) => {
@@ -251,9 +252,9 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
         if (active >= MAX_ACTIVE_GRANTS) throw Object.assign(new Error('Too many connected devices.'), {statusCode: 409, code: 'MCP_GRANT_LIMIT'});
         const id = randomBytes(8).toString('hex');
         const type = source === 'manual' ? 'manual' : 'oauth';
-        await q.query(`INSERT INTO mcp_grants (id, account_id, client_id, client_name, user_agent, scopes, projects, resource, source, created_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [id, accountId, clientId, name, summarizeUserAgent(userAgent) || null,
-          JSON.stringify(access.scopes), access.projects ? JSON.stringify(access.projects) : null, resource, type, now()]);
+        await q.query(`INSERT INTO mcp_grants (id, account_id, client_id, client_name, user_agent, scopes, resource, source, created_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [id, accountId, clientId, name, summarizeUserAgent(userAgent) || null,
+          JSON.stringify(granted), resource, type, now()]);
         const tokens = await issuePair(q, id, type);
         return {grant: await view(q, await grantRow(q, id)), tokens};
       });
@@ -339,25 +340,6 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
       const r = await db.query('UPDATE mcp_grants SET revoked_at = $1, revoke_reason = $2 WHERE id = $3 AND account_id = $4 AND revoked_at IS NULL',
         [now(), reason, id, checkAccount(accountId)]);
       return r.rowCount > 0;
-    },
-
-    /**
-     * Changes what an active connection may do, from the signed-in Settings page: no OAuth round trip,
-     * effective on the device's next request (scopes are read from the grant on every call).
-     * Render PC grants keep their single scope. Returns the device, or null when not found.
-     */
-    async updateGrantScopes(accountId, id, scopes) {
-      if (typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id)) return null;
-      checkAccount(accountId);
-      return db.tx(async (q) => {
-        const row = await grantRow(q, id, true);
-        if (!row || row.account_id !== accountId || row.revoked_at != null) return null;
-        const current = JSON.parse(row.scopes);
-        if (current.includes('render') || (Array.isArray(scopes) && scopes.includes('render'))) throw invalid('Render PC access cannot be changed.');
-        const access = checkAccess({scopes, projects: row.projects ? JSON.parse(row.projects) : null});
-        await q.query('UPDATE mcp_grants SET scopes = $1 WHERE id = $2', [JSON.stringify(access.scopes), id]);
-        return view(q, await grantRow(q, id));
-      });
     },
 
     async revokeAll(accountId, reason = 'user') {

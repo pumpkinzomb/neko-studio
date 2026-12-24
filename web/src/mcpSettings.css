@@ -1,13 +1,10 @@
 /* MCP connections reuse the settings classes (config-section, config-fields,
-   settings-segmented, studio-*). These rules only lay out what has no
+   studio-*). These rules only lay out what has no
    existing equivalent, with the same tokens and type sizes. */
 .mcp-copy-row{display:flex;gap:8px;min-width:0}
 .mcp-copy-row input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .mcp-copy-row button{flex:none}
 .mcp-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
-.mcp-project-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;max-height:180px;overflow-y:auto}
-.mcp-project-list label{flex-direction:row;align-items:center;gap:7px;color:var(--ink);font-size:11px}
-.mcp-project-list small,.mcp-empty{margin:0;color:var(--muted);font-size:11px}
 .mcp-devices>.mcp-note{margin:0;padding:14px 0;color:var(--muted);font-size:10px;line-height:1.5;border-bottom:1px solid var(--line)}
 .mcp-device{border-bottom:1px solid var(--line)}
 .mcp-device-row{display:flex;align-items:center;gap:14px;min-height:56px}
@@ -18,7 +15,6 @@
 .mcp-device-toggle i{flex:none;color:var(--faint);font-size:10px;font-style:normal;font-weight:520}
 .mcp-device-used{flex:none;color:var(--muted);font-size:10px}
 .mcp-device-row button.studio-secondary{flex:none}
-.mcp-device-scope{display:flex;flex:none;align-items:center;gap:5px;color:var(--muted);font-size:11px;cursor:pointer}
 .mcp-device-details{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px;padding-left:22px}
 .mcp-device-details dt{margin-bottom:3px;color:#626a74;font-size:10px;font-weight:620}
 .mcp-device-details dd{margin:0;color:var(--ink);font-size:11px;overflow-wrap:anywhere}
@@ -29,4 +25,4 @@ button.studio-secondary.mcp-danger{color:var(--red)}
 button.studio-secondary.mcp-danger:hover:not(:disabled){border-color:var(--red)}
 .mcp-error{margin:0;padding:12px 0;color:var(--red);font-size:11px}
 html[data-theme='dark'] .mcp-device-details dt{color:#aab0b8}
-@container (max-width:620px){.mcp-project-list{grid-template-columns:minmax(0,1fr)}.mcp-device-details{grid-template-columns:repeat(2,minmax(0,1fr))}.mcp-device-used{display:none}}
+@container (max-width:620px){.mcp-device-details{grid-template-columns:repeat(2,minmax(0,1fr))}.mcp-device-used{display:none}}

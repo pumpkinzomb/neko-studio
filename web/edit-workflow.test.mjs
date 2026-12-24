@@ -25,7 +25,7 @@ it('exposes the saved workflow through timeline_read without disclosing media pa
  const {createProjectTools}=await import('./project-tools.mjs');
  const data={version:1,heading:'Test',clips:[{...clip('c','uploads/private.mp4'),name:'A',fit:true,focusX:0.5,cues:[]}]};
  const tools=createProjectTools({home:process.cwd(),stores:{edits:()=>({read:async()=>({revision:1,data})})},readProjects:async()=>({sessions:[{sessionId:'p1'}]})});
- const read=args=>tools.call('timeline_read',{project_id:'p1',workflow:true,...args},{projects:['p1'],scopes:['read'],source:'mcp'});
+ const read=args=>tools.call('timeline_read',{project_id:'p1',workflow:true,...args},{source:'mcp'});
  const view=await read({});
  expect(view.status).toBe('ok');
  expect(view.workflow.nodes).toHaveLength(2);
@@ -64,7 +64,7 @@ it('previews dependency closures privately and commits only the exact revision o
  const writes=[];
  const db={read:async()=>({revision:1,data}),save:async(...args)=>{writes.push(args);return {revision:2}}};
  const tools=createProjectTools({home:process.cwd(),stores:{edits:()=>db},readProjects:async()=>({sessions:[{sessionId:'p1'}]})});
- const call=(name,args,scopes=['read','edit'])=>tools.call(name,{project_id:'p1',...args},{projects:['p1'],scopes,source:'mcp'});
+ const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{source:'mcp'});
  const preview=edit_plan=>call('timeline_read',{edit_plan});
  const move={id:'move',clip_id:'c',operation:'clip_move',index:0};
  const zoom={id:'frame',after:['move'],clip_id:'c',operation:'zoom',zoom:1.2};
@@ -81,7 +81,6 @@ it('previews dependency closures privately and commits only the exact revision o
    expect((await preview({revision:1,steps})).status).toBe('invalid');
  }
  const args={operation:'workflow',revision:1,edit_plan:plan,plan_id:result.plan_id};
- expect((await call('timeline_edit',args,['read'])).status).toBe('forbidden');
  expect((await call('timeline_edit',{...args,edit_plan:{...plan,targets:['skip']}})).status).toBe('conflict');
  const same={revision:1,steps:[{...move,index:2}]};
  const noop=await preview(same);
