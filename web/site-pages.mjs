@@ -25,7 +25,7 @@ const home=pair('/','/en/');
 export const sitePages=[
   ...Object.values(home).map(path=>({path,alternates:home,lastmod:'2026-12-25'})),
   ...[...landing,...guides].flatMap(alternates=>Object.values(alternates).map(path=>({path,file:path.slice(1)+'.html',alternates,lastmod:'2026-12-24'}))),
-  ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:'2026-12-24'})),
+  ...['index','privacy','terms','data-deletion','contact'].map(slug=>({path:'/site/'+slug+'.html',file:slug+'.html',lastmod:slug==='index'?'2026-12-25':'2026-12-24'})),
 ];
 
 const byPath=new Map(sitePages.map(page=>[page.path,page]));

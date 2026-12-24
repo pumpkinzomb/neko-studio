@@ -7,7 +7,9 @@
   // Single-language pages (with a hreflang twin) keep their server-rendered language; the picker opens the twin.
   const fixed=root.hasAttribute('data-lang-fixed');
   const locale=['ko','en'].includes(pref)?pref:(/^ko(?:-|$)/i.test(navigator.language)?'ko':'en');
-  if(!fixed)root.lang=locale;
+  // Bilingual documents inherit the language of the link, not a different app preference.
+  const requested=new URLSearchParams(location.search).get('lang');
+  if(!fixed)root.lang=['ko','en'].includes(requested)?requested:locale;
   root.dataset.theme=['dark','light'].includes(tone)?tone:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
   const svg=(content,cls='',n=17)=>'<svg aria-hidden="true" class="'+cls+'" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+content+'</svg>';
   function ready(){
@@ -75,7 +77,18 @@
       const nav=document.querySelector('nav[data-links]');
       if(nav&&!fixed)nav.setAttribute('aria-label',ko?'서비스 안내':'Studio information');
       const home=top.querySelector('.home');
-      if(home)home.title=ko?'메인으로 돌아가기':'Back to Studio';
+      if(home){
+        home.title=ko?'메인으로 돌아가기':'Back to Studio';
+      }
+      if(!fixed){
+        for(const back of document.querySelectorAll('.top a.home, a.back'))back.href=ko?'/':'/en/';
+      }
+      for(const link of document.querySelectorAll('a[href*=".html"]')){
+        const url=new URL(link.href);
+        if(url.origin!==location.origin||!url.pathname.startsWith('/site/')||!url.pathname.endsWith('.html'))continue;
+        url.searchParams.set('lang',root.lang);
+        link.href=url.pathname+url.search+url.hash;
+      }
       if(skip)skip.textContent=ko?'본문으로 건너뛰기':'Skip to content';
       if(begin){begin.textContent=ko?'시작하기':'Get started';begin.href=ko?'/':'/en/'}
     }
@@ -106,6 +119,11 @@
         return;
       }
       root.lang=select.value;
+      if(requested){
+        const url=new URL(location.href);
+        url.searchParams.set('lang',root.lang);
+        history.replaceState(history.state,'',url);
+      }
       update();
       renderGoogle();
     };

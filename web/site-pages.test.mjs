@@ -1,4 +1,18 @@
 import {it,expect} from 'vitest';
+import {runInNewContext} from 'node:vm';
+
+it('bilingual pages respect a link language without changing the saved Studio locale',async()=>{
+  const script=await readFile(new URL('./public/site/site.js',import.meta.url),'utf8');
+  for(const [search,saved,expected] of [['?lang=ko','en','ko'],['?lang=en','ko','en'],['?lang=xx','ko','ko'],['','en','en']]){
+    const root={dataset:{},hasAttribute:()=>false,lang:'ko'};
+    const writes=[];
+    runInNewContext(script,{document:{documentElement:root,addEventListener(){}},URLSearchParams,
+      location:{search},localStorage:{getItem:key=>key==='neko-studio-locale'?saved:null,setItem:(...args)=>writes.push(args)},
+      matchMedia:()=>({matches:false}),navigator:{language:'ko'}});
+    expect(root.lang).toBe(expected);
+    expect(writes).toEqual([]);
+  }
+});
 import {readFile} from 'node:fs/promises';
 import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,canonicalRedirect,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
 
@@ -335,8 +349,8 @@ it('emits only well formed Bing ownership tags',()=>{
 it('the about page leads with the story, keeps goals apart from current features and never claims Apple is live',async()=>{
   const html=await read('index.html');
   for(const [lang,parts] of Object.entries({
-    ko:['만들고 싶은 이야기에서 시작하세요','무대사','광고','단편','유튜브','쇼츠','지금 할 수 있는 일','Mac에서 로컬 MCP 브리지와 Whisper를 설정하고','웹 편집기에서는 자막을 직접 쓰거나 SRT·VTT 파일을 불러옵니다','한 건씩 확인하고 승인합니다','앞으로 만들고 싶은 것'],
-    en:['Start with the story you want to tell','Wordless','Commercials','Films','YouTube','Shorts','What you can do today','on a Mac with the local MCP bridge and Whisper set up','In the web editor, type captions or import SRT or VTT','reviewing and approving each one','Where we are heading']})){
+    ko:['만들고 싶은 이야기에서 시작하세요','zombcat','AI 에이전트 전문 회사','무대사','광고','단편','유튜브','쇼츠','지금 할 수 있는 일','Mac에서 로컬 MCP 브리지와 Whisper를 설정하고','웹 편집기에서는 자막을 직접 쓰거나 SRT·VTT 파일을 불러옵니다','한 건씩 확인하고 승인합니다','앞으로 만들고 싶은 것'],
+    en:['Start with the story you want to tell','zombcat','AI agent company','Wordless','Commercials','Films','YouTube','Shorts','What you can do today','on a Mac with the local MCP bridge and Whisper set up','In the web editor, type captions or import SRT or VTT','reviewing and approving each one','Where we are heading']})){
     const article=html.match(new RegExp('<article lang="'+lang+'">([\\s\\S]*?)</article>'))[1];
     const at=parts.map(part=>article.indexOf(part));
     expect(at,lang).not.toContain(-1);
