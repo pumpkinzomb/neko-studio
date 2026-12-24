@@ -9,7 +9,7 @@ import type {MessageKey} from './i18n';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
-  meta?: {stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;reviews?:{role:string;reply?:string;unavailable?:boolean}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+  meta?: {stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;reviews?:{role:string;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
 
 const errorKey = (status: number, code: string | undefined): MessageKey =>
   code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
@@ -46,11 +46,13 @@ export function usePdChat(projectId: string) {
   },[projectId])
   const [pendingText, setPendingText] = useState('');
   const [error, setError] = useState('');
+  // Project pictures go to the creator's model provider only while this is on. Never remembered.
+  const [frames, setFrames] = useState(false);
   const history = (id: string, signal?: AbortSignal) => fetch('/api/pd-chat?session=' + encodeURIComponent(id), {signal, cache: 'no-store'})
     .then(r => r.ok ? r.json() : Promise.reject(Error()));
 
   useEffect(() => {
-    setMessages([]); setError(''); setPendingText('');
+    setMessages([]); setError(''); setPendingText(''); setFrames(false);
     if (!projectId) return;
     const abort = new AbortController();
     history(projectId, abort.signal).then(data => setMessages(data.messages ?? []))
@@ -66,7 +68,7 @@ export function usePdChat(projectId: string) {
       const revision=await baseRevision();
       if(revision===null){setError(mismatch);return false}
       const r = await fetch('/api/pd-chat', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
-        body: JSON.stringify({session: projectId, text, revision})});
+        body: JSON.stringify({session: projectId, text, revision, ...(frames ? {frames: true} : {})})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         if(data.code==='timeline_changed'){setError(mismatch);return false}
@@ -96,12 +98,46 @@ export function usePdChat(projectId: string) {
     } catch { setError(t('pdChat.restore.failed')); }
     finally { setBusy(false); }
   }
-  return {projectId, messages, busy, pendingText, reviewing, error, clearError: () => setError(''), send, restore,
+  return {projectId, messages, busy, pendingText, reviewing, frames, setFrames, error, clearError: () => setError(''), send, restore,
     hasConversation: messages.length > 0 || !!pendingText};
 }
 export type PdChat = ReturnType<typeof usePdChat>;
 /** The project's AI PD chat (account mode), so the full-screen editor can show it in its side panel. */
 export const PdChatContext = createContext<PdChat | null>(null);
+
+/** What an independent viewer really had. Written by the server's record, never by the model. */
+export function viewedBasis({basis,degraded,coverage:c}:{basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}},ko:boolean){
+  const s=(ms:number)=>(ms/1000).toFixed(1)
+  if(basis==='sampled_media'&&c){
+    const sound=c.sound==='level_only'?(ko?'소리는 크기만 측정':'sound measured, not heard'):(ko?'소리 없음':'no sound')
+    const list=(rows:number[][])=>rows.slice(0,3).map(([a,b])=>`${s(a)}–${s(b)}`).join(', ')+(rows.length>3?' …':'')
+    const sum=(rows:number[][])=>rows.reduce((n,[a,b])=>n+b-a,0)
+    const open=[...(c.uncovered_ms?.length?[(ko?'프레임에서 멀거나 범위 밖인 구간 ':'far from any frame or out of range ')+list(c.uncovered_ms)+(ko?'초':' s')]:[]),
+      ...(c.unshown_ms?.length?[(ko?'못 본 변화 ':'changes not shown ')+list(c.unshown_ms)+(ko?'초':' s')]:[]),
+      ...(c.not_compared_ms?.length?[ko?`${s(sum(c.not_compared_ms))}초는 짧은 변화를 확인하지 않음`:`short changes unchecked in ${s(sum(c.not_compared_ms))} s`]:[])].map(x=>' · '+x).join('')
+    return ko?`실제 렌더 ${s(c.from_ms)}–${s(c.to_ms)}초 / 전체 ${s(c.total_ms)}초에서 프레임 ${c.frames}장만 봄 · ${sound}${open}`:
+      `Saw only ${c.frames} frames of the render, ${s(c.from_ms)}–${s(c.to_ms)} s of ${s(c.total_ms)} s · ${sound}${open}`
+  }
+  const why=({no_render_of_this_cut:ko?'현재 편집본의 전체 렌더가 없음':'no full render of this cut',model_takes_no_images:ko?'연결된 모델이 이미지를 받지 않음':'this model takes no images',
+    frames_not_shared:ko?'화면 보여주기가 꺼져 있음':'showing pictures is off',no_media_access:ko?'영상 확인 기능을 쓸 수 없음':'media access unavailable',render_unreadable:ko?'렌더를 읽지 못함':'render unreadable'} as Record<string,string>)[degraded??'']
+  return (ko?'화면·소리 검수 아님 · 자막과 컷 시각만 봄':'Not a review of picture or sound · captions and cut times only')+(why?` (${why})`:'')
+}
+
+type Focus={windows:{start_ms:number;end_ms:number;why:string[];frames_ms?:number[]}[];skipped?:{start_ms:number;end_ms:number;stopped:string}[];leads_left?:number}
+/** Where the server decoded the render again by itself, why, and what it had to leave out. */
+export function recheckedLines(focus:Focus|undefined,ko:boolean):{title:string;lines:string[]}|null{
+  if(!focus||!focus.windows.length&&!focus.skipped?.length)return null
+  const s=(ms:number)=>(ms/1000).toFixed(1),span=(w:{start_ms:number;end_ms:number})=>`${s(w.start_ms)}–${s(w.end_ms)}${ko?'초':' s'}`
+  const names:Record<string,[string,string]>={size_jump:['압축 데이터 급변','jump in the compressed data'],picture_change:['화면 변화','picture change'],motion:['움직임','motion'],
+    local_change:['작은 영역 변화','change in a small area'],sound_rise:['소리 커짐','sound rise'],silence:['무음 시작','silence begins'],long_gap:['긴 공백','long gap']}
+  const name=(k:string)=>names[k]?.[ko?0:1]??k
+  const total=s(focus.windows.reduce((n,w)=>n+w.end_ms-w.start_ms,0))
+  return {title:ko?`자동으로 다시 측정한 곳 ${focus.windows.length}곳, ${total}초`:`Measured again automatically: ${focus.windows.length} places, ${total} s`,
+    lines:[...focus.windows.map(w=>`${span(w)} · ${w.why.map(name).join(', ')} · `+(w.frames_ms?.length?
+        (ko?`본 프레임 ${w.frames_ms.map(s).join(', ')}초`:`frames seen at ${w.frames_ms.map(s).join(', ')} s`):(ko?'측정만 하고 프레임은 보지 않음':'measured only, no frame seen'))),
+      ...(focus.skipped??[]).map(w=>`${span(w)} · `+(w.stopped==='time'?(ko?'시간이 모자라 확인하지 못함':'not checked, out of time'):(ko?'읽지 못해 확인하지 못함':'not checked, could not be decoded'))),
+      ...(focus.leads_left?[ko?`확인하지 않은 단서 ${focus.leads_left}개`:`${focus.leads_left} hints not followed`]:[])]}
+}
 
 /** Messages in the conversation area, with the same rows as the local chat. */
 export function PdChatStream({chat}: {chat: PdChat}) {
@@ -117,7 +153,8 @@ export function PdChatStream({chat}: {chat: PdChat}) {
             {m.meta?.stage==='review'&&<small className="pd-brief-label">{ko?'편집 반영 · 재생하며 확인해요':'Edit applied · review in playback'}</small>}
             {m.meta?.kind==='consult'&&m.meta.reviews?.length?<details className="pd-consult">
               <summary>v{m.meta.reviewRevision} · {m.meta.reviews.map(r=>label(r.role)+(r.unavailable?(ko?' 응답 없음':' unavailable'):'')).join(' · ')}</summary>
-              {m.meta.reviews.map(r=><p key={r.role}><strong>{label(r.role)}</strong> · {r.reply||(ko?'검토 응답 없음':'Unavailable')}</p>)}
+              {m.meta.reviews.map(r=><p key={r.role}><strong>{label(r.role)}</strong> · {r.reply||(ko?'검토 응답 없음':'Unavailable')}{r.basis&&!r.unavailable&&<><br/><small>{viewedBasis(r,ko)}</small></>}</p>)}
+              {m.meta.reviews.map(r=>{const again=r.unavailable?null:recheckedLines(r.coverage?.focus,ko);return again&&<details key={r.role+'-again'}><summary><small>{again.title}</small></summary><ul>{again.lines.map(x=><li key={x}><small>{x}</small></li>)}</ul></details>})}
               {m.meta.references?.map(x=><small key={x.id}>{x.source} / {x.scene} @ {x.seconds}s </small>)}
             </details>:null}
             {m.meta?.kind==='team'&&<small>v{m.meta.reviewRevision} · {m.meta.references?.map(x=>x.source+' / '+x.scene+' @ '+x.seconds+'s').join(' · ')||'PD + Editor + Designer'}</small>}
@@ -177,6 +214,9 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
       <KnowledgeFiles knowledge={knowledge}/>
       <div className="composer-controls">
         <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
+        <label className="pd-frames" title={t('pdChat.frames.hint')}><input type="checkbox" checked={chat.frames} disabled={chat.busy || !chat.projectId}
+          aria-label={t('pdChat.frames') + '. ' + t('pdChat.frames.hint')} onChange={e => chat.setFrames(e.target.checked)}/>{t('pdChat.frames')}</label>
+        {chat.frames && <small className="pd-frames-note" role="status">{t('pdChat.frames.on')}</small>}
         <div className="composer-spacer"/>
         <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId}
           aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>

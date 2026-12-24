@@ -1,5 +1,18 @@
 import type {Artifact} from './types';
 
+import {arrangement,type Clip} from './manualModel';
+
+// A long recording can feed unrelated shots. Shared path is not proof of shot identity.
+export function cutOccurrences(clips:Clip[],shotId?:string,media?:ShotMedia){
+  const paths=new Set([media?.first?.path,media?.last?.path,media?.clip?.path].filter(Boolean));
+  const recording=shotId?clips.find(c=>c.id===shotId)?.path:undefined;
+  const {starts}=arrangement(clips);
+  return clips.flatMap((clip,i)=>{
+    const direct=clip.id===shotId||paths.has(clip.path);
+    return direct||(recording&&clip.path===recording)?[{clip,i,direct,at:starts[i]}]:[];
+  });
+}
+
 export type ShotMedia = {first?: Artifact; last?: Artifact; clip?: Artifact};
 
 const FRAME = /^(first|last)_frame\.(png|jpe?g|webp)$/i;

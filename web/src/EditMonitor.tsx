@@ -1,3 +1,5 @@
+import {useContext} from 'react';
+import {AssetUse} from './assetUse';
 import CutTimeline from './cut/CutTimeline';
 import {cutShots} from './cut/cutModel';
 import {shotMediaIndex} from './shotGraphMedia';
@@ -95,6 +97,10 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
     }
     edit(!editing);
   }
+  const {request}=useContext(AssetUse);
+  useEffect(()=>{
+    if(request?.project===projectId&&!editing)toggle();
+  },[request?.token,projectId]);
   useImperativeHandle(editVideo,()=>shotId=>{
     if(!editing&&rows.some(r=>r.shot.id===shotId))toggle(shotId);
   });

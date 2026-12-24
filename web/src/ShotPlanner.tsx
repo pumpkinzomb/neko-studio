@@ -7,7 +7,7 @@ import {ProductionPanel} from './ProductionPanel';
 import {DirectionPicker} from './direction/DirectionPicker';
 import {ReferenceTray} from './direction/ReferenceTray';
 import {useShotReferences} from './direction/useShotReferences';
-import {referenceBlock, withReferences} from './direction/references';
+import {readBinding, referenceBlock, withReferences} from './direction/references';
 import {applyDirection} from './direction/cameraDirection';
 import {directionText} from './direction/messages';
 import {
@@ -376,6 +376,13 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const fieldError = (field: PlanIssue['field']) => issues.some((issue) => issue.field === field && issue.beat === undefined && issue.severity === 'error');
   const durationError = issues.some((issue) => issue.code === 'durationInvalid');
   const statusText = dirty ? t('planner.unsaved') : hasSaved ? t('planner.upToDate') : t('planner.notSavedYet');
+  const usedIn=useMemo(()=>{
+    const usage=new Map<string,number[]>();
+    timeline.forEach(({shot},i)=>{
+      for(const p of readBinding(storage,projectId,shot.id))usage.set(p,[...(usage.get(p)??[]),i+1]);
+    });
+    return usage;
+  },[timeline,storage,projectId,references.binding,references.tray]);
   const scopeText = editingEntry && production
     ? t('production.shotScope', {n: editingEntry.number, title: production.title})
     : projectId ? t('planner.projectScope', {name: projectName || projectId}) : t('planner.scratchScope');
@@ -506,7 +513,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
               <TextField label={t('planner.field.background')} value={plan.background} rows={2} onChange={(background) => update({background})} />
             </PlannerSection>
 
-            <ReferenceTray refs={references} inShot={!!editing} />
+            <ReferenceTray refs={references} inShot={!!editing} usedIn={usedIn} />
 
             <PlannerSection title={t('planner.section.timeline')} actions={
               <button type="button" className="planner-button" onClick={() => update(distributeBeats)}
@@ -604,7 +611,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
               </button>
             </div>
             <ShotMotion key={projectId} session={projectId} shot={editing} provider={target} prompt={basePrompt}
-              duration={plan.duration} blocked={blocked} ko={locale==='ko'} references={basePrompt!==prompt}/>
+              duration={plan.duration} blocked={blocked} ko={locale==='ko'} references={references.resolved}/>
             {blocked && <p id={titleId + '-blocked'} className="planner-blocked">{t('planner.copyBlocked')}</p>}
           </aside>
         </div>

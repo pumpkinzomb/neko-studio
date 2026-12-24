@@ -1,4 +1,4 @@
-import {effectivePhase,reviewPhase} from './review-state.mjs';
+import {bound,effectivePhase,reviewPhase} from './review-state.mjs';
 import {learning} from './skill-review.mjs';
 import {createHash} from 'node:crypto';
 import {viewerCheck,printKey} from './viewer-check.mjs';
@@ -12,7 +12,9 @@ export const screeningFields={
  action:{type:'string',enum:['submit','attach','review']},note:text,
  plan:object({title:text,goal:text,scenes:rows({id:text,intent:text,seconds})}),
  print:object({hash,seconds,output:object({fps:{type:'integer'},resolution:{type:'integer'},quality:{type:'string',enum:['compact','standard','high']}})}),
- findings:rows({id:text,at:seconds,note:text,role:{type:'string',enum:['direction','cut','text','sound']},verdict:{type:'string',enum:['hold','pass','revise']}}),
+ // Several findings may share a scene at different times. `issue` names the open one being retested.
+ findings:{type:'array',minItems:1,maxItems:400,items:object({id:text,at:seconds,note:text,role:{type:'string',enum:['direction','cut','text','sound']},verdict:{type:'string',enum:['hold','pass','revise']},
+  issue:{type:'string',maxLength:1200}},['id','at','note','role','verdict'])},
  evidence:object({title_promise:text,scene_continuity:text,reading_and_placement:text,exit_and_reaction:text}),
  print_hash:hash
 };
@@ -44,11 +46,13 @@ export async function recordScreening(store,id,a,{revision,data},skillUse=[]){
  }else if(a.action==='attach'){
   if(!revision||!a.print)return invalid('A rendered timeline is required');
   if(a.print_hash&&a.print_hash!==a.print.hash)return invalid('Mismatched render hash');
+  if(print?.hash===a.print.hash&&print.timelineRevision===revision&&book.phase!=='revise'&&!a.plan&&!a.findings)return {status:'unchanged',phase:effectivePhase(book),revision,review_revision:ver};
   if(book?.phase==='revise'&&print?.timelineRevision===revision)return invalid('Edit the rejected timeline before rescreening');
   const {hash,seconds,output}=a.print;
   if(![24,25,30,50,60].includes(output.fps)||![720,1080,1440,2160].includes(output.resolution)||
     Math.abs(seconds*1000-viewerCheck(data).total)>1000/output.fps+2)return invalid('Expected full length native-aspect render');
-  if(book?.log.some(x=>x.print?.hash===hash))return invalid('Already seen print; render the revision again');
+  // A file that was only attached in a browser has no server identity yet; giving it one is not a repeat.
+  if(book?.log.some(x=>x.print?.hash===hash&&bound(x.print)))return invalid('Already seen print; render the revision again');
   if(a.plan||!plan){
    plan=a.plan??{title:data.heading?.trim()||'Timeline',goal:'Full edit playback',scenes:[{id:'full',intent:'Review the entire cut',seconds}]};
    log.push({...item,phase:'review',version:++item.version,plan});

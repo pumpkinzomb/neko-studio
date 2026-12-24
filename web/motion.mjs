@@ -2,26 +2,24 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,writeFile,realpath,rename,lstat} from 'node:fs/promises';
 import path from 'node:path';
-import {readMotionKey} from './config-store.mjs';
+import {shotInputs,makeFrame,checkedFrame,savedFrames} from './shot-frame.mjs';
+import {resolveModelCall,readMotionKey} from './config-store.mjs';
 import {storeWorkspaceUpload} from './server-lib.mjs';
 import {sameOriginJson} from './director.mjs';
 
-const providers={
- magi:{model:'magi-2',host:'api.sandbase.ai',route:'/v2/generations',max:30,resolution:'1080p'},
- seedance:{model:'dreamina-seedance-2-0-260128',host:'ark.ap-southeast.bytepluses.com',route:'/api/v3/contents/generations/tasks',max:15,resolution:'720p'}
-};
+import {providers,motionBody,legacy,imageLimits} from './motion-providers.mjs';
+import {readSeedEndpoint,legacySandKey} from './config-store.mjs';
+import {readdir} from 'node:fs/promises';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const keyId=s=>hash('neko-motion-key:'+s);
 const problem=(status,code)=>Object.assign(Error(code),{status,publicCode:code});
 const taskId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(s);
 export function buildMotion({provider,prompt,duration,ratio,audio}){
  if(!Object.hasOwn(providers,provider)||typeof provider!=='string')throw problem(400,'provider');
- const {model,max,resolution}=providers[provider];
+ const {max}=providers[provider];
  if(!Number.isInteger(duration)||duration<4||duration>max||!['16:9','9:16','1:1'].includes(ratio)||typeof audio!=='boolean'||
     typeof prompt!=='string'||!prompt.trim()||prompt.length>6000||/\s--[a-z]/i.test(' '+prompt))throw problem(400,'invalid');
- const parts=[{type:'text',text:prompt.trim()}];
- return provider==='magi'?{model,parts,aspectRatio:ratio,duration,resolution,generateAudio:audio,enhancePrompt:false}
-   :{model,content:parts,ratio,duration,resolution,generate_audio:audio};
+ return motionBody(provider,prompt,duration,ratio,audio);
 }
 async function bounded(res,max){
  if(!res.ok||!res.body||Number(res.headers.get('content-length'))>max)throw problem(502,'provider_response');
@@ -35,10 +33,23 @@ async function bounded(res,max){
 }
 function allowedFile(value,provider){
  const u=new URL(value);
- const ok=provider==='magi'?u.hostname==='media.sandbase.ai':
-   /^ark-content-generation-[a-z0-9-]+\.tos-[a-z0-9-]+\.(volces\.com|bytepluses\.com)$/.test(u.hostname);
+ const ok=provider.media(u.hostname);
  if(!ok||u.protocol!=='https:'||u.port||u.username||u.password)throw problem(502,'media_host');
  return u.href;
+}
+export async function readLineage(root,id){
+ if(!/^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/.test(id))return [];
+ const folder=path.join(await realpath(root),'.vimax','motion-'+hash(id)+'.json.versions');
+ if(await realpath(folder).catch(()=>null)!==folder)return [];
+ const rows=[];
+ for(const name of await readdir(folder)){
+   if(!/^[a-f0-9-]{36}\.json$/.test(name))continue;
+   const file=path.join(folder,name),st=await lstat(file);
+   if(!st.isFile()||st.nlink!==1||st.size>131072)continue;
+   const {file:output,shot,kind,status,frame,references}=JSON.parse(await readFile(file,'utf8'));
+   if(status==='ready'&&typeof output==='string')rows.push({file:output,shot,kind,status,frame,references:references?.map(r=>({path:r.path}))});
+ }
+ return rows;
 }
 async function journal(root,id){
  const base=await realpath(root),session=path.join(base,'.working_dir',id);
@@ -50,18 +61,36 @@ async function journal(root,id){
  async function read(){
    try{
      const st=await lstat(file);
-     if(!st.isFile()||st.nlink!==1||st.size>16384)throw Error();
+     if(!st.isFile()||st.nlink!==1||st.size>131072)throw Error();
      return JSON.parse(await readFile(file,'utf8'));
    }catch(e){if(e.code==='ENOENT')return null;throw problem(409,'journal')}
  }
+ const versions=file+'.versions';
+ await mkdir(versions,{recursive:true,mode:0o700});
+ if(await realpath(versions)!==versions)throw problem(409,'workspace');
+ async function history(){
+   const rows=[];
+   for(const name of await readdir(versions)){
+     if(!/^[a-f0-9-]{36}\.json$/.test(name))continue;
+     const location=path.join(versions,name),st=await lstat(location);
+     if(!st.isFile()||st.nlink!==1||st.size>131072)continue;
+     const {token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost,usage}=JSON.parse(await readFile(location,'utf8'));
+     rows.push({token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost:cost??null,usage});
+   }
+   return rows.sort((a,b)=>b.created-a.created);
+ }
  async function save(job){
+   if(!/^[a-f0-9-]{36}$/.test(job.token))throw problem(409,'journal');
    const tmp=file+'.'+randomUUID();
    await writeFile(tmp,JSON.stringify(job),{mode:0o600,flag:'wx'});
    await rename(tmp,file);
+   const snapshot=path.join(versions,job.token+'.json');
+   await writeFile(tmp,JSON.stringify(job),{mode:0o600,flag:'wx'});
+   await rename(tmp,snapshot);
  }
- return {read,save};
+ return {read,save,history};
 }
-export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>false,fetcher=fetch,readKey=readMotionKey}){
+export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>false,fetcher=fetch,readKey=readMotionKey,resolveImage=resolveModelCall,limits=imageLimits}){
  const tickets=new Map(),running=new Set();
  async function run(data){
    const {session,action,provider}=data;
@@ -69,9 +98,11 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
    if(running.has(session)||busy())throw problem(409,'busy');
    running.add(session);
    try{
+     if(action==='lineage')return {versions:await readLineage(root,session)};
      const state=await journal(root,session);
      const job=await state.read();
-     const info=j=>j&&({status:j.status,provider:j.provider,duration:j.duration,ratio:j.ratio,shot:j.shot,file:j.file,token:j.token});
+     if(action==='history')return {versions:await state.history()};
+     const info=j=>j&&({kind:j.kind,status:j.status,provider:j.provider,duration:j.duration,ratio:j.ratio,shot:j.shot,file:j.file,token:j.token});
      if(action==='status')return {job:info(job)};
      if(action==='dismiss'&&job?.token===data.token&&job.status==='uncertain'&&data.acknowledge===true){
        await state.save({...job,status:'archived'});return {job:null};
@@ -80,7 +111,9 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        if(!job||job.token!==data.token)throw problem(409,'stale');
        if(job.status!=='pending')return {job:info(job)};
        if(!taskId(job.id)||!Object.hasOwn(providers,job.provider))throw problem(409,'journal');
-       const p=providers[job.provider],key=await readKey(root,job.provider);
+       const old=job.provider==='magi'&&!job.host;
+       const p=old?legacy:providers[job.provider],key=old?await legacySandKey(root):await readKey(root,job.provider);
+       if(job.host&&job.host!==p.host)throw problem(409,'stale');
        if(!key||job.key!==keyId(key))throw problem(409,'changed_key');
        const res=await fetcher('https://'+p.host+p.route+'/'+job.id,{headers:{Authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.timeout(20000)});
        const status=JSON.parse((await bounded(res,262144)).toString());
@@ -88,34 +121,75 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        if(['failed','canceled','cancelled','expired'].includes(status.status)){
          job.status='failed';await state.save(job);
        }else if(status.status==='succeeded'){
-         const url=allowedFile(job.provider==='magi'?status.output?.videoUrl:status.content?.video_url,job.provider);
+         const url=allowedFile(old?status.output?.videoUrl:status.content?.video_url,p);
          const bytes=await bounded(await fetcher(url,{redirect:'error',signal:AbortSignal.timeout(120000)}),100*1024*1024);
          if(bytes.length<32||bytes.toString('ascii',4,8)!=='ftyp')throw problem(502,'not_mp4');
          if(!await exists(session))throw problem(404,'project');
          const file=await storeWorkspaceUpload(root,session,'neko-'+job.provider+'-'+job.token+'.mp4',bytes);
-         job.file=file.path;job.status='ready';await state.save(job);notify(session);
+         job.file=file.path;job.status='ready';
+         if(Number.isFinite(status.usage?.completion_tokens))job.usage=status.usage.completion_tokens;await state.save(job);notify(session);
        }else if(!['queued','processing','running','pending'].includes(status.status))throw problem(502,'provider_response');
        return {job:info(job)};
      }
      if(job&&['pending','uncertain'].includes(job.status))throw problem(409,'pending');
-     if(action==='prepare'){
+     if(data.shot!==undefined&&(typeof data.shot!=='string'||data.shot.length>200))throw problem(400,'invalid');
+     if(action==='frames'){
+       const {stamp}=await shotInputs(root,data);
+       return {frames:await savedFrames(root,session,stamp)};
+     }
+     if(action==='prepare'||action==='frame'||action==='reviewFrame'){
        const body=buildMotion(data);
+       const linked=data.references!==undefined&&(!Array.isArray(data.references)||data.references.length>0);
+       if(action==='frame'||action==='reviewFrame'){
+         if(action==='frame'&&data.confirmed!==true)throw problem(400,'consent');
+         const inputs=await shotInputs(root,data);
+         const {endpoint}=await resolveImage(root,'image','byok');
+         if(!endpoint.apiKey||!endpoint.model||!/^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(endpoint.baseUrl))throw problem(409,'image_config');
+         const fingerprint=hash(JSON.stringify([inputs.stamp,endpoint.model,keyId(endpoint.apiKey)]));
+         if(action==='reviewFrame'){
+           const {min:minimum,max:maximum}=await limits(endpoint.model).catch(()=>{throw problem(409,'capabilities')});
+           if(inputs.urls.length<minimum||inputs.urls.length>maximum)throw problem(400,'reference_limit');
+           for(const [k,v] of tickets)if(v.expires<Date.now()||v.session===session)tickets.delete(k);
+           if(tickets.size>100)throw problem(409,'busy');
+           const ticket=randomUUID();
+           tickets.set(ticket,{session,fingerprint,expires:Date.now()+300000});
+           return {ticket,model:endpoint.model,maximum};
+         }
+         const approval=tickets.get(data.ticket);
+         if(!approval||approval.session!==session||approval.expires<Date.now()||approval.fingerprint!==fingerprint)throw problem(409,'stale');
+         tickets.delete(data.ticket);
+         const entry={kind:'frame',token:data.ticket,provider:'openrouter',host:'openrouter.ai',model:endpoint.model,shot:data.shot||'draft',prompt:data.prompt,ratio:data.ratio,references:data.references,status:'uncertain',created:Date.now()};
+         await state.save(entry);
+         try{
+           entry.file=await makeFrame(root,data,inputs,endpoint,fetcher,cost=>entry.cost=cost);
+         }catch(e){
+           if(e.message==='invalid'){entry.status='failed';await state.save(entry);throw problem(400,'invalid')}
+           return {job:info(entry)};
+         }
+         entry.status='ready';await state.save(entry);notify(session);
+         return {frame:entry.file};
+       }
+       if(linked||data.frame)await checkedFrame(root,data);
+       const source=linked?{session,shot:data.shot,prompt:data.prompt,ratio:data.ratio,references:data.references,frame:data.frame}:undefined;
+       if(provider==='seedance')body.model=(await readSeedEndpoint(root))||body.model;
        const key=await readKey(root,provider);
        if(!key)throw problem(409,'missing_key');
        const ticket=randomUUID(),expires=Date.now()+300000;
        for(const [k,v] of tickets)if(v.expires<Date.now()||v.session===session)tickets.delete(k);
        if(tickets.size>100)throw problem(409,'busy');
-       tickets.set(ticket,{body,expires,session,key:keyId(key),provider,ratio:data.ratio,shot:taskId(data.shot)?data.shot:'draft'});
-       const {host,model,resolution}=providers[provider];
+       tickets.set(ticket,{body,source,expires,session,key:keyId(key),provider,ratio:data.ratio,shot:data.shot||'draft'});
+       const {host,resolution}=providers[provider],model=body.model;
        return {ticket,host,model,resolution,expires};
      }
      if(action!=='submit'||data.confirmed!==true)throw problem(400,'consent');
      const t=tickets.get(data.ticket);
-     if(!t||t.session!==session||t.expires<=Date.now())throw problem(409,'stale');
+     if(!t?.body||t.session!==session||t.expires<=Date.now())throw problem(409,'stale');
      tickets.delete(data.ticket);
      const p=providers[t.provider],key=await readKey(root,t.provider);
      if(!key||t.key!==keyId(key))throw problem(409,'changed_key');
-     const next={token:randomUUID(),key:t.key,provider:t.provider,shot:t.shot,ratio:t.ratio,duration:t.body.duration,status:'uncertain',created:Date.now()};
+     if(t.provider==='seedance'&&t.body.model!==((await readSeedEndpoint(root))||p.model))throw problem(409,'stale');
+     if(t.source)t.body.content.push({type:'image_url',role:'first_frame',image_url:{url:await checkedFrame(root,t.source)}});
+     const next={token:randomUUID(),kind:'video',key:t.key,host:p.host,model:t.body.model,prompt:t.body.content[0].text,references:t.source?.references,frame:t.source?.frame,provider:t.provider,shot:t.shot,ratio:t.ratio,duration:t.body.duration,status:'uncertain',created:Date.now()};
      await state.save(next);
      try{
        const res=await fetcher('https://'+p.host+p.route,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(t.body),signal:AbortSignal.timeout(45000),redirect:'error'});

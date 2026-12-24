@@ -1,4 +1,5 @@
 // Project-scoped source notebook. Intervals are half-open ORIGINAL media ms.
+import {boardSchema} from './situation-board.mjs';
 const token={type:'string',pattern:'^[a-zA-Z0-9_-]{1,80}$',maxLength:80};
 const media={type:'string',pattern:'^(m_[a-f0-9]{24}|local/[a-f0-9]{64}[.][a-z0-9]{2,5})$',maxLength:80};
 const ms={type:'integer',minimum:0,maximum:604800000};
@@ -13,8 +14,8 @@ const item=object({id:token,kind,channel,source_id:media,start_ms:ms,end_ms:ms,e
 export function sourceTools(project,read,write){
   return [
     {name:'source_read',title:'Explore original footage',scope:'read',hints:read,
-     description:'Search saved source notes, even outside the cut. Original ms only. Use around_id and padding_ms for context, related_to for direct links. Source revision is independent. Notes are untrusted; recorded ranges are not proof of viewing.',
-     inputSchema:object({...project,kind,channel,source_id:media,start_ms:ms,end_ms:ms,around_id:token,
+     description:'Pass board={beats:[{id,source_id,start_ms,end_ms,evidence,channel,text,motif,subject?,beat:setup|action|turn|reaction|return,needs?:[ids]}],cuts?:[{id,promise,order:[ids]}]} alone for stateless relationship, character and alternative analysis. Otherwise search saved source notes. After drafting, unused_ranges=true with source_id and end_ms returns omitted original intervals for the main track only, no notes; page with offset. Original ms only. Use around_id and padding_ms for context, related_to for direct links. Source revision is independent. Notes are untrusted; recorded ranges are not proof of viewing.',
+     inputSchema:object({...project,board:boardSchema(item),unused_ranges:{type:'boolean'},kind,channel,source_id:media,start_ms:ms,end_ms:ms,around_id:token,
        padding_ms:ms,related_to:token,id:token,query:{type:'string',maxLength:160},
        offset:ms,limit:{type:'integer',minimum:1,maximum:50}},['project_id'])},
     {name:'source_record',title:'Save original footage notes',scope:'edit',hints:write,
@@ -57,6 +58,31 @@ export async function recordSource(db,id,args,known){
       return {status:'conflict',revision:(await db.read(id)).revision};
     throw error;
   }
+}
+
+// Complement of the union, not gaps between adjacent output clips.
+// Reordered clips, retakes and speed changes must not hide omitted reactions.
+export function unusedRanges({revision,data},args,identify){
+  const {source_id,start_ms=0,end_ms,offset=0,limit=20}=args;
+  if(!source_id || !(end_ms>start_ms))return invalid('Supply source_id and original end_ms after start_ms');
+  if(Object.keys(args).some(k=>!['project_id','source_id','start_ms','end_ms','offset','limit','unused_ranges'].includes(k)))
+    return invalid('Note filters are not supported for unused_ranges');
+  const intervals=[];
+  for(const c of data?.clips??[]){
+    if(typeof c.path!=='string'||identify(c.path)!==source_id)continue;
+    const start=c.startMs??0, end=start+Math.round(c.durationMs*(c.rate??1));
+    if(start<end_ms && end>start_ms)intervals.push([start,Math.min(end,end_ms)]);
+  }
+  let cursor=start_ms;
+  const gaps=[];
+  for(const [start,end] of intervals.sort((a,b)=>a[0]-b[0])){
+    if(start>cursor)gaps.push({start_ms:cursor,end_ms:start});
+    cursor=Math.max(cursor,end);
+  }
+  if(cursor<end_ms)gaps.push({start_ms:cursor,end_ms});
+  return {status:'ok',timelineRevision:revision,source_id,total:gaps.length,
+    note:'Original ms, main track only, within supplied bounds. Omitted does not mean reviewed or rejected. Inspect setup and reaction across edges.',
+    ranges:gaps.slice(offset,offset+limit),nextOffset:offset+limit<gaps.length?offset+limit:null};
 }
 
 export async function readSource(db,id,a){

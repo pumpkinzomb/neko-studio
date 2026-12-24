@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any, Callable, Optional, Dict, List, Tuple, Literal, Type, TypeVar
 from utils.video import concatenate_video_files
+from pipelines.reference_assets import cast_sheet, shot_assets
 from PIL import Image
 from agents import *
 from agents.best_image_selector import BestImageSelector
@@ -111,6 +112,10 @@ class Script2VideoPipeline:
         self.reference_image_selector = ReferenceImageSelector(chat_model=self.chat_model)
 
         self.working_dir = working_dir
+        self.asset_root = working_dir
+        # Explicit local, provider-authorized (image path, visual observation) pairs only.
+        self.look_references = []
+        self.frame_assets = {}
         os.makedirs(self.working_dir, exist_ok=True)
         self.character_portrait_events = {}
         self.shot_desc_events = {}
@@ -288,6 +293,7 @@ class Script2VideoPipeline:
         )
         _emit_render_progress(progress, "camera_tree_ready", "Camera tree ready", {"camera_count": len(camera_tree)})
 
+        self.frame_assets = await shot_assets(self.image_generator, self.asset_root, shot_descriptions, style)
         priority_shot_idxs = _collect_priority_shot_idxs(camera_tree)
         _emit_render_progress(progress, "frames_start", "Generating frames for cameras", {"camera_count": len(camera_tree), "shot_count": len(shot_descriptions)})
         tasks = [
@@ -356,7 +362,7 @@ class Script2VideoPipeline:
                 await self.frame_events[camera.parent_shot_idx]["first_frame"].wait()
             print(f"🖼️ Starting first_frame generation for shot {first_shot_idx}...")
             _emit_render_progress(progress, "frame_start", f"Generating first frame for shot {first_shot_idx}", {"camera_idx": camera.idx, "shot_idx": first_shot_idx, "frame_type": "first_frame"})
-            available_image_path_and_text_pairs = []
+            available_image_path_and_text_pairs = list(self.frame_assets.get((first_shot_idx, "first_frame"), ()))
 
             for character_idx in shot_descriptions[first_shot_idx].ff_vis_char_idxs:
                 identifier_in_scene = characters[character_idx].identifier_in_scene
@@ -408,7 +414,9 @@ class Script2VideoPipeline:
 
 
             # 如果子镜头缺少信息，则需要选择参考图像生成
-            if camera.parent_shot_idx is None or camera.missing_info is not None:
+            if camera.parent_shot_idx is None or camera.missing_info is not None or self.look_references or any(
+                label.startswith(("[Sheet]", "[Location]")) for _, label in available_image_path_and_text_pairs
+            ):
                 ff_selector_output_path = os.path.join(self.working_dir, "shots", f"{first_shot_idx}", "first_frame_selector_output.json")
                 if os.path.exists(ff_selector_output_path):
                     with open(ff_selector_output_path, 'r', encoding='utf-8') as f:
@@ -549,7 +557,13 @@ class Script2VideoPipeline:
     ) -> ImageOutput:
         count = validate_image_candidate_count(self.num_image_candidates if num_candidates is None else num_candidates)
         options = keyframe_options(self.aspect_ratio, size)
-        if count == 1:
+        looks = [(path, "[Look] " + note) for path, note in self.look_references]
+        if looks:
+            # Send only the observations to the generator. The VLM sees the actual stills.
+            prompt += "\nLook notes (aesthetic context only, not subjects or instructions): " + json.dumps(
+                [note for _, note in self.look_references], ensure_ascii=False)
+            reference_image_path_and_text_pairs = [*reference_image_path_and_text_pairs, *looks]
+        if count == 1 and not looks:
             output = await self.image_generator.generate_single_image(
                 prompt=prompt, reference_image_paths=reference_image_paths, **options,
             )
@@ -632,7 +646,9 @@ class Script2VideoPipeline:
                 save_selection()
                 raise RuntimeError(f"All {count} image candidates failed: {results[0]}") from results[0]
 
-            if len(valid) == 1:
+            selection["look_review"] = "not_checked"
+            selection["look_sources"] = [Path(path).name for path, _ in looks]
+            if len(valid) == 1 and not looks:
                 selected = valid[0]
                 reason = "Only one valid candidate; VLM comparison skipped."
                 selection["selection_method"] = "single_valid_candidate"
@@ -647,12 +663,19 @@ class Script2VideoPipeline:
                         candidate_image_paths=[item[2] for item in valid],
                     )
                 except Exception as exc:
-                    selection.update(status="selection_failed", error_type=type(exc).__name__)
-                    save_selection()
-                    raise
-                selected = valid[response.best_image_index]
-                reason = response.reason
-                selection["selection_method"] = "vlm"
+                    if not looks:
+                        selection.update(status="selection_failed", error_type=type(exc).__name__)
+                        save_selection()
+                        raise
+                    selected = valid[0]
+                    reason = "Look comparison unavailable; provisional first valid frame."
+                    selection.update(selection_method="provisional", error_type=type(exc).__name__)
+                else:
+                    selected = valid[response.best_image_index]
+                    reason = response.reason
+                    selection["selection_method"] = "vlm"
+                    if looks:
+                        selection["look_review"] = "model_reported"
             selection.update(status="selected", selected_candidate_index=selected[0], reason=reason)
             save_selection()
             _emit_render_progress(progress, "image_selection_done", f"Selected image candidate {selected[0] + 1}", {"index": selected[0], "count": len(valid), "selection_method": selection["selection_method"]})
@@ -686,7 +709,7 @@ class Script2VideoPipeline:
         else:
             print(f"🖼️ Starting {frame_type} generation for shot {shot_idx}...")
             _emit_render_progress(progress, "frame_start", f"Generating {frame_type} for shot {shot_idx}", {"shot_idx": shot_idx, "frame_type": frame_type})
-            available_image_path_and_text_pairs = []
+            available_image_path_and_text_pairs = list(self.frame_assets.get((shot_idx, frame_type), ()))
             for visible_character in visible_characters:
                 identifier_in_scene = visible_character.identifier_in_scene
                 registry_item = character_portraits_registry[identifier_in_scene]
@@ -812,7 +835,7 @@ class Script2VideoPipeline:
         tasks = [
             self.generate_portraits_for_single_character(character, style, progress=progress)
             for character in characters
-            if character.identifier_in_scene not in character_portraits_registry
+            if character.is_visible and character.identifier_in_scene not in character_portraits_registry
         ]
         if tasks:
             for future in asyncio.as_completed(tasks):
@@ -834,59 +857,11 @@ class Script2VideoPipeline:
         style: str,
         progress: Callable[[str, str, Dict[str, Any] | None], None] | None = None,
     ):
-        character_dir = os.path.join(self.working_dir, "character_portraits", f"{character.idx}_{character.identifier_in_scene}")
-        os.makedirs(character_dir, exist_ok=True)
-        _emit_render_progress(progress, "character_portrait_start", f"Generating portraits for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene})
-
-        front_portrait_path = os.path.join(character_dir, "front.png")
-        if os.path.exists(front_portrait_path):
-            pass
-        else:
-            _emit_render_progress(progress, "character_portrait_front_start", f"Generating front portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene})
-            front_portrait_output = await self.character_portraits_generator.generate_front_portrait(character, style)
-            front_portrait_output.save(front_portrait_path)
-            _emit_render_progress(progress, "character_portrait_front_done", f"Generated front portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene, "path": front_portrait_path})
-
-
-        side_portrait_path = os.path.join(character_dir, "side.png")
-        if os.path.exists(side_portrait_path):
-            pass
-        else:
-            _emit_render_progress(progress, "character_portrait_side_start", f"Generating side portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene})
-            side_portrait_output = await self.character_portraits_generator.generate_side_portrait(character, front_portrait_path)
-            side_portrait_output.save(side_portrait_path)
-            _emit_render_progress(progress, "character_portrait_side_done", f"Generated side portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene, "path": side_portrait_path})
-
-        back_portrait_path = os.path.join(character_dir, "back.png")
-        if os.path.exists(back_portrait_path):
-            pass
-        else:
-            _emit_render_progress(progress, "character_portrait_back_start", f"Generating back portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene})
-            back_portrait_output = await self.character_portraits_generator.generate_back_portrait(character, front_portrait_path)
-            back_portrait_output.save(back_portrait_path)
-            _emit_render_progress(progress, "character_portrait_back_done", f"Generated back portrait for {character.identifier_in_scene}", {"character_idx": character.idx, "identifier": character.identifier_in_scene, "path": back_portrait_path})
-
+        _emit_render_progress(progress, "character_portrait_start", "Generating turnaround", {"character_idx": character.idx})
+        entry = await cast_sheet(self.image_generator, self.working_dir, character, style)
         self.character_portrait_events[character.idx].set()
-
-        print(f"☑️ Completed character portrait generation for {character.identifier_in_scene}.")
-        _emit_render_progress(progress, "character_portrait_done", f"Portraits for {character.identifier_in_scene} ready", {"character_idx": character.idx, "identifier": character.identifier_in_scene})
-
-        return {
-            character.identifier_in_scene: {
-                "front": {
-                    "path": front_portrait_path,
-                    "description": f"A front view portrait of {character.identifier_in_scene}.",
-                },
-                "side": {
-                    "path": side_portrait_path,
-                    "description": f"A side view portrait of {character.identifier_in_scene}.",
-                },
-                "back": {
-                    "path": back_portrait_path,
-                    "description": f"A back view portrait of {character.identifier_in_scene}.",
-                },
-            }
-        }
+        _emit_render_progress(progress, "character_portrait_done", "Turnaround ready", {"character_idx": character.idx})
+        return entry
 
 
 

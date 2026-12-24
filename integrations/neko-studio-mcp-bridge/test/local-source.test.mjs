@@ -1,6 +1,27 @@
 import {it} from 'node:test';
 import assert from 'node:assert/strict';
-import {scanOriginal} from '../local-source.mjs';
+import {matchReference,scanOriginal,situationWindows} from '../local-source.mjs';
+it('presents quiet visual turns alongside audio changes without ASR or earlier edits',async()=>{
+ const contentId='local/'+'b'.repeat(64)+'.mp4';
+ const summary={contentId,mode:'survey',startMs:300000,endMs:320000,durationMs:320000,reviewed:false,
+   buckets:[{startMs:300000,rmsDb:-55,change:12,changeMs:300500},
+            {startMs:305000,rmsDb:-51,change:3,changeMs:305500},
+            {startMs:310000,rmsDb:-14,change:52,changeMs:310500},
+            {startMs:315000,rmsDb:-46}]};
+ const [part]=await scanOriginal({project_id:'p',contentId,mode:'survey',start_ms:300000},
+   {status:'ok',linkedSources:[contentId]},async()=>'/private/file',async()=>Buffer.from(JSON.stringify(summary)));
+ const result=JSON.parse(part.text);
+ assert.deepEqual(result.situationWindows.map(w=>w.reason),['quiet_visual_change','sound_rise']);
+ assert.equal(result.situationWindows[0].startMs,292500);
+ assert.equal(result.reviewed,false);
+ assert.deepEqual(situationWindows({buckets:[{rmsDb:null},{rmsDb:-15}]}),[]);
+ assert.equal(situationWindows({endMs:6000,buckets:[{change:10,changeMs:5000}]})[0].endMs,6000);
+});
+it('retains low-signal context without claiming a detected event',()=>{
+ const probes=situationWindows({startMs:100000,endMs:190000,buckets:[{change:0,rmsDb:-60}]});
+ assert.deepEqual(probes.map(p=>p.atMs),[130000,160000]);
+ assert.ok(probes.every(p=>p.reason==='context_sample'&&!p.verified));
+});
 it('checks project media and time before choosing, returns no private file path',async()=>{
  const contentId='local/'+'a'.repeat(64)+'.mp4';
  const a={project_id:'p',mode:'frames',contentId,start_ms:1880000,times_ms:[1884000]};
@@ -17,4 +38,43 @@ it('checks project media and time before choosing, returns no private file path'
  });
  assert.equal(out.at(-1).type,'image');
  assert.ok(!JSON.stringify(out).includes('/private/'));
+});
+it('returns frames and sound of one original together, caches per project and never sends a path',async()=>{
+ const contentId='local/'+'c'.repeat(64)+'.mov',m={status:'ok',linkedSources:[contentId]};
+ const a={project_id:'p',mode:'evidence',contentId,start_ms:60000,duration_ms:6000,step_ms:100,frames:2};
+ const seen=[];
+ const execute=async(cmd,argv,input)=>{
+  const spec=JSON.parse(input);seen.push({argv,spec});
+  return Buffer.from(JSON.stringify({key:spec.key,moments:[{start_ms:60000}],speech:{status:'not_requested'},events:[{at:1}],planned_ms:[1],frames:[{at:61000,data:'abc'}]}));
+ };
+ const out=await scanOriginal(a,m,async()=>'/private/film.mov',execute);
+ assert.ok(!/planned_ms|"events"/.test(out[0].text));
+ assert.deepEqual(out.map(x=>x.type),['text','text','image']);
+ assert.ok(!JSON.stringify(out).includes('/private/'));
+ assert.equal(JSON.parse(out[0].text).reviewed,false);
+ assert.ok(seen[0].argv.includes('--content')&&seen[0].argv.includes('--offline')&&!seen[0].argv.includes('faster-whisper'));
+ assert.equal(seen[0].spec.step_ms,100);
+ await scanOriginal({...a,project_id:'q',speech:true},m,async()=>'/private/film.mov',execute);
+ assert.ok(seen[1].argv.includes('faster-whisper'));
+ assert.notEqual(seen[0].spec.cache,seen[1].spec.cache);
+ await scanOriginal({...a,start_ms:0,duration_ms:3600000},m,async()=>'/private/film.mov',execute);
+ assert.equal(seen[2].spec.duration_ms,3600000);
+ for(const wrong of [{duration_ms:3600001},{mode:'survey'},{times_ms:[61000]},{frames:undefined,times_ms:[70000]}])
+  await assert.rejects(scanOriginal({...a,...wrong},m,async()=>'/private/film.mov',execute));
+ await assert.rejects(scanOriginal(a,m,async()=>'/x',async()=>Buffer.from(JSON.stringify({error:'Selected original does not match'}))));
+});
+it('matches a reference edit against the registered original only, without names or paths',async()=>{
+ const contentId='local/'+'d'.repeat(64)+'.mp4',m={status:'ok',linkedSources:[contentId]},a={project_id:'p',contentId};
+ const picks=['/private/raw.mp4','/private/official cut.mp4'];
+ const [part]=await matchReference(a,m,async()=>picks.shift(),async(cmd,argv,input)=>{
+  assert.ok(argv.includes('--offline')&&argv.includes('numpy'));
+  assert.equal(JSON.parse(input).content,contentId);
+  return Buffer.from(JSON.stringify({content:contentId,shots:[{start_ms:0,end_ms:900,unplaced:'too_short'}]}));
+ });
+ assert.ok(!/private|official/.test(part.text));
+ assert.equal(JSON.parse(part.text).use,'evaluation_only');
+ let asked=0;
+ await assert.rejects(matchReference(a,{status:'ok'},async()=>{asked++}));
+ assert.equal(asked,0);
+ await assert.rejects(matchReference(a,m,async()=>'/x',async()=>Buffer.from(JSON.stringify({error:'Selected original does not match'}))));
 });

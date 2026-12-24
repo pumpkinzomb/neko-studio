@@ -10,6 +10,18 @@ const tools=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1
   {id:'c',path:'uploads/a.mp4',startMs:0,durationMs:5000,cues:[]}]}})}),
  pdMemory:()=>({recall:async()=>lessons})}});
 const call=(name,args)=>tools.call(name,{project_id:'p1',...args},{scopes:['read'],projects:['p1'],source:'mcp'});
+it('builds a source-only brief without touching prior edits, notes or learned guidance',async()=>{
+ const trap=()=>{throw Error('historical data accessed')};
+ const isolated=createProjectTools({readProjects:async()=>({sessions:[{sessionId:'p1',projectName:'광고'}]}),
+   stores:{edits:trap,skills:trap,pdMemory:trap,conversations:trap}});
+ const res=await isolated.call('skills_resolve',{project_id:'p1',intent:'게임 실황 하이라이트',blind_source:true},
+   {source:'mcp',scopes:['read'],projects:['p1']});
+ expect(res).toMatchObject({mode:'blind_source',lessons:[],strategy:{modes:['streamer']}});
+ expect(res.skills.find(s=>s.id==='analysis')).toMatchObject({version:5});
+ expect(res.strategy.streamerReview.listenFirst).toEqual([]);
+ expect(res).not.toHaveProperty('screening');
+ expect(await call('skills_resolve',{intent:'test',blind_source:true,include_decisions:true})).toMatchObject({status:'invalid'});
+});
 it('prioritizes performer beats and auditions actual clip gaps on both MCP paths',async()=>{
  const resolved=await call('skills_resolve',{intent:'게임 실황 재미 위주로 재편집'});
  const review=await call('timeline_read',{review_role:'editor',review_query:'풀방송 하이라이트 검토'});
@@ -79,6 +91,14 @@ it('routes unresolved roles, not untrusted text, and respects overrides',()=>{
  expect(pick({},{ids:['sound']})).toEqual(['sound']);
  expect(pick({},{role:'designer'})).not.toContain('cuts');
 });
+it('carries visual benchmarks across modes without breaking blind or scoped work',async()=>{
+ for(const intent of ['광고','생성형 영화','썸네일','스트리머','다시 해보자']){
+   const result=await call('skills_resolve',{intent});
+   expect(result.skills.filter(s=>s.id==='visual')).toHaveLength(1);
+ }
+ expect((await call('skills_resolve',{intent:'영상미',blind_source:true})).skills.some(s=>s.id==='visual')).toBe(false);
+ expect(composeSkills({project:{rules:{visual:{enabled:false}}}},{intent:'광고'},strategy('광고')).some(s=>s.id==='visual')).toBe(false);
+});
 it('selection never leaks private guidance or implies use',()=>{
   expect(selection([{id:'cuts',version:2,personal:'private'}],7)).toEqual({revision:7,selected:[{id:'cuts',version:2}]});
 });
@@ -100,7 +120,7 @@ it('keeps local-only checks in the queue without learning from unversioned foota
 });
 it('requires a comparable retest, never silently promotes a rule',()=>{
  const book=history();
- expect(learning(book,2).candidates[0]).toMatchObject({current:true,status:'candidate_only'});
+ expect(learning(book,2).candidates[0]).toMatchObject({current:true,status:'comparison_only'});
  expect(learning(book,3).candidates[0].current).toBe(false);
  for(const bad of [history({hash:'x'}),history({edit:'a'}),history({timelineRevision:1}),
    history({output:{fps:60}}),history({},'text'),history({},'cut',false)]){

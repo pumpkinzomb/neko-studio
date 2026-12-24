@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {shotMediaIndex, shotThumbnail} from './shotGraphMedia';
+import {cutOccurrences, shotMediaIndex, shotThumbnail} from './shotGraphMedia';
 import type {Artifact} from './types';
 
 function file(path: string, kind: Artifact['kind'], extra: Partial<Artifact> = {}): Artifact {
@@ -8,6 +8,16 @@ function file(path: string, kind: Artifact['kind'], extra: Partial<Artifact> = {
 }
 
 describe('shot graph media', () => {
+  it('finds repeated shot media in edit order without guessing identity from a shared recording',()=>{
+    const clip=(id:string,path:string)=>({id,path,name:id,startMs:100,durationMs:2500,fit:true,focusX:.5,cues:[]});
+    const path='idea2video/shots/1/video.mp4';
+    const clips=[clip('dup',path),clip('plan','uploads/full.mp4'),clip('other','uploads/full.mp4'),clip('tail',path)];
+    const media={clip:file(path,'video')};
+    expect(cutOccurrences(clips,'plan',media).map(r=>[r.i,r.at,r.direct])).toEqual([
+      [0,0,true],[1,2500,true],[2,5000,false],[3,7500,true]]);
+    expect(cutOccurrences([...clips].reverse(),undefined,media).map(r=>r.clip.id)).toEqual(['tail','dup']);
+    expect(cutOccurrences(clips,'missing')).toEqual([]);
+  });
   const root = 'idea2video/scene_0/shots/';
   it('matches only files directly inside the exact shot directory', () => {
     const index = shotMediaIndex([

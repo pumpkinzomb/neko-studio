@@ -2,7 +2,7 @@ import {useMemo,useRef,useSyncExternalStore} from 'react';
 import {usePointerReorder} from './usePointerReorder';
 import {arrangement,type Clip} from './manualModel';
 import {TRANSITION_TYPES,type Transition} from './cut/cutModel';
-export type Live={id:string;clips:Clip[];index:number;pick:(i:number)=>void;move:(a:number,b:number)=>void;join:(i:number,t:Transition)=>void};
+export type Live={rangeForCut?:(clipId:string)=>void;rewire?:(ids:string[],from:string,file:import('./types').Artifact)=>Promise<void>;id:string;clips:Clip[];index:number;pick:(i:number)=>void;move:(a:number,b:number)=>void;join:(i:number,t:Transition)=>void};
 const entries=new Map<string,Live>();
 const watchers=new Set<()=>void>();
 export function publish(d:Live){

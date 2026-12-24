@@ -1,3 +1,4 @@
+import {generatedAsset} from '../asset-paths.mjs';
 import {spanInsert} from './spanInsert';
 import {tracks,isStill,isSound,canPlace} from './tracks';
 import {arrangement,type Draft} from './manualModel';
@@ -31,7 +32,7 @@ export function place(draft:Draft,source:Source,lane:Lane,ms:number){
   const old='id' in source?(source.slot===undefined?from?.inserts?.find(v=>v.lane===source.lane):from?.inserts?.[source.slot]):undefined;
   let item:Insert;
   if('path' in source){
-    if(row.type==='text'?!source.label:!/^(?:uploads|local)\/[^/\\]+\.(mp4|mov|m4v|webm|png|webp|gif|jpe?g|wav|mp3|aac|m4a|ogg|flac)$/i.test(source.path))return 'invalid';
+    if(row.type==='text'?!source.label:!generatedAsset(source.path)&&!/^(?:uploads|local)\/[^/\\]+\.(mp4|mov|m4v|webm|png|webp|gif|jpe?g|wav|mp3|aac|m4a|ogg|flac)$/i.test(source.path))return 'invalid';
     if(row.type==='audio'&&isStill(source.path)||row.type==='visual'&&isSound(source.path))return 'invalid';
     const full=!!draft.overlays&&row.type!=='text';
     if(full&&(!source.duration||source.duration<1))return 'invalid';

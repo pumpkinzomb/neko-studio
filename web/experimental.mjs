@@ -75,7 +75,7 @@ const instructions = [
   'Save experimental/script.json (array of scene strings) or experimental/script.md. Plan each scene from the current script.',
   'When revising a screenplay, preserve the first draft in experimental/draft_script.json. Use experimental/revision_notes.md for optional notes.',
   'Save experimental/characters.json as an array, e.g. [{"idx":0,"name":"Kai","description":"..."}], or [] if no characters. ViMax cast format is also supported.',
-  'For every visible character K, save at least one PNG in experimental/character_portraits/K/ (portrait.png, optional views). Use render_image for code, SVG or a crop of an existing image, or authorized generate_image.',
+  'For every visible character K, save one intact multi-view sheet in experimental/character_portraits/K/turnaround.png. Reuse a whole sheet per hero prop and one establishing image per location. Never crop individual views or animate the sheet itself. Use render_image for code or SVG, or authorized generate_image.',
   'Write experimental/scene_N/storyboard.json for each scene starting at scene_0. Use an array in cut order, e.g. [{"idx":0,"visual_desc":"Wide view, camera rises over the bay."}]. Each idx I must be unique within that scene. Use [] to retire a scene.',
   'For each shot I in scene N, you may create experimental/scene_N/shots/I/first_frame.png by code, references or model. Pure animation needs no input still: a preview is extracted automatically.',
   'Use render_code separately for each shot, saving experimental/scene_N/shots/I/video.mp4. Then assemble those clips in storyboard order into experimental/final_video.mp4. Design timing, transitions and audio in code. Do not bypass the shot renders.',

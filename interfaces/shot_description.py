@@ -88,7 +88,16 @@ class ShotBriefDescription(BaseModel):
         return s
 
 
+class ReferenceAsset(BaseModel):
+    kind: Literal["prop", "background"]
+    asset_id: str = Field(min_length=1, max_length=96, pattern=r"^[\w-]+$",
+                          description="Stable project-wide ID. Reuse for the same design; change ID for a variant.")
+    design: str = Field(min_length=1, max_length=1200, description="Invariant physical design or empty set layout, not shot action.")
+    frame: Literal["first_frame", "last_frame", "both"] = "both"
+
+
 class ShotDescription(BaseModel):
+    reference_assets: List[ReferenceAsset] = Field(default_factory=list, max_length=6)
     idx: int = Field(
         description="The index of the shot in the sequence, starting from 0."
     )

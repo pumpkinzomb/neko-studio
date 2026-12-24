@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import {it} from 'node:test';
 import {screening} from '../local-review.mjs';
+it('samples only the export with bounded audio and output time, not the pitch',async()=>{
+ const t={status:'ok',revision:3,totalMs:14500,heading:'secret',clips:[{id:'private-id'}]};
+ const a={project_id:'p',revision:3,mode:'blind_viewer',offset_ms:12000};
+ let calls=0;
+ const choose=async()=>{calls++;return '/private/export.mp4'};
+ await assert.rejects(screening({...a,offset_ms:14500},t,choose));
+ await assert.rejects(screening({...a,times_ms:[0]},t,choose));
+ assert.equal(calls,0);
+ const out=await screening(a,t,choose,async(cmd,args)=>{
+   if(args.includes('wav'))assert.equal(args[args.indexOf('-t')+1],'2.5');
+   return Buffer.alloc(128);
+ });
+ assert.equal(out.filter(x=>x.type==='image').length,6);
+ assert.equal(out.at(-1).type,'audio');
+ assert.equal(JSON.parse(out.at(-2).text).nextOffsetMs,null);
+ assert.doesNotMatch(JSON.stringify(out),/secret|private/);
+});
 it('checks revision before opening the picker, returns actual frame bytes and limits speech to one clip',async()=>{
   const t={status:'ok',revision:5,totalMs:2000,clips:[{id:'one',cues:[{}]},{id:'two'}]};
   const a={project_id:'p',revision:5,mode:'frames',times_ms:[500]};

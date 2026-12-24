@@ -4,6 +4,7 @@ const TIMELINE_BODY_LIMIT=8*1024*1024+65536;
 import {lstat,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
+import {mediaId} from './render-jobs.mjs';
 
 function run(command,args,options,input){
   return new Promise((resolve,reject)=>{
@@ -64,18 +65,38 @@ const checkTitleProbe=title=>!title||(Array.isArray(title.roi)&&title.roi.length
  */
 export function createExportReviewer({appRoot,python,env}){
   let scanning=false;
+  /** The regular exported file itself, or null. Never follows a link out of the exports folder. */
+  async function exported(root,id,name){
+    try{
+      const file=path.join(await realpath(root),'.working_dir',id,'exports',name),stat=await lstat(file);
+      return !stat.isFile()||await realpath(file)!==file||stat.size>2000000000?{reason:'invalid'}:{file,stat};
+    }catch{return {reason:'not_found'}}
+  }
+  /** Decoded frames, sound and caption timing against `expected` (edit-review.mjs renderExpectations). */
+  async function compare(root,id,name,expected){
+    if(typeof name!=='string'||!EXPORT_NAME.test(name))return {status:'invalid',reason:'file'};
+    const {file,stat,reason}=await exported(root,id,name);
+    if(!file)return {status:reason,reason:'file'};
+    if(scanning)return {status:'busy',reason:'busy'};
+    scanning=true;
+    try{
+      const py=python();
+      const result=await run(py.command,[...py.args,'-m','agent_runtime.render_compare'],{cwd:root,env},{path:file,expected});
+      if(!result?.channels)return {status:'failed',reason:'scan'};
+      const hash=(await mediaId(file)).slice(6,70),after=await lstat(file);
+      if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)return {status:'failed',reason:'changed'};
+      return {status:'ok',hash,result};
+    }catch{return {status:'failed',reason:'scan'}}
+    finally{scanning=false}
+  }
   const cache=new Map();
   async function review(root,id,name,title,cursor){
     const startFrame=cursor?.frame??0;
     if(cursor!=null&&(!Number.isSafeInteger(startFrame)||startFrame<1||startFrame>2147483647))return {status:'invalid',reason:'cursor'};
     if(typeof name!=='string'||!EXPORT_NAME.test(name))return {status:'invalid',reason:'file'};
     if(!checkTitleProbe(title))return {status:'invalid',reason:'title'};
-    let file,stat;
-    try{
-      file=path.join(await realpath(root),'.working_dir',id,'exports',name);
-      stat=await lstat(file);
-      if(!stat.isFile()||await realpath(file)!==file||stat.size>2000000000)return {status:'invalid',reason:'file'};
-    }catch{return {status:'not_found',reason:'file'}}
+    const {file,stat,reason}=await exported(root,id,name);
+    if(!file)return {status:reason,reason:'file'};
     const stamp=String(stat.size)+':'+stat.mtimeMs;
     if(cursor!=null&&cursor.stamp!==stamp)return {status:'invalid',reason:'changed'};
     const key=JSON.stringify([file,stamp,title??null,startFrame]);
@@ -99,5 +120,5 @@ export function createExportReviewer({appRoot,python,env}){
     }catch{return {status:'failed',reason:'scan'}}
     finally{scanning=false}
   }
-  return {review};
+  return {review,compare};
 }

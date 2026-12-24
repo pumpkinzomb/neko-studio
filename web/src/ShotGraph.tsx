@@ -1,3 +1,4 @@
+import {EditWorkflow} from './EditWorkflow';
 import {EditNodes} from './EditNodes';
 import {arrangement,type Clip} from './manualModel';
 import {LiveGraph,useLive} from './LiveCut';
@@ -8,7 +9,7 @@ import {Film, GitFork, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './shotGraphMedia.css';
 import {dependencyReasonLabel, shotDependencies} from './shotDependencies';
-import {shotMediaIndex, shotThumbnail} from './shotGraphMedia';
+import {cutOccurrences, shotMediaIndex, shotThumbnail} from './shotGraphMedia';
 import {mediaUrl} from './useArtifactDocuments';
 import {useI18n} from './LocaleContext';
 import type {Artifact, JsonValue} from './types';
@@ -133,22 +134,46 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
   const shot = graph.shots.find(s => s.id === selected);
   const upstream = shot ? graph.edges.filter(e => e.target === shot.id) : [];
   const shotMedia = shot ? media.get(shot.id) : undefined;
+  const uses=useMemo(()=>cutOccurrences(clips??[],selectedShotId,shotMedia),[clips,selectedShotId,shotMedia]);
+  const [picked,setPicked]=useState<{owner:string;shot:string;clip:string}>();
+  const pickedIndex=picked?.owner===owner&&picked.shot===selected&&clips?.some(c=>c.id===picked.clip)?clips.findIndex(c=>c.id===picked.clip):undefined;
+  const byPath=useMemo(()=>{
+    const map=new Map<string,string>();
+    for(const s of graph.shots){
+      const m=media.get(s.id);
+      for(const f of [m?.first,m?.last,m?.clip])if(f)map.set(f.path,s.id);
+    }
+    return map;
+  },[graph,media]);
   const editId = shot && onEditPlanShot ? planShotId?.(shot.id + '/') : undefined;
   const slots = shotMedia && ([['first', shotMedia.first], ['last', shotMedia.last], ['clip', shotMedia.clip]] as const);
 
   const [mode,setMode]=useState('nodes');
   const ko=locale==='ko';
-  const modes=!!clips?.length&&<div className="mx-modes">{[['nodes',ko?'편집 노드':'Edit nodes'],...(live?[['list',ko?'목록':'List']]:[]),['refs',ko?'기획 참조':'Plan references']].map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>setMode(v)}>{label}</button>)}</div>;
+  const modes=!!clips?.length&&<div className="mx-modes">{[['nodes',ko?'편집 노드':'Edit nodes'],['workflow',ko?'워크플로우':'Workflow'],...(live?[['list',ko?'목록':'List']]:[]),['refs',ko?'기획 참조':'Plan references']].map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>setMode(v)}>{label}</button>)}</div>;
   if(live&&mode==='list')return <div className="shot-graph">{modes}<LiveGraph live={live} ko={ko}/></div>;
   if(clips?.length&&mode!=='refs'){
-    const current=live?.index??Math.max(0,clips.findIndex(c=>c.id===selectedShotId));
+    const current=live?.index??pickedIndex??uses.find(u=>u.direct)?.i??0;
+    if(mode==='workflow')return <div className="shot-graph">{modes}<EditWorkflow key={owner} files={files} live={live} owner={owner} clips={clips} ko={ko} index={current} pick={i=>{
+      const clip=clips[i];
+      if(!clip)return;
+      const key=nodeForShot.get(clip.id)??byPath.get(clip.path)??PLAN+clip.id;
+      setPicked({owner,shot:key,clip:clip.id});
+      select(key);
+      openCut(clip.id);
+    }}/></div>;
     return <div className="shot-graph">{modes}<EditNodes key={owner} clips={clips} files={files} live={live} ko={ko} index={current}
       open={()=>openCut(clips[current].id)} pick={i=>{
-        if(live){live.pick(i);return}
-        const id=clips[i]?.id;
-        if(!id)return;
-        select(nodeForShot.get(id)??PLAN+id);
-        window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:id}}));
+        const clip=clips[i];
+        if(!clip)return;
+        const node=nodeForShot.get(clip.id)??byPath.get(clip.path);
+        const id=node?planShotId?.(node+'/')??clip.id:clip.id;
+        const key=node??PLAN+id;
+        select(key);
+        setPicked({owner,shot:key,clip:clip.id});
+        if(node)setFocus(f=>({id:node,seq:(f?.seq??0)+1}));
+        if(live)live.pick(i);
+        else window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:id}}));
       }}/></div>;
   }
   return <div className="shot-graph">{modes}
@@ -160,7 +185,18 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
     </ReactFlow></div> : <div className="library-empty"><GitFork size={22}/>{loading ? t('graph.loadingShots') : t('storyboard.empty')}</div>}
     {shot && <section className="graph-inspector"><header><strong>{shot.scene} · {shot.title}</strong>
       <button className="icon-button" aria-label={t('graph.closeDetails')} onClick={() => select('')}><X size={14}/></button></header>
-      {selectedShotId&&bound.get(selectedShotId)?.file&&<button className="shot-edit-button" onClick={()=>{openCut(selectedShotId);setMode('nodes')}}><Film size={14}/>{locale==='ko'?'수정 타임라인에서 열기':'Open in edit timeline'}</button>}
+      {[true,false].map(direct=>{
+        const rows=uses.filter(row=>row.direct===direct);
+        if(!rows.length)return null;
+        const label=direct?(ko?'편집 타임라인':'Edit timeline'):(ko?'같은 원본의 다른 컷':'Other cuts from this source');
+        const links=<div className="shot-cut-links">{rows.map(({clip,i,at})=>
+          <button key={clip.id} type="button" title={clip.name} className="shot-edit-button"
+            onClick={()=>{setPicked({owner,shot:selected,clip:clip.id});openCut(clip.id);setMode('nodes')}}>
+            <Film size={13}/>#{i+1} · {Math.floor(at/60000)}:{((at%60000)/1000).toFixed(3).padStart(6,'0')}
+          </button>)}</div>;
+        return direct?<div key="timeline"><small>{label} · {rows.length}</small>{links}</div>:
+          <details key="related"><summary>{label} · {rows.length}</summary>{links}</details>;
+      })}
       {slots ? <div className="shot-graph-media">{slots.map(([key, item]) => <figure key={key}>
         {item ? <button type="button" className="shot-graph-tile" onClick={() => onPreview(item)}
           aria-label={text.open.replace('{label}', text[key])} title={text.open.replace('{label}', text[key])}>
@@ -168,7 +204,7 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
           {item.kind === 'video' && <Play size={14} className="shot-graph-play" aria-hidden="true"/>}
         </button> : <span className="shot-graph-tile is-empty">{text.missing}</span>}
         <figcaption>{text[key]}</figcaption></figure>)}</div>
-        : selectedShotId&&bound.get(selectedShotId)?.file?null:<p className="shot-graph-none">{text.none}</p>}
+        : uses.length?null:<p className="shot-graph-none">{text.none}</p>}
       {editId && <button type="button" className="shot-edit-button" onClick={() => onEditPlanShot?.(editId)}>
         <Pencil size={13}/>{t('board.editShot')}</button>}
       <details><summary>{locale==='ko'?'연출 상세':'Direction details'}</summary><p>{shot.description}</p></details>{upstream.map(e => {

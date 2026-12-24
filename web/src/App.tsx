@@ -1,3 +1,4 @@
+import {AssetUse,type AssetRequest} from './assetUse';
 import {AccountEntry} from './AccountEntry';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
 import {PublishPanel} from './publishing/PublishPanel';
@@ -104,6 +105,7 @@ export default function App() {
   const [pendingDelete, setPendingDelete] = useState<SessionSummary>();
   const [deleting, setDeleting] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [assetRequest,queueAsset]=useState<AssetRequest>();
   const [directEdit,setDirectEdit]=useState<string>();
   const [hasOverview,reportOverview]=useState(false);
   const openLibrary=(tab:LibraryTab)=>{
@@ -111,7 +113,7 @@ export default function App() {
     setPanelPreference(true);
     void refreshArtifacts(selectedSessionId);
   };
-  useEffect(()=>setDirectEdit(undefined),[selectedSessionId,workspaceView]);
+  useEffect(()=>{setDirectEdit(undefined);queueAsset(undefined)},[selectedSessionId,workspaceView,mode]);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
   const [plannerShot, setPlannerShot] = useState<string>();
   // The selected project's saved production plan, fetched from the server.
@@ -197,6 +199,7 @@ export default function App() {
     try { window.sessionStorage.setItem('vimax.project', id); } catch { /* storage unavailable */ }
     reportOverview(false);
     setLibraryRequest(undefined);
+    queueAsset(undefined);
     setSelectedSessionId(id);
     try { setMode(!accountChat && window.localStorage.getItem('vimax.mode.' + id) === 'experimental' ? 'experimental' : 'chat'); }
     catch { setMode('chat'); }
@@ -490,6 +493,17 @@ export default function App() {
   }, [plan, plannerOpen]);
 
   return (
+    <AssetUse.Provider value={{
+      request:assetRequest?.project===selectedSessionId?assetRequest:undefined,
+      refresh:()=>void refreshArtifacts(selectedSessionId),
+      done:token=>queueAsset(current=>current?.token===token?undefined:current),
+      open:plan&&(plan.status==='ready'||plan.status==='error')?(file,target)=>{
+        if(selectedSessionId!==selectedRef.current||!selectedSessionId)return;
+        queueAsset({project:selectedSessionId,file,target,token:crypto.randomUUID()});
+        if(!plan.production)setDirectEdit(selectedSessionId);
+        setPanelPreference(false);
+      }:undefined
+    }}>
     <PdChatContext.Provider value={accountChat ? pd : null}>
     <div className={railExpanded?"app-shell rail-expanded":"app-shell"}>
       <Sidebar
@@ -774,6 +788,7 @@ export default function App() {
       />
     </div>
     </PdChatContext.Provider>
+    </AssetUse.Provider>
   );
 }
 
@@ -1232,11 +1247,15 @@ function MotionKeys({config,update}:{config:AgentConfig;update:(value:AgentConfi
     <div className="config-fields">{(['magi','seedance'] as const).map(provider=>{
       const entry=motion[provider];
       function edit(key:string,remove=false){update({...config,motion:{...motion!,[provider]:{...entry,key,remove}}})}
-      return <label key={provider}><span>{provider==='magi'?'MAGI-2 · SandBase':'Seedance 2.0 · BytePlus'}</span>
+      return <label key={provider}><span>{provider==='magi'?'MAGI-2 · Sand AI':'Seedance 2.0 · BytePlus'}</span>
         <input type="password" autoComplete="new-password" value={entry.key??''} disabled={entry.remove}
           placeholder={entry.configured?(ko?'연결 키 저장됨':'Key saved'):'API key'} onChange={e=>edit(e.target.value)}/>
         {entry.configured&&<button type="button" onClick={()=>edit('',!entry.remove)}>{entry.remove?(ko?'삭제 취소':'Undo removal'):(ko?'저장 시 키 삭제':'Remove on save')}</button>}
       </label>
-    })}</div>}
+    })}
+    <label><span>BytePlus · Inference Endpoint ID</span>
+      <input placeholder="ep-…" value={motion.seedance.endpoint??''} onChange={e=>update({...config,motion:{...motion,seedance:{...motion.seedance,endpoint:e.target.value}}})}/>
+      <small>{ko?'비워 두면 Seedance 기본 모델을 사용합니다.':'Leave blank to use the default Seedance model.'}</small>
+    </label></div>}
   </section>
 }

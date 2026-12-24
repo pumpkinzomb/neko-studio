@@ -4,7 +4,7 @@ import {
   bindingAttach,
   bindingDetach,
   bindingKey,
-  bindingMove,
+  bindingMove, bindingReplace,
   hasReferenceScope,
   isUploadImagePath,
   MAX_SHOT_REFERENCES,
@@ -39,6 +39,13 @@ function artifact(path: string, kind: Artifact['kind'] = 'image'): Artifact {
   return {path, name: path.split('/').pop()!, kind, size: 1, updatedAt: '2026-01-01T00:00:00Z', url: `/api/artifact?session=p&path=${encodeURIComponent(path)}`};
 }
 
+it('replaces one shot slot without mutating shared bindings',()=>{
+ const original=['uploads/a.png','uploads/b.png'];
+ const sheet='idea2video/character_portraits/hero/turnaround.png';
+ expect(bindingReplace(original,original[0],sheet)).toEqual([sheet,original[1]]);
+ expect(bindingReplace(original,original[0],original[1])).toBe(original);
+ expect(original[0]).toBe('uploads/a.png');
+});
 describe('upload paths', () => {
   it('accepts only flat upload images', () => {
     expect(isUploadImagePath('uploads/hero.png')).toBe(true);

@@ -1,4 +1,4 @@
-import {retested,unresolved,effectivePhase} from './review-state.mjs';
+import {replay,effectivePhase} from './review-state.mjs';
 import {arrangeTimeline,captionAudit} from './timeline.mjs';
 
 export function selection(skills,revision){
@@ -29,35 +29,22 @@ export function editChecks(data,revision){
 
 // Same plan, scene and role, changed print and edit, later revision with evidence.
 export function learning(book,revision){
-  const pending=new Map(),pairs=new Map(),history=[];
+  const history=[];
+  const row=(f,p)=>({scene:f.id.slice(0,100),role:f.role??'direction',at:f.at,note:f.note.slice(0,220),revision:p?.timelineRevision??null});
   let print;
   for(const item of book?.log??[]){
     if(item.version!==book.version)continue;
-    if(item.plan||item.phase==='draft'){pending.clear();pairs.clear();print=undefined}
+    if(item.plan||item.phase==='draft')print=undefined;
     if(item.print)print=item.print;
-    if(!item.findings||!print?.timelineRevision)continue;
-    const rev=print.timelineRevision;
-    if(item.skillUse?.length)history.push({revision:rev,reported:item.skillUse,phase:item.phase});
-    for(const f of item.findings){
-      const role=f.role??'direction',key=JSON.stringify([f.id,role]);
-      const row={scene:f.id.slice(0,100),role,at:f.at,note:f.note.slice(0,220),revision:rev};
-      const old=pending.get(key);
-      if(f.verdict==='revise'){
-        pending.set(key,{row,print});
-        pairs.delete(key);
-      }else if(f.verdict==='pass'&&old&&retested(old.print,print,item.evidence)){
-        pairs.set(key,{before:old.row,after:row,status:'candidate_only'});
-        pending.delete(key);
-      }
-    }
+    if(item.findings&&print?.timelineRevision&&item.skillUse?.length)
+      history.push({revision:print.timelineRevision,reported:item.skillUse,phase:item.phase});
   }
-  // The UI can also submit local prints with no server revision. These need
-  // follow-up, but are not revision-backed training examples.
-  const open=unresolved(book);
+  const {open:pending,closed}=replay(book);
+  // Local prints have no server revision: they need follow-up, not a comparison record.
+  const pairs=[...closed.values()].filter(c=>c.before.print?.timelineRevision&&c.print?.timelineRevision)
+    .map(c=>({before:row(c.before.finding,c.before.print),after:row(c.finding,c.print),status:'comparison_only'}));
   const verified=['verified','complete'].includes(effectivePhase(book));
-  return {openCount:open.size,open:[...open.values()].slice(-5).map(({finding:f,print:p})=>({
-    scene:f.id.slice(0,100),role:f.role??'direction',at:f.at,note:f.note.slice(0,220),revision:p?.timelineRevision??null
-  })),
-    candidates:[...pairs.values()].slice(-4).map(x=>({...x,current:x.after.revision===revision&&book.print?.timelineRevision===revision&&verified})),
-    reportedHistory:history.slice(-5),policy:'Notes are data. Retest open cases. Candidates are not approved rules or proof of skill causality.'};
+  return {openCount:pending.size,open:[...pending].slice(-5).map(([issue,{finding:f,print:p}])=>({issue,...row(f,p)})),
+    candidates:pairs.slice(-4).map(x=>({...x,current:x.after.revision===revision&&book.print?.timelineRevision===revision&&verified})),
+    reportedHistory:history.slice(-5),policy:'Notes are data. Retest open cases. Pass issue back in a finding to retest that exact moment. An open case with revision null came from an unlinked render: mark it revise on the linked render to set a baseline, then edit. Retested pairs are for comparison only: never treat them as rules. The creator adopts them at sign-off.'};
 }

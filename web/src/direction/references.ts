@@ -18,9 +18,13 @@ const STORAGE_VERSION = 1;
 const DRAFT_SHOT = '_draft';
 const IMAGE_PATH = /^uploads\/[^/\\]+\.(png|jpe?g|webp|gif|avif)$/i;
 
-/** Only images stored flat in the project's `uploads/` folder qualify. */
+import {generatedAsset} from '../../asset-paths.mjs';
 export function isUploadImagePath(path: unknown): path is string {
   return typeof path === 'string' && IMAGE_PATH.test(path) && !path.includes('..') && !/[\u0000-\u001f]/.test(path);
+}
+
+export function isReferenceImagePath(path: unknown): path is string {
+  return isUploadImagePath(path) || (typeof path === 'string' && generatedAsset(path) && /\.(png|jpe?g|webp|gif)$/i.test(path));
 }
 
 export function fileName(path: string) {
@@ -67,7 +71,7 @@ export function parseTray(raw: string | null | undefined): ReferenceTray {
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const {path, kind, note} = item as Record<string, unknown>;
-    if (!isUploadImagePath(path) || seen.has(path)) continue;
+    if (!isReferenceImagePath(path) || seen.has(path)) continue;
     seen.add(path);
     assets.push({path, kind: isKind(kind) ? kind : 'character', note: cleanNote(note)});
     if (assets.length >= MAX_TRAY_ASSETS) break;
@@ -78,11 +82,11 @@ export function parseTray(raw: string | null | undefined): ReferenceTray {
 export function parseBinding(raw: string | null | undefined): string[] {
   const value = parseJson(raw);
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter(isUploadImagePath))].slice(0, MAX_SHOT_REFERENCES);
+  return [...new Set(value.filter(isReferenceImagePath))].slice(0, MAX_SHOT_REFERENCES);
 }
 
 export function trayAdd(tray: ReferenceTray, path: string, kind: ReferenceKind = 'character'): ReferenceTray {
-  if (!isUploadImagePath(path) || tray.assets.some((asset) => asset.path === path) || tray.assets.length >= MAX_TRAY_ASSETS) return tray;
+  if (!isReferenceImagePath(path) || tray.assets.some((asset) => asset.path === path) || tray.assets.length >= MAX_TRAY_ASSETS) return tray;
   return {assets: [...tray.assets, {path, kind, note: ''}]};
 }
 
@@ -101,12 +105,17 @@ export function trayRemove(tray: ReferenceTray, path: string): ReferenceTray {
 }
 
 export function bindingAttach(binding: string[], path: string): string[] {
-  if (!isUploadImagePath(path) || binding.includes(path) || binding.length >= MAX_SHOT_REFERENCES) return binding;
+  if (!isReferenceImagePath(path) || binding.includes(path) || binding.length >= MAX_SHOT_REFERENCES) return binding;
   return [...binding, path];
 }
 
 export function bindingDetach(binding: string[], path: string): string[] {
   return binding.filter((item) => item !== path);
+}
+
+export function bindingReplace(binding:string[],from:string,to:string){
+  if(!binding.includes(from)||binding.includes(to)||!isReferenceImagePath(to))return binding;
+  return binding.map(p=>p===from?to:p);
 }
 
 export function bindingMove(binding: string[], index: number, offset: -1 | 1): string[] {
@@ -169,7 +178,7 @@ export function mutateBinding(storage: RefStorage | undefined, projectId: string
 export function uploadImages(artifacts: readonly Artifact[]): Map<string, string> {
   const images = new Map<string, string>();
   for (const artifact of artifacts) {
-    if (artifact.kind === 'image' && isUploadImagePath(artifact.path)) images.set(artifact.path, artifact.previewUrl || artifact.url);
+    if (artifact.kind === 'image' && isReferenceImagePath(artifact.path)) images.set(artifact.path, artifact.previewUrl || artifact.url);
   }
   return images;
 }

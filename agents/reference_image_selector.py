@@ -51,9 +51,7 @@ You need to select up to 8 of the most relevant reference images based on the us
 - The reference image descriptions may depict the same character from different angles, in different outfits, or in different scenes. Identify the description closest to the version described by the user
 - Prioritize image descriptions with similar compositions, i.e., shots taken by the same camera.
 - The images from prior frames are arranged in chronological order. Give higher priority to more recent images (those closer to the end of the sequence).
-- Choose reference image descriptions that are as concise as possible and avoid including duplicate information. For example, if Image 3 depicts the facial features of Bob from the front, and Image 1 also depicts Bob's facial features from the front-view portrait, then Image 1 is redundant and should not be selected.
-- When a new character appears in the frame description, prioritize selecting their portrait image description (if available) to ensure accurate depiction of their appearance. Pay attention to whether the character is facing the camera from the front, side, or back. Choose the most suitable view as the reference image for the character.
-- For character portraits, you can only select at most one image from multiple views (front, side, back). Choose the most appropriate one based on the frame description. For example, when depicting a character from the side, choose the side view of the character.
+- Preserve each [Sheet] in full as one design reference for ONE subject. Never split it or select an angle. Retain [Location] for the environment. Only for legacy separate portraits, use one image per subject.
 - Select at most **8** optimal reference image descriptions.
 """
 
@@ -102,8 +100,7 @@ You need to select the most relevant reference images based on the user's descri
 - The reference image descriptions may depict the same character from different angles, in different outfits, or in different scenes. Identify the description closest to the version described by the user
 - Prioritize image descriptions with similar compositions, i.e., shots taken by the same camera.
 - The images from prior frames are arranged in chronological order. Give higher priority to more recent images (those closer to the end of the sequence).
-- Choose reference image descriptions that are as concise as possible and avoid including duplicate information. For example, if Image 3 depicts the facial features of Bob from the front, and Image 1 also depicts Bob's facial features from the front-view portrait, then Image 1 is redundant and should not be selected.
-- For character portraits, you can only select at most one image from multiple views (front, side, back). Choose the most appropriate one based on the frame description. For example, when depicting a character from the side, choose the side view of the character.
+- Use each [Sheet] intact as the identity of ONE subject; do not crop or choose an angle, reproduce the sheet or multiply the subject. [Location] supplies the environment only. For legacy portraits pick only one image per subject.
 - Select at most **8** optimal reference image descriptions.
 - The text guiding image editing should be as concise as possible.
 """
@@ -234,4 +231,13 @@ def select_pairs_by_indices(pairs, indices):
     invalid = [i for i in indices if i < 0 or i >= len(pairs)]
     if invalid:
         raise ValueError(f"ref_image_indices out of range: {invalid} (have {len(pairs)} images)")
-    return [pairs[i] for i in indices]
+    chosen = [pairs[i] for i in indices]
+    # The model may prefer a prior shot, but it must not discard the
+    # explicitly assigned identity and environment of this frame.
+    required = [pair for pair in pairs if pair[1].startswith(("[Sheet]", "[Location]"))]
+    if not required:
+        return chosen
+    result = {}
+    for path, label in chosen + required:
+        result[path] = label
+    return list(result.items())

@@ -4,7 +4,7 @@ import {
   bindingAttach,
   bindingDetach,
   bindingKey,
-  bindingMove,
+  bindingMove, bindingReplace,
   hasReferenceScope,
   isUploadImagePath,
   mutateBinding,
@@ -140,6 +140,7 @@ export function useShotReferences(projectId: string, shotId: string | undefined)
     removeFromTray: (path: string) => changeTray((current) => trayRemove(current, path)),
     attach: (path: string) => changeBinding((current) => bindingAttach(current, path)),
     detach: (path: string) => changeBinding((current) => bindingDetach(current, path)),
+    replace:(from:string,to:string)=>changeBinding(current=>bindingReplace(current,from,to)),
     move: (path: string, offset: -1 | 1) => changeBinding((current) => bindingMove(current, current.indexOf(path), offset)),
   };
 }

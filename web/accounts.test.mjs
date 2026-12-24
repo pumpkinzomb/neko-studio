@@ -1,5 +1,6 @@
 import {it as test,expect,afterEach} from 'vitest';
 import {freshDatabase,testDatabaseUrl} from './test/pg.mjs';
+import {editDigest} from './edit-review.mjs';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {request} from 'node:http';
@@ -125,6 +126,11 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await A(memory,'POST',settings)).status).toBe(409);
     expect((await A(memory,'POST',{type:'sync',revision:1,book:{log:[]}})).status).toBe(400);
     expect((await A(memory)).json().revision).toBe(1);
+    // The same edit review tools serve the workflow view of an account worker.
+    const review='/api/edit-review?session='+id;
+    expect((await B(review)).status).toBe(404);
+    expect((await A(review)).json()).toMatchObject({status:'not_shared'});
+    expect((await A('/api/edit-review','POST',{session:id,action:'variant_remove'},'https://other.example')).status).toBe(403);
     const file='/api/artifact?session='+id+'&path=uploads/demo.txt';
     expect((await A('/api/uploads?session='+id+'&name=demo.txt','POST','only A')).status).toBeLessThan(300);
     // Media: the app origin only hands out a short-lived signed URL on the separate media origin.
@@ -167,6 +173,28 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(200);
     expect((await B('/api/studio-edits','PUT',snapshot)).status).toBe(404);
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(409);
+    // Through HTTP and the worker channel: a candidate needs a passed check of this very render.
+    const alice=pg.stores.forAccount('alice'),output={fps:30,resolution:1080,quality:'high'};
+    const saved=(await alice.edits('timeline').read(id)).revision,draftAt=n=>({version:1,heading:'r'+n,clips:[]});
+    for(const n of [1,2])await alice.edits('timeline').save(id,saved+n-1,draftAt(n));
+    const at=extra=>({date:'2026-12-24T00:00:00Z',version:1,note:'n',...extra});
+    const print=(x,n)=>({hash:x.repeat(64),edit:editDigest(draftAt(n),output),timelineRevision:saved+n,output,name:'cut.mp4',seconds:5});
+    const evidence={title_promise:'t',scene_continuity:'s',reading_and_placement:'r',exit_and_reaction:'e'};
+    const row=(verdict,note)=>({id:'full',role:'cut',at:1,verdict,note});
+    const plan={title:'T',goal:'G',scenes:[{id:'full',seconds:5,intent:'I'}]};
+    const signed0={phase:'complete',version:1,plan,print:print('b',2),log:[at({phase:'review',plan}),at({phase:'screening',print:print('a',1)}),
+      at({phase:'revise',findings:[row('revise','late')],evidence}),at({phase:'screening',print:print('b',2)}),
+      at({phase:'verified',findings:[row('pass','lands')],evidence}),at({phase:'complete',adopt:[JSON.stringify(['full','cut',1000,'a'.repeat(12)])]})]};
+    const sync=()=>A(memory,'POST',{type:'sync',revision:1,book:signed0});
+    const check={id:'r-000000000000',hash:'b'.repeat(64),revision:saved+2,identity:'attached_print',channels:{}};
+    for(const [n,renders] of [[],[{...check,verdict:'unverified'}],[{...check,verdict:'fail'}]].entries()){
+      await alice.edits('review').save(id,n,{variants:[],viewers:[],renders});
+      const refused=await sync();
+      expect([refused.status,refused.json().code]).toEqual([400,'render_evidence']);
+    }
+    expect((await A(memory)).json()).toMatchObject({revision:1,lessons:[]});
+    await alice.edits('review').save(id,3,{variants:[],viewers:[],renders:[{...check,verdict:'pass'}]});
+    expect((await sync()).json()).toMatchObject({revision:2,lessons:[{state:'candidate',rule:'late → lands'}]});
     expect((await A('/auth/logout','POST')).status).toBe(303);
     expect((await A('/api/config')).status).toBe(401);
     expect((await call('alice','/auth/login','','POST','name=alice&password='+randomUUID())).status).toBe(401);

@@ -42,6 +42,44 @@ it('shares original evidence between MCP and chat after reopen without advancing
   expect(reopened.edits('snapshot').read('p1').revision).toBe(0);
 });
 
+it('uses only public visual facets, passes previews to vision, degrades on rejected images',async()=>{
+  const home=await project();
+  const preview='https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Photo.jpg/500px-Photo.jpg';
+  const queries=[];
+  const publicImageFetch=async(url,opts)=>{
+    queries.push(url.href);
+    expect(opts.redirect).toBe('error');
+    return Response.json({query:{pages:[preview+'?utm_source=commons.wikimedia.org','https://example.org/a.jpg',preview].map((thumburl,i)=>({
+      pageid:i+1,title:'File:Photo',imageinfo:[{mime:'image/jpeg',thumburl}]
+    }))}});
+  };
+  const tools=createProjectTools({home,services:{publicImageFetch}});
+  const ctx={source:'mcp',projects:['p1'],scopes:['read']};
+  const call=args=>tools.call('visual_search',args,ctx);
+  expect((await call({project_id:'p2',subject:'radio'})).status).toBe('not_found');
+  expect((await call({project_id:'p1',subject:'secret brief'})).status).toBe('invalid');
+  expect(queries).toHaveLength(0);
+  const result=await call({project_id:'p1',subject:'radio'});
+  expect(result.items).toHaveLength(1);
+  expect(result.comparison).toBe('not_checked');
+  const model=scriptedModel([{reply:'',actions:[{tool:'visual_search',arguments:{subject:'laundromat',detail:'night'}}]},
+    {reply:'unverified',actions:[]}]);
+  let attached;
+  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,services:{publicImageFetch},fetchImpl:async(url,init)=>{
+    const content=JSON.parse(init.body).messages.at(-1).content;
+    if(Array.isArray(content)){
+      attached=content;
+      return new Response('',{status:415});
+    }
+    return model.fetchImpl(url,init);
+  }});
+  await chat.runTurn('p1','secret brief 광고');
+  expect(queries).toHaveLength(2);
+  expect(queries[1]).not.toContain('secret');
+  expect(attached.at(-1)).toEqual({type:'image_url',image_url:{url:preview}});
+  expect(model.requests.at(-1).body.messages.at(-1).content).toContain('Metadata only');
+});
+
 async function project() {
   const home = await mkdtemp(path.join(tmpdir(), 'pd-chat-'));
   cleanup.push(() => rm(home, {recursive: true, force: true}));
@@ -77,6 +115,8 @@ it('isolates role memories and allows the PD to synthesize but never edit in tea
   expect(edit).toContain('cut-only');
   expect(edit).not.toContain('text-only');
   expect(design).toContain('text-only');
+  expect(design).toContain('Compare actual output and reference');
+  expect(pd).toContain('not_checked');
   expect(design).not.toContain('sound-only');
   expect(design).not.toContain('edit feedback');
   expect(pd).toContain('edit feedback');
@@ -143,6 +183,26 @@ function scriptedModel(answers) {
   return {fetchImpl, requests};
 }
 
+it('binds workflow execution to an earlier authorized preview in this turn',async()=>{
+ for(const intent of ['adjust','discuss','unplanned']){
+  const home=await project();
+  const edit_plan={revision:1,steps:[{id:'line',operation:'caption',clip_id:'c1',cue_index:0,text:'Hi'},
+    {id:'frame',operation:'zoom',clip_id:'c1',zoom:1.2,after:['line']}]};
+  const model=scriptedModel([
+   {collaboration_intent:intent==='discuss'?'discuss':'adjust',reply:'',actions:[{tool:'timeline_read',arguments:intent==='unplanned'?{}:{edit_plan}}]},
+   {collaboration_intent:'adjust',reply:'',actions:[{tool:'timeline_edit',arguments:{operation:'workflow',revision:1}},
+    {tool:'timeline_edit',arguments:{operation:'focus',clip_id:'c1',focus_x:0.1,revision:intent==='adjust'?2:1}}]},
+   {reply:'Done',actions:[]}
+  ]);
+  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+  const turn=await chat.runTurn('p1',intent==='discuss'?'계획만 보여줘':'첫 자막과 구도를 수정해줘');
+  expect(turn.revision).toBe(intent==='adjust'?2:1);
+  if(intent==='adjust'){
+    const db=createEditStore(home,'timeline');
+    try{expect(db.read('p1').data.clips[0]).toMatchObject({zoom:1.2,cues:[{text:'Hi'}]});}finally{db.close();}
+  }
+ }
+});
 it('runs a chat turn that edits through the shared tools, bumps the revision, persists history and restores', async () => {
   const home = await project();
   const usage = [];
@@ -258,6 +318,36 @@ it('parses model answers defensively', () => {
   expect(parsePdAnswer('```json\n{"reply":"a","actions":[{"tool":"x","arguments":[]},{"tool":"y"}]}\n```').actions).toEqual([{tool: 'y'}]);
 });
 
+it('keeps first impressions isolated from the prompt, project, source IDs and lesson memory',async()=>{
+ const home=await project();
+ const model=scriptedModel([{reply:'',actions:[{tool:'consult',arguments:{roles:['editor'],blind_viewer:true}}]},
+   {reply:'0ms: opening unclear',used:['invented']},{reply:'done',actions:[]}]);
+ const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ const turn=await chat.runTurn('p1','secret pitch',{revision:1});
+ const sent=JSON.stringify(model.requests[1].body.messages);
+ expect(sent).toContain('hello');
+ for(const needle of ['First cut','secret pitch','uploads/a.mp4','production strategy','approved lessons','c1'])
+   expect(sent).not.toContain(needle);
+ expect(turn.messages[1].meta.reviews[0]).toMatchObject({role:'editor',used:[]});
+ expect(turn.revision).toBe(1);
+});
+it('freezes the blind viewer before the intent enters the turn',async()=>{
+ const home=await project();
+ const stores=createLocalStores(home);
+ stores.pdMemory=()=>({recall:async()=>[],read:async()=>({book:{log:[],plan:{title:'T',goal:'secret goal',scenes:[{id:'s1',seconds:2,intent:'secret joke'}]}}})});
+ const observations=[{id:'o1',start_ms:0,end_ms:400,kind:'expectation',text:'a greeting'}];
+ const model=scriptedModel([{collaboration_intent:'review',reply:'',actions:[{tool:'consult',arguments:{roles:['editor'],blind_viewer:true}}]},
+   {reply:'0ms: greeting',used:[],observations},{collaboration_intent:'review',reply:'done',actions:[]}]);
+ const chat=createPdChat({home,stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ try{
+  const turn=await chat.runTurn('p1','첫인상만 봐줘',{revision:1});
+  expect(JSON.stringify(model.requests[1].body.messages)).not.toContain('secret');
+  expect(JSON.stringify(model.requests[2].body.messages.at(-1))).toContain('secret joke');
+  expect(stores.edits('review').read('p1').data.viewers).toMatchObject([{basis:'caption_timing',isolation:'separate_context',observations}]);
+  expect(turn.messages[1].meta.reviews).toEqual([{role:'editor',reply:'0ms: greeting',used:[],basis:'blind_caption_timing',degraded:'no_media_access'}]);
+  expect(turn.revision).toBe(1);
+ }finally{stores.close()}
+});
 it('consults one requested specialist once and never dispatches their actions',async()=>{
   const home=await project();
   const consult={reply:'',actions:[{tool:'consult',arguments:{roles:['designer','designer']}}]};

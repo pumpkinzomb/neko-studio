@@ -7,7 +7,7 @@ import type {ShotReferences} from './useShotReferences';
 import './direction.css';
 
 /** Project reference tray plus the ordered references of the open shot. */
-export function ReferenceTray({refs, inShot}: {refs: ShotReferences; inShot: boolean}) {
+export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inShot: boolean; usedIn?:Map<string,number[]>}) {
   const {locale} = useI18n();
   const t = useMemo(() => directionText(locale), [locale]);
   const id = useId();
@@ -69,6 +69,16 @@ export function ReferenceTray({refs, inShot}: {refs: ShotReferences; inShot: boo
                 <span className="dir-shot-copy">
                   <strong>{reference.asset ? t(`refs.kind.${reference.asset.kind}` as DirectionKey) : reference.name}</strong>
                   <small>{reference.status !== 'ok' ? t(`refs.status.${reference.status}` as DirectionKey) : reference.asset?.note || reference.name}</small>
+                  {!!usedIn?.get(reference.path)?.length&&<small title={usedIn.get(reference.path)?.join(', ')}>
+                    {locale==='ko'?'사용 샷: ':'Shots: '}{usedIn.get(reference.path)?.join(', ')}
+                  </small>}
+                  {tray.assets.some(a=>!binding.includes(a.path)&&images?.has(a.path))&&
+                    <select className="dir-swap" aria-label={(locale==='ko'?'이 샷에서 교체':'Replace in this shot')+' · '+reference.name}
+                      value="" onChange={e=>refs.replace(reference.path,e.target.value)}>
+                      <option value="" disabled>{locale==='ko'?'이 샷에서 교체':'Replace in this shot'}</option>
+                      {tray.assets.filter(a=>!binding.includes(a.path)&&images?.has(a.path)).map(a=>
+                        <option value={a.path} key={a.path}>{t(('refs.kind.'+a.kind) as DirectionKey)} · {a.note||fileName(a.path)} — {a.path}</option>)}
+                    </select>}
                 </span>
                 <span className="dir-tools">
                   <button type="button" className="dir-icon" disabled={index === 0} onClick={() => refs.move(reference.path, -1)}

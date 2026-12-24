@@ -247,7 +247,7 @@ export async function readSessionArtifacts(repoRoot, sessionId) {
         /^production\/vimax\/([^/]+\.json|scene_\d+\/shots\/\d+\/[^/]+\.json)$/.test(relativePath) ||
         /^(idea2video\/(story\.txt|script\.json)|script2video\/script\.txt|novel2video\/(novel\/novel(?:_compressed)?\.txt|events\/event_\d+\.json|scenes\/event_\d+\/scene_\d+\.json))$/.test(relativePath) ||
         /^(storyboard|camera_tree|characters|novel_characters_after_event_\d+|(?:first|last)_frame_selector_output)\.json$/.test(entry.name)
-        || (kind === 'image' && relativePath.includes('/character_portraits/'))
+        || (kind === 'image' && (relativePath.includes('/character_portraits/') || /(?:^|\/)reference_assets\//.test(relativePath)))
         || (kind !== 'document' && /\/shots\/\d+\/(first_frame|video)\.[^.]+$/i.test(relativePath))
       );
       if (!libraryFile && otherFiles >= 400) continue;

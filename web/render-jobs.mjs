@@ -31,6 +31,7 @@ const PROJECT = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const LABEL = /^[a-z]{0,16}$/;
 const SOUND = 'mp3|wav|aac|m4a|ogg|flac';
 // Every `path` anywhere in a job: a project file on the server or a device content id.
+import {generatedAsset} from './asset-paths.mjs';
 import {isReviewCut} from './timeline.mjs';
 const SERVER_MEDIA = new RegExp(`^(?:uploads/[^/\\\\]+|production/vimax/scene_\\d+/shots/\\d+/(?:first_frame|last_frame|video))\\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v|${SOUND})$`, 'i');
 const DEVICE_MEDIA = new RegExp(`^local/[a-f0-9]{64}\\.(?:mp4|mov|webm|m4v|png|jpe?g|gif|webp|${SOUND})$`);
@@ -70,7 +71,7 @@ function mediaPaths(job) {
   const found = new Set();
   JSON.stringify(job, (key, value) => {
     if (key === 'path') {
-      if (typeof value !== 'string' || !(SERVER_MEDIA.test(value) || DEVICE_MEDIA.test(value) || isReviewCut(value)) || value.includes('\0')) throw invalid('invalid_job');
+      if (typeof value !== 'string' || !(SERVER_MEDIA.test(value) || generatedAsset(value) || DEVICE_MEDIA.test(value) || isReviewCut(value)) || value.includes('\0')) throw invalid('invalid_job');
       found.add(value);
     }
     return value;

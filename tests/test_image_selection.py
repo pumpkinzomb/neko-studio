@@ -70,6 +70,33 @@ async def generate(pipeline, directory, progress=None, prompt="two references", 
 
 
 class ImageCandidateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_look_board_single_frame_and_optional_review(self):
+        from pipelines.reference_assets import read_look_board
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "look_references"
+            folder.mkdir()
+            ref = folder / "light.png"
+            Image.new("RGB", (32, 32)).save(ref)
+            (folder / "link.png").symlink_to(ref)
+            row = dict(file="light.png", observe="side light", provider_approved=True)
+            (folder / "board.json").write_text(json.dumps([
+                dict(row, file="../light.png"), dict(row, file="link.png"),
+                dict(row, provider_approved=False), row, row]))
+            gen = CandidateGenerator()
+            pipe = build_pipeline(tmp, gen, count=1, chosen=0)
+            pipe.look_references = read_look_board(tmp)
+            self.assertEqual(pipe.look_references, [(str(ref), "side light")])
+            await generate(pipe, folder / "a")
+            self.assertEqual(gen.calls[0]["reference_image_paths"], [])
+            self.assertIn("side light", gen.calls[0]["prompt"])
+            selector = pipe.best_image_selector.select
+            self.assertEqual(selector.await_args.kwargs["reference_image_path_and_text_pairs"],
+                             [(str(ref), "[Look] side light")])
+            self.assertEqual(json.loads((folder / "a/selection.json").read_text())["look_review"], "model_reported")
+            selector.side_effect = RuntimeError("offline")
+            await generate(pipe, folder / "b")
+            self.assertEqual(json.loads((folder / "b/selection.json").read_text())["look_review"], "not_checked")
+
     async def test_square_frame_and_clip_request_share_the_project_ratio(self):
         with tempfile.TemporaryDirectory() as tmp:
             image = ImageOutput(fmt="pil", ext="png", data=Image.new("RGB", (64, 64)))

@@ -1,5 +1,6 @@
 import {initPreviewVolume} from './previewVolume';
-import {ThumbnailStudio} from './ThumbnailStudio';
+import {VisualBoard} from './VisualBoard';
+import {LayoutGrid} from 'lucide-react';
 import {CompareCuts} from './CompareCuts';
 import {useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -25,7 +26,7 @@ type Preview = (artifact: Artifact) => void;
 const sourceFile = /\.(py|cpp|h|glsl|sh|svg)$/i;
 const ShotGraph = lazy(() => import('./ShotGraph'));
 
-export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph' | 'thumbnail';
+export type LibraryTab = 'story' | 'storyboard' | 'files' | 'graph' | 'assets' | 'visual' | 'thumbnail';
 
 export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generating, onClose, experimental, request, production, onEditPlanShot}: {
   brief?:import('./productionReview').Brief; projectId?: string; experimental?: boolean;
@@ -38,7 +39,8 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
 }) {
   const {t,locale} = useI18n();
   const [tab, setPreferred] = useState<LibraryTab>(experimental ? 'storyboard' : 'story');
-  const applied = useRef(request?.n);
+  const [focusFile,focusAsset]=useState('');
+  const applied = useRef<number>();
   useEffect(() => {
     if (!request || request.n === applied.current) return;
     applied.current = request.n;
@@ -66,7 +68,7 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
     (tab==='files'&&!allFiles.length)||
     (tab==='storyboard'&&!boards.length&&!cast.length)||
     (tab==='graph'&&!boards.length));
-  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
+  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'assets' || tab === 'visual' || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
     ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
   const scenes = useMemo(() => boardFiles.filter(isStoryboardArtifact).map(board => ({
     board, shots: extractStoryboardPreviews(docs?.[board.path] ?? null, board.path).map(shot => {
@@ -114,16 +116,16 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
       <div className="library-switch" role="group" aria-label={t('artifacts.view')}>
         {([
           ['story',BookOpen,t('tab.story')],['storyboard',GalleryHorizontalEnd,t('tab.storyboard')],
-          ['files',FolderOpen,t('tab.files')],['graph',GitFork,t('tab.graph')],
-          ['thumbnail',ImageIcon,locale==='ko'?'썸네일':'Thumbnail'],
-        ] as const).map(([id,Icon,label])=>(id==='graph'&&!showGraph)||(id==='thumbnail'&&!projectId)?null:
-          <button key={id} title={label} aria-label={label} aria-pressed={tab===id} onClick={()=>setPreferred(id)}>
+          ['assets',LayoutGrid,locale==='ko'?'에셋':'Assets'],['graph',GitFork,t('tab.graph')],
+          ['files',FolderOpen,t('tab.files')],
+        ] as const).map(([id,Icon,label])=>(id==='graph'&&!showGraph)||(id==='assets'&&!projectId)?null:
+          <button key={id} title={label} aria-label={label} aria-pressed={tab===id||(id==='assets'&&(tab==='thumbnail'||tab==='visual'))} onClick={()=>{focusAsset('');setPreferred(id)}}>
             <Icon size={15}/><span>{label}</span>
           </button>)}
       </div>
       {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
-      {tab === 'thumbnail' ? null : useBrief&&brief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} tab={tab}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
+      {tab === 'assets' || tab === 'visual' || tab === 'thumbnail' ? null : useBrief&&brief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} tab={tab}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
         <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
           files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
           planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>
@@ -159,11 +161,14 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
           {(!boards.length || (experimental && !loading && !scenes.some(s => s.shots.length))) &&
             <div className="library-empty"><GalleryHorizontalEnd size={22}/>{t('storyboard.empty')}</div>}
         </> :
-          <FileLibrary files={allFiles} production={production} onPreview={setPreview}/>}
+          <>{focusFile&&<button className="studio-btn" onClick={()=>focusAsset('')}>{locale==='ko'?'전체 파일':'All files'}</button>}
+          <FileLibrary files={focusFile?allFiles.filter(f=>f.path===focusFile):allFiles} production={production} onPreview={setPreview}/></>}
       </div>}
-      {preview && <MediaPreviewDialog artifact={preview} onClose={() => setPreview(undefined)} />}
+      {preview && <MediaPreviewDialog onAsset={projectId&&tab==='files'?()=>{focusAsset(preview.path);setPreferred('assets');setPreview(undefined)}:undefined} files={allFiles} artifact={preview} onClose={() => setPreview(undefined)} />}
     </>}
-    {projectId&&<div className="library-scroll thumbnail-library" hidden={!open||tab!=='thumbnail'}><ThumbnailStudio active={open&&tab==='thumbnail'} key={projectId} projectId={projectId}/></div>}
+    {projectId&&<VisualBoard key={projectId} projectId={projectId} files={allFiles} onPreview={setPreview}
+      library={tab==='assets'} focusFile={focusFile} onFile={path=>{focusAsset(path);if(path)setPreferred('files')}}
+      active={open&&(tab==='assets'||tab==='visual'||tab==='thumbnail')} cover={tab==='thumbnail'} onChange={setPreferred}/>}
   </ResizablePanel>;
 }
 
@@ -357,7 +362,23 @@ function DocumentBody({file}: {file: Artifact}) {
   return <><ShotEditor file={file} value={doc.value ?? null}/><StructuredDocument artifact={file} value={doc.value ?? null}/></>;
 }
 
-function MediaPreviewDialog({artifact, onClose}: {artifact: Artifact; onClose: () => void}) {
+function GenerationNotes({artifact,files}:{artifact:Artifact;files:Artifact[]}) {
+  const ko=useI18n().locale==='ko';
+  const match=artifact.path.match(/^(.*\/shots\/\d+\/(?:first|last)_frame)(?:_candidates\/candidate_(\d+))?\.png$/i);
+  const promptPath=match?.[1]+'_selector_output.json', choicePath=match?.[1]+'_candidates/selection.json';
+  const {docs}=useArtifactDocuments(match?files.filter(f=>f.path===promptPath||f.path===choicePath):[]);
+  const prompt=docs?.[promptPath], choice=docs?.[choicePath];
+  const text=prompt&&isJsonObject(prompt)&&typeof prompt.text_prompt==='string'?prompt.text_prompt:'';
+  const reason=choice&&isJsonObject(choice)&&typeof choice.reason==='string'?choice.reason:'';
+  if(!text&&!reason)return null;
+  return <details className="vb-notes">
+    <summary>{ko?'장면 생성 기록':'Shot generation notes'}</summary>
+    {text&&<p><strong>{ko?'장면 프롬프트':'Shot prompt'}</strong> {text}</p>}
+    {reason&&<p><strong>{ko?'이 샷의 후보 선정 근거':'Shot selection rationale'}</strong> {reason}</p>}
+  </details>;
+}
+
+function MediaPreviewDialog({artifact, files, onClose,onAsset}: {onAsset?:()=>void;artifact: Artifact; files:Artifact[]; onClose: () => void}) {
   const {t} = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const label = visualArtifactLabel(artifact, t);
@@ -369,10 +390,12 @@ function MediaPreviewDialog({artifact, onClose}: {artifact: Artifact; onClose: (
   return <dialog ref={ref} className="library-lightbox" aria-label={label}
     onCancel={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
     <header><strong>{label}</strong>
+      {onAsset&&<button className="studio-btn" onClick={onAsset}><LayoutGrid size={14}/> Assets</button>}
       <button className="icon-button" aria-label={t('media.closePreview')} onClick={onClose}><X size={18}/></button>
     </header>
     {artifact.kind === 'image' ? <img src={mediaUrl(artifact)} alt={label}/> :
       <video onLoadStart={initPreviewVolume} src={mediaUrl(artifact)} controls autoPlay playsInline/>}
+    {artifact.kind==='image'&&<GenerationNotes artifact={artifact} files={files}/>}
   </dialog>;
 }
 

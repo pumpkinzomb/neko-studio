@@ -14,7 +14,7 @@ function Rule({lesson:l,ko,send,channel,book}:{book:Book|null;lesson:Lesson;ko:b
   <strong>{approved?t('승인됨','Approved'):t('검토 후보','Candidate')} · {reviewRoles[e.role][ko?0:1]}</strong>
   <small>v{e.version} · {e.scene} · {e.oldAt.toFixed(2)}s → {e.at.toFixed(2)}s</small>
   <details><summary>{t('검수 근거','Review evidence')}</summary>
-   {[e.before,e.after].map(i=><p key={i}>{book?.log[i]?.findings?.find(f=>f.id===e.scene)?.note}</p>)}
+   {([[e.before,e.oldAt],[e.after,e.at]] as const).map(([i,at])=><p key={i}>{book?.log[i]?.findings?.find(f=>f.id===e.scene&&f.at===at&&(f.role??'direction')===e.role)?.note}</p>)}
   </details>
   <textarea aria-label={t('연출 원칙','Editing lesson')} maxLength={800} value={rule} onChange={ev=>set(ev.target.value)}/>
   <select aria-label={t('적용 범위','Scope')} value={scope} onChange={ev=>choose(ev.target.value)}>
@@ -45,7 +45,7 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
    const offset=action?.type==='sync'&&status==='append'?remote?.book?.log.length:undefined
    const payload=offset&&book?{...action,compact:true,offset,book:{...book,log:book.log.slice(offset)}}:action
    const r=await fetch(url,action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:remote?.revision})}:{cache:'no-store'})
-   if(!r.ok)throw Error(String(r.status))
+   if(!r.ok)throw Error((await r.json().catch(()=>null))?.code==='render_evidence'?'render_evidence':String(r.status))
    const result=await r.json()
    const data:Memory=result.ack&&remote&&offset?{...remote,book,revision:result.revision}:result
    set({...data,embeddingConfigured:data.embeddingConfigured??remote?.embeddingConfigured})
@@ -53,7 +53,7 @@ export function PdMemory({id,book,ko,restore}:{id:string;book:Book|null;ko:boole
    if(action?.type==='forget'||!data.book)enable(false)
    else if(action?.type==='sync')enable(true)
   }catch(e){
-   fail(e instanceof Error&&e.message==='409'?t('서버 기록이 바뀌었어요. 다시 확인하세요.','Server changed. Reload first.'):t('동기화 실패 · 브라우저 기록은 유지됩니다.','Sync failed. Local reviews are safe.'))
+   fail(action?.type==='sync'&&e instanceof Error&&e.message==='render_evidence'?t('채택한 개선에 통과한 렌더 대조 기록이 없어 동기화하지 않았어요. 재검한 출력본과 최종 출력본을 모두 대조한 뒤 다시 동기화하세요.','Not synced: an adopted fix has no passed render check. Check both its retest render and the final render, then sync again.'):e instanceof Error&&e.message==='409'?t('서버 기록이 바뀌었어요. 다시 확인하세요.','Server changed. Reload first.'):t('동기화 실패 · 브라우저 기록은 유지됩니다.','Sync failed. Local reviews are safe.'))
   }finally{lock.current=false;wait(false)}
  }
  useEffect(()=>{void request()},[id])

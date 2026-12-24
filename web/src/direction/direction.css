@@ -341,6 +341,25 @@
   object-fit: cover;
 }
 
+.motion-box .shot-frame-pair img {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.motion-box .planner-button[aria-pressed=true] { border-color: currentColor; }
+.dir-swap {
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: inherit;
+  background: var(--surface);
+  font: inherit;
+}
 .dir-shot-copy {
   display: flex;
   min-width: 0;

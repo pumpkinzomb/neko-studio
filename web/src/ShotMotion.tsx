@@ -2,11 +2,15 @@ import {useEffect,useState,useRef} from 'react';
 import {getAgentConfig} from './api';
 import type {PromptTarget} from './shotPlan';
 import {initPreviewVolume} from './previewVolume';
-type Job={token:string;status:string;provider:string;duration:number;ratio:string;shot:string;file?:string};
+type Version={token:string;created:number;status:string;shot:string;kind:string;model:string;file?:string;prompt?:string;references?:{path:string}[];cost:number|null;usage?:number};
+type Job={kind?:string;token:string;status:string;provider:string;duration:number;ratio:string;shot:string;file?:string};
 type Ticket={ticket:string;model:string;host:string;resolution:string;signature:string};
-type Props={session:string;shot?:string;provider:PromptTarget;prompt:string;duration:number;blocked:boolean;ko:boolean;references:boolean};
+type Props={session:string;shot?:string;provider:PromptTarget;prompt:string;duration:number;blocked:boolean;ko:boolean;references:import('./direction/references').ResolvedReference[]};
 export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,references}:Props){
  const t=(k:string,e:string)=>ko?k:e;
+ const [filter,findUses]=useState('');
+ const [versions,listVersions]=useState<Version[]>();
+ const [review,reviewImage]=useState<{ticket:string;model:string;maximum:number;scene:string}>();
  const [ratio,aspect]=useState('16:9'),[audio,sound]=useState(true);
  const [ticket,prepare]=useState<Ticket>(),[job,record]=useState<Job>(),[error,fail]=useState('');
  const [busy,wait]=useState(false),lock=useRef(false);
@@ -23,27 +27,50 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
    window.addEventListener('focus',refresh);
    return ()=>{current=false;window.removeEventListener('focus',refresh)};
  },[session,provider,check]);
- const signature=JSON.stringify([session,shot,provider,prompt,duration,ratio,audio]);
+ const refs=references.map(r=>({path:r.path,kind:r.asset?.kind,note:r.asset?.note}));
+ const linked=refs.length>0;
+ const supported=refs.length<=9&&references.every(r=>r.status==='ok'&&r.asset&&/\.(png|webp|jpe?g)$/i.test(r.path));
+ const scene=JSON.stringify([session,shot,provider,prompt,ratio,refs]);
+ const [history,update]=useState<{scene:string;paths:string[];selected?:string}>();
+ const [compare,pair]=useState('');
+ const paths=history?.scene===scene?history.paths:[];
+ const frame=history?.scene===scene?history.selected:undefined;
+ const signature=JSON.stringify([scene,duration,audio,frame,supported]);
+ const readyFrame=!linked||!!(supported&&frame);
+ const src=(path:string)=>'/api/artifact?session='+encodeURIComponent(session)+'&path='+encodeURIComponent(path);
  const quote=ticket?.signature===signature?ticket:undefined;
  const max=provider==='magi'?30:15;
  const valid=duration>=4&&duration<=max&&Number.isInteger(duration);
  const pending=job?.status==='pending',uncertain=job?.status==='uncertain';
- async function call(action:string){
+ async function call(action:string,restore?:string){
    if(lock.current||!session)return;
    lock.current=true;wait(true);fail('');
    try{
-     const data=action==='prepare'?{provider,prompt,duration,ratio,audio,shot}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
+     const data=['prepare','frame','frames','reviewFrame'].includes(action)?{provider,prompt,duration,ratio,audio,shot,references:refs,frame,ticket:action==='frame'?review?.ticket:undefined,confirmed:action==='frame'}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
      const res=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json','x-neko-billing':'byok'},body:JSON.stringify({session,action,...data})});
      if(!res.headers.get('content-type')?.includes('application/json'))throw Error('restart');
      const result=await res.json();
      if(!res.ok)throw Error(result.error);
-     if(action==='prepare')prepare({...result,signature});
+     if(action==='history'){listVersions(result.versions);return}
+     if(action==='reviewFrame'){reviewImage({...result,scene});prepare(undefined);return}
+     if(action==='frame'){reviewImage(undefined);listVersions(undefined);if(result.job){record(result.job);return}}
+     if(action==='frame'||action==='frames'){
+       const list:string[]=action==='frames'?result.frames:[...new Set([result.frame,...paths])];
+       if(restore&&!list.includes(restore)){fail(t('현재 샷 설정이나 소재가 달라 이 시안은 미리보기만 가능해요.','This version does not match the current inputs.'));return}
+       update({scene,paths:list,selected:restore?restore:action==='frame'?result.frame:list.includes(frame??'')?frame:undefined});
+       if(!list.length)fail(t('이 설정의 저장된 시안이 없어요.','No saved frames for this setup.'));
+       prepare(undefined);
+     }else if(action==='prepare'){reviewImage(undefined);prepare({...result,signature})}
      else{record(result.job??undefined);prepare(undefined)}
    }catch(e){
-     if(action==='submit')prepare(undefined);
+     if(action==='submit'||action==='frame'){prepare(undefined);reviewImage(undefined)}
      const reason=e instanceof Error?e.message:'';
      if(reason==='missing_key'||reason==='changed_key')recheck(x=>x+1);
      const errors:Record<string,string>={
+       capabilities:t('이미지 모델의 참조 지원 정보를 확인할 수 없어 전송하지 않았어요.','Could not verify reference support. Nothing sent.'),
+       reference_limit:t('선택한 이미지 모델의 참조 한도를 초과했어요.','Too many references for this image model.'),
+       reference:t('참조 파일이나 시안이 변경됐어요. 연결과 이미지 크기(각 7MB 이하)를 확인하세요.','Check references and keyframe. Images must be at most 7 MB each.'),
+       image_config:t('설정에서 OpenRouter 이미지 모델과 키를 확인하세요.','Check the OpenRouter image model and key.'),
        missing_key:t('설정 → 샷 영상 생성에서 해당 키를 저장하세요.','Add the matching key under Settings → Shot generation.'),
        changed_key:t('작업에 사용한 키를 확인하세요.','Check the original provider key.'),
        invalid:t('길이와 프롬프트를 확인하세요.','Check duration and prompt.'),
@@ -66,17 +93,59 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
    <strong>{t('샷 영상 생성','Generate shot')} · {provider==='magi'?'MAGI-2':'Seedance 2.0'}</strong>
    <div><select aria-label={t('화면비','Aspect ratio')} value={ratio} onChange={e=>aspect(e.target.value)}>{['16:9','9:16','1:1'].map(r=><option key={r}>{r}</option>)}</select>
    <label><input type="checkbox" checked={audio} onChange={e=>sound(e.target.checked)}/>{t('생성 음향','Generated audio')}</label></div>
-   <small>{duration}s · {t('텍스트만 전송 · 참고 이미지는 첨부하지 않아요.','Text only · no reference files sent.')}</small>
-   {references&&<small>{t('복사용 이미지 목록은 전송에서 제외됩니다.','Reference list omitted from generation.')}</small>}
+   <small>{duration}s · {!linked?t('텍스트만 전송','Text only'):t('참조 '+refs.length+'장 → 키프레임 → 영상',refs.length+' references → Keyframe → Video')}</small>
+   {linked&&(!supported?<small role="status">{t('PNG·JPEG·WebP 참조 연결을 확인하세요.','Check linked PNG, JPEG or WebP files.')}</small>:<>
+    <div>{references.map(r=><img key={r.path} src={r.thumbnail||src(r.path)} alt={r.name} title={r.path} width={52} height={42} style={{objectFit:'contain'}}/>)}</div>
+    <div>
+      <button type="button" className="planner-button" disabled={busy||blocked||pending||uncertain}
+       onClick={()=>void call('reviewFrame')}>{t('키프레임 요청 검토','Review keyframe')}</button>
+      {review?.scene===scene&&<><small>OpenRouter · {review.model} · {refs.length}/{review.maximum} · {t('샷 설명과 연결 이미지를 전송합니다. 비용 미확정.','Sends prompt and images. Price unknown.')}</small>
+        <button type="button" className="planner-button is-primary" disabled={busy||blocked||pending||uncertain} onClick={()=>void call('frame')}>{t('유료 시안 1장 승인','Approve one paid still')}</button></>}
+      <button type="button" className="planner-button" disabled={busy||pending||uncertain} onClick={()=>void call('frames')}>{t('저장된 시안 보기','Load saved frames')}</button>
+    </div>
+    {!!paths.length&&<div>{paths.map((path,i)=><button key={path} type="button" disabled={busy} className="planner-button" aria-pressed={path===frame} onClick={()=>{update({scene,paths,selected:path});prepare(undefined)}}>
+     <img width={88} height={56} style={{objectFit:'contain'}} src={src(path)} alt={t('시안 ','Frame ')+(i+1)}/>{path===frame?'✓':''}
+    </button>)}</div>}
+    {frame&&<>
+     {paths.length>1&&<select aria-label={t('시안 비교','Compare frames')} value={paths.includes(compare)&&compare!==frame?compare:''} onChange={e=>pair(e.target.value)}>
+       <option value="">{t('선택한 시안만 보기','Selected frame only')}</option>
+       {paths.map((path,i)=>path!==frame&&<option value={path} key={path}>{t('비교 대상: 시안 '+(i+1),'Compare with frame '+(i+1))}</option>)}
+     </select>}
+     <div className="shot-frame-pair">
+       <img src={src(frame)} alt={t('영상 시작 프레임','Video start frame')}/>
+       {paths.includes(compare)&&compare!==frame&&<img src={src(compare)} alt={t('비교용 시안','Comparison frame')}/>}
+     </div>
+     <small>{t('✓ 선택한 시안 '+(paths.indexOf(frame)+1)+'만 영상의 첫 프레임으로 전송됩니다.','✓ Only frame '+(paths.indexOf(frame)+1)+' is sent as the first frame.')}</small></>}
+   </>)}
    {!valid&&<small>{t('샷 길이를 조정하세요','Adjust shot duration')}: 4–{max}s</small>}
-   {job&&job.status!=='archived'&&<div className="motion-result">
-    <small>{t('프로젝트 최근 작업','Latest project job')} · {job.provider} · {job.duration}s · {job.ratio}</small>
+   {job&&job.status!=='archived'&&!(job.kind==='frame'&&job.status==='ready')&&<div className="motion-result">
+    <small>{t('프로젝트 최근 작업','Latest project job')} · {job.provider} · {job.kind==='frame'?'Image':job.duration+'s'} · {job.ratio}</small>
     {pending&&<span>{t('생성 중 · 10초 간격 확인','Pending · checking every 10s')}</span>}
     {job.status==='ready'&&job.file&&<><video src={'/api/artifact?session='+encodeURIComponent(session)+'&path='+encodeURIComponent(job.file)} controls playsInline preload="metadata" onLoadStart={initPreviewVolume}/><small>{t('미디어 빈 → AI 생성','Media bin → AI generated')} · {job.file.split('/').pop()}</small></>}
     {job.status==='failed'&&<small>{t('생성 실패 · 제공자 콘솔에서 확인하세요.','Failed. Check provider console.')}</small>}
     {uncertain&&<><small>{t('접수 여부 불명 · 제공사에서 과금과 작업을 확인하세요.','Submission uncertain. Check jobs and billing with provider.')}</small>
       <button type="button" className="planner-button" disabled={busy} onClick={()=>{if(confirm(t('제공사에서 확인했나요? 보류 표시만 해제하며 작업을 취소하지 않아요.','Checked with provider? Clear warning only; does not cancel the job.')))void call('dismiss')}}>{t('확인 후 보류 해제','Acknowledge')}</button></>}
    </div>}
+   <details onToggle={e=>{if(e.currentTarget.open&&!busy)void call('history')}}>
+     <summary>{t('생성 이력 · 소재 사용처','Versions & asset usage')}</summary>
+     <div style={{display:'grid',minWidth:0,gap:8}}>
+      <button className="planner-button" type="button" disabled={busy} onClick={()=>void call('history')}>{t('이력 새로고침','Refresh history')}</button>
+      <select style={{maxWidth:'100%'}} aria-label={t('소재로 필터','Filter by asset')} value={filter} onChange={e=>findUses(e.target.value)}>
+        <option value="">{t('현재 샷의 모든 버전','All versions of this shot')}</option>
+        {[...new Set(versions?.flatMap(v=>v.references?.map(r=>r.path)??[]))].map(p=><option key={p} value={p}>{p}</option>)}
+      </select>
+      {versions&&!versions.some(v=>filter?v.references?.some(r=>r.path===filter):v.shot===(shot||'draft'))&&<small>{t('기록된 버전이 없어요.','No recorded versions.')}</small>}
+      {versions?.filter(v=>filter?v.references?.some(r=>r.path===filter):v.shot===(shot||'draft')).map(v=>
+       <details key={v.token}>
+        <summary>{v.shot} · {v.kind} · {new Date(v.created).toLocaleString()} · {v.status}</summary>
+        <small>{v.model} · {v.cost==null?t('비용 미확인','Cost unknown'):'$'+v.cost} {v.usage!=null&&(' · '+v.usage+' tokens')}</small>
+        {v.file&&(v.kind==='frame'?<img loading="lazy" style={{maxWidth:'100%'}} src={src(v.file)} alt={v.shot}/>:<video controls preload="none" src={src(v.file)} onLoadStart={initPreviewVolume}/>)}
+        {v.kind==='frame'&&v.file&&v.shot===(shot||'draft')&&linked&&<button type="button" className="planner-button" disabled={busy||pending||uncertain} onClick={()=>void call('frames',v.file)}>{t('이 시안 다시 선택','Restore this frame')}</button>}
+        <pre>{v.prompt}</pre>
+        {v.references?.map(r=><div key={r.path}><small>{r.path}</small></div>)}
+       </details>)}
+     </div>
+   </details>
    {error&&<small role="alert">{error}</small>}
    {(error||pending)&&<button type="button" className="planner-button" disabled={busy} onClick={()=>void call(pending?'poll':'status')}>{t('상태 확인','Check status')}</button>}
    {!pending&&!uncertain&&keyState!=='ready'&&<div>
@@ -85,10 +154,10 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
       t('키 설정을 확인하지 못했어요.','Could not check key settings.')}</small>
     {keyState!=='checking'&&<button type="button" className="planner-button" onClick={()=>recheck(x=>x+1)}>{t('다시 확인','Recheck')}</button>}
    </div>}
-   {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
+   {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy||!readyFrame} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
    {quote&&keyState==='ready'&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {ratio} · {duration}s</small>
     <pre>{prompt}</pre><strong>{t('비용 미확정 · 개인 API 키로 제공사가 직접 과금합니다.','Price unknown · provider bills your API key directly.')}</strong>
-    <button type="button" className="planner-button is-primary" disabled={busy||blocked} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
+    <button type="button" className="planner-button is-primary" disabled={busy||blocked||!readyFrame} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
     <button type="button" disabled={busy} className="planner-button" onClick={()=>prepare(undefined)}>{t('취소','Cancel')}</button></>}
  </section>
 }

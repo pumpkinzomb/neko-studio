@@ -19,6 +19,7 @@ from agents.global_information_planner import GlobalInformationPlanner
 from agents.novel_compressor import NovelCompressor
 from agents.scene_extractor import SceneExtractor
 from pipelines.novel2movie_pipeline import Novel2MoviePipeline
+from pipelines.reference_assets import read_look_board
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
 from tools.image_generator_nanobanana_yunwu_api import ImageGeneratorNanobananaYunwuAPI
@@ -369,6 +370,7 @@ class ViMaxAdapters:
                 runtime.emit_progress("Starting video render", stage="rendering", metadata={"session_id": session_id})
             if _idea_mode_ready(checklist):
                 idea_pipeline = Idea2VideoPipeline(chat_model=chat_model, image_generator=image_generator, video_generator=video_generator, working_dir=str(working_dir / "idea2video"), num_image_candidates=num_image_candidates, aspect_ratio=aspect_ratio)
+                idea_pipeline.look_references = read_look_board(working_dir)
                 with _suppress_pipeline_output():
                     final_video = await idea_pipeline(idea=str(session.get("idea", "")), user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), quiet=True, progress=_pipeline_progress(runtime, session_id, workflow="idea2video"))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")
@@ -380,6 +382,7 @@ class ViMaxAdapters:
                 script_text = _load_script_text(working_dir)
                 characters = _load_characters(script_dir / "characters.json")
                 pipeline = Script2VideoPipeline(chat_model=chat_model, image_generator=image_generator, video_generator=video_generator, working_dir=str(script_dir), num_image_candidates=num_image_candidates, aspect_ratio=aspect_ratio)
+                pipeline.look_references = read_look_board(working_dir)
                 with _suppress_pipeline_output():
                     final_video = await pipeline(script=script_text, user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), characters=characters, quiet=True, progress=_pipeline_progress(runtime, session_id, workflow="script2video"))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")

@@ -86,9 +86,28 @@ const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
 const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 // Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
 // The chat reads model settings (redacted in project-tools.mjs) and the storyboard state in this process.
+// One scan at a time for this process, shared by the workflow view and the AI PD.
+let exportReviewer;
+const compareExport=async(id,name,expected)=>{
+  const {createExportReviewer}=await import('./studio-tools.mjs');
+  exportReviewer??=createExportReviewer({appRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath)});
+  return exportReviewer.compare(repoRoot,id,name,expected);
+};
+let mediaInspector;
+const inspectMedia=async(...args)=>{
+  const {createMediaInspector}=await import('./media-evidence.mjs');
+  mediaInspector??=createMediaInspector({python:pythonCommand,env:storyboardEnv(process.env,pythonPath)});
+  return mediaInspector(repoRoot,...args);
+};
+let referenceMatcher;
+const compareReference=async(...args)=>{
+  const {createReferenceMatcher}=await import('./reference-compare.mjs');
+  referenceMatcher??=createReferenceMatcher({python:pythonCommand,env:storyboardEnv(process.env,pythonPath)});
+  return referenceMatcher(repoRoot,...args);
+};
 const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,
   onReview:(id,roles)=>broadcast({type:"pd_review",roles},id),loadEndpoint:()=>readLlmEndpoint(repoRoot),
-  services:{readSettings:()=>readAgentConfig(repoRoot),
+  services:{compareExport,inspectMedia,compareReference,readSettings:()=>readAgentConfig(repoRoot),
     storyboardStatus:(id)=>productions.serialize(()=>runStoryboard({repoRoot,pythonCommand,env:storyboardEnv(process.env,pythonPath),sessionId:id,operation:'status'}))},
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
 const productions = createProductionProjectsRoute({
@@ -128,6 +147,7 @@ const server = createServer(async (request, response) => {
       const call=(action,args={})=>tools.call('thumbnail_'+action,{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio'});
       if(request.method==='GET'){
         response.setHeader('Cache-Control','no-store');
+        if(url.searchParams.get('view')==='board')return sendJson(response,200,await tools.call('visual_board_read',{project_id:id},{projects:[id],scopes:['read'],source:'studio'}));
         const files=(await readSessionArtifacts(repoRoot,id)).artifacts.filter(f=>f.kind==='image');
         return sendJson(response,200,{...await call('read'),images:files.map(f=>({mediaId:mediaIdFor(id,f.path),url:f.url,name:f.name}))});
       }
@@ -141,12 +161,17 @@ const server = createServer(async (request, response) => {
         generatingCover=true;
         try{
           const {resolveModelCall}=await import('./config-store.mjs');
-          const {generateArt}=await import('./thumbnail.mjs');
+          const {generateCover}=await import('./thumbnail.mjs');
           const {endpoint}=await resolveModelCall(repoRoot,'image','byok');
-          const image=await generateArt(endpoint,body.prompt,body.refs);
+          const image=await generateCover(repoRoot,id,endpoint,body);
           return sendJson(response,200,{image});
-        }catch(e){return sendJson(response,502,{error:e.message==='configure'?'configure':'generation'})}
+        }catch(e){return sendJson(response,502,{error:['configure','duplicate','approval'].includes(e.message)?e.message:'generation'})}
         finally{generatingCover=false}
+      }
+      if(body?.action==='board'){
+        const {action,...args}=body;
+        const result=await tools.call('visual_board_update',{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio'});
+        return sendJson(response,result.status==='saved'?200:result.status==='conflict'?409:400,result);
       }
       if(!['asset','save'].includes(body?.action))return sendJson(response,400,{error:'action'});
       const {action,...args}=body;
@@ -157,6 +182,7 @@ const server = createServer(async (request, response) => {
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
     if(url.pathname==='/api/pd-skills')return await handlePdSkills(request,response,url);
+    if(url.pathname==='/api/edit-review')return await handleEditReview(request,response,url);
     if(url.pathname==='/api/pd-memory')return await handlePdMemory(request,response,url);
     if(url.pathname==='/api/knowledge')return await handleKnowledge(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
@@ -775,6 +801,31 @@ async function handlePdSkills(request,response,url){
   }
 }
 
+/** The workflow view uses the same tools as MCP and the AI PD. Applying an alternative is an ordinary revisioned edit. */
+async function handleEditReview(request,response,url) {
+  response.setHeader('Cache-Control','private, no-store');
+  const {createProjectTools}=await import('./project-tools.mjs');
+  const tools=createProjectTools({home:repoRoot,stores,services:{compareExport,inspectMedia}});
+  const code=r=>r.status==='conflict'||r.status==='busy'?409:r.status==='not_found'?404:['invalid','forbidden','broken'].includes(r.status)?400:['failed','unavailable'].includes(r.status)?422:200;
+  const call=(id,name,args)=>tools.call(name,{...args,project_id:id},{projects:[id],scopes:['read','edit'],source:'studio',author:'Studio'});
+  if(request.method==='GET'){
+    const viewer=url.searchParams.get('viewer');
+    const result=await call(url.searchParams.get('session')||'','edit_compare',viewer?{viewer_id:viewer}:{});
+    return sendJson(response,code(result),result);
+  }
+  if(request.method!=='POST')return sendJson(response,405,{status:'method'});
+  if(request.headers.origin!==url.origin||request.headers['content-type']?.split(';')[0]!=='application/json')return sendJson(response,403,{status:'origin'});
+  let body;
+  try{body=JSON.parse((await readBinaryBody(request,200000)).toString())}catch{return sendJson(response,400,{status:'invalid'})}
+  if(!body||typeof body!=='object'||typeof body.session!=='string')return sendJson(response,400,{status:'invalid'});
+  const {session,...args}=body;
+  // Only an exact match of the previewed plan at the unchanged revision is applied.
+  const result=args.action==='variant_apply'
+    ?await call(session,'timeline_edit',{operation:'workflow',revision:args.revision,edit_plan:args.edit_plan,plan_id:args.plan_id})
+    :await call(session,'edit_review',args);
+  return sendJson(response,code(result),result);
+}
+
 async function handlePdMemory(request,response,url) {
   response.setHeader('Cache-Control','private, no-store');
   const id=url.searchParams.get('session');
@@ -793,7 +844,7 @@ async function handlePdMemory(request,response,url) {
     return sendJson(response,200,await stores.pdMemory().change(id,change));
   }catch(e){
     const status=e instanceof SyntaxError?400:[400,409,413].includes(e.statusCode)?e.statusCode:500;
-    return sendJson(response,status,{error:status===409?'Review changed':'Could not save review'});
+    return sendJson(response,status,{error:status===409?'Review changed':'Could not save review',...(e.code==='render_evidence'?{code:e.code}:{})});
   }
 }
 

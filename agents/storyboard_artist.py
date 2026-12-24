@@ -6,6 +6,7 @@ from tenacity import retry, stop_after_attempt
 from langchain.chat_models.base import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from interfaces import CharacterInScene, ShotDescription, ShotBriefDescription
+from interfaces.shot_description import ReferenceAsset
 
 from utils.retry import after_func
 from utils.structured_output import ainvoke_structured_output
@@ -123,6 +124,12 @@ human_prompt_template_decompose_visual_description = \
 
 
 class VisDescDecompositionResponse(BaseModel):
+    reference_assets: List[ReferenceAsset] = Field(
+        default_factory=list, max_length=6,
+        description="Only recurring hero props/products and distinctive reusable locations visible here. "
+        "One stable ID per object or location, not per angle. Props use one whole turnaround; "
+        "locations use one establishing image. Omit incidental items and all cast. Specify visible frame(s).",
+    )
     ff_desc: str = Field(
         description="A detailed description of the first frame of the shot, capturing the initial visual elements and composition.",
         # examples=[
@@ -257,6 +264,7 @@ class StoryboardArtist:
             visual_desc=shot_brief_desc.visual_desc,
             variation_type=decomposition.variation_type,
             variation_reason=decomposition.variation_reason,
+            reference_assets=decomposition.reference_assets,
             ff_desc=decomposition.ff_desc,
             ff_vis_char_idxs=decomposition.ff_vis_char_idxs,
             lf_desc=decomposition.lf_desc,

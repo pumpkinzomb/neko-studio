@@ -11,6 +11,7 @@ import {core as coreSkills} from './production-skills.mjs';
 import {checkArguments, createProjectTools, mediaIdFor, TOOL_DEFINITIONS} from './project-tools.mjs';
 import {createStudioMcp} from './studio-mcp.mjs';
 import {freshDatabase, testDatabaseUrl} from './test/pg.mjs';
+import {canDecode, dropFilms, film} from './test/core-fixture.mjs';
 
 const cleanup = [];
 afterEach(async () => {
@@ -218,7 +219,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(verified.checks).toMatchObject({revision:editRevision,playback:'not_checked'});
     expect(verified.skillTrace.revision).toBe(editRevision);
     expect(verified.screening.learning.reportedHistory.at(-1).reported).toEqual([{id:'dialogue',version:3}]);
-    expect(verified.screening.learning.candidates[0]).toMatchObject({current:true,status:'candidate_only',before:{revision:3},after:{revision:editRevision}});
+    expect(verified.screening.learning.candidates[0]).toMatchObject({current:true,status:'comparison_only',before:{revision:3},after:{revision:editRevision}});
     expect((await record(6,'finish')).status).toBe('invalid');
     const project=await b('project_read',{intent:'대사'});
     expect(project.brief.skills[0].personal).toBe(patch.patch.guidance);
@@ -261,8 +262,8 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(init.json.result).toMatchObject({protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'neko-studio'}});
     expect((await call('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, token: reader.token})).status).toBe(202);
     const readTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: reader.token})).json.result.tools.map((t) => t.name);
-    expect(readTools).toEqual(['source_read', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
-      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
+    expect(readTools).toEqual(['source_read', 'design_read', 'reference_compare', 'benchmark_read', 'skill_proposals', 'edit_compare', 'visual_search', 'projects_list', 'project_read', 'timeline_read', 'knowledge_list', 'knowledge_search', 'conversation_read',
+      'timeline_history', 'timeline_read_revision', 'captions_export', 'media_list', 'visual_board_read', 'thumbnail_read', 'production_read', 'usage_summary', 'settings_read','skills_list','skills_resolve','skills_history']);
     const editTools = (await call('/mcp', {body: rpc(2, 'tools/list'), token: editor.token})).json.result.tools.map((t) => t.name);
     expect(readTools).not.toContain('source_record');
     expect(editTools).toContain('source_record');
@@ -338,9 +339,14 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     projects_list: 'read readOnly - idempotent -', project_read: 'read readOnly - idempotent -', timeline_read: 'read readOnly - idempotent -',
     knowledge_list: 'read readOnly - idempotent -', knowledge_search: 'read readOnly - idempotent -', conversation_read: 'read readOnly - idempotent -',
     timeline_history: 'read readOnly - idempotent -', timeline_read_revision: 'read readOnly - idempotent -', captions_export: 'read readOnly - idempotent -',
+    visual_search:'read readOnly - idempotent openWorld',
     source_read:'read readOnly - idempotent -',source_record:'edit - - - -',
+    edit_compare:'read readOnly - idempotent -',edit_review:'edit - - - -',
+    media_evidence:'read readOnly - idempotent -',viewer_packet:'read readOnly - idempotent -',design_read:'read readOnly - idempotent -',design_save:'edit - - - -',
+    reference_compare:'read readOnly - idempotent -',benchmark_read:'read readOnly - idempotent -',benchmark_record:'edit - - - -',skill_proposals:'read readOnly - idempotent -',
     project_source_register:'edit - - idempotent -',
     media_list: 'read readOnly - idempotent -', media_link: 'read readOnly - - -', production_read: 'read readOnly - idempotent -',
+    visual_board_read:'read readOnly - idempotent -',visual_board_update:'edit - - - -',
     thumbnail_read:'read readOnly - idempotent -',thumbnail_save:'edit - - - -',thumbnail_asset:'edit - - - -',
     production_save:'edit - destructive - -', storyboard_status: 'read readOnly - idempotent -', render_jobs_list: 'read readOnly - idempotent -', publish_status: 'read readOnly - idempotent -',
     usage_summary: 'read readOnly - idempotent -', settings_read: 'read readOnly - idempotent -', export_review: 'read readOnly - idempotent -',
@@ -350,7 +356,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
   });
   for (const tool of TOOL_DEFINITIONS) {
     expect(tool.annotations.title).toBe(tool.title);
-    expect(tool.annotations.openWorldHint).toBe(false);
+    expect(tool.annotations.openWorldHint).toBe(tool.name==='visual_search');
     expect(tool.annotations.destructiveHint).toBe(tool.name==='production_save');
   }
   // Existing tools gained no required arguments.
@@ -524,6 +530,34 @@ describe.skipIf(!testDatabaseUrl)('read-only parity tools', () => {
 });
 
 describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
+  it.skipIf(!canDecode)('sends decoded frames as MCP images over HTTP, only to a grant for that project', async () => {
+    const {base, work, pg} = await fakeAccount();
+    await mkdir(path.join(work, '.working_dir', 'p1', 'uploads'), {recursive: true});
+    film(path.join(work, '.working_dir', 'p1', 'uploads', 'private-name.mp4'), ['red', 'blue'], 1);
+    const mcp = createStudioMcp({auth: pg.stores.auth, storesFor: (n) => pg.stores.forAccount(n), workHome: (n) => path.join(base, n, 'work'), secretKey: randomBytes(32),
+      python: () => ({command: 'python3', args: []})});
+    const server = createServer((req, res) => {
+      const url = new URL(req.url, 'http://alice.localhost');
+      (url.pathname === '/mcp' ? mcp.handlePublic(req, res, url) : mcp.manage(req, res, url, 'alice')).catch(() => { res.statusCode = 500; res.end(); });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    cleanup.push(async () => server.close());
+    cleanup.push(dropFilms);
+    const post = async (route, body, headers) => (await fetch('http://127.0.0.1:' + server.address().port + route,
+      {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)})).json();
+    const device = async (projects) => (await post('/api/mcp-connections', {name: 'Viewer', scopes: ['read'], projects}, {origin: 'http://alice.localhost'})).access_token;
+    const media_id = mediaIdFor('p1', 'uploads/private-name.mp4');
+    const look = async (token) => (await post('/mcp', {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'media_evidence', arguments: {project_id: 'p1', media_id, frames: 2}}},
+      {authorization: 'Bearer ' + token})).result;
+    const seen = await look(await device(['p1']));
+    expect(seen.isError, JSON.stringify(seen.structuredContent)).toBe(false);
+    expect(seen.content.filter((c) => c.type === 'image').map((c) => [c.mimeType, c.data.slice(0, 3)])).toEqual([['image/jpeg', '/9j'], ['image/jpeg', '/9j']]);
+    expect(seen.structuredContent.images).toEqual([0, 1].map((index) => ({index, at_ms: expect.any(Number), mime: 'image/jpeg'})));
+    expect(JSON.stringify([seen.structuredContent, seen.content[0]])).not.toContain('private-name');
+    expect((await look(await device(['p2']))).structuredContent).toEqual({status: 'not_found'});
+  }, 60_000);
+
   it('lists capability tools only when the host provides them, signs media and rate-limits export review', async () => {
     const account = await fakeAccount();
     const {base, pg} = account;

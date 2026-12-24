@@ -6,7 +6,7 @@ export {coverCrop} from './thumbnailLayers';
 import './thumbnailStudio.css';
 
 type Asset={name:string;url:string;mediaId:string};
-export function ThumbnailStudio({projectId,active=true}:{projectId:string;active?:boolean}){
+export function ThumbnailStudio({projectId,active=true,incoming,consumed}:{projectId:string;active?:boolean;incoming?:Asset;consumed?:()=>void}){
  const ko=useI18n().locale==='ko',t=(a:string,b:string)=>ko?a:b;
  const [layers,set]=useState<Layer[]>([]),[selected,pick]=useState(''),[revision,rev]=useState(-1);
  const [assets,list]=useState<Asset[]>([]),[refs,reference]=useState<string[]>([]);
@@ -29,7 +29,7 @@ export function ThumbnailStudio({projectId,active=true}:{projectId:string;active
    const reason=e instanceof Error?e.message:'';
    say(reason==='configure'?t('설정에서 OpenRouter 이미지 모델과 키를 연결하세요.','Configure an OpenRouter image model and key in Settings.'):
     reason==='conflict'?t('새 버전이 있어요. 변경을 유지한 채 저장을 중단했어요.','New version available. Local changes kept.'):
-    reason==='generation'?t('이미지 생성 실패 · 모델과 참조 이미지 지원을 확인하세요.','Generation failed. Check model and reference support.'):
+    ['generation','duplicate'].includes(reason)?t('생성 결과를 확인할 수 없어요. 재요청 전에 OpenRouter 과금 내역을 확인하세요.','Check OpenRouter billing before requesting another image.'):
     t('작업 실패 · 프로젝트 연결과 이미지 형식을 확인하세요.','Check the project connection and image format.'));
   }finally{wait(false)}
  }
@@ -46,7 +46,15 @@ export function ThumbnailStudio({projectId,active=true}:{projectId:string;active
   brief(data.concept??'');pin(data.timeline_revision??data.current_timeline_revision);
   art.current=next;set(data.layers);pick(data.layers.at(-1)?.id||'');rev(data.revision);mark(false);
  }
- useEffect(()=>{if(active&&!dirty)void run(refresh)},[active]);
+ useEffect(()=>{if(active&&!dirty&&(!incoming||revision<0))void run(refresh)},[active]);
+ const taken=useRef<Asset>();
+ useEffect(()=>{
+  if(!incoming){taken.current=undefined;return}
+  if(!active||busy||revision<0||taken.current===incoming)return;
+  taken.current=incoming;
+  consumed?.();
+  void run(async()=>add(still(await loadImage(incoming.url)),incoming.mediaId));
+ },[active,busy,revision,incoming]);
  useEffect(()=>{const ctx=preview.current?.getContext('2d');if(ctx)paint(ctx,layers,art.current)},[layers]);
  function update(next:Layer[]){set(next);mark(true);say('')}
  function patch(id:string,fields:Partial<Layer>){update(layers.map(l=>l.id===id?{...l,...fields}:l))}
@@ -77,7 +85,7 @@ export function ThumbnailStudio({projectId,active=true}:{projectId:string;active
  }
  async function generate(){
   if(!confirm(t('영상 콘셉트, 설명과 참고 이미지 '+refs.length+'장을 OpenRouter로 보냅니다. 이미지 모델 요금이 발생할 수 있어요.','Send the concept, brief and '+refs.length+' references to OpenRouter? Provider charges may apply.')))return;
-  const {image}=await request({action:'generate',prompt:[concept,prompt].filter(Boolean).join('\n'),refs,consent:true});
+  const {image}=await request({action:'generate',requestId:crypto.randomUUID(),prompt:[concept,prompt].filter(Boolean).join('\n'),refs,consent:true});
   add(still(await loadImage(image)));
  }
  function download(){

@@ -103,7 +103,16 @@ const motionProviders=['magi','seedance'];
 export async function readMotionKey(root, provider) {
   if(!motionProviders.includes(provider))throw Error('Unknown video provider');
   const {payload}=await loadConfig(root);
-  return payload.studio_motion?.[provider] || '';
+  return payload.studio_motion?.[provider==='magi'?'sandDirect':provider] || '';
+}
+export async function readSeedEndpoint(root){
+  const {payload}=await loadConfig(root);
+  const id=payload.studio_motion?.seedEndpoint||'';
+  if(id&&!/^ep-[a-zA-Z0-9-]{3,96}$/.test(id))throw Error('Invalid BytePlus endpoint ID');
+  return id;
+}
+export async function legacySandKey(root){
+  return (await loadConfig(root)).payload.studio_motion?.magi||'';
 }
 
 export async function saveAgentConfig(repoRoot, input) {
@@ -139,9 +148,15 @@ export async function saveAgentConfig(repoRoot, input) {
   for(const name of motionProviders){
     const change=input.motion?.[name];
     if(!change)continue;
+    if(name==='seedance'&&change.endpoint!==undefined){
+      const ep=String(change.endpoint).trim();
+      if(ep&&!/^ep-[a-zA-Z0-9-]{3,96}$/.test(ep))throw Error('Use a BytePlus endpoint ID starting with ep-, not a URL.');
+      payload.studio_motion??={};
+      payload.studio_motion.seedEndpoint=ep;
+    }
     if(change.remove===true||change.key?.trim()){
       payload.studio_motion??={};
-      payload.studio_motion[name]=change.remove===true?'':validatedValue(change.key,'video key',8192);
+      payload.studio_motion[name==='magi'?'sandDirect':name]=change.remove===true?'':validatedValue(change.key,'video key',8192);
     }
   }
   const temporaryPath = `${configPath}.${process.pid}.tmp`;
@@ -190,7 +205,7 @@ function publicConfig(payload) {
     return formats.profiles[formats[kind][host + '/' + models[kind].current]] || ['16:9'];
   };
   const video = choices('video');
-  const motion=Object.fromEntries(motionProviders.map(name=>[name,{configured:Boolean(payload.studio_motion?.[name])}]));
+  const motion=Object.fromEntries(motionProviders.map(name=>[name,{configured:Boolean(payload.studio_motion?.[name==='magi'?'sandDirect':name]),...(name==='seedance'?{endpoint:payload.studio_motion?.seedEndpoint||''}:{})}]));
   return {sections, models, motion, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
 }
 

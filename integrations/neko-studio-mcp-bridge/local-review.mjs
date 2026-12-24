@@ -5,14 +5,14 @@ import {select} from './local-media.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const reviewTool={
  name:'local_screening',
- description:'Mac, local opt-in. Select an original for offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues) or a rendered MP4 for up to 6 actual composite frames at output times. Returns transcript or images to this agent, not Studio. Never edits. Verify the selected export is the current cut.',
+ description:'Mac, local opt-in. blind_viewer: in a fresh context share only 6 sampled frames and up to 12s mono audio from a selected export at offset_ms, no pitch or source notes. Not proof of full screening. Select an original for offline multilingual Whisper (cached faster-whisper via uv; speech scans for missing dialogue even without captions, dialogue compares existing cues) or a rendered MP4 for up to 6 actual composite frames at output times. Returns transcript or images to this agent, not Studio. Never edits. Verify the selected export is the current cut.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','revision','mode'],properties:{
   project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$'},
-  revision:{type:'integer',minimum:1}, mode:{enum:['dialogue','speech','frames'],type:'string'},
+  revision:{type:'integer',minimum:1}, mode:{enum:['dialogue','speech','frames','blind_viewer'],type:'string'},
   clip_id:{type:'string',description:'Required for speech or dialogue. The 50 cue limit is only for dialogue.'},
   language:{type:'string',pattern:'^(auto|[a-z]{2,3})$',description:'Speech and dialogue: auto per window (default) or Whisper language code such as en, ko, ja, es, zh. Transcribes, never translates.'},
   include_words:{type:'boolean',description:'Speech only: include detailed word estimates in addition to phrases and review flags.'},
-  offset_ms:{type:'integer',minimum:0,description:'Speech only: start at 0, then use nextOffsetMs on the same revision until null. Output is clip-relative.'},
+  offset_ms:{type:'integer',minimum:0,description:'For blind_viewer: output start ms. For speech: start at 0, then use nextOffsetMs on the same revision until null. Output is clip-relative.'},
   times_ms:{type:'array',minItems:1,maxItems:6,items:{type:'integer',minimum:0}}}},
  annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 };
@@ -28,19 +28,34 @@ export async function screening(args,t,choose=select,execute=run){
  const {project_id:id,mode,times_ms:times,clip_id}=args;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(id)||
     t?.status!=='ok'||!Number.isSafeInteger(args.revision)||t.revision!==args.revision)throw Error('revision');
- if(mode==='frames'){
-  if(!Array.isArray(times)||!times.length||times.length>6||
-     !times.every(ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<t.totalMs))throw Error('times');
-  const file=await choose(id,'Share selected export frames with agent');
+ const blind=mode==='blind_viewer';
+ if(blind||mode==='frames'){
+  const start=args.offset_ms??0;
+  if(blind&&(!Number.isSafeInteger(t.totalMs)||!Number.isSafeInteger(start)||start<0||start>=t.totalMs||
+     times!==undefined||clip_id!==undefined))throw Error('blind range');
+  const length=blind?Math.min(12000,t.totalMs-start):0;
+  const points=blind?[...new Set(Array.from({length:6},(_,i)=>start+Math.floor(length*(i+.5)/6)))]:times;
+  if(!Array.isArray(points)||!points.length||points.length>6||
+     !points.every(ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<t.totalMs))throw Error('times');
+  const file=await choose(id,blind?'Share selected export frames and up to 12s audio with agent':'Share selected export frames with agent');
   if(!/\.mp4$/i.test(file))throw Error('export');
   const content=[];
-  for(const ms of times){
+  for(const ms of points){
    const image=await execute('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-f','mov',
     '-ss',String(ms/1000),'-i',file,'-frames:v','1','-vf','scale=960:540:force_original_aspect_ratio=decrease',
     '-f','image2pipe','-c:v','mjpeg','pipe:1']);
    if(!image.length)throw Error('decode');
    content.push({type:'text',text:ms+' ms · selected export, revision unverified'},
     {type:'image',mimeType:'image/jpeg',data:image.toString('base64')});
+  }
+  if(blind){
+   const wav=await execute('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-f','mov',
+     '-ss',String(start/1000),'-i',file,'-t',String(length/1000),'-vn','-ac','1','-ar','16000','-f','wav','pipe:1']);
+   if(wav.length<80)throw Error('audio unavailable');
+   content.push({type:'text',text:JSON.stringify({startMs:start,endMs:start+length,
+     nextOffsetMs:start+length<t.totalMs?start+length:null,reviewed:false,
+     note:'Sample only. Report expectation, payoff, confusion or attention loss with output times; no signoff. Export identity unverified.'})},
+     {type:'audio',mimeType:'audio/wav',data:wav.toString('base64')});
   }
   return content;
  }

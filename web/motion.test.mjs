@@ -21,16 +21,17 @@ async function fixture(test){
 for(const provider of ['magi','seedance']){
  it(provider+' requires confirmation, submits once and resumes after restart without forwarding the key',()=>fixture(async deps=>{
    const magi=provider==='magi';
-   const file=magi?'https://media.sandbase.ai/mock.mp4':'https://ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com/mock';
+   const file=magi?'https://media.sand.ai/mock.mp4':'https://ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com/mock';
    const bytes=Buffer.alloc(64);bytes.write('ftyp',4);
    const fetcher=vi.fn(async(url,init)=>{
      if(url===file){expect(init.headers).toBeUndefined();return new Response(bytes)}
+     expect(new URL(url).hostname).toBe(magi?'api.sand.ai':'ark.ap-southeast.bytepluses.com');
      expect(init.headers.Authorization).toBe(magi?'Bearer mock-key-one':'Bearer mock-key-two');
      if(init.method==='POST'){
        expect(JSON.parse(init.body).model).toBe(magi?'magi-2':'dreamina-seedance-2-0-260128');
        return Response.json({id:'task-1'});
      }
-     return Response.json({id:'task-1',status:'succeeded',...(magi?{output:{videoUrl:file}}:{content:{video_url:file}})});
+     return Response.json({id:'task-1',status:'succeeded',content:{video_url:file}});
    });
    const {run}=createMotion({...deps,fetcher});
    const quote=await run({...input,provider});
@@ -58,6 +59,109 @@ it('keeps ambiguous paid submissions blocked and rejects foreign projects and cr
  await expect(run(input)).rejects.toMatchObject({status:409});
  expect(fetcher).toHaveBeenCalledTimes(1);
 }));
+it('restores alternatives and sends only the reviewed still, never the sheet',()=>fixture(async deps=>{
+ const dir=path.join(deps.root,'.working_dir',input.session,'uploads');
+ await mkdir(dir);
+ const jpg=n=>Buffer.from('ffd8ff'+String(n).repeat(50)+'ffd9','hex');
+ const write=n=>writeFile(path.join(dir,'actor.jpg'),jpg(n));
+ await write(1);
+ const data={...input,provider:'seedance',shot:'one',references:[{kind:'character',path:'uploads/actor.jpg',note:'coat'}]};
+ const calls=[];
+ const {run}=createMotion({...deps,limits:async()=>({min:1,max:9}),resolveImage:async()=>({endpoint:{model:'stub',apiKey:'stub',baseUrl:'https://openrouter.ai/api/v1'}}),
+   fetcher:async(url,options)=>{
+     calls.push(JSON.parse(options.body));
+     return Response.json(url.includes('openrouter')?{data:[{b64_json:jpg(calls.length+1).toString('base64')}]}:{id:'video1'});
+   }});
+ const compose={...data,action:'frame',confirmed:true};
+ await expect(run({...compose,confirmed:false})).rejects.toThrow('consent');
+ await expect(run({...compose,provider:'magi'})).rejects.toThrow('stale');
+ await expect(run({...compose,references:[{...data.references[0],path:'uploads/../actor.jpg'}]})).rejects.toThrow('reference');
+ await expect(run(data)).rejects.toThrow('reference');
+ expect(calls).toHaveLength(0);
+ const review=()=>run({...compose,action:'reviewFrame'});
+ const first={...compose,ticket:(await review()).ticket};
+ const {frame}=await run(first);
+ await expect(run(first)).rejects.toThrow('stale');
+ const other=await run({...compose,ticket:(await review()).ticket});
+ const log=await run({session:input.session,action:'history'});
+ expect(log.versions.map(v=>v.file).sort()).toEqual([frame,other.frame].sort());
+ expect(JSON.stringify(log)).not.toContain('apiKey');
+ expect(calls[0].input_references[0].image_url.url).toBe('data:image/jpeg;base64,'+jpg(1).toString('base64'));
+ expect(calls[0].prompt).not.toContain('YouTube');
+ expect((await run({...data,action:'frames'})).frames.sort()).toEqual([frame,other.frame].sort());
+ expect((await run({...data,action:'frames',shot:'two'})).frames).toEqual([]);
+ await expect(run({...data,frame,ratio:'9:16'})).rejects.toThrow('reference');
+ const submit=ticket=>run({session:input.session,action:'submit',confirmed:true,ticket});
+ const stale=await run({...data,frame});
+ await write(4);
+ await expect(submit(stale.ticket)).rejects.toThrow('reference');
+ expect(calls).toHaveLength(2);
+ await write(1);
+ await submit((await run({...data,frame})).ticket);
+ expect(calls[2].content[1]).toEqual({type:'image_url',role:'first_frame',image_url:{url:'data:image/jpeg;base64,'+jpg(2).toString('base64')}});
+ expect(calls[2].content).toHaveLength(2);
+}));
+it('binds the reviewed BytePlus endpoint to the ticket and rejects a URL',()=>fixture(async deps=>{
+ const set=endpoint=>saveAgentConfig(deps.root,{sections:{},motion:{seedance:{endpoint}}});
+ await expect(set('https://other.test')).rejects.toThrow('endpoint');
+ await set('ep-first');
+ const fetcher=vi.fn(async(url,init)=>{
+   expect(new URL(url).hostname).toBe('ark.ap-southeast.bytepluses.com');
+   expect(JSON.parse(init.body).model).toBe('ep-second');
+   return Response.json({id:'job'});
+ });
+ const {run}=createMotion({...deps,fetcher});
+ const quote=()=>run({...input,provider:'seedance'});
+ const submit=q=>run({session:input.session,action:'submit',confirmed:true,ticket:q.ticket});
+ const a=await quote();
+ expect(a.model).toBe('ep-first');
+ await set('ep-second');
+ await expect(submit(a)).rejects.toThrow('stale');
+ expect(fetcher).not.toHaveBeenCalled();
+ expect((await submit(await quote())).job.status).toBe('pending');
+}));
+it('never forwards an old SandBase key to Sand AI',()=>fixture(async deps=>{
+ await writeFile(path.join(deps.root,'configs','agent.local.yaml'),'studio_motion:\n  magi: old-test-key\n');
+ const fetcher=vi.fn();
+ await expect(createMotion({...deps,fetcher}).run(input)).rejects.toThrow('missing_key');
+ expect(fetcher).not.toHaveBeenCalled();
+}));
+it('persists an uncertain paid image and blocks repeat calls after restart',()=>fixture(async deps=>{
+ const dir=path.join(deps.root,'.working_dir',input.session,'uploads');
+ await mkdir(dir);
+ await writeFile(path.join(dir,'a.jpg'),Buffer.from('ffd8ff'+'44'.repeat(25)+'ffd9','hex'));
+ const data={...input,action:'reviewFrame',references:[{kind:'prop',note:'',path:'uploads/a.jpg'}]};
+ const fetcher=vi.fn(async()=>{throw Error('offline')});
+ const options={...deps,fetcher,resolveImage:async()=>({endpoint:{baseUrl:'https://openrouter.ai/api/v1',model:'mock',apiKey:'mock-key'}}),limits:async()=>({min:1,max:5})};
+ const {run}=createMotion(options);
+ const {ticket}=await run(data);
+ expect(fetcher).not.toHaveBeenCalled();
+ const submit={...data,action:'frame',confirmed:true,ticket};
+ expect((await run(submit)).job.status).toBe('uncertain');
+ const restored=createMotion(options);
+ await expect(restored.run(submit)).rejects.toThrow('pending');
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ expect(JSON.stringify(await restored.run({session:input.session,action:'history'}))).not.toContain('mock-key');
+}));
+it('does not replay a lost thumbnail response',()=>fixture(async deps=>{
+ const {generateCover}=await import('./thumbnail.mjs');
+ const fetcher=vi.fn(async()=>{throw Error('offline')});
+ const run=()=>generateCover(deps.root,input.session,{baseUrl:'https://openrouter.ai/api/v1',model:'mock',apiKey:'mock'},
+   {requestId: 'a'.repeat(36),refs:[],prompt:'frame'},fetcher);
+ await expect(run()).rejects.toThrow('offline');
+ await expect(run()).rejects.toThrow('duplicate');
+ expect(fetcher).toHaveBeenCalledTimes(1);
+}));
+it('applies live image limits with the nine-slot Studio ceiling and rejects unsupported models',async()=>{
+ const {imageLimits}=await import('./motion-providers.mjs');
+ const get=vi.fn(async()=>Response.json({data:[{id:'test-model',supported_parameters:{input_references:{min:2,max:14}}}]}));
+ vi.stubGlobal('fetch',get);
+ try{
+   expect(await imageLimits('test-model')).toEqual({min:2,max:9});
+   await expect(imageLimits('unsupported')).rejects.toThrow('image_config');
+   expect(get).toHaveBeenCalledTimes(1);
+ }finally{vi.unstubAllGlobals()}
+});
 it('rejects parameter overrides and unsupported lengths',()=>{
  expect(()=>buildMotion({...input,duration:31})).toThrow();
  expect(()=>buildMotion({...input,provider:'seedance',duration:16})).toThrow();

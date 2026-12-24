@@ -1,3 +1,11 @@
+import {useContext as useAssetContext} from 'react';
+import {rewireCuts} from '../edit-workflow.mjs';
+import {printKey} from '../viewer-check.mjs';
+import {editDigest} from './productionReview';
+// Without it (no secure context) the export still works; it only cannot be linked to the saved cut.
+const originOf=async(...edit:Parameters<typeof printKey>)=>({edit:await editDigest(printKey(...edit)).catch(()=>undefined)});
+import {AssetUse,placeAsset,resolveAsset} from './assetUse';
+import {generatedAsset} from '../asset-paths.mjs';
 import {hasCutFrame,waitForCutFrame,mediaTick,enterNext} from './cutHandoff';
 import {usePlaybackProxy} from './usePlaybackProxy';
 import {useLayoutEffect as useStageLayout} from 'react';
@@ -275,7 +283,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [binSelection,selectSource]=useState<{project:string;path:string}>();
  const [playAll,run]=useState(false);
  const clips=draft.clips,c=clips[index],safe=view==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(view);
- const assets=useMemo(()=>media.filter(f=>isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path)),[media]);
+ const assets=useMemo(()=>media.filter(f=>generatedAsset(f.path)||isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path)),[media]);
  const outputs=useMemo(()=>media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),[media]);
  const rows=useMemo(()=>tracks(draft),[draft]);
  const [chosenLayer,selectLayer]=useState<number>();
@@ -575,11 +583,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    if(!clips[i+1]||progress)return;
    change({...draft,clips:clips.map((x,k)=>i===k?{...x,join:{...v,to:clips[i+1].id}}:x)});
  }
- useEffect(()=>{
-   if(reviewOnly||!active||!ready||!clips.length)return;
-   // Publish the same actions to both the node canvas and the order list.
-   return publish({id,clips,index,pick:i=>jump(starts[i]),move:(a,b)=>{if(!progress)move(a,b)},join});
- },[active,ready,id,draft,index,progress]);
+
  useStageLayout(()=>cancelCut,[active,playAll,index,c?.id,c?.startMs,c?.durationMs,upcoming?.id,upcoming?.startMs,nextUrl,playback.url,tail]);
  function advance(){
    if(waitingCut.current)return;
@@ -749,7 +753,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  if(clips.some(x=>!assets.some(a=>a.path===x.path)))throw Error(t('소스 파일 누락','Missing media'));
  if(local&&(body.shots.some(s=>!s.path.startsWith('local/'))||body.look.layers.some(x=>'path' in x&&x.path&&!String(x.path).startsWith('local/'))))
    throw Error(t('로컬 출력은 모든 소스를 기기 파일로 연결하세요.','Link all sources locally to render.'));
- const payload=local?{...body,handle:grant.current.key===grantKey?grant.current.handle:undefined}:body;
+ const payload=local?{...body,handle:grant.current.key===grantKey?grant.current.handle:undefined}:{...body,origin:await originOf(draft,output)};
  const response=await fetch(local?'/api/local-render':'/api/cut',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
  const data=await response.json().catch(()=>null);
  if(local){
@@ -880,6 +884,62 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      .finally(()=>{if(!cancelled){manualSeed.current=false;setOpening(false)}});
    return()=>{cancelled=true;setOpening(false)};
  },[active,ready,serverTimeline,seedPlan,entry,retry,key,startAt,sourceMode]);
+ const workflowOwner=useRef('');
+ workflowOwner.current=active&&!reviewOnly&&ready&&!opening&&!['connecting','conflict'].includes(serverTimeline)?id:'';
+ async function rewire(ids:string[],from:string,file:Artifact){
+   if(!mounted.current||workflowOwner.current!==id||liveDraft.current!==draft||progress||reading.current)throw Error('busy');
+   const valid=()=>mounted.current&&workflowOwner.current===id&&liveDraft.current===draft&&reading.current;
+   reading.current=true;pauseStage();
+   try{
+     const {artifacts}=await getArtifacts(id);
+     const fresh=resolveAsset({project:id,file,target:'clip',token:''},id,artifacts);
+     if(!valid()||!fresh||!['image','video'].includes(fresh.kind))throw Error('stale');
+     const duration=fresh.kind==='image'?null:await sourceLength(fresh);
+     if(!valid())throw Error('stale');
+     const next=rewireCuts(draft,ids,from,fresh.path,duration);
+     if(!change(next,index))throw Error('locked');
+     pool(artifacts);
+     jump(starts[index],false,next.clips,timelineLength(next));
+   }finally{reading.current=false}
+ }
+ useEffect(()=>{
+   if(reviewOnly||!active||!ready||!clips.length)return;
+   return publish({id,clips,index,pick:i=>jump(starts[i]),move:(a,b)=>{if(!progress&&!reading.current)move(a,b)},join,
+     rangeForCut:workflowOwner.current===id&&!progress?(clipId:string)=>{
+       const i=clips.findIndex(v=>v.id===clipId);
+       if(i<0||reading.current||liveDraft.current!==draft||workflowOwner.current!==id)return;
+       pauseStage();jump(starts[i]);
+       setRegion(regionAt(Math.floor(starts[i]*output.fps/1000),Math.ceil((starts[i]+clips[i].durationMs)*output.fps/1000),frameCount));
+       setExportOpen(true);
+     }:undefined,
+     rewire:workflowOwner.current===id&&!progress?rewire:undefined});
+ },[active,reviewOnly,ready,id,draft,index,progress,opening,serverTimeline,output.fps,frameCount]);
+ const bridge=useAssetContext(AssetUse);
+ const pendingAsset=active&&!reviewOnly&&bridge.request?.project===id?bridge.request:undefined;
+ const currentRequest=useRef(pendingAsset);
+ currentRequest.current=pendingAsset;
+ async function confirmAsset(){
+   if(!pendingAsset||!ready||opening||reading.current||progress)return;
+   const at=absolute;
+   pauseStage();reading.current=true;status(t('소재 확인 중','Checking asset'));fail('');
+   try{
+     const {artifacts}=await getArtifacts(id);
+     if(!mounted.current||currentRequest.current!==pendingAsset)return;
+     const file=resolveAsset(pendingAsset,id,artifacts);
+     if(!file){fail(t('소재가 변경됐어요. 다시 선택하세요.','Asset changed. Choose it again.'));return}
+     const duration=await sourceLength(file);
+     if(!mounted.current||currentRequest.current!==pendingAsset)return;
+     if(liveDraft.current!==draft){fail(t('편집본이 바뀌었어요. 다시 추가하세요.','Edit changed. Retry the insert.'));return}
+     const next=placeAsset(draft,file,pendingAsset.target,duration,at);
+     if(!change(next))return;
+     pool(artifacts);
+     if(pendingAsset.target==='layer')selectLayer(next.nextTrack!-1);
+     else setFocus('clip');
+     jump(pendingAsset.target==='clip'?arrangement(next.clips).starts.at(-1)!:at,false,next.clips,timelineLength(next));
+     bridge.done?.(pendingAsset.token);
+   }catch{if(mounted.current)fail(t('소재 길이와 트랙 잠금을 확인하세요.','Check duration and track lock.'))}
+   finally{reading.current=false;if(mounted.current)status('')}
+ }
  async function openTimeline(file:File){
    if(progress||reading.current||!ready||opening)return;
    try{
@@ -1017,8 +1077,14 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
   onDragEnd={()=>showDrop(undefined)} onDropCapture={()=>showDrop(undefined)}
   onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()}}
   onDrop={e=>{const list=droppedFiles(e.dataTransfer.files);if(list.length){e.preventDefault();if(!progress)void filesWithHandles(droppedHandles(e.dataTransfer)).then(files=>linkLocal(droppedFiles(files)))}}}>
+ {pendingAsset&&<div className="asset-insert" role="group" aria-label={t('소재 추가','Insert asset')}>
+   <span title={pendingAsset.file.name}>{pendingAsset.file.name}</span>
+   <button className="studio-btn" disabled={!ready||!!progress||opening||serverTimeline==='connecting'||serverTimeline==='conflict'||(pendingAsset.target==='layer'&&!clips.length)}
+    onClick={()=>void confirmAsset()}>{pendingAsset.target==='clip'?t('마지막에 클립 추가','Append clip'):!clips.length?t('기본 클립 필요','Add main clip first'):t('현재 위치에 새 레이어','New layer at playhead')}</button>
+   <button className="studio-btn" onClick={()=>bridge.done?.(pendingAsset.token)}>{t('취소','Cancel')}</button>
+ </div>}
  <header className="nle-top">
-  <button type="button" className="nle-back" onClick={()=>{pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
+  <button type="button" className="nle-back" onClick={()=>{if(pendingAsset)bridge.done?.(pendingAsset.token);pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
   <div className="nle-title"><strong title={title}>{title||t('영상 편집','Video editor')}</strong>
    <TimelineSync assets={assets} jump={compareJump} key={id} provisional={provisional.current===draft} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{
      const incoming=independent(next);
@@ -1195,7 +1261,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {aiOpen&&<aside className="nle-ai" aria-label="AI PD">
   <div className="nle-panel-head"><strong><Sparkles size={15}/> AI PD</strong><button type="button" className="nle-icon" aria-label={t('AI PD 닫기','Close AI PD')} onClick={()=>setAiOpen(false)}><X size={16}/></button></div>
   <div className="nle-ai-scroll">
-   {aiOpen&&<ProductionReview key={id} onDraft={chat?text=>setSeed(s=>({text,n:(s?.n??0)+1})):undefined} {...{id,title,production,ko}} edit={JSON.stringify({draft,output,view,region:whole?null:region})}/>}
+   {aiOpen&&<ProductionReview key={id} onDraft={chat?text=>setSeed(s=>({text,n:(s?.n??0)+1})):undefined} {...{id,title,production,ko}} exported={links.length} edit={JSON.stringify({draft,output,view,region:whole?null:region})}/>}
    <EditPD assets={assets} jump={compareJump} projectId={id} sample={effects.value?.kind==='caption'?effects.value:undefined}
    energy={path=>energyByUrl.current[assets.find(f=>f.path===path)?.url??'']?.energy} draft={draft} target={view} ko={ko} apply={next=>{if(!change(next,0))return false;jump(0,false,next.clips,timelineLength(next));return true}}/>
    {chat?<div className="message-stream nle-chat"><PdChatStream chat={chat}/></div>:

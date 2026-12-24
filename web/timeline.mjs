@@ -2,7 +2,8 @@
 const int=n=>Number.isSafeInteger(n)&&n>=0;
 const text=(v,n)=>typeof v==='string'&&v.length<=n;
 export const isReviewCut=p=>text(p,512)&&/^exports\/cut-[\w-]+\.mp4$/.test(p);
-const source=p=>isReviewCut(p)||text(p,512)&&/^(?:local|uploads|production)\/[^`:\\\x00-\x1f]+$/.test(p)&&!p.split('/').some(x=>!x||x==='.'||x==='..');
+import {generatedAsset} from './asset-paths.mjs';
+const source=p=>isReviewCut(p)||generatedAsset(p)||text(p,512)&&/^(?:local|uploads|production)\/[^`:\\\x00-\x1f]+$/.test(p)&&!p.split('/').some(x=>!x||x==='.'||x==='..');
 const fail=()=>{throw new Error('invalid timeline')};
 // Playback rates of clips and overlays; agent_runtime/cut_render.py MIN_RATE/MAX_RATE match.
 export const MIN_RATE=.25,MAX_RATE=2;

@@ -4,9 +4,11 @@ import {randomUUID} from 'node:crypto';
 import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
+import {saveOrigin} from './render-origin.mjs';
 import {GRADES, MAX_CLIPS, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
-export const allowed = /^exports\/cut-[\w-]+\.mp4$|^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
+import {generatedAsset} from './asset-paths.mjs';
+const standardMedia = /^exports\/cut-[\w-]+\.mp4$|^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
 // local: false = server files only (/api/cut), true = content ids only (/api/local-render),
 // 'mixed' = either, for jobs rendered on the user's PC (render-jobs.mjs).
 // Server renders (/api/cut) run on the Studio host, so they keep a lower cap.
@@ -23,6 +25,7 @@ function lookValid(shots, look) {
     (s.grade === undefined || GRADE_NAMES.has(s.grade)) && (s.muted === undefined || typeof s.muted === 'boolean') &&
     (s.gain === undefined || Number.isInteger(s.gain) && s.gain >= 0 && s.gain <= 200));
 }
+export const allowed={test:p=>standardMedia.test(p)||generatedAsset(p)};
 const pathRule = (local) => local === 'mixed' ? {test: (p) => allowed.test(p) || localPath.test(p)} : local ? localPath : allowed;
 // job.music replaces the cut's sound with the audio of one track from startMs (cut_render._final_pass,
 // MOV/MP4 demuxer only). Server exports take a project upload; PC renders may also use a device content id.
@@ -100,6 +103,8 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
     proc.stdin.end(JSON.stringify({shots,transitions,output,portrait,preview,music,look:data.look,normalize:data.normalize===true}));
   });
   if (!(await lstat(output)).size) throw Error('Empty export');
+  // A missing record only means the file cannot be linked to a saved edit; the export itself is fine.
+  if (!preview) await saveOrigin(root, data, name, output).catch(() => {});
   return {url:'/api/artifact?session='+encodeURIComponent(sessionId)+'&path='+encodeURIComponent('exports/'+name),name};
 }
 

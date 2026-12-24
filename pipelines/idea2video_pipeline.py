@@ -11,7 +11,7 @@ import yaml
 from langchain.chat_models import init_chat_model
 from tools.render_backend import RenderBackend
 from utils.provider_presets import resolve_chat_model_config
-from utils.text import safe_path_component
+from pipelines.reference_assets import cast_sheet
 from utils.video import concatenate_video_files
 from utils.image_selection import DEFAULT_IMAGE_CANDIDATES, image_candidate_count_from_config, validate_image_candidate_count
 
@@ -33,6 +33,7 @@ class Idea2VideoPipeline:
     ):
         self.chat_model = chat_model
         self.aspect_ratio = aspect_ratio
+        self.look_references = []
         self.image_generator = image_generator
         self.video_generator = video_generator
         self.num_image_candidates = validate_image_candidate_count(num_image_candidates)
@@ -105,7 +106,7 @@ class Idea2VideoPipeline:
             if character.identifier_in_scene not in character_portraits_registry
             # Characters never shown on screen (e.g. a voice or chat-only
             # character) have no physical description, so asking the image
-            # model for front/side/back portraits of them is nonsensical and
+            # model for a turnaround of them is nonsensical and
             # fails repeatedly (finish_reason=IMAGE_OTHER, empty candidates).
             and character.is_visible
         ]
@@ -168,63 +169,7 @@ class Idea2VideoPipeline:
         character: CharacterInScene,
         style: str,
     ):
-        character_dir = os.path.join(
-            self.working_dir, "character_portraits", f"{character.idx}_{safe_path_component(character.identifier_in_scene)}")
-        os.makedirs(character_dir, exist_ok=True)
-
-        front_portrait_path = os.path.join(character_dir, "front.png")
-        if os.path.exists(front_portrait_path):
-            pass
-        else:
-            front_portrait_output = await self.character_portraits_generator.generate_front_portrait(character, style)
-            front_portrait_output.save(front_portrait_path)
-
-        side_portrait_path = os.path.join(character_dir, "side.png")
-        if os.path.exists(side_portrait_path):
-            pass
-        else:
-            try:
-                side_portrait_output = await self.character_portraits_generator.generate_side_portrait(character, front_portrait_path)
-                side_portrait_output.save(side_portrait_path)
-            except Exception as e:
-                # gemini-2.5-flash-image intermittently (sometimes beyond
-                # the tenacity retry budget) fails this front->side
-                # re-angling edit with finish_reason=IMAGE_OTHER / empty
-                # content. Fall back to the front portrait rather than
-                # aborting the whole pipeline.
-                print(f"⚠️ Side portrait generation failed for {character.identifier_in_scene} after retries ({e}); reusing front portrait as fallback.")
-                shutil.copy(front_portrait_path, side_portrait_path)
-
-        back_portrait_path = os.path.join(character_dir, "back.png")
-        if os.path.exists(back_portrait_path):
-            pass
-        else:
-            try:
-                back_portrait_output = await self.character_portraits_generator.generate_back_portrait(character, front_portrait_path)
-                back_portrait_output.save(back_portrait_path)
-            except Exception as e:
-                print(f"⚠️ Back portrait generation failed for {character.identifier_in_scene} after retries ({e}); reusing front portrait as fallback.")
-                shutil.copy(front_portrait_path, back_portrait_path)
-
-        print(
-            f"☑️ Completed character portrait generation for {character.identifier_in_scene}.")
-
-        return {
-            character.identifier_in_scene: {
-                "front": {
-                    "path": front_portrait_path,
-                    "description": f"A front view portrait of {character.identifier_in_scene}.",
-                },
-                "side": {
-                    "path": side_portrait_path,
-                    "description": f"A side view portrait of {character.identifier_in_scene}.",
-                },
-                "back": {
-                    "path": back_portrait_path,
-                    "description": f"A back view portrait of {character.identifier_in_scene}.",
-                },
-            }
-        }
+        return await cast_sheet(self.image_generator, self.working_dir, character, style)
 
     async def __call__(
         self,
@@ -260,6 +205,8 @@ class Idea2VideoPipeline:
                 num_image_candidates=self.num_image_candidates,
                 aspect_ratio=self.aspect_ratio,
             )
+            script2video_pipeline.asset_root = self.working_dir
+            script2video_pipeline.look_references = self.look_references
             final_video_path = await script2video_pipeline(
                 script=scene_script,
                 user_requirement=user_requirement,

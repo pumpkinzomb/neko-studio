@@ -426,19 +426,19 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       let creds = await validCredentials(file);
       const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
         creds.scope?.split(/\s+/).includes('edit')&&await localEnabled(file);
-      if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_source_scan'){
+      if(local&&isRequest&&msg.method==='tools/call'&&['local_source_scan','local_reference_match'].includes(msg.params?.name)){
         const args=msg.params.arguments??{};
         const [read]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
         if(!read?.result||read.result.isError)return fail(-32602,'Media unavailable');
         try{
-          const {scanOriginal}=await import('./local-source.mjs');
-          const content=await scanOriginal(args,read.result.structuredContent);
+          const {matchReference,scanOriginal}=await import('./local-source.mjs');
+          const content=await (msg.params.name==='local_source_scan'?scanOriginal:matchReference)(args,read.result.structuredContent);
           return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
         }catch{return fail(-32602,'Check linked original, selection, source window and offline dependencies.')}
       }
       if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_screening'){
         const args=msg.params.arguments??{};
-        const [read]=await forward({...msg,params:{name:'timeline_read',arguments:{project_id:args.project_id,detail:'full'}}});
+        const [read]=await forward({...msg,params:{name:'timeline_read',arguments:{project_id:args.project_id,...(args.mode==='blind_viewer'?{blind_viewer:true}:{detail:'full'})}}});
         if(!read?.result||read.result.isError)return fail(-32602,'Timeline unavailable');
         const {screening}=await import('./local-review.mjs');
         try{
@@ -473,7 +473,7 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       const messages = parseResponse(res);
       if(local&&msg.method==='tools/list'&&!msg.params?.cursor){
         const list=messages.find(m=>m.id===msg.id)?.result?.tools;
-        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool,(await import('./local-review.mjs')).reviewTool,(await import('./local-source.mjs')).sourceTool);
+        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool,(await import('./local-review.mjs')).reviewTool,(await import('./local-source.mjs')).sourceTool,(await import('./local-source.mjs')).referenceTool);
       }
       if (res.status >= 400 && !messages.length) return fail(-32603, `Neko Studio returned HTTP ${res.status}.`);
       if (msg.method === 'initialize') {
