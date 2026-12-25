@@ -18,6 +18,7 @@ import {renderedRevision} from './render-origin.mjs';
 import {isRenderGrant} from './mcp-auth-store.mjs';
 import {limiter, resourceUrl} from './oauth.mjs';
 import {readSessionState, resolveArtifactPath} from './server-lib.mjs';
+import {sendPacked} from './compress.mjs';
 import {RENDER_LEASE_MS, RENDER_ONLINE_MS} from './db/render-store.mjs';
 
 // Device jobs follow the timeline cap (5000 clips). A clip with a styled two-line
@@ -241,7 +242,7 @@ export function createRenderJobs({readDraft, registerSources, readSources=async(
         if (closed) return;
         const job = await renders.claim(grant);
         if (job) {
-          return reply(res, 200, {job: {id: job.id, projectId: job.projectId, projectName: await projectName(account, job.projectId), label: job.label,
+          return await sendPacked(req, res, 200, {job: {id: job.id, projectId: job.projectId, projectName: await projectName(account, job.projectId), label: job.label,
             recipe: job.recipe, media: signedMedia(job), leaseMs: RENDER_LEASE_MS}});
         }
         const sources = bridge.claim(account, value.sourcePort);

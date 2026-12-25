@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
+import {acceptsGzip} from './compress.mjs';
 
 export const KEEP = 'private, max-age=31536000, immutable';
 const HASHED = /^[\w.]+-[\w-]{8}\.(js|css|wasm|woff2|svg|png|webp)$/;
@@ -19,7 +20,7 @@ export async function serveBuiltAsset(request, response, dist, file, type) {
   const headers = {'Content-Type': type, 'Cache-Control': KEEP};
   if (PACKED.test(name)) {
     headers.Vary = 'Accept-Encoding';
-    if (/\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/.test(String(request.headers['accept-encoding'] ?? ''))) {
+    if (acceptsGzip(request)) {
       if (!packed.has(file)) packed.set(file, pack(body).catch(error => { packed.delete(file); throw error; }));
       body = await packed.get(file);
       headers['Content-Encoding'] = 'gzip';

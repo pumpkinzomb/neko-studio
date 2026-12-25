@@ -21,6 +21,7 @@ import {fork} from 'node:child_process';
 import {lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {passOn} from './compress.mjs';
 import {workerCacheControl} from './static-assets.mjs';
 
 const derive=promisify(scrypt);
@@ -397,7 +398,7 @@ async function handle(req,res){
     upstream.on('response',r=>{
       const out={...r.headers,'cache-control':workerCacheControl(url.pathname,r)};
       delete out['set-cookie'];
-      res.writeHead(r.statusCode,out);r.pipe(res);
+      passOn(req,res,r,out).catch(()=>res.destroy());
     });
     const open=live.get(name)??live.set(name,new Set()).get(name);
     open.add(upstream);

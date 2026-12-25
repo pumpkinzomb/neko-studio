@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
+import {createGunzip} from 'node:zlib';
 
 export const CLIENT_NAME = 'Neko Agent (Paseo)';
 export const BRIDGE_VERSION = '1.0.0';
@@ -87,17 +88,22 @@ export function http(urlString, {method = 'GET', headers = {}, body, timeout = H
   const payload = body === undefined ? undefined : Buffer.from(body);
   return new Promise((resolve, reject) => {
     const req = send(url, {method, lookup: loopbackLookup, timeout, agent: false,
-      headers: {'User-Agent': `neko-studio-mcp-bridge/${BRIDGE_VERSION} node/${process.versions.node}`, Accept: 'application/json, text/event-stream',
+      headers: {'User-Agent': `neko-studio-mcp-bridge/${BRIDGE_VERSION} node/${process.versions.node}`, Accept: 'application/json, text/event-stream', 'Accept-Encoding': 'gzip',
         ...headers, ...(payload ? {'Content-Length': String(payload.length)} : {})}}, (res) => {
       const chunks = [];
       let size = 0;
-      res.on('data', (c) => {
+      // The limit counts unpacked bytes, so a small packed reply cannot fill the memory.
+      const packed = res.headers['content-encoding'] === 'gzip';
+      const reading = packed ? res.pipe(createGunzip()) : res;
+      if (packed) res.on('aborted', () => reject(new Error('Response ended early')));
+      reading.on('data', (c) => {
         size += c.length;
-        if (size > BODY_LIMIT) { req.destroy(new Error('Response too large')); return; }
+        if (size > BODY_LIMIT) { reject(new Error('Response too large')); req.destroy(); if (packed) reading.destroy(); return; }
         chunks.push(c);
       });
-      res.on('end', () => resolve({status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8')}));
+      reading.on('end', () => resolve({status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8')}));
       res.on('error', reject);
+      if (packed) reading.on('error', reject);
     });
     req.on('timeout', () => req.destroy(new Error('Request timed out')));
     req.on('error', reject);

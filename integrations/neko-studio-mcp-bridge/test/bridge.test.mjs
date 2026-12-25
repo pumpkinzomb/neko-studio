@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {INIT, killServes, runLogin, startServe, startStudio} from './studio-server.mjs';
-import {REAUTH_CODE, normalizeMcpUrl, withLock} from '../bridge.mjs';
+import {createServer as createHttpServer} from 'node:http';
+import {gzipSync} from 'node:zlib';
+import {REAUTH_CODE, http, normalizeMcpUrl, withLock} from '../bridge.mjs';
 
 let studio, dir;
 const read = async (file) => JSON.parse(await readFile(file, 'utf8'));
@@ -231,4 +233,27 @@ describe('status and logout', () => {
     assert.equal((await serve.request('ping')).error.code, REAUTH_CODE);
     await serve.close();
   });
+});
+
+it('unpacks packed replies, but never past the size limit and never a half one', async () => {
+  const value = {jsonrpc: '2.0', id: 1, result: {text: '자막 '.repeat(50_000)}}, packed = gzipSync(JSON.stringify(value));
+  const bomb = gzipSync(Buffer.alloc(9 * 1024 * 1024, 'a'));
+  let accepted;
+  const server = createHttpServer((req, res) => {
+    accepted = req.headers['accept-encoding'];
+    if (req.url === '/plain') return res.end(JSON.stringify(value));
+    const body = req.url === '/bomb' ? bomb : packed;
+    res.writeHead(200, {'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': body.length});
+    if (req.url === '/half') { res.write(body.subarray(0, 100)); return void setTimeout(() => res.destroy(), 20); }
+    res.end(req.url === '/damaged' ? Buffer.alloc(body.length, 1) : body);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const at = (name) => http('http://127.0.0.1:' + server.address().port + name);
+  try {
+    for (const name of ['/packed', '/plain']) assert.deepEqual(JSON.parse((await at(name)).text), value);
+    assert.equal(accepted, 'gzip');
+    await assert.rejects(at('/bomb'), /too large/);
+    await assert.rejects(at('/half'));
+    await assert.rejects(at('/damaged'));
+  } finally { server.close(); server.closeAllConnections(); }
 });

@@ -8,6 +8,7 @@ import path from 'node:path';
 import {createOAuth, limiter, MANUAL_CLIENT_ID, resourceMetadataUrl, resourceUrl} from './oauth.mjs';
 import {createProjectTools, TOOL_DEFINITIONS, availableTools} from './project-tools.mjs';
 import {appRoot} from './server-lib.mjs';
+import {sendPacked} from './compress.mjs';
 import {createEmptyProject} from './production-projects.mjs';
 import {runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {createExportReviewer} from './studio-tools.mjs';
@@ -143,7 +144,8 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, signMedia
     const {id, method, params} = msg;
     if (id === undefined) return reply(res, 202);
     if (typeof id !== 'string' && !Number.isSafeInteger(id)) return reply(res, 400);
-    const ok = (result) => reply(res, 200, {jsonrpc: '2.0', id, result});
+    // Frames are JPEG already; packing them again costs more than it saves.
+    const ok = (result, media = false) => media ? reply(res, 200, {jsonrpc: '2.0', id, result}) : sendPacked(req, res, 200, {jsonrpc: '2.0', id, result});
     const error = (code, message) => reply(res, 200, {jsonrpc: '2.0', id, error: {code, message}});
     if (method === 'initialize') {
       if (typeof params?.clientInfo?.name === 'string') await auth.setClientInfo(grant.id, params.clientInfo.name);
@@ -168,7 +170,7 @@ export function createStudioMcp({auth, storesFor, workHome, secretKey, signMedia
     }
     const {data: shown, images} = splitImages(data);
     return ok({content: [{type: 'text', text: JSON.stringify(shown)}, ...images.flatMap((f) => [{type: 'text', text: 'Frame at ' + f.at_ms + ' ms'},
-      {type: 'image', mimeType: f.mime, data: f.data}])], structuredContent: shown, isError: !['ok', 'saved', 'valid', 'unchanged'].includes(data.status)});
+      {type: 'image', mimeType: f.mime, data: f.data}])], structuredContent: shown, isError: !['ok', 'saved', 'valid', 'unchanged'].includes(data.status)}, images.length > 0);
   }
 
   /** Routes for isPublicMcpPath(). */
