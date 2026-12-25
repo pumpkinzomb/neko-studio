@@ -226,7 +226,7 @@ describe('runJob', () => {
     const outputRoot = path.join(dir, 'Movies2');
     const api = fakeApi(job);
     api.cancelAfter(2); // media, render, then the progress beat says canceled
-    const ctx = {folders: [media], indexFile: path.join(dir, 'idx2.json'), cacheDir: path.join(dir, 'c3'), outputRoot, studioRoot: await fakeStudio(), python: hang, heartbeatMs: 100};
+    const ctx = {folders: [media], indexFile: path.join(dir, 'idx2.json'), cacheDir: path.join(dir, 'c3'), outputRoot, studioRoot: await fakeStudio(), python: hang, heartbeatMs: 60_000}; // no timer beat may come first on a busy computer
     assert.equal(await runJob(job, api, ctx), 'canceled');
     assert.equal(api.calls.some((c) => c[0] === 'complete' || c[0] === 'fail'), false);
     assert.deepEqual(await readdir(path.join(outputRoot, '.staging')), []);

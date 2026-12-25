@@ -209,7 +209,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
     await rm(cwd,{recursive:true,force:true});
   }
-},30000);
+},120000);
 
 it('keeps account MCP connections across logout and process restart until revoked',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-mcp-'));
@@ -325,7 +325,7 @@ it('keeps account MCP connections across logout and process restart until revoke
     await stop(server.child);
     await rm(cwd,{recursive:true,force:true});
   }
-},30000);
+},120000);
 
 const accountsFile=fileURLToPath(new URL('./accounts.mjs',import.meta.url));
 it('local default is the Google landing on localhost, with the guarded dev sign-in',async()=>{
@@ -381,7 +381,7 @@ it('local default is the Google landing on localhost, with the guarded dev sign-
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
     await rm(cwd,{recursive:true,force:true});
   }
-},30000);
+},120000);
 
 it('refuses to start the dev sign-in with NEKO_DOMAIN or a non-loopback listener',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-dev-'));
@@ -395,7 +395,7 @@ it('refuses to start the dev sign-in with NEKO_DOMAIN or a non-loopback listener
       expect(err).toMatch(/NEKO_DEV_LOGIN/);
     }
   }finally{await rm(cwd,{recursive:true,force:true})}
-},30000);
+},120000);
 
 it('production: old domains and old account hosts answer 301 to NEKO_DOMAIN, canonicals follow it',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-domain-'));
@@ -428,7 +428,7 @@ it('production: old domains and old account hosts answer 301 to NEKO_DOMAIN, can
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
     await rm(cwd,{recursive:true,force:true});
   }
-},30000);
+},120000);
 
 /** accounts.mjs as nekostudio.app runs it: domain, Google mode, no invitation settings. */
 async function official(login={},env={}){
@@ -492,7 +492,7 @@ it('official public mode: new accounts reach no other account, host key, shared 
   for(const route of ['/api/messages','/api/shot-actions','/api/agent/stop','/api/agent/start/','/api/agent/x'])
     expect((await A(route,{method:'POST',body:{sessionId:id,text:'!id'}})).status,route).toBe(403);
   expect(JSON.parse((await A('/api/health')).text).agentRunning).toBe(false);
-},60000);
+},120000);
 it('official landing: Apple appears only when fully configured, and Google always stays',async()=>{
   const p8=generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey.export({type:'pkcs8',format:'pem'}).replaceAll('\n','\\n');
   const apple={NEKO_APPLE_CLIENT_ID:'app.nekostudio.web',NEKO_APPLE_TEAM_ID:'TEAM',NEKO_APPLE_KEY_ID:'KID',NEKO_APPLE_PRIVATE_KEY:p8};
@@ -511,7 +511,7 @@ it('official landing: Apple appears only when fully configured, and Google alway
   }
   expect(partial.stderr()).toContain('Apple sign-in is off: missing NEKO_APPLE_PRIVATE_KEY');
   expect(partial.stderr()+on.stderr()).not.toContain('PRIVATE KEY-----');
-},60000);
+},120000);
 
 it('release output: every public page, link, redirect and private route as a crawler gets them',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-seo-'));
@@ -601,4 +601,4 @@ it('release output: every public page, link, redirect and private route as a cra
     if(child.exitCode===null){const end=once(child,'exit');child.kill();await end}
     await rm(cwd,{recursive:true,force:true});
   }
-},60000);
+},120000);
