@@ -17,6 +17,7 @@ const SCHEMA_VERSION = 1;
 export function createEditStore(root,scope='snapshot') {
   if(!['timeline','snapshot','source','review','design','benchmark'].includes(scope))throw Error('Unknown edit scope');
   const db = openDatabase(root);
+  const newest = db.prepare('SELECT revision FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const exact = db.prepare('SELECT revision, data, created_at FROM edit_revisions WHERE project_id = ? AND revision = ?');
   const history = db.prepare(`SELECT revision, created_at, json_extract(data, '$.heading') AS heading,
@@ -29,6 +30,13 @@ export function createEditStore(root,scope='snapshot') {
   };
 
   return {
+    version(projectId) {
+      ensureOpen();
+      validateProjectId(projectId);
+      if(scope!=='snapshot')projectId=scope+':'+projectId;
+      return Number(newest.get(projectId)?.revision ?? 0);
+    },
+
     read(projectId) {
       ensureOpen();
       validateProjectId(projectId);

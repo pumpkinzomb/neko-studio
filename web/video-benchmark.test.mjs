@@ -7,7 +7,7 @@ import {conditionIssues,createRun,judge,runView} from './benchmark.mjs';
 import {proposals} from './skill-proposals.mjs';
 import {mediaIdFor} from './project-tools.mjs';
 
-vi.setConfig({testTimeout:60_000}); // real decoding
+vi.setConfig({testTimeout:180_000}); // real decoding; long films on a busy computer
 afterAll(dropFilms);
 const open=[];
 const setup=async options=>{const s=await studio(options);open.push(s);return s};

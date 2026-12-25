@@ -49,6 +49,7 @@ describe('edit store', () => {
     const root = await tempRoot();
     const store = open(root);
     expect(store.read('alpha')).toEqual({revision: 0, data: {}});
+    expect(store.version('alpha')).toBe(0);
     expect((await stat(path.join(root, '.vimax'))).mode & 0o777).toBe(0o700);
     expect((await stat(path.join(root, '.vimax/studio.sqlite3'))).mode & 0o777).toBe(0o600);
   });
@@ -58,6 +59,7 @@ describe('edit store', () => {
     const store = open(root);
     expect(store.save('alpha', 0, {cuts: [1]})).toEqual({revision: 1, data: {cuts: [1]}});
     expect(store.save('alpha', 1, {cuts: [1, 2]})).toEqual({revision: 2, data: {cuts: [1, 2]}});
+    expect(store.version('alpha')).toBe(2);
     expect(store.save('beta', 0, {title: '편집'})).toEqual({revision: 1, data: {title: '편집'}});
 
     const conflict = caught(() => store.save('alpha', 1, {cuts: []}));

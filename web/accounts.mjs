@@ -21,6 +21,7 @@ import {fork} from 'node:child_process';
 import {lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {workerCacheControl} from './static-assets.mjs';
 
 const derive=promisify(scrypt);
 const random=()=>randomBytes(32).toString('hex');
@@ -377,7 +378,7 @@ async function handle(req,res){
     }
     if((url.pathname.startsWith('/api/agent/')&&url.pathname!=='/api/agent/start')||url.pathname==='/api/messages'||url.pathname==='/api/shot-actions')return send(403);
     const headers={host};
-    for(const k of ['x-neko-billing','x-neko-project','origin','content-type','content-length','range','accept','last-event-id'])if(req.headers[k])headers[k]=req.headers[k];
+    for(const k of ['x-neko-billing','x-neko-project','origin','content-type','content-length','range','accept','accept-encoding','last-event-id'])if(req.headers[k])headers[k]=req.headers[k];
     const connect=socketPath=>new Promise((resolve,reject)=>{
       const upstream=request({socketPath,path:url.pathname+url.search,method:req.method,headers,agent:false});
       upstream.once('error',reject);
@@ -394,7 +395,7 @@ async function handle(req,res){
     }
     workers.get(name).used=Date.now();
     upstream.on('response',r=>{
-      const out={...r.headers,'cache-control':'no-store'};
+      const out={...r.headers,'cache-control':workerCacheControl(url.pathname,r)};
       delete out['set-cookie'];
       res.writeHead(r.statusCode,out);r.pipe(res);
     });

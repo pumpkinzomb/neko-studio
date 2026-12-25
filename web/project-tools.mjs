@@ -870,7 +870,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     async projects_list() {
       const {sessions} = await readProjects();
       return timeline(async (db) => ({status: 'ok', note: DATA_NOTE, projects: await Promise.all(sessions.map(async (s) => ({id: s.sessionId, name: s.projectName,
-        updatedAt: s.updatedAt, revision: (await db.read(s.sessionId)).revision})))}));
+        updatedAt: s.updatedAt, revision: await db.version(s.sessionId)})))}));
     },
     async project_create({name}) {
       const label = name.trim();
@@ -928,7 +928,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async timeline_history(args, ctx, {sessionId: id}) {
       return timeline(async (db) => {
-        const current = (await db.read(id)).revision;
+        const current = await db.version(id);
         if (!current) return {status: 'not_shared', revision: 0};
         const limit = args.limit ?? 20;
         const revisions = await db.list(id, {before: args.before ?? null, limit});
@@ -982,7 +982,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       let files = await mediaFiles(id);
       if (args.kind) files = files.filter((f) => f.kind === args.kind);
       if (args.area !== undefined) files = files.filter((f) => f.area === args.area);
-      const used = await timeline(async (db) => {
+      // Local tools ask only for the linked sources. Without a file to mark, the cut need not be loaded.
+      const used = !files.length ? new Set() : await timeline(async (db) => {
         const {revision, data} = await db.read(id);
         const ids = new Set();
         if (revision) JSON.stringify(data, (key, value) => { if (key === 'path' && typeof value === 'string') ids.add(mediaIdFor(id, value)); return value; });
@@ -1036,7 +1037,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async thumbnail_read(args,ctx,{sessionId:id}){
       const saved=await thumbnail(home,id);
-      const current=stores.edits?(await timeline(db=>db.read(id))).revision:undefined;
+      const current=stores.edits?await timeline(db=>db.version(id)):undefined;
       return {...saved,note:DATA_NOTE,current_timeline_revision:current,needs_review:saved.timeline_revision!=null&&current!=null&&saved.timeline_revision!==current};
     },
     async thumbnail_asset(args,ctx,{sessionId:id}){
@@ -1101,7 +1102,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     async conversation_append(args, ctx, {sessionId: id}) {
       const label = args.kind??'note';
       if(label==='proposal'){
-        const {revision}=await timeline(db=>db.read(id));
+        const revision=await timeline(db=>db.version(id));
         if(args.revision!==revision)return {status:'conflict',revision};
         if(!args.text.trim())return {status:'invalid',reason:'Empty proposal'};
       }
@@ -1369,7 +1370,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     return timeline(async (db) => {
       const old = await db.readRevision(found.sessionId, revision);
       if (!old) return {status: 'not_found'};
-      const current = (await db.read(found.sessionId)).revision;
+      const current = await db.version(found.sessionId);
       if (expectedCurrent !== undefined && expectedCurrent !== current) return {status: 'conflict', revision: current};
       let data;
       try { data = checkTimeline(old.data); } catch { return {status: 'invalid', reason: 'That revision is not a valid timeline.'}; }

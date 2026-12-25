@@ -6,7 +6,7 @@ import {createProjectTools} from './project-tools.mjs';
 function fixture(answers=[]){
  const log=[],prompts=[];
  let rev=1;
- const db={read:async()=>({revision:rev,data:{version:1,heading:'',clips:[
+ const db={version:async()=>rev,read:async()=>({revision:rev,data:{version:1,heading:'',clips:[
  {id:'c',path:'uploads/a.mp4',startMs:0,durationMs:5000,cues:[{text:'hi',startMs:0,endMs:1000}]}]}})};
  const convo={recent:async()=>log.slice(),summary:async()=>({text:''}),
   append:async(_,m)=>{const saved={...m,id:log.length+1};log.push(saved);return saved}};

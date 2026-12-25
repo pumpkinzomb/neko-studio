@@ -20,7 +20,7 @@ it('keeps board decisions scoped, versioned and independent of thumbnail layers'
   await add('script2video/scene_2/shots/3/first_frame_candidates/candidate_0.png');
   await add('uploads/mood.png');
   await add('uploads/audio.mp3');
-  const tools=createProjectTools({home,stores:{edits:()=>({read:async()=>({revision:0,data:{clips:[{path:'idea2video/character_portraits/0_A/turnaround.png'}],overlays:[{path:'uploads/audio.mp3'}]}})})},readProjects:async()=>({sessions:[{sessionId:'p1'}]})});
+  const tools=createProjectTools({home,stores:{edits:()=>({version:async()=>0,read:async()=>({revision:0,data:{clips:[{path:'idea2video/character_portraits/0_A/turnaround.png'}],overlays:[{path:'uploads/audio.mp3'}]}})})},readProjects:async()=>({sessions:[{sessionId:'p1'}]})});
   const call=(name,args={},source='mcp')=>tools.call(name,{project_id:'p1',...args},{source});
   const read=()=>call('visual_board_read');
   const b=await read();

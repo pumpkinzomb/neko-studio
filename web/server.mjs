@@ -32,6 +32,7 @@ import {
   storeWorkspaceUpload,
   streamFile,
 } from './server-lib.mjs';
+import {serveBuiltAsset} from './static-assets.mjs';
 
 import {createMotion} from './motion.mjs';
 import {validateCut, renderCut, localAllowed, localRecorder, createLocalRenderer} from './cut-route.mjs';
@@ -433,7 +434,7 @@ const server = createServer(async (request, response) => {
       vite.middlewares(request, response, () => sendJson(response, 404, {error: 'Not found'}));
       return;
     }
-    return await serveProductionApp(response, url.pathname);
+    return await serveProductionApp(request, response, url.pathname);
   } catch (error) {
     if (response.destroyed) return;
     if (response.headersSent) return response.destroy();
@@ -760,12 +761,13 @@ async function streamArtifact(request, response, sessionId, relativePath) {
   return streamFile(request, response, resolveArtifactPath(repoRoot, sessionId, relativePath));
 }
 
-async function serveProductionApp(response, pathname) {
+async function serveProductionApp(request, response, pathname) {
   const requested = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const candidate = path.resolve(webRoot, 'dist', requested);
   const distRoot = path.resolve(webRoot, 'dist');
   const safeCandidate = candidate.startsWith(`${distRoot}${path.sep}`) ? candidate : path.join(distRoot, 'index.html');
   const filePath = existsSync(safeCandidate) ? safeCandidate : path.join(distRoot, 'index.html');
+  if (filePath === candidate && await serveBuiltAsset(request, response, distRoot, filePath, artifactContentType(filePath))) return;
   let body = await readFile(filePath);
   if(process.env.NEKO_SOCKET && filePath===path.join(distRoot,'index.html')){
     // The account id keys this browser's local drafts (src/accountStorage.ts).

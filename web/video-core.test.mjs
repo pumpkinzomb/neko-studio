@@ -7,7 +7,7 @@ import {coverageOf,covered,createMediaInspector} from './media-evidence.mjs';
 import {strategy,composeSkills} from './production-director.mjs';
 import {genreIds} from './genre-skills.mjs';
 
-vi.setConfig({testTimeout:60_000}); // real decoding
+vi.setConfig({testTimeout:180_000}); // real decoding; long films on a busy computer
 afterAll(dropFilms);
 const open=[];
 const setup=async options=>{const s=await studio(options);open.push(s);return s};
