@@ -9,6 +9,11 @@
       "type": "service",
       "port": 4174,
       "command": "NEKO_ACCOUNT_PORT=4174 VIMAX_PYTHON_CMD=\"$PWD/.venv/bin/python3\" /opt/homebrew/bin/node web/accounts.mjs"
+    },
+    "landing-preview": {
+      "type": "service",
+      "port": 4186,
+      "command": "/opt/homebrew/bin/node web/scripts/landing-preview.mjs"
     }
   }
 }
