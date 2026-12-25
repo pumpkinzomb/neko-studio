@@ -54,7 +54,7 @@ PC 작업 줄에서 **재생**을 누르면 그 링크를 검수 플레이어로
 | --- | --- | --- |
 | `~/.config/neko-studio-renderer/credentials.json` | 토큰(0600, 원자적 쓰기, 프로세스 간 잠금) | `NEKO_RENDERER_HOME` |
 | `~/.config/neko-studio-renderer/config.json`, `media-index.json` | 폴더 목록, 경로+크기+수정 시각별 해시 캐시 | `NEKO_RENDERER_HOME` |
-| `~/.cache/neko-studio-renderer/media/` | 서버 미디어 캐시. 이름이 내용 해시이며 받을 때 검증 | `NEKO_RENDERER_CACHE` |
+| `~/.cache/neko-studio-renderer/media/` | 서버 미디어 캐시. 이름이 내용 해시이며 받을 때 검증. 렌더할 때마다 20 GiB까지로 줄인다(가장 오래전에 쓴 파일부터, 지금 쓰는 파일은 제외) | `NEKO_RENDERER_CACHE` |
 | `~/Movies/Neko Studio/` | 결과 | `NEKO_RENDERER_OUTPUT` |
 | `~/.config/neko-studio-renderer/results.json` | 재생 링크 토큰과 포트(0600) | `NEKO_RENDERER_HOME` |
 | `~/.config/neko-studio-renderer/exports/<프로젝트>/` | 출력마다 하나씩: 어느 타임라인 버전으로 만들었는지, 파일 위치, 내용 해시, 완료 시각(0600) | `NEKO_RENDERER_HOME` |

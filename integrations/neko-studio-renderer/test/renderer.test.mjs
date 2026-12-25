@@ -6,7 +6,7 @@ import {createServer} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
-import {fetchToCache, findInFolders, mediaId, MediaError} from '../media.mjs';
+import {fetchToCache, findInFolders, hashes, mediaId, MediaError, pruneCache, verifiedStamp} from '../media.mjs';
 import {checkRecipe, displayPath, publishUnique, runJob, safeName} from '../run.mjs';
 import {findExport} from '../exports.mjs';
 import {createResultServer, parseRange} from '../results.mjs';
@@ -34,6 +34,10 @@ describe('media ids and folders', () => {
     const exact = randomBytes(4 * 1024 * 1024);
     await writeFile(path.join(d, 'exact.png'), exact);
     assert.equal(await mediaId(path.join(d, 'exact.png')), expectedId(exact, '.png'));
+    // Blocks are hashed side by side; both digests still cover the bytes in order.
+    const long = randomBytes(33 * 1024 * 1024 + 7);
+    await writeFile(path.join(d, 'long.mp4'), long);
+    assert.deepEqual(await hashes(path.join(d, 'long.mp4')), {id: expectedId(long, '.mp4'), sha256: createHash('sha256').update(long).digest('hex')});
   });
 
   it('finds wanted ids in folders, skips links and hidden folders, and caches by path+size+mtime', async () => {
@@ -101,6 +105,22 @@ describe('server media cache', () => {
     await assert.rejects(fetchToCache({id: wrong, url: 'http://evil.example/x'}, cache), (e) => e.code === 'download_failed');
     await assert.rejects(fetchToCache({id: '../../etc/passwd', url: url('bad')}, cache), (e) => e.code === 'invalid_recipe');
     assert.deepEqual((await readdir(cache)).filter((f) => f.startsWith('.part')), []);
+  });
+
+  it('keeps downloads within a limit, never dropping one the job uses or a file it did not make', async () => {
+    const cache = await sub('bounded');
+    const name = (n) => String(n).repeat(64) + '.mp4';
+    const put = async (file, day) => { await writeFile(path.join(cache, file), Buffer.alloc(100)); await utimes(path.join(cache, file), day * 86400, day * 86400); };
+    for (const n of [1, 2, 3, 4]) await put(name(n), n);
+    await put('.part-' + 'a'.repeat(16) + '.mp4', 1);
+    await put('.part-' + 'b'.repeat(16) + '.mp4', 10);
+    await put('my film.mp4', 1);
+    await mkdir(path.join(cache, 'pieces-v1'));
+    const now = 10.5 * 86400 * 1000;
+    assert.equal(await pruneCache(cache, {limit: 400, now}), 100); // only the download a crash left behind
+    assert.equal(await pruneCache(cache, {limit: 250, now, keep: new Set([path.join(cache, name(1))])}), 200);
+    assert.deepEqual((await readdir(cache)).sort(), ['.part-' + 'b'.repeat(16) + '.mp4', name(1), name(4), 'my film.mp4', 'pieces-v1'].sort());
+    assert.equal(await pruneCache(path.join(cache, 'none')), 0);
   });
 });
 
@@ -507,6 +527,22 @@ it('resolves moved content after restart, invalidates same-size replacements and
  await reopen(409);await rm(a);await reopen(410);
 });
 
+it('vouches for a file only while it is the one this process hashed',async()=>{
+  const d=await sub('vouch'), file=path.join(d,'movie.mp4');
+  await writeFile(file,'original');
+  const id=expectedId(Buffer.from('original'),'.mp4');
+  assert.equal(await verifiedStamp(file,id),null); // not hashed yet
+  await mediaId(file);
+  const s=await stat(file,{bigint:true});
+  assert.equal(await verifiedStamp(file,id),[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':'));
+  assert.equal(await verifiedStamp(file,expectedId(Buffer.from('other'),'.mp4')),null);
+  assert.equal(await verifiedStamp(file,id.replace('.mp4','.mov')),null);
+  await symlink(file,path.join(d,'link.mp4'));
+  assert.equal(await verifiedStamp(path.join(d,'link.mp4'),id),null);
+  await writeFile(file,'modified'); // same size
+  await utimes(file,Number(s.atimeMs)/1000,Number(s.mtimeMs)/1000);
+  assert.equal(await verifiedStamp(file,id),null);
+});
 it('reuses playback fingerprints only for the unchanged file identity',async()=>{
   const {fingerprint}=await import('../media.mjs');
   const {open}=await import('node:fs/promises');

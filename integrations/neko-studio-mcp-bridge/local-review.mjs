@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {select} from './local-media.mjs';
+import {verifiedStamp} from '../neko-studio-renderer/media.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const reviewTool={
@@ -71,9 +72,10 @@ export async function screening(args,t,choose=select,execute=run,find=async()=>n
  const language=args.language??'auto';
  if(typeof language!=='string'||!/^(auto|[a-z]{2,3})$/.test(language))throw Error('language');
  const file=(clip.contentId?await find(id,clip.contentId):null)??await choose(id,'Share local speech transcript with agent');
+ const verified=clip.contentId&&await verifiedStamp(file,clip.contentId);
  const runtime=['run','--offline','--no-project','--python','3.12','--with','faster-whisper'];
  const out=await execute('uv',[...runtime,
-  'python','-m','agent_runtime.dialogue_review','--language',language,...(speech?['--speech','--offset-ms',String(offset)]:[]),'--',file],JSON.stringify({status:'ok',revision:t.revision,clips:[clip]}));
+  'python','-m','agent_runtime.dialogue_review','--language',language,...(speech?['--speech','--offset-ms',String(offset)]:[]),...(verified?['--verified',clip.contentId,verified]:[]),'--',file],JSON.stringify({status:'ok',revision:t.revision,clips:[clip]}));
  const result=JSON.parse(out.toString());
  if(speech && args.include_words!==true && result.speech_review)delete result.speech_review.words;
  return [{type:'text',text:JSON.stringify(result)}];

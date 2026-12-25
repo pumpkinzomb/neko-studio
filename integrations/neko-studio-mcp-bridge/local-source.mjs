@@ -3,6 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {select} from './local-media.mjs';
 import {run} from './local-review.mjs';
+import {verifiedStamp} from '../neko-studio-renderer/media.mjs';
 
 const caps={survey:300000,speech:24000,frames:300000,audio:12000,evidence:3600000};
 // Levels, picture change and recognised words stay on this device, apart per project. Never frames or sound.
@@ -41,8 +42,9 @@ export async function matchReference(args,media,choose=select,execute=run,find=a
     reference!==undefined&&(typeof reference!=='string'||!new RegExp(device).test(reference)||!media.linkedSources.includes(reference)))throw Error('Invalid source');
  const original=await find(id,contentId)??await choose(id,'Select the original to compare on this device');
  const edit=(reference?await find(id,reference):null)??await choose(id,'Select the reference edit to compare on this device');
+ const verified=await verifiedStamp(original,contentId),editVerified=reference&&await verifiedStamp(edit,reference);
  const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12','--with','numpy','python','-B','-m','agent_runtime.reference_match'],
-   JSON.stringify({original,edit,content:contentId,...(reference?{edit_content:reference}:{}),start_ms:start,duration_ms:length}))).toString());
+   JSON.stringify({original,edit,content:contentId,...(verified?{verified}:{}),...(reference?{edit_content:reference}:{}),...(editVerified?{edit_verified:editVerified}:{}),start_ms:start,duration_ms:length}))).toString());
  if(out.error||out.content!==contentId)throw Error('Mismatched source');
  const {content,...result}=out;
  return [{type:'text',text:JSON.stringify({status:'ok',original:contentId,...(reference?{reference}:{}),use:'evaluation_only',...result})}];
@@ -110,19 +112,24 @@ export async function scanOriginal(args,media,choose=select,execute=run,find=asy
  if(!evidence&&(step!==undefined||count!==undefined||speech!==undefined)||evidence&&times!==undefined&&(count!==undefined||
     !Array.isArray(times)||!times.length||times.length>12||!times.every(t=>valid(t)&&t>=start&&t<start+length)))throw Error('Invalid evidence options');
  const file=await find(id,contentId)??await choose(id,'Share original '+mode+' with agent · '+start+' ms');
+ // Hashed a moment ago to find it: the tool need not read it all again while nothing about the file changed.
+ const verified=await verifiedStamp(file,contentId);
  if(evidence){
   const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12',...(speech?['--with','faster-whisper']:[]),
-    'python','-B','-m','agent_runtime.media_evidence','--content'],JSON.stringify({path:file,key:contentId,cache:cacheFor(id),start_ms:start,duration_ms:length,language,
+    'python','-B','-m','agent_runtime.media_evidence','--content'],JSON.stringify({path:file,key:contentId,cache:cacheFor(id),...(verified?{verified}:{}),start_ms:start,duration_ms:length,language,
      ...(step===undefined?{}:{step_ms:step}),...(times?{times_ms:times}:{}),...(count===undefined?{}:{frames:count}),...(speech?{speech:true}:{})}))).toString());
   if(out.error||out.key!==contentId)throw Error('Mismatched source');
   const {frames:shots,events,planned_ms,...rest}=out;
   return [{type:'text',text:JSON.stringify({...rest,contentId,mode,reviewed:false})},
    ...shots.flatMap(f=>[{type:'text',text:f.at+' source ms'},{type:'image',mimeType:'image/jpeg',data:f.data}])];
  }
- const spec={contentId,mode,start_ms:start,duration_ms:length,language};
+ const spec={contentId,mode,start_ms:start,duration_ms:length,language,...(verified?{verified}:{})};
  if(mode==='frames')spec.times_ms=times;
+ if(mode==='survey')spec.cache=cacheFor(id);
+ // Each mode asks only for what it uses. One missing package used to stop all of them.
+ const needs={speech:['--with','faster-whisper'],survey:['--with','numpy']}[mode]??[];
  const output=await execute('uv',['run','--offline','--no-project','--python','3.12',
-    '--with','faster-whisper','python','-B','-m','agent_runtime.source_scan',file],JSON.stringify(spec));
+    ...needs,'python','-B','-m','agent_runtime.source_scan',file],JSON.stringify(spec));
  const {frames,audio,...summary}=JSON.parse(output.toString());
  if(summary.contentId!==contentId||summary.mode!==mode)throw Error('Mismatched source');
  if(mode==='survey')summary.situationWindows=situationWindows(summary);

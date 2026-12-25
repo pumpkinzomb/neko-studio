@@ -29,7 +29,7 @@ import time
 
 from .safe_input import SAFE_INPUT
 
-VERSION = 3
+VERSION = 4
 WINDOW = 300_000  # ms per call with every picture decoded
 SURVEY = 3_600_000  # ms per call when only keyframes are decoded; longer files are paged with next_start_ms
 GRID = 100  # ms between compared pictures; anything shorter can still slip through
@@ -56,6 +56,9 @@ SPEECH_WINDOW = 24_000
 SPEECH_LIMIT = 60_000
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
 CACHE_FILES = 200
+# The container leaves the other pictures unread and the decoder skips any it still gets. Times of keyframes can
+# differ by a picture or two from a full read, far below the second between the pictures a survey keeps.
+KEYFRAMES = ('-discard:v', 'nokey', '-skip_frame', 'nokey')
 
 
 def run(args, timeout=100):
@@ -156,7 +159,7 @@ def pictures(path, start, end, step, grid=GRID, keyframes=False, timeout=100, be
     per = max(1, math.ceil(step / grid))
     fine = step / per
     raw = run(cut_args(path, start, end, ['-an', '-vf', f'fps={1000 / fine:.6f}:round=down,scale={W}:{H}',
-                                          '-pix_fmt', 'rgb24', '-f', 'rawvideo'], [*before, *(['-skip_frame', 'nokey'] if keyframes else [])]), timeout)
+                                          '-pix_fmt', 'rgb24', '-f', 'rawvideo'], [*before, '-an', *(KEYFRAMES if keyframes else ())]), timeout)
     count = len(raw) // PIXELS
 
     def picture(i):
@@ -230,7 +233,7 @@ SQUARES = (lambda block: math.sumprod(block, block)) if hasattr(math, 'sumprod')
 def levels(path, start, end):
     """dBFS per 50 ms."""
     pcm = array('h')
-    raw = run(cut_args(path, start, end, ['-vn', '-ac', '1', '-ar', str(RATE), '-f', 's16le']))
+    raw = run(cut_args(path, start, end, ['-vn', '-ac', '1', '-ar', str(RATE), '-f', 's16le'], ['-vn']))
     pcm.frombytes(raw[:len(raw) // 2 * 2])
     if sys.byteorder == 'big':
         pcm.byteswap()
@@ -729,9 +732,8 @@ def main():
         request = json.load(sys.stdin)
         if '--content' in sys.argv[1:]:
             # On a device the person picks the file. Its bytes must be the registered original.
-            from .local_render import media_id
-            chosen = Path(request['path'])
-            if chosen.is_symlink() or not chosen.is_file() or media_id(chosen) != request['key']:
+            from .local_render import is_original
+            if not is_original(Path(request['path']), request['key'], request.get('verified')):
                 raise ValueError('Selected original does not match')
         result = {**inspect(request), 'key': request['key']}
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:

@@ -6,11 +6,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
-from agent_runtime import reference_match as r
-from agent_runtime.local_render import media_id
+from agent_runtime import local_render, reference_match as r, source_scan
+from agent_runtime.local_render import file_stamp, is_original, media_id
 
 
 def scene(seed, count, drift=True):
@@ -61,7 +62,64 @@ class Decoded(unittest.TestCase):
                 r.match(root / 'raw.mp4', root / 'edit.mp4', 999999)
 
 
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs ffmpeg')
+class Survey(unittest.TestCase):
+    def test_measures_a_window_of_one_original_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder).resolve() / 'film.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=25:d=6', '-f', 'lavfi', '-i', 'color=white:s=160x90:r=25:d=6',
+                            '-f', 'lavfi', '-i', 'sine=440:d=12', '-filter_complex', "[0][1]concat[v];[2]volume='if(lt(t,5),0,1)':eval=frame[a]", '-map', '[v]', '-map', '[a]',
+                            '-c:v', 'mpeg4', '-bf', '2', '-c:a', 'aac', str(file)], check=True, timeout=60)
+            ask = {'contentId': media_id(file), 'mode': 'survey', 'cache': str(Path(folder) / 'cache')}
+            first = source_scan.inspect(file, ask)
+            self.assertEqual((first['cached'], first['sampleFps'], first['nextStartMs'], len(first['buckets'])), (False, 2, None, 3))
+            quiet, cut, _ = first['buckets']
+            self.assertLess(quiet['rmsDb'], -60)
+            self.assertGreater(cut['rmsDb'], -30)
+            self.assertGreater(cut['change'], 150)
+            self.assertEqual(cut['changeMs'], 6000)
+            with patch.object(source_scan, 'signals', side_effect=AssertionError('decoded again')):
+                again = source_scan.inspect(file, ask)
+                self.assertEqual((again['buckets'], again['cached']), (first['buckets'], True))
+                with self.assertRaises(AssertionError):
+                    source_scan.inspect(file, {**ask, 'start_ms': 1000})
+                # A cached window of another film never answers for this one.
+                with self.assertRaises(ValueError):
+                    source_scan.inspect(file, {**ask, 'contentId': 'local/' + '0' * 64 + '.mp4'})
+            self.assertFalse(source_scan.inspect(file, {**ask, 'cache': None})['cached'])
+
+
 class Identity(unittest.TestCase):
+    def test_hashes_large_and_small_files_to_the_same_kind_of_id(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / 'big.MOV'
+            data = np.random.default_rng(1).bytes(local_render.BLOCK * 17 + 5)
+            file.write_bytes(data)
+            outer = hashlib.sha256(b''.join(hashlib.sha256(data[i:i + local_render.BLOCK]).digest() for i in range(0, len(data), local_render.BLOCK)))
+            self.assertEqual(media_id(file), 'local/' + outer.hexdigest() + '.mov')
+            with patch.object(local_render, 'file_stamp', side_effect=['before', 'after']), self.assertRaises(OSError):
+                media_id(file)
+
+    def test_takes_the_word_of_the_caller_only_for_an_unchanged_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder).resolve() / 'raw.mp4'
+            file.write_bytes(b'raw')
+            content, info = media_id(file), file.stat()
+            stamp = f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+            self.assertEqual(file_stamp(info), stamp)
+            with patch.object(local_render, 'media_id', side_effect=AssertionError('read again')):
+                self.assertTrue(is_original(file, content, stamp))
+                for other in (None, stamp[:-1], stamp + '0'):
+                    with self.assertRaises(AssertionError):
+                        is_original(file, content, other)
+                with self.assertRaises(AssertionError):
+                    is_original(file, content.replace('.mp4', '.mov'), stamp)
+            file.write_bytes(b'war')  # same size, other bytes
+            self.assertFalse(is_original(file, content, stamp))
+            (Path(folder) / 'link.mp4').symlink_to(file)
+            self.assertFalse(is_original(Path(folder) / 'link.mp4', media_id(file), file_stamp(file.stat())))
+
     def test_refuses_an_edit_other_than_the_named_one(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

@@ -70,7 +70,7 @@ def analyse(clip, words):
 
 def decode(model, path, start, end, language, report=None, evidence=None):
     import numpy as np
-    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin',*SAFE_INPUT,
+    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin','-vn',*SAFE_INPUT,
                           '-ss',str(start/1000),'-i',str(path),'-t',str((end-start)/1000),
                           '-vn','-ac','1','-ar','16000','-f','s16le','pipe:1'],
                          capture_output=True, timeout=45, check=True).stdout

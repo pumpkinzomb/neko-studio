@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {chmod,mkdir,mkdtemp,readFile,realpath,rename,rm,symlink,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,readFile,realpath,rename,rm,stat,symlink,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -61,9 +61,10 @@ it('scans, matches and transcribes a linked original with no dialog, else asks o
   const {p,file,id}=await project(t);
   const media={status:'ok',linkedSources:[id]};
   const find=(project,contentId)=>linkedFile(p,project,contentId,media.linkedSources);
-  const used=[];
+  const used=[],vouched=[];
   const execute=async(cmd,argv,input)=>{
     const spec=JSON.parse(input);
+    vouched.push(argv.includes('--verified')?argv.slice(argv.indexOf('--verified')+1).slice(0,2):spec.verified);
     used.push(spec.original??argv.at(-1));
     return Buffer.from(JSON.stringify(spec.original?{content:id,shots:[]}:{contentId:id,mode:'survey'}));
   };
@@ -77,11 +78,15 @@ it('scans, matches and transcribes a linked original with no dialog, else asks o
   await matchReference({project_id:'p',contentId:id},media,choose,execute,find);
   assert.deepEqual(asked,['Select the reference edit to compare on this device']);
   assert.deepEqual(used,[file,file,file]);
+  // The bytes were just hashed here, so the tools get the exact state of the file that hash belongs to.
+  const s=await stat(file,{bigint:true}),stamp=[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':');
+  assert.deepEqual(vouched,[stamp,[id,stamp],stamp]);
   await rm(file);
   asked.length=0;
   await scanOriginal(scan,media,choose,execute,find);
   assert.equal(asked.length,1);
   assert.equal(used.at(-1),'/chosen.mp4');
+  assert.equal(vouched.at(-1),undefined);
   // A picked file with other content is still refused by the scanner's own hash check.
   await assert.rejects(scanOriginal(scan,media,choose,async()=>Buffer.from('{"contentId":"local/other","mode":"survey"}'),find));
 });

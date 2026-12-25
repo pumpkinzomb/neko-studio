@@ -30,10 +30,13 @@ def duration(path):
     return round(float(out) * 1000)
 
 
-def pictures(path, start, length):
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-ss', str(start / 1000), *SAFE_INPUT, '-i', str(path),
+def pictures(path, start, length, skip=('-skip_frame', 'noref')):
+    # Pictures no other picture refers to are left out, so a sample can be a picture off: less than the 200 ms between two.
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-an', *skip, '-ss', str(start / 1000), *SAFE_INPUT, '-i', str(path),
                           '-t', str(length / 1000), '-an', '-vf', f'fps={FPS}:round=down,scale={W}:{H},format=gray', '-f', 'rawvideo', 'pipe:1'],
-                         check=True, capture_output=True, timeout=100).stdout
+                         check=True, capture_output=True, timeout=150).stdout
+    if skip and len(raw) < length / 1000 * FPS * W * H / 2:
+        return pictures(path, start, length, ())  # an encoder may mark nearly every picture that way
     return np.frombuffer(raw[:len(raw) // (W * H) * W * H], dtype=np.uint8).reshape(-1, W * H).astype(np.float32)
 
 
@@ -123,10 +126,10 @@ def main():
         if any(not f.is_absolute() or f.is_symlink() or not f.is_file() for f in files):
             raise ValueError('Invalid file')
         if request.get('content'):
-            from .local_render import media_id
-            if media_id(files[0]) != request['content']:
+            from .local_render import is_original
+            if not is_original(files[0], request['content'], request.get('verified')):
                 raise ValueError('Selected original does not match')
-            if request.get('edit_content') and media_id(files[1]) != request['edit_content']:
+            if request.get('edit_content') and not is_original(files[1], request['edit_content'], request.get('edit_verified')):
                 raise ValueError('Selected edit does not match')
         result = match(*files, request.get('start_ms', 0), request.get('duration_ms', SEARCH))
         if request.get('content'):

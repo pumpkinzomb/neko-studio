@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .local_render import media_id
+from .local_render import file_stamp, media_id
 
 
 def windows(timeline, sources):
@@ -33,7 +33,7 @@ def listen(model, source, group, language):
     duration = max(end for _, _, end in group)+400-origin
     if source is None or duration > 30000:
         return []
-    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin','-protocol_whitelist','file,pipe',
+    pcm = subprocess.run(['ffmpeg','-v','error','-nostdin','-vn','-protocol_whitelist','file,pipe',
                           '-ss',str(origin/1000),'-i',str(source),'-t',str(duration/1000),
                           '-vn','-ac','1','-ar','16000','-f','s16le','pipe:1'],
                          capture_output=True, timeout=45, check=True).stdout
@@ -67,6 +67,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('originals', nargs='+', type=Path)
     parser.add_argument('--language', default='auto')
+    parser.add_argument('--verified', nargs=2, metavar=('CONTENT','STAMP'),
+                        help='content id the caller hashed the single original to, and its stamp at that time')
     parser.add_argument('--speech', action='store_true')
     parser.add_argument('--offset-ms', type=int, default=0)
     args = parser.parse_args()
@@ -76,7 +78,11 @@ if __name__ == '__main__':
     from .speech_alignment import language_code
     language = language_code(args.language)
     from faster_whisper import WhisperModel
-    files = {media_id(p): p.resolve() for p in args.originals if p.is_file() and not p.is_symlink()}
+    def identify(path):
+        if args.verified and file_stamp(path.stat()) == args.verified[1]:
+            return args.verified[0]
+        return media_id(path)
+    files = {identify(p): p.resolve() for p in args.originals if p.is_file() and not p.is_symlink()}
     if not any(c.get('contentId') in files for c in data['clips']):
         parser.error('No matching local original')
     from .speech_review import decode, model_name, scan

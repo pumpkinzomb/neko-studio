@@ -1,7 +1,9 @@
 """Offline recipe renderer. Never resolves a path supplied by the recipe itself."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -10,12 +12,45 @@ from .cut_render import MAX_SHOTS, render_cut
 MUSIC_SUFFIXES = {'.mp4', '.mov', '.m4v', '.m4a'}
 
 
+BLOCK = 4 * 1024 * 1024
+HASH_WORKERS = 3  # at most this many blocks in memory; hashing releases the GIL
+
+
 def media_id(file: Path) -> str:
     digest = hashlib.sha256()
     with file.open('rb') as stream:
-        for block in iter(lambda: stream.read(4 * 1024 * 1024), b''):
-            digest.update(hashlib.sha256(block).digest())
+        before = os.fstat(stream.fileno())
+        if before.st_size > 16 * BLOCK and hasattr(os, 'pread'):
+            # The outer hash is over block hashes in order, so the blocks themselves can be hashed side by side.
+            def leaf(at):
+                block = os.pread(stream.fileno(), BLOCK, at)
+                if len(block) != min(BLOCK, before.st_size - at):
+                    raise OSError('Incomplete read')
+                return hashlib.sha256(block).digest()
+            with ThreadPoolExecutor(HASH_WORKERS) as pool:
+                for each in pool.map(leaf, range(0, before.st_size, BLOCK)):
+                    digest.update(each)
+            if file_stamp(os.fstat(stream.fileno())) != file_stamp(before):
+                raise OSError('File changed while it was read')
+        else:
+            for block in iter(lambda: stream.read(BLOCK), b''):
+                digest.update(hashlib.sha256(block).digest())
     return 'local/' + digest.hexdigest() + file.suffix.lower()
+
+
+def file_stamp(info) -> str:
+    """Changes whenever the bytes can have changed. Same text as stamp() in neko-studio-renderer/media.mjs."""
+    return ':'.join(map(str, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)))
+
+
+def is_original(file: Path, content: str, verified: str | None = None) -> bool:
+    """Are these the bytes of `content`? `verified` is the stamp of the file when the calling process hashed it to
+    that id. Only while the stamp still matches exactly is the file not read again."""
+    if file.is_symlink() or not file.is_file():
+        return False
+    if verified and file.suffix.lower() == Path(content).suffix and file_stamp(file.stat()) == verified:
+        return True
+    return media_id(file) == content
 
 
 def run(recipe: Path, files: list[Path], output: Path, preview=False):

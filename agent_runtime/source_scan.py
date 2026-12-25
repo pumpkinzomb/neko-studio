@@ -1,12 +1,17 @@
 """Local source exploration, independent of the edit. All times are original ms."""
 import base64
+import hashlib
 import json
 import math
 from pathlib import Path
 import subprocess
 import sys
 
-from .local_render import media_id
+from .local_render import is_original
+from .media_evidence import stored
+
+
+SURVEY = 'survey-1'  # change when the same window would give other numbers
 
 
 def run(args):
@@ -14,8 +19,7 @@ def run(args):
 
 
 def inspect(path, request):
-    import numpy as np
-    if not path.is_file() or path.is_symlink() or media_id(path) != request['contentId']:
+    if not is_original(path, request['contentId'], request.get('verified')):
         raise ValueError('Selected original does not match')
     src = ['-protocol_whitelist', 'file,pipe', '-i', str(path.resolve())]
     info = json.loads(run(['ffprobe','-v','error',*src,'-show_entries',
@@ -33,8 +37,8 @@ def inspect(path, request):
     end = min(duration, start+length)
     result = dict(contentId=request['contentId'], durationMs=duration, startMs=start, endMs=end,
                   nextStartMs=end if end < duration else None, mode=mode, reviewed=False)
-    def extract(pos, opts):
-        return run(['ffmpeg','-v','error','-nostdin','-ss',str(pos/1000),*src,
+    def extract(pos, opts, before=()):
+        return run(['ffmpeg','-v','error','-nostdin',*before,'-ss',str(pos/1000),*src,
                     '-t',str((end-pos)/1000),*opts,'pipe:1'])
     if mode == 'frames':
         times = request['times_ms']
@@ -48,7 +52,7 @@ def inspect(path, request):
             frames.append(dict(at=t,data=base64.b64encode(jpg).decode()))
         return dict(result, frames=frames)
     if mode == 'audio':
-        wav = extract(start, ['-vn','-ar','16000','-ac','1','-f','wav'])
+        wav = extract(start, ['-vn','-ar','16000','-ac','1','-f','wav'], ['-vn'])
         if len(wav) < 80:
             raise ValueError('Audio not decoded')
         return dict(result,audio=base64.b64encode(wav).decode())
@@ -64,16 +68,30 @@ def inspect(path, request):
         return dict(result,model=selected,windows=report,
                     phrases=analyse({'cues':[]},words)['phrases'],
                     uncertain=[w for w in words if w[3] < .6])
+    if not streams.intersection({'audio','video'}):
+        raise ValueError('No media')
     # Keep quiet windows. These are navigation signals, not emotion or humour scores.
+    # Every picture of the window is decoded for them, so a window of this original is measured once.
+    name = 's-'+hashlib.sha256(json.dumps([SURVEY,request['contentId'],start,end]).encode()).hexdigest()[:40]
+    buckets, cached = stored(request.get('cache'), name, lambda: signals(extract,streams,start,end))
+    return dict(result,buckets=buckets, sampleFps=2 if 'video' in streams else None, cached=cached)
+
+
+def signals(extract, streams, start, end):
+    import numpy as np
     buckets = [dict(startMs=t,endMs=min(t+5000,end)) for t in range(start,end,5000)]
     if 'audio' in streams:
-        pcm = extract(start,['-vn','-ac','1','-ar','8000','-f','s16le'])
+        pcm = extract(start,['-vn','-ac','1','-ar','8000','-f','s16le'],['-vn'])
         samples = np.frombuffer(pcm,dtype='<i2').astype('float32')/32768
         for i,row in enumerate(buckets):
             block = samples[i*40000:(i+1)*40000]
             row['rmsDb'] = round(10*math.log10(max(1e-10,float(np.mean(block**2)))),1) if len(block) else None
     if 'video' in streams:
-        pixels = extract(start,['-an','-vf','fps=2,scale=80:45,format=gray','-f','rawvideo'])
+        # Pictures no other picture refers to are left out: a sample can be a picture off, for about a quarter less work.
+        look = lambda *skip: extract(start,['-an','-vf','fps=2,scale=80:45,format=gray','-f','rawvideo'],['-an',*skip])
+        pixels = look('-skip_frame','noref')
+        if len(pixels) < (end-start)/500*3600/2:
+            pixels = look()  # an encoder may mark nearly every picture that way
         frames = np.frombuffer(pixels,dtype='uint8').reshape(-1,3600).astype('int16')
         delta = np.abs(np.diff(frames,axis=0)).mean(axis=1)
         for i,row in enumerate(buckets):
@@ -82,9 +100,7 @@ def inspect(path, request):
             if len(part):
                 row.update(change=round(float(part.max()),2),
                            changeMs=start+(left+1+int(part.argmax()))*500)
-    if not streams.intersection({'audio','video'}):
-        raise ValueError('No media')
-    return dict(result,buckets=buckets, sampleFps=2 if 'video' in streams else None)
+    return buckets
 
 
 if __name__ == '__main__':

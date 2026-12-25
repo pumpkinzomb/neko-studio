@@ -39,6 +39,16 @@ it('checks project media and time before choosing, returns no private file path'
  assert.equal(out.at(-1).type,'image');
  assert.ok(!JSON.stringify(out).includes('/private/'));
 });
+it('asks only for the packages a mode uses, so a missing recogniser stops speech alone',async()=>{
+ const contentId='local/'+'d'.repeat(64)+'.mp4',m={status:'ok',linkedSources:[contentId]},packages={};
+ for(const mode of ['survey','speech','frames','audio'])await scanOriginal({project_id:'p',contentId,mode,...(mode==='frames'?{times_ms:[0]}:{})},m,async()=>'/private/film.mp4',
+  async(cmd,argv,input)=>{
+   packages[mode]=argv.filter((a,i)=>argv[i-1]==='--with');
+   assert.equal(JSON.parse(input).cache!==undefined,mode==='survey');
+   return Buffer.from(JSON.stringify({contentId,mode}));
+  });
+ assert.deepEqual(packages,{survey:['numpy'],speech:['faster-whisper'],frames:[],audio:[]});
+});
 it('returns frames and sound of one original together, caches per project and never sends a path',async()=>{
  const contentId='local/'+'c'.repeat(64)+'.mov',m={status:'ok',linkedSources:[contentId]};
  const a={project_id:'p',mode:'evidence',contentId,start_ms:60000,duration_ms:6000,step_ms:100,frames:2};

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {exportsDir} from './projects.mjs';
 import {createInterface} from 'node:readline';
-import {MEDIA_ID, MediaError, fetchToCache, findInFolders, sha256File} from './media.mjs';
+import {MEDIA_ID, MediaError, fetchToCache, findInFolders, hashes, pruneCache} from './media.mjs';
 
 export const HEARTBEAT_MS = 15_000;
 const STDERR_TAIL = 4000;
@@ -124,6 +124,7 @@ export async function runJob(job, api, ctx) {
       const found = await findInFolders(ctx.folders ?? [], wanted, {indexFile: ctx.indexFile});
       for (const [id, file] of found) files.set(id, file);
     }
+    await pruneCache(ctx.cacheDir, {keep: new Set(files.values())});
     const missing = [...ids].filter((id) => !files.has(id));
     if (missing.length) {
       return await fail('missing_media', (ctx.folders?.length ? 'Not found in the linked folders' : 'No folders are linked; run `folders add <dir>`') + ` (${missing.length})`, missing);
@@ -169,13 +170,13 @@ export async function runJob(job, api, ctx) {
       return await fail('render_failed', reason.slice(0, 280));
     }
     const info = await stat(output);
-    const sha256 = await sha256File(output);
+    const {id: contentId, sha256} = await hashes(output);
     const filename = await publishUnique(output, projectDir, safeName(job.label, 'render') + '-' + stamp(new Date()));
     progress = {stage: 'done', done: total, total};
     const saved = path.join(projectDir, filename);
     // Without a record the file is still fine; it only has to be picked by hand later.
     await ctx.recordExport?.({project: job.projectId, revision: job.recipe.timelineRevision, partial: job.recipe.job.look?.renderRange !== undefined,
-      preview: job.recipe.job.preview === true, format: job.label ?? '', file: saved})?.catch((e) => log('no revision record: ' + e.message));
+      preview: job.recipe.job.preview === true, format: job.label ?? '', file: saved, contentId})?.catch((e) => log('no revision record: ' + e.message));
     let play = null;
     try { play = await ctx.results?.add(saved); } catch (e) { log('no play link: ' + e.message); }
     const reply = await api.complete(job.id, {width: result.width, height: result.height, fps: result.fps, durationMs: result.durationMs,

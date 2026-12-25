@@ -2,8 +2,8 @@
 // hash is SHA-256 over the SHA-256 of each 4 MiB block (same as
 // agent_runtime.local_render.media_id, the browser's localMedia.localId and the
 // account server's render-jobs.mjs). A path written in a recipe is never opened.
-import {createHash, randomBytes} from 'node:crypto';
-import {chmod, lstat, mkdir, open, readdir, readFile, rename, stat, unlink} from 'node:fs/promises';
+import {createHash, randomBytes, webcrypto} from 'node:crypto';
+import {chmod, lstat, mkdir, open, readdir, readFile, rename, stat, unlink, utimes} from 'node:fs/promises';
 import path from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -29,30 +29,46 @@ const maxLeaves = 32768;
 function stamp(s) {
   return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':');
 }
-export async function fingerprint(handle, reuse=false) {
+// Blocks are hashed off the main thread, a few at a time, so a large original takes less time and
+// heartbeats and playback go on meanwhile. Memory stays at HASH_WORKERS blocks (twice, while hashing).
+const HASH_WORKERS=3;
+/** `whole`: also the plain SHA-256 of the file, from the same read. */
+export async function fingerprint(handle, reuse=false, {whole=false}={}) {
   const key=stamp(await handle.stat({bigint:true}));
   const cached=fingerprints.get(key);
   if(reuse && cached){
     fingerprints.delete(key);fingerprints.set(key,cached);
     return cached;
   }
-  const outer=createHash('sha256'), leaves=[];
-  const buffer=Buffer.allocUnsafe(BLOCK);
-  let pos=0;
-  for(;;){
-    let filled=0;
-    while(filled<BLOCK){
-      const {bytesRead}=await handle.read(buffer,filled,BLOCK-filled,pos+filled);
-      if(!bytesRead)break;
-      filled+=bytesRead;
+  const size=Number(key.split(':')[2]), leaves=new Array(Math.ceil(size/BLOCK));
+  const plain=whole?createHash('sha256'):null;
+  let next=0, turn=Promise.resolve();
+  const work=async()=>{
+    const buffer=Buffer.allocUnsafe(Math.min(BLOCK,size));
+    while(next<leaves.length){
+      const i=next++, before=turn;
+      let read;
+      turn=new Promise(done=>{read=done}); // the plain hash takes the blocks in order
+      try{
+        const at=i*BLOCK, wanted=Math.min(BLOCK,size-at);
+        let filled=0;
+        while(filled<wanted){
+          const {bytesRead}=await handle.read(buffer,filled,wanted-filled,at+filled);
+          if(!bytesRead)throw Error('Original changed during scan');
+          filled+=bytesRead;
+        }
+        const block=buffer.subarray(0,filled);
+        const leaf=webcrypto.subtle.digest('SHA-256',block);
+        if(plain){await before;plain.update(block)}
+        leaves[i]=Buffer.from(await leaf);
+      }finally{read()}
     }
-    if(!filled)break;
-    const leaf=createHash('sha256').update(buffer.subarray(0,filled)).digest();
-    outer.update(leaf);leaves.push(leaf);pos+=filled;
-    if(filled<BLOCK)break;
-  }
-  const after=await handle.stat({bigint:true});
-  if(stamp(after)!==key||BigInt(pos)!==after.size)throw Error('Original changed during scan');
+  };
+  const failed=(await Promise.allSettled(Array.from({length:Math.min(HASH_WORKERS,leaves.length)},work))).find(r=>r.status==='rejected');
+  if(failed)throw failed.reason;
+  if(stamp(await handle.stat({bigint:true}))!==key)throw Error('Original changed during scan');
+  const outer=createHash('sha256');
+  for(const leaf of leaves)outer.update(leaf);
   const result={hex:outer.digest('hex'),leaves};
   if(leaves.length && leaves.length<=maxLeaves){
     leafCount-=fingerprints.get(key)?.leaves.length??0;
@@ -64,7 +80,18 @@ export async function fingerprint(handle, reuse=false) {
       fingerprints.delete(oldest);
     }
   }
-  return result;
+  return plain?{...result,sha256:plain.digest('hex')}:result;
+}
+
+/**
+ * The stamp under which this process hashed the bytes of `file` to `id`, or null when it has not or the
+ * file changed since. A tool started for the same call can accept that instead of reading everything again.
+ */
+export async function verifiedStamp(file,id){
+  try{
+    const info=await lstat(file,{bigint:true}),key=stamp(info);
+    return info.isFile()&&path.extname(file).toLowerCase()===path.extname(id)&&fingerprints.get(key)?.hex===id.slice(6,70)?key:null;
+  }catch{return null}
 }
 
 /** Content id of `file`. `ext` defaults to the file's own extension, lowercased. */
@@ -77,15 +104,15 @@ export async function mediaId(file, ext = path.extname(file)) {
   }
 }
 
-export async function sha256File(file) {
-  const hash = createHash('sha256');
+/** Content id and plain SHA-256 of `file` from one read. */
+export async function hashes(file) {
   const handle = await open(file, 'r');
   try {
-    for await (const chunk of handle.createReadStream()) hash.update(chunk);
+    const {hex, sha256} = await fingerprint(handle, false, {whole: true});
+    return {id: 'local/' + hex + path.extname(file).toLowerCase(), sha256};
   } finally {
-    await handle.close().catch(() => {});
+    await handle.close();
   }
-  return hash.digest('hex');
 }
 
 async function* walk(dir, depth, budget) {
@@ -174,7 +201,10 @@ export async function fetchToCache({id, url, bytes}, cacheDir, {fetchImpl = fetc
   const [, hash, ext] = match;
   const target = path.join(cacheDir, hash + ext);
   const existing = await lstat(target).catch(() => null);
-  if (existing?.isFile() && (!Number.isSafeInteger(bytes) || existing.size === bytes) && existing.size > 0) return target;
+  if (existing?.isFile() && (!Number.isSafeInteger(bytes) || existing.size === bytes) && existing.size > 0) {
+    await utimes(target, new Date(), new Date()).catch(() => {}); // most recently used
+    return target;
+  }
   if (!allowedUrl(url)) throw new MediaError('download_failed', 'Unexpected media URL');
   await mkdir(cacheDir, {recursive: true, mode: 0o700});
   await chmod(cacheDir, 0o700).catch(() => {});
@@ -200,4 +230,35 @@ export async function fetchToCache({id, url, bytes}, cacheDir, {fetchImpl = fetc
     await unlink(temp).catch(() => {});
     throw e instanceof MediaError ? e : new MediaError('download_failed', 'Download failed: ' + e.message);
   }
+}
+
+const CACHED = /^[a-f0-9]{64}\.[a-z0-9]{3,4}$/;
+const PARTIAL = /^\.part-[a-f0-9]{16}\.[a-z0-9]{3,4}$/;
+const STALE_PARTIAL_MS = 24 * 60 * 60 * 1000;
+export const CACHE_BYTES = 20 * 1024 ** 3;
+
+/**
+ * Keeps the downloads folder within `limit` bytes: files that were used longest ago go first, and Studio
+ * still has them. Never those in `keep` (the running job). Also removes downloads a crash left unfinished.
+ * Only names this renderer gives are touched.
+ */
+export async function pruneCache(cacheDir, {keep = new Set(), limit = CACHE_BYTES, now = Date.now()} = {}) {
+  const kept = [];
+  let total = 0, removed = 0;
+  for (const name of await readdir(cacheDir).catch(() => [])) {
+    const file = path.join(cacheDir, name);
+    const info = CACHED.test(name) || PARTIAL.test(name) ? await lstat(file).catch(() => null) : null;
+    if (!info?.isFile()) continue;
+    if (PARTIAL.test(name)) {
+      if (now - info.mtimeMs > STALE_PARTIAL_MS) await unlink(file).then(() => { removed += info.size; }, () => {});
+      continue;
+    }
+    total += info.size;
+    if (!keep.has(file)) kept.push({file, size: info.size, used: info.mtimeMs});
+  }
+  for (const {file, size} of kept.sort((a, b) => a.used - b.used)) {
+    if (total <= limit) break;
+    await unlink(file).then(() => { total -= size; removed += size; }, () => {});
+  }
+  return removed;
 }
