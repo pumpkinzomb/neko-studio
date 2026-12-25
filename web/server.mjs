@@ -307,7 +307,8 @@ const server = createServer(async (request, response) => {
       if (motion.active() || opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
-      await stores.pdMemory?.().clear(sessionId);
+      // What was learned for the account stays unless the creator asked to forget it as well.
+      await stores.pdMemory?.().clear(sessionId,{forget:url.searchParams.get('forget')==='1'});
       await stores.skills?.().clear(sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
       return sendJson(response, 200, state);
@@ -843,10 +844,12 @@ async function handlePdMemory(request,response,url) {
   if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Origin'});
   try {
     const change=JSON.parse((await readBinaryBody(request,900000)).toString());
-    return sendJson(response,200,await stores.pdMemory().change(id,change));
+    const saved=await stores.pdMemory().change(id,change);
+    if(change.type==='sync')void stores.pdMemory().consolidate(id).catch(()=>{});
+    return sendJson(response,200,saved);
   }catch(e){
     const status=e instanceof SyntaxError?400:[400,409,413].includes(e.statusCode)?e.statusCode:500;
-    return sendJson(response,status,{error:status===409?'Review changed':'Could not save review',...(e.code==='render_evidence'?{code:e.code}:{})});
+    return sendJson(response,status,{error:status===409?'Review changed':'Could not save review'});
   }
 }
 

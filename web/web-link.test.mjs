@@ -64,7 +64,7 @@ async function studio(){
 const linked=async(book,name,draft)=>{const r=await linkExport('p1',book,name,draft);expect(r).toHaveProperty('book');return r.book};
 const pg=it.skipIf(!testDatabaseUrl);
 
-pg('goes from a saved cut to one adopted fix without any MCP client',async()=>{
+pg('goes from a saved cut to a proven memory without any MCP client or approval',async()=>{
  const s=await studio();
  try{
   await s.save(1);await s.render('cut-one.mp4',draftAt(1));
@@ -75,15 +75,20 @@ pg('goes from a saved cut to one adopted fix without any MCP client',async()=>{
   await s.save(2);await s.render('cut-two.mp4',draftAt(2));
   // The history written in the browser goes along with the next link.
   book=act(await linked(book,'cut-two.mp4',draftAt(2)),review('pass','lands'));
-  const [key]=[...adoptable(book).keys()],done=act(book,{type:'finish',note:'ok',adopt:[key]});
-  await expect(s.sync(done)).rejects.toMatchObject({code:'render_evidence'});
+  expect(adoptable(book).size).toBe(1);
+  await s.sync(book);
+  const formed=async()=>{await s.stores.pdMemory().consolidate('p1');return (await s.memory()).lessons};
+  const [weak]=await formed();
+  expect(weak).toMatchObject({state:'formed',rule:'late → lands',sources:[{kind:'pair',proof:false}]});
   s.state.verdict='unverified';
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
-  await expect(s.sync(done)).rejects.toMatchObject({code:'render_evidence'});
+  expect((await formed())[0].strength).toBe(weak.strength);
   s.state.verdict='matched';
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
   expect((await readLinks('p1')).renders.at(-1)).toMatchObject({verdict:'pass',identity:'attached_print',revision:2});
-  expect((await s.sync(done)).lessons).toMatchObject([{state:'candidate',rule:'late → lands'}]);
+  const [strong]=await formed();
+  expect(strong).toMatchObject({id:weak.id,evidence:{proof:'render_check'}});
+  expect(strong.strength).toBeGreaterThan(weak.strength+.2);
  }finally{await s.done()}
 },20000);
 
@@ -155,7 +160,9 @@ pg('keeps findings of an unlinked render open and learns only from an edit made 
   const [open]=[...unresolved(book).keys()];
   book=act(await linked(book,'cut-two.mp4',draftAt(2)),review('pass','lands',open));
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
-  expect((await s.sync(act(book,{type:'finish',note:'ok',adopt:[open]}))).lessons).toMatchObject([{rule:'still late → lands'}]);
+  await s.sync(act(book,{type:'finish',note:'ok'}));
+  await s.stores.pdMemory().consolidate('p1');
+  expect((await s.memory()).lessons).toMatchObject([{rule:'still late → lands',strength:expect.closeTo(.636,2)}]);
  }finally{await s.done()}
 },20000);
 

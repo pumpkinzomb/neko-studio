@@ -1,0 +1,41 @@
+// What a creator with a dozen jobs behind them would have, and turns a real job contains.
+// [id, role, genres ('' = any), rule]
+export const rules=[
+ ['react','cut','streamer','리액션 표정이 풀릴 때까지 컷을 유지한다'],
+ ['react2','cut','streamer','리액션 표정이 다 풀릴 때까지 컷을 유지한다'],
+ ['react3','cut','streamer','리액션 표정이 풀릴 때까지는 컷을 유지한다'],
+ ['react4','cut','streamer','리액션 표정이 풀릴 때까지 컷을 계속 유지한다'],
+ ['react5','cut','streamer','리액션 표정이 완전히 풀릴 때까지 컷을 유지한다'],
+ ['chat','text','streamer','채팅 질문 자막은 말 자막과 다른 줄에 둔다'],
+ ['callback','direction','streamer','앞에서 깔아 둔 말은 뒤에서 다시 부를 때까지 남겨 둔다'],
+ ['brand','direction','commercial','제품 로고는 첫 3초 안에 보여준다'],
+ ['brand2','cut','commercial','광고 컷은 제품이 화면에 들어온 뒤 바로 자른다'],
+ ['cta','text','commercial','마지막 자막은 행동 하나만 말한다'],
+ ['price','text','commercial','가격 자막은 화면 아래에 작게 둔다'],
+ ['mv','cut','montage','후렴 직전에는 컷을 늦추고 후렴에서 빠르게 자른다'],
+ ['lyric','text','montage','가사 자막은 화면 가운데 한 줄로만 보여준다'],
+ ['duck','sound','','말이 나오면 배경 음악을 낮춘다'],
+ ['tone','sound','','컷이 바뀔 때 룸톤이 끊기지 않게 이어 준다'],
+ ['face','text','','자막이 얼굴을 가리지 않게 위치를 옮긴다'],
+ ['spoil','text','','펀치라인 자막은 말보다 먼저 나오지 않게 한다'],
+ ['zoom','direction','','줌은 한 장면에 한 번만 천천히 쓴다'],
+ ['title','direction','','제목이 약속한 장면을 앞부분에서 확인시켜 준다'],
+ ['end','direction','','마지막 장면 뒤에 숨 쉴 여백을 남긴다'],
+ ['loud','sound','','효과음은 대사보다 크게 넣지 않는다'],
+ ['jump','cut','','같은 각도에서 튀는 점프컷은 다른 화면으로 가린다'],
+];
+/** What each turn needs, the job's genre as already known, and what came before the message. */
+export const turns=[
+ {name:'names it',request:'스트리머 하이라이트에서 리액션 컷 호흡 봐줘',genre:'streamer',want:'react'},
+ {name:'crowded by copies',request:'스트리머 리액션 컷 유지하고 채팅 자막도 정리해줘',genre:'streamer',want:'chat'},
+ {name:'go ahead',request:'좋아 진행해',genre:'streamer',proposal:'오프닝은 채팅 질문 자막으로 시작해요.\n중간에는 음악을 낮추고 대사를 살려요.\n끝은 리액션으로 마무리해요.',want:'duck'},
+ {name:'go ahead, caption',request:'응 그대로 해줘',genre:'streamer',proposal:'질문은 채팅 자막으로 따로 보여주고, 펀치라인 자막은 말이 끝난 뒤에 넣을게요.',want:'spoil'},
+ {name:'go ahead, english',request:'go ahead',genre:'commercial',proposal:'첫 3초에 제품 로고를 보여주고 마지막 자막은 행동 하나로 끝내요.',want:'brand'},
+ {name:'genre not in the message',request:'가사 자막 위치 잡아줘',genre:'montage',want:'lyric'},
+ {name:'other genre must stay out',request:'자막 화면 아래에 작게 넣을까',genre:'streamer',want:'face',never:'price'},
+ {name:'genre rule, plain words',request:'후렴 컷 속도 손보자',genre:'montage',want:'mv'},
+ {name:'open finding',request:'다음 거 고쳐줘',genre:'streamer',findings:['자막이 얼굴을 가림'],want:'face'},
+ {name:'follow-up',request:'그것도 해줘',genre:'streamer',earlier:'컷 바뀔 때 룸톤이 끊겨서 거슬려',want:'tone'},
+ {name:'general',request:'효과음이 대사보다 큰 것 같아',genre:'streamer',want:'loud'},
+ {name:'general, commercial job',request:'마지막 장면 여백 좀 남기자',genre:'commercial',want:'end'},
+];

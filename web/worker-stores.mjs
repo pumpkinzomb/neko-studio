@@ -9,7 +9,7 @@ const METHODS = {
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
   skills: ['read','change','history','clear'],
-  pdMemory: ['read', 'change', 'recall', 'adopted', 'clear', 'pendingRules', 'indexRules'],
+  pdMemory: ['read', 'change', 'recall', 'adopted', 'clear', 'pendingRules', 'indexRules', 'episodes', 'question', 'genres', 'trace', 'ledger', 'consolidate'],
   knowledge: ['list', 'add', 'remove', 'search', 'pending', 'embed', 'conversationIndex', 'appendConversation'],
 };
 const TIMEOUT_MS = 120_000;

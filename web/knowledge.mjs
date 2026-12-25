@@ -7,6 +7,7 @@
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import path from 'node:path';
+import {queryText} from './memory-core.mjs';
 
 export const KNOWLEDGE_MAX_BYTES = 20 * 1024 * 1024;
 export const KNOWLEDGE_TYPES = {
@@ -152,8 +153,8 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
   return {
     // Keep BYOK credentials in the worker. One bounded provider request per
     // search, with the query first and only previously unindexed rules after it.
-    async recallLessons(memory,id,text,signal,rememberQuery){
-      const q=String(text??'').trim().slice(0,500);
+    async recallLessons(memory,id,asked,signal,rememberQuery,scope){
+      const q=queryText(asked).trim().slice(0,typeof asked==='string'?500:1500);
       if(!q)return [];
       try{
         const client=await embedder();
@@ -169,13 +170,13 @@ export function createKnowledge({store, embedder = async () => null, reranker = 
             if(!valid(query)||vectors.length!==missing.length||vectors.some(v=>!valid(v)||v.length!==query.length))throw Error('Invalid vectors');
             if(missing.length)await memory.indexRules(id,model,missing.map(({id,source},i)=>({id,source,embedding:vectors[i]})));
             const semantic={model,embedding:query};
-            const found=await memory.recall(id,q,semantic);
+            const found=await memory.recall(id,asked,semantic,null,scope);
             rememberQuery?.(semantic);
             return found;
           }
         }
       }catch(e){if(signal?.aborted)throw e}
-      return memory.recall(id,q);
+      return memory.recall(id,asked,null,null,scope);
     },
     list: (projectId) => store.list(projectId),
     remove: (projectId, id) => store.remove(projectId, id),

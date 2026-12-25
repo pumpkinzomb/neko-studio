@@ -21,6 +21,7 @@ export function proposals(lessons,layers,projectId){
  const skills=new Map(catalog(layers).map(s=>[s.id,s])),groups=new Map(),held=[];
  for(const l of lessons){
   const hold=reason=>held.push({id:l.id,source:l.source,reason});
+  if(l.skill){hold('already_learned');continue}
   if(!l.verified){hold('no_render_proof');continue}
   const named=tags(l.rule),known=named.filter(k=>genreIds.includes(k));
   if(named.some(k=>k!=='all'&&!genreIds.includes(k))){hold('unknown_genre');continue}

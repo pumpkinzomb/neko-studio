@@ -209,7 +209,7 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect(verified.screening.phase).toBe('verified');
     expect(verified.checks).toMatchObject({revision:editRevision,playback:'not_checked'});
     expect(verified.skillTrace.revision).toBe(editRevision);
-    expect(verified.screening.learning.reportedHistory.at(-1).reported).toEqual([{id:'dialogue',version:3}]);
+    expect(verified.screening.learning.reportedHistory.at(-1).reported).toEqual([{id:'dialogue',version:3,hash:expect.stringMatching(/^[a-f0-9]{12}$/)}]);
     expect(verified.screening.learning.candidates[0]).toMatchObject({current:true,status:'comparison_only',before:{revision:3},after:{revision:editRevision}});
     expect((await record(6,'finish')).status).toBe('invalid');
     const project=await b('project_read',{intent:'대사'});

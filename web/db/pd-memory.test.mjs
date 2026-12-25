@@ -123,42 +123,42 @@ it('drops an earlier pass when the same moment fails again',()=>{
     {type:'attach',print:cut('c',3)},screen(row(3,'revise','still early')),{type:'attach',print:cut('d',4)},screen(row(12,'pass','rest fine'))]);
   expect([...adoptable(again).keys()].includes(early)).toBe(false);
 });
-it.skipIf(!testDatabaseUrl)('stores both moments and creates only the adopted candidate in PostgreSQL',async()=>{
+const database=(name,work)=>it.skipIf(!testDatabaseUrl)(name,async()=>{
  const pg=await freshDatabase();
  try{
-  await pg.stores.accounts.ensure('alice');
-  const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
+  for(const a of ['alice','bobby'])await pg.stores.accounts.ensure(a);
+  await work(pg,pg.stores.forAccount('alice'));
+ }finally{await pg.drop()}
+});
+database('forms memory from retested fixes without a sign-off or an approval',async(pg,stores)=>{
+  const m=stores.pdMemory();
   await (await evidenceFor(stores,'p1',2))(passed('b',2));
+  const formed=async()=>{await m.consolidate('p1');return (await m.read('p1')).lessons};
   const vague=many([...opening,screen(row(11,'pass','looks fine'))]);
-  expect((await m.change('p1',{type:'sync',revision:0,book:vague})).lessons).toEqual([]);
+  await m.change('p1',{type:'sync',revision:0,book:vague});
+  expect(await formed()).toEqual([]);
   const lie=structuredClone(vague);
   lie.log.push({...lie.log.at(-1),phase:'verified'});lie.phase='verified';
   await expect(m.change('p1',{type:'sync',revision:1,book:lie})).rejects.toMatchObject({statusCode:400});
   const both=JSON.parse(JSON.stringify(advance(vague,screen(row(3,'pass','cut lands'),row(17,'pass','reaction holds',{issue:late})))));
-  expect((await m.change('p1',{type:'sync',revision:1,book:both})).lessons).toEqual([]);
-  const plain=JSON.parse(JSON.stringify(advance(both,{type:'finish',note:'ok'})));
-  await m.change('p2',{type:'sync',revision:0,book:plain});
-  expect((await m.read('p2')).lessons).toEqual([]);
-  const done=JSON.parse(JSON.stringify(advance(both,{type:'finish',note:'ok',adopt:[late]})));
-  const saved=await m.change('p1',{type:'sync',revision:2,book:done});
-  expect(saved.lessons).toMatchObject([{state:'candidate',rule:'lost reaction → reaction holds'}]);
-  expect(await m.recall('p1','reaction')).toEqual([]);
- }finally{await pg.drop()}
+  await m.change('p1',{type:'sync',revision:1,book:both});
+  const before=await formed();
+  expect(before.map(l=>[l.state,l.rule]).sort()).toEqual([['formed','early cut → cut lands'],['formed','lost reaction → reaction holds']]);
+  expect(await m.recall('p1','reaction')).toMatchObject([{rule:'lost reaction → reaction holds',from:['render_proof'],strength:'strong'}]);
+  // Signing off is one more signal, for the same items.
+  await m.change('p1',{type:'sync',revision:2,book:JSON.parse(JSON.stringify(advance(both,{type:'finish',note:'ok'})))});
+  const after=await formed();
+  expect(after.map(l=>l.id).sort()).toEqual(before.map(l=>l.id).sort());
+  expect(after[0].strength).toBeGreaterThan(before[0].strength);
 });
-it.skipIf(!testDatabaseUrl)('adopts only with a passed check of the retest and the final render',async()=>{
- const pg=await freshDatabase();
- try{
-  await pg.stores.accounts.ensure('alice');
-  const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
-  const checks=await evidenceFor(stores,'p1',4);
-  // The fix was confirmed on b, but c is what got signed off.
+database('lets render checks decide how strong a fix is, never whether it may be saved',async(pg,stores)=>{
+  const m=stores.pdMemory(),checks=await evidenceFor(stores,'p1',4);
+  // The fix was confirmed on b, but c is what got signed off. An older client still names the fix.
   const base=[...opening,screen(row(3,'pass','lands'),row(20,'pass','holds')),{type:'attach',print:cut('c',3)},screen(row(9,'pass','all fine'))];
   const adopted=many([...base,{type:'finish',note:'ok',adopt:[early]}]);
-  const refuse=async(book=adopted,revision=0)=>{
-   await expect(m.change('p1',{type:'sync',revision,book})).rejects.toMatchObject({statusCode:400,code:'render_evidence'});
-   expect(await m.read('p1')).toMatchObject({revision,lessons:[]});
-  };
-  await refuse(); // no review record at all
+  expect((await m.change('p1',{type:'sync',revision:0,book:adopted})).revision).toBe(1);
+  const proof=async()=>{await m.consolidate('p1');return (await m.read('p1')).lessons.find(l=>l.rule==='early cut → lands').sources[0].proof};
+  expect(await proof()).toBe(false);
   const b=passed('b',2),c=passed('c',3);
   for(const renders of [[],[b],[c],                               // one of the two is missing
    [b,passed('d',3)],[b,{...c,hash:'d'.repeat(64)}],              // a pass of some other file
@@ -167,65 +167,43 @@ it.skipIf(!testDatabaseUrl)('adopts only with a passed check of the retest and t
    [b,c,{...b,verdict:'unverified'}],[b,c,{...c,verdict:'fail'}], // a later doubt outweighs the pass
    [b,{...c,verdict:'fail'},{...c,verdict:'unverified'}]]){
    await checks(...renders);
-   await refuse();
+   expect(await proof(),JSON.stringify(renders)).toBe(false);
   }
-  // Passing records cannot rescue a client-made edit digest or a revision that was never stored.
   await checks(b,c);
-  const forged=structuredClone(adopted);
-  for(const p of [forged.print,...forged.log.flatMap(x=>x.print?.hash===forged.print.hash?[x.print]:[])])p.edit='f'.repeat(64);
-  await refuse(forged);
-  await checks(b,passed('c',9));
-  const absent=JSON.parse(JSON.stringify(adopted).replaceAll('"timelineRevision":3','"timelineRevision":9'));
-  await refuse(absent);
-  // The cut the finding was made on has to be real as well.
-  await checks(b,c);
-  const before=structuredClone(adopted);
-  before.log.find(x=>x.print?.timelineRevision===1).print.edit='f'.repeat(64);
-  await refuse(before);
-
-  // Signing off without adopting never needs evidence.
-  await checks();
-  const plain=many([...base,{type:'finish',note:'ok'}]);
-  expect(await m.change('p2',{type:'sync',revision:0,book:plain})).toMatchObject({revision:1,lessons:[]});
-  await checks(b,c);
-  expect((await m.change('p1',{type:'sync',revision:0,book:adopted})).lessons).toMatchObject([{state:'candidate',rule:'early cut → lands'}]);
-
-  // Adopted history is not judged again when evidence is gone, and later sign-offs still sync.
-  await checks();
-  expect((await m.change('p1',{type:'sync',revision:1,book:adopted})).revision).toBe(1);
-  const reopened=JSON.parse(JSON.stringify([{type:'return',note:'again'},{type:'submit',plan:fullPlan,note:'v2'}].reduce(advance,adopted)));
-  expect((await m.change('p1',{type:'sync',revision:1,book:reopened})).lessons).toHaveLength(1);
- }finally{await pg.drop()}
+  expect(await proof()).toBe(true);
+  // Proof can be lost again, and the item gets weaker with it.
+  const strong=(await m.read('p1')).lessons[0].strength;
+  await checks(b,c,{...c,verdict:'fail'});
+  expect(await proof()).toBe(false);
+  expect((await m.read('p1')).lessons[0].strength).toBeLessThan(strong);
+  // A client-made digest, a revision that was never stored or an invented baseline proves nothing.
+  const forge=async(project,change)=>{
+   const forged=structuredClone(adopted);change(forged);
+   await (await evidenceFor(stores,project,4))(b,c,passed('c',9));
+   await m.change(project,{type:'sync',revision:0,book:forged});await m.consolidate(project);
+   const own=(await pg.db.query("SELECT s->>'proof' AS proof FROM pd_lessons,jsonb_array_elements(sources) s WHERE account_id='alice' AND s->>'project'=$1",[project])).rows;
+   expect(own.length).toBeGreaterThan(0);
+   expect(own.every(r=>r.proof==='false')).toBe(true);
+  };
+  await forge('p2',x=>{for(const p of [x.print,...x.log.flatMap(l=>l.print?.hash===x.print.hash?[l.print]:[])])p.edit='f'.repeat(64)});
+  await forge('p3',x=>{Object.assign(x,JSON.parse(JSON.stringify(x).replaceAll('"timelineRevision":3','"timelineRevision":9')))});
+  await forge('p4',x=>{x.log.find(l=>l.print?.timelineRevision===1).print.edit='f'.repeat(64)});
 });
-it.skipIf(!testDatabaseUrl)('judges every sign-off of a combined sync by its own renders',async()=>{
- const pg=await freshDatabase();
- try{
-  await pg.stores.accounts.ensure('alice');
-  const stores=pg.stores.forAccount('alice'),m=stores.pdMemory(),checks=await evidenceFor(stores,'p1',4);
-  const round=(x,n,y,k)=>[{type:'submit',plan:fullPlan,note:'plan'},{type:'attach',print:cut(x,n)},screen(row(3,'revise',x+' late')),
-   {type:'attach',print:cut(y,k)},screen(row(3,'pass',y+' lands')),{type:'finish',note:'ok',adopt:[issueKey({id:'full',role:'cut',at:3},cut(x,n))]}];
-  const both=many([...round('a',1,'b',2),{type:'return',note:'again'},...round('c',3,'d',4)]);
-  const sync=change=>m.change('p1',{type:'sync',revision:0,book:both,...change});
-  // The newest print is fine; the first sign-off in the same request is not.
-  for(const first of [[],[passed('b',2,{verdict:'unverified'})],[passed('b',2,{verdict:'fail'})]]){
-   await checks(...first,passed('d',4));
-   await expect(sync()).rejects.toMatchObject({code:'render_evidence'});
-  }
-  await checks(passed('b',2));
-  await expect(sync()).rejects.toMatchObject({code:'render_evidence'});
-  expect(await m.read('p1')).toMatchObject({revision:0,book:null,lessons:[]});
-
-  // The compact append path takes the same check, and saves nothing when refused.
-  const head=many(round('a',1,'b',2));
-  expect((await sync({book:head})).lessons).toHaveLength(1);
-  const tail={compact:true,offset:head.log.length,book:{...both,log:both.log.slice(head.log.length)}};
-  await expect(sync({revision:1,...tail})).rejects.toMatchObject({code:'render_evidence'});
-  expect((await m.read('p1')).revision).toBe(1);
+database('reads fixes of every plan version in one sync',async(pg,stores)=>{
+  const m=stores.pdMemory(),checks=await evidenceFor(stores,'p1',4);
+  const round=(x,n,y,k,was,now)=>[{type:'submit',plan:fullPlan,note:'plan'},{type:'attach',print:cut(x,n)},screen(row(3,'revise',was)),
+   {type:'attach',print:cut(y,k)},screen(row(3,'pass',now)),{type:'finish',note:'ok'}];
+  const both=many([...round('a',1,'b',2,'music drowns the voice','voice is clear'),{type:'return',note:'again'},...round('c',3,'d',4,'reaction cut short','face settles first')]);
   await checks(passed('d',4));
-  expect((await sync({revision:1,...tail})).lessons).toHaveLength(2);
- }finally{await pg.drop()}
+  const head=both.log.slice(0,6);
+  const first=many(round('a',1,'b',2,'music drowns the voice','voice is clear'));
+  await m.change('p1',{type:'sync',revision:0,book:{...first,log:head}});
+  // The compact append path reaches the same result.
+  expect(await m.change('p1',{type:'sync',revision:1,compact:true,offset:6,book:{...both,log:both.log.slice(6)}})).toEqual({ack:true,revision:2});
+  await m.consolidate('p1');
+  expect((await m.read('p1')).lessons.map(l=>[l.rule,l.sources[0].proof])).toEqual([['reaction cut short → face settles first',true],['music drowns the voice → voice is clear',false]]);
 });
-it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence and respects revocation',async()=>{
+it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections and respects revocation',async()=>{
  const pg=await freshDatabase();
  try{
   for(const a of ['alice','bob'])await pg.stores.accounts.ensure(a);
@@ -240,16 +218,18 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
   expect((await m.read('delta')).book).toEqual(next);
   await expect(m.change('delta',delta)).rejects.toMatchObject({statusCode:409});
   const signed=await m.change('delta',{...delta,revision:2,offset:2,book:{...book,log:book.log.slice(2)}});
-  expect(signed.lessons).toHaveLength(1);
-  expect(signed.book).toEqual(book);
+  expect(signed).toEqual({ack:true,revision:3});
+  expect((await m.read('delta')).book).toEqual(book);
   const recall=()=>m.recall('p2','자막');
   let r=await m.change('p1',{type:'sync',book,revision:0});
+  await m.consolidate('p1');r=await m.read('p1');
   const change=async a=>r=await m.change('p1',{...a,revision:r.revision});
   expect(r.lessons[0].evidence).toMatchObject({oldAt:1,at:2,before:3,after:5});
-  expect(await m.recall('p1','crowded')).toEqual([]);
+  expect(await m.recall('p1','crowded')).toHaveLength(1);
+  expect(await m.recall('p2','crowded')).toEqual([]);
   expect((await change({type:'sync',book})).revision).toBe(1);
   await expect(m.change('p1',{revision:0,type:'forget'})).rejects.toMatchObject({statusCode:409});
-  const approve=scope=>change({type:'approve',rule:'자막 강조 '+scope,scope,id:r.lessons.find(x=>x.state!=='superseded').id});
+  const approve=scope=>change({type:'approve',rule:'자막 강조 '+scope,scope,id:r.lessons.find(x=>!x.valid_to).id});
   await approve('project');
   expect(await m.recall('p1','자막')).toHaveLength(1);
   expect(await recall()).toEqual([]);
@@ -286,7 +266,7 @@ it.skipIf(!testDatabaseUrl)('isolates sources, recalls only approved evidence an
     return texts.map(t=>t==='unrelated'?other:vec);
   }})});
   const lookup=text=>knowledge.recallLessons(m,'p2',text);
-  await change({type:'approve',scope:'creator',id:r.lessons.find(x=>x.state==='approved').id,rule:'핵심 대사는 중앙에 자막으로 강조한다'});
+  await change({type:'approve',scope:'creator',id:r.lessons.find(x=>!x.valid_to).id,rule:'핵심 대사는 중앙에 자막으로 강조한다'});
   await change({type:'semantic',enabled:true});
   expect(await lookup(phrase)).toEqual([]);
   expect(requests).toHaveLength(0);
@@ -315,8 +295,9 @@ it.skipIf(!testDatabaseUrl)('suggests skills only from approved, render-proven f
   for(const a of ['alice','bobby'])await pg.stores.accounts.ensure(a);
   const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
   await (await evidenceFor(stores,'p1',2))(passed('b',2));
-  const [candidate]=(await m.change('p1',{type:'sync',revision:0,book})).lessons;
-  expect(await m.adopted('p1')).toEqual([]); // adopted at sign-off, not yet approved as a rule
+  await m.change('p1',{type:'sync',revision:0,book});await m.consolidate('p1');
+  const [candidate]=(await m.read('p1')).lessons;
+  expect(await m.adopted('p1')).toEqual([]); // it formed by itself; the creator has not worded it
   await m.change('p1',{type:'approve',revision:1,id:candidate.id,rule:'Keep one idea per caption',scope:'project'});
   expect(await m.adopted('p1')).toMatchObject([{source:'p1',scope:'project',role:'text',verified:true}]);
   expect(await m.adopted('p2')).toEqual([]);

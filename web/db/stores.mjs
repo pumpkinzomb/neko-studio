@@ -378,6 +378,16 @@ export function createPgStores(db, {now = Date.now,onTimeline,onSources} = {}) {
   const accounts = createAccountStore(db);
   const auth = createPgAuthStore(db, {now});
   const renders = createPgRenderStore(db, {now});
+  const finish = renders.finish;
+  // A finished render says the cut was good enough to export: one of the natural moments to look back.
+  renders.finish = async (grant, id, outcome) => {
+    const result = await finish(grant, id, outcome);
+    if (result?.changed && result.status === 'done') void (async () => {
+      const job = (await db.query('SELECT account_id, project_id FROM render_jobs WHERE id = $1', [id])).rows[0];
+      if (job) await createPdMemory(db, job.account_id).consolidate(job.project_id);
+    })().catch(() => {});
+    return result;
+  };
   return {
     db, accounts, auth, renders,
     forAccount(accountId) {

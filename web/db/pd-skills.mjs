@@ -22,10 +22,14 @@ export function createSkills(db,account){
   async read(id){
    const ids=['',...(id?[id]:[])];
    const {rows}=await db.query('SELECT project_id, revision, rules FROM pd_skill_sets WHERE account_id=$1 AND project_id=ANY($2::text[])',[account,ids]);
-   return Object.fromEntries(ids.map(key=>{
+   const layers=Object.fromEntries(ids.map(key=>{
     const found=rows.find(r=>r.project_id===key);
     return [key?'project':'personal',{revision:found?.revision??0,rules:found?.rules??{}}];
    }));
+   // Learned guidance is a pointer to the memory item, so retiring the item takes it out of the skill.
+   const learned=(await db.query(`SELECT l.skill AS key,l.id,l.rule AS text FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) WHERE l.account_id=$1 AND l.skill IS NOT NULL AND l.valid_to IS NULL AND NOT s.paused
+    AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused) ORDER BY l.strength DESC,l.id`,[account,id??''])).rows;
+   return learned.length?{...layers,learned}:layers;
   },
   async history(id){
    return (await db.query('SELECT revision, history FROM pd_skill_sets WHERE '+where,[account,id])).rows[0]??{revision:0,history:[]};

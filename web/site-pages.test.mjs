@@ -277,10 +277,10 @@ it('MCP copy matches the shipped tool scope',async()=>{
   expect(llms).toContain('build or replace a whole edit in one call');
 });
 
-it('separates project memory from adopted standards and never promises automatic learning',async()=>{
+it('says where standards come from, that nothing needs approval, and never promises to get smarter',async()=>{
   for(const [file,parts] of Object.entries({
-    'ai-video-editor.html':['id="feedback"','실제 제안은 달라질 수 있습니다','이 프로젝트에서','<b>제작 스타일 및 스킬</b>','내 계정 전체','직접 저장하거나 승인한 것','자동으로 학습하거나 모든 대화를 영구히 기억하지는 않습니다'],
-    'en/ai-video-editor.html':['id="feedback"','actual suggestions vary','in this project','<b>Production style &amp; skills</b>','My account','what you saved or approved','does not learn from every video automatically']})){
+    'ai-video-editor.html':['id="feedback"','실제 제안은 달라질 수 있습니다','이 프로젝트에서','<b>제작 스타일 및 스킬</b>','내 계정 전체','작업 결과에서 쌓입니다','따로 승인할 것은 없습니다','언제든 고치거나 지우거나 끌 수 있습니다','모든 대화를 영구히 기억하지는 않습니다'],
+    'en/ai-video-editor.html':['id="feedback"','actual suggestions vary','in this project','<b>Production style &amp; skills</b>','My account','comes from how the work turned out','There is nothing to approve','correct, remove or turn off','not every conversation is remembered forever']})){
     const html=await read(file);
     for(const part of parts)expect(html,file).toContain(part);
   }

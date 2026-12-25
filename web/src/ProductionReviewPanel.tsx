@@ -39,16 +39,10 @@ const problems:Record<LinkProblem,string[]>={
  rejected:['연결 조건이 맞지 않아요. 수정 판정을 받은 편집본은 고친 뒤 새로 내보내야 합니다.','Not accepted. A cut marked for revision must be edited and exported again.'],
  failed:['처리하지 못했어요. 바뀐 것은 없습니다.','Could not complete. Nothing was changed.']
 }
-const proofs:Record<RenderProof|'baseline',string[]>={
- baseline:['처음 지적이 연결 전 출력본에서 나와 수정 전후를 증명할 수 없음 · 비교용','First seen on an unlinked render, so the fix cannot be proven · comparison only'],
+const proofs:Record<RenderProof,string[]>={
  pass:['렌더 대조 통과','Render check passed'],fail:['렌더 대조 불일치 · 비교용','Render check failed · comparison only'],
  unverified:['렌더 대조 미검증 · 비교용','Render check unverified · comparison only'],missing:['렌더 대조 기록 없음 · 비교용','No render check · comparison only'],
  unbound:['서버 편집본과 연결되지 않은 출력본 · 비교용','Render not linked to a server revision · comparison only']
-}
-/** Both the render a fix was retested on and the signed-off one must have passed. The server checks again. */
-export function adoptionProof(renders:RenderCheck[]|undefined,retest:Book['print'],final:Book['print']):RenderProof{
- const states=[renderProof(renders,retest),renderProof(renders,final)]
- return (['fail','unbound','missing','unverified'] as const).find(s=>states.includes(s))??'pass'
 }
 const name=(id:string)=>'neko.review.v1.'+id
 /** Every open moment gets its own row, even when several share one scene. */
@@ -83,7 +77,6 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
  const active=!!raw,current=effectivePhase(book)
  const pendingChecks=useMemo(()=>Array.from(unresolved(book),([issue,x])=>({...x.finding,issue,linked:bound(x.print)})),[book])
  const fixed=useMemo(()=>[...settled(book).values()],[book])
- const [adopt,choose]=useState<string[]>([])
  const account=typeof document!=='undefined'&&!!currentAccount()
  // null: asked, and the server has no saved cut or cannot check renders.
  const [server,serve]=useState<LinkView|null>(),[file,pickFile]=useState(''),[synced,resync]=useState(0)
@@ -101,20 +94,6 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
   load();window.addEventListener('focus',load);window.addEventListener('studio-timeline-change',changed)
   return()=>{asked.current++;window.removeEventListener('focus',load);window.removeEventListener('studio-timeline-change',changed)}
  },[id,book,active,account,exported])
- const proofOf=(c:(typeof fixed)[number],list=renders)=>{
-  const state=adoptionProof(list,c.print,book.print)
-  return state!=='unbound'&&!proven(c)?'baseline':state
- }
- // A check may have changed since the box was ticked, so look again before signing.
- async function signOff(){
-  if(adopt.length){
-   wait(true)
-   const latest=await readRenders();wait(false)
-   const lost=adopt.filter(k=>{const c=fixed.find(x=>x.key===k);return !c||proofOf(c,latest)!=='pass'})
-   if(lost.length){choose(adopt.filter(k=>!lost.includes(k)));fail(t('렌더 대조가 통과되지 않은 개선은 채택에서 뺐어요. 확인 후 다시 승인하세요.','Fixes without a passed render check were unticked. Check and sign off again.'));return}
-  }
-  save({type:'finish',note,...(adopt.length?{adopt}:{})})
- }
  useEffect(()=>{
   try{
    if(localStorage.getItem(key)===raw&&(note||touched||JSON.stringify(plan)!==JSON.stringify(book.plan))){
@@ -127,7 +106,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
    try{
     if(localStorage.getItem(key)!==raw){fail(t('다른 창에서 변경됨 · 다시 열어주세요','Changed in another tab. Reopen first.'));return false}
     const next=advance(book,action),json=JSON.stringify(next)
-    localStorage.setItem(key,json);localStorage.removeItem(work);touch(false);choose([]);store(json);set(next);say('');fail('');return true
+    localStorage.setItem(key,json);localStorage.removeItem(work);touch(false);store(json);set(next);say('');fail('');return true
    }catch{fail(t('빈 항목·시간·저장 공간을 확인하세요.','Check required fields, timing and storage.'));return false}
  }
  useEffect(()=>{
@@ -171,7 +150,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
    if(localStorage.getItem(key)!==raw)return fail(t('다른 창에서 변경됨 · 다시 열어주세요','Changed in another tab. Reopen first.'))
    const json=JSON.stringify(result.book)
    localStorage.setItem(key,json);localStorage.removeItem(work);localStorage.setItem('neko.review.sync.'+id,'on')
-   touch(false);choose([]);say('');record(blank);store(json);set(result.book);open(false)
+   touch(false);say('');record(blank);store(json);set(result.book);open(false)
    find(openRows(result.book,result.book.print!.seconds));preview(exportUrl(id,file));resync(n=>n+1);pickFile('')
   }catch{fail(t('빈 항목·시간·저장 공간을 확인하세요.','Check required fields, timing and storage.'))}finally{wait(false)}
  }
@@ -184,7 +163,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
  const linked=bound(book.print)
  const fileOf=(print:Book['print'])=>server?.exports.find(e=>e.hash===print?.hash)?.name
  const unlinkedChecks=pendingChecks.filter(f=>!f.linked)
- // Every linked render an adoption would rest on, so each can be checked from here.
+ // Every linked render behind a fix, so each can be checked from here.
  const evidencePrints=[...new Map([book.print,...(current==='verified'?fixed.map(c=>c.print):[])].filter(bound).map(p=>[p!.hash,p!])).values()]
  const patch=(i:number,p:Partial<Finding>)=>{touch(true);find(rows.map((r,j)=>i===j?{...r,...p}:r))}
  const put=(i:number,p:Partial<Brief['scenes'][number]>)=>update({...plan,scenes:plan.scenes.map((s,j)=>i===j?{...s,...p}:s)})
@@ -258,11 +237,7 @@ export function ProductionReview({id,title,production,ko,edit,onDraft,exported}:
  {editing?<button onClick={()=>{if(save({type:'submit',plan,note}))open(false)}}>{t('기획 저장','Save plan')}</button>:<>
  {current==='review'&&<button onClick={()=>save({type:'approve',note})}>{t('이 기획 승인','Approve this plan')}</button>}
  {can&&current==='screening'&&url&&!stale&&<button disabled={rows.some(r=>r.verdict==='pass')&&Object.values(evidence).some(v=>!v.trim())} onClick={()=>save({type:'review',findings:rows,note,...(rows.some(r=>r.verdict==='pass')?{evidence}:{})})}>{t('시사 판정 기록','Record review')}</button>}
- {current==='verified'&&!stale&&fixed.length>0&&<fieldset><legend>{t('경험 후보로 채택할 개선 (선택)','Improvements to adopt as lessons (optional)')}</legend>
- <small>{t('처음 지적된 출력본이 서버에 연결되어 있고, 재검한 출력본과 최종 출력본이 모두 실제 렌더 대조를 통과한 개선만 고를 수 있어요. 나머지는 비교 기록으로 남고, 최종 승인은 그대로 할 수 있습니다. 채택한 후보도 PD 기억에서 따로 승인해야 쓰입니다.','Only fixes first seen on a linked render, whose retest and final renders both passed the rendered file check, can be picked. The rest stay as comparison history and do not block sign-off. Adopted candidates still need approval in PD memory.')}</small>
- <button type="button" disabled={busy} onClick={()=>void readRenders()}>{t('렌더 대조 상태 다시 확인','Refresh render checks')}</button>
- {fixed.map(c=>{const proof=proofOf(c);return <label key={c.key}><input type="checkbox" disabled={busy||proof!=='pass'} checked={proof==='pass'&&adopt.includes(c.key)} onChange={e=>choose(e.target.checked?[...adopt,c.key]:adopt.filter(k=>k!==c.key))}/>{c.before.finding.at.toFixed(2)}s {c.before.finding.note} → {c.finding.at.toFixed(2)}s {c.finding.note}<small>{renders?proofs[proof][ko?0:1]:'…'}</small></label>})}</fieldset>}
- {current==='verified'&&!stale&&<button disabled={busy} onClick={()=>void signOff()}>{t('최종 승인','Sign off')}</button>}
+ {current==='verified'&&!stale&&<button disabled={busy} onClick={()=>save({type:'finish',note})}>{t('최종 승인','Sign off')}</button>}
  <button disabled={busy} onClick={()=>{if(save({type:'return',note})){open(true);find([]);preview('')}}}>{t('기획 수정으로 되돌리기','Reopen planning')}</button></>}
  {onDraft&&!stale&&!editing&&book.log.at(-1)?.findings?.map((f,i)=>{
    const text=revisionDraft(book,digest,f.id,ko,i)

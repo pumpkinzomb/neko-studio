@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -191,7 +191,6 @@ describe.skipIf(!testDatabaseUrl)('project knowledge in PostgreSQL', () => {
     expect(toolResults).toContain('first shot');
     expect(toolResults).toContain('brief.txt');
     // The new turn is indexed after the reply.
-    await new Promise((r) => setTimeout(r, 200));
-    expect((await stores.knowledge().conversationIndex('p1')).indexedUpto).toBe(turn.messages[1].id);
+    await vi.waitFor(async () => expect((await stores.knowledge().conversationIndex('p1')).indexedUpto).toBe(turn.messages[1].id), {timeout: 10_000, interval: 50});
   });
 });

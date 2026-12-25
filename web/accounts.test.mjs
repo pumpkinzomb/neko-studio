@@ -174,7 +174,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(200);
     expect((await B('/api/studio-edits','PUT',snapshot)).status).toBe(404);
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(409);
-    // Through HTTP and the worker channel: a candidate needs a passed check of this very render.
+    // Through HTTP and the worker channel: a fix is proven only by a passed check of this very render.
     const alice=pg.stores.forAccount('alice'),output={fps:30,resolution:1080,quality:'high'};
     const saved=(await alice.edits('timeline').read(id)).revision,draftAt=n=>({version:1,heading:'r'+n,clips:[]});
     for(const n of [1,2])await alice.edits('timeline').save(id,saved+n-1,draftAt(n));
@@ -186,16 +186,17 @@ it('separates accounts, provider settings, media, edits and project access via H
     const signed0={phase:'complete',version:1,plan,print:print('b',2),log:[at({phase:'review',plan}),at({phase:'screening',print:print('a',1)}),
       at({phase:'revise',findings:[row('revise','late')],evidence}),at({phase:'screening',print:print('b',2)}),
       at({phase:'verified',findings:[row('pass','lands')],evidence}),at({phase:'complete',adopt:[JSON.stringify(['full','cut',1000,'a'.repeat(12)])]})]};
-    const sync=()=>A(memory,'POST',{type:'sync',revision:1,book:signed0});
+    // Saved whatever the checks say; they only decide how much the memory it leaves is worth.
+    expect((await A(memory,'POST',{type:'sync',revision:1,book:signed0})).status).toBe(200);
     const check={id:'r-000000000000',hash:'b'.repeat(64),revision:saved+2,identity:'attached_print',channels:{}};
-    for(const [n,renders] of [[],[{...check,verdict:'unverified'}],[{...check,verdict:'fail'}]].entries()){
-      await alice.edits('review').save(id,n,{variants:[],viewers:[],renders});
-      const refused=await sync();
-      expect([refused.status,refused.json().code]).toEqual([400,'render_evidence']);
+    const learned=async()=>{await alice.pdMemory().consolidate(id);return (await A(memory)).json().lessons.find(l=>l.rule==='late → lands')};
+    expect(await learned()).toBeUndefined(); // memory is paused for this project
+    expect((await A(memory,'POST',{type:'settings',channel:'series',paused:false,revision:2})).status).toBe(200);
+    for(const [n,verdict] of [undefined,'unverified','fail','pass'].entries()){
+      await alice.edits('review').save(id,n,{variants:[],viewers:[],renders:verdict?[{...check,verdict}]:[]});
+      expect(await learned()).toMatchObject({state:'formed',sources:[{kind:'pair',proof:verdict==='pass'}]});
     }
-    expect((await A(memory)).json()).toMatchObject({revision:1,lessons:[]});
-    await alice.edits('review').save(id,3,{variants:[],viewers:[],renders:[{...check,verdict:'pass'}]});
-    expect((await sync()).json()).toMatchObject({revision:2,lessons:[{state:'candidate',rule:'late → lands'}]});
+    expect((await B(memory)).status).toBe(404);
     expect((await A('/auth/logout','POST')).status).toBe(303);
     expect((await A('/api/config')).status).toBe(401);
     expect((await call('alice','/auth/login','','POST','name=alice&password='+randomUUID())).status).toBe(401);

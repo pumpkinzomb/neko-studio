@@ -1,6 +1,5 @@
 import {expect,it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {adoptionProof} from './ProductionReviewPanel';
 import {SceneStrip} from './EditAlternatives';
 import {scenePlan,sceneTones,type Comparison,type RenderCheck} from './alternativeState';
 
@@ -24,16 +23,4 @@ it('names the state of each scene in text, not colour alone',()=>{
 });
 it('locks a quick alternative to its own scene',()=>{
  expect(scenePlan(3,'b','clip_trim',1.25)).toEqual({revision:3,only_clips:['b'],steps:[{id:'edit',operation:'clip_trim',clip_id:'b',duration_ms:1250}]});
-});
-it('offers adoption only when both the retest and the final render passed',()=>{
- const output={fps:30,resolution:1080,quality:'high'} as const;
- const print=(x:string,n?:number)=>({hash:x.repeat(64),edit:x,name:'',seconds:1,...(n?{timelineRevision:n,output}:{})}) as Parameters<typeof adoptionProof>[1];
- const pass=(x:string,n:number,over={})=>check({hash:x.repeat(64),revision:n,verdict:'pass',identity:'attached_print',...over});
- const a=print('a',1),b=print('b',2);
- expect(adoptionProof([pass('a',1),pass('b',2)],a,b)).toBe('pass');
- expect(adoptionProof(undefined,a,b)).toBe('missing');
- expect(adoptionProof([pass('b',2)],a,b)).toBe('missing');
- expect(adoptionProof([pass('a',1),pass('b',2),pass('b',2,{verdict:'unverified'})],a,b)).toBe('unverified');
- expect(adoptionProof([pass('a',1,{verdict:'fail'}),pass('b',2)],a,b)).toBe('fail');
- expect(adoptionProof([pass('a',1)],a,print('b'))).toBe('unbound');
 });

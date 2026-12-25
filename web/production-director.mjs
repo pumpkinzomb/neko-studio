@@ -68,12 +68,15 @@ export function strategy(intent='',requested,context='',clips=[],start){
   ...(start?{starting_point:start}:{}),method:methods[start]??methods.footage};
 }
 
-export function relevantLessons(lessons,plan){
- return lessons.filter(l=>{
-   const tags=[...String(l.rule??'').matchAll(/\[genre:([a-z-]+)\]/gi)].map(m=>m[1].toLowerCase());
-   const scope=tags.length?tags:detect(l.rule??'');
-   return !scope.length||scope.includes('all')||scope.some(k=>plan.modes.includes(k));
- });
+/** Which genres a rule names in its own words. [] = any. Items carry `genres` once Studio knows the job. */
+export function ruleGenres(rule){
+ const tags=[...String(rule??'').matchAll(/\[genre:([a-z-]+)\]/gi)].map(m=>m[1].toLowerCase());
+ return tags.includes('all')?[]:tags.length?[...new Set(tags)]:detect(rule??'');
+}
+export const inGenre=(l,modes)=>{const scope=l.genres??ruleGenres(l.rule);return !scope.length||scope.some(k=>modes.includes(k))};
+/** job: genres already known for this project, so a short follow-up keeps them. */
+export function relevantLessons(lessons,plan,job=[]){
+ return lessons.filter(l=>inGenre(l,[...plan.modes,...job]));
 }
 
 export function composeSkills(layers,args,plan){

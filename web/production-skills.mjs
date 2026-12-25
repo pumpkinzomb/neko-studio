@@ -1,5 +1,6 @@
 import {skillAllowed} from './pd-specialists.mjs';
 import {genreSkills} from './genre-skills.mjs';
+import {createHash} from 'node:crypto';
 // Declarative editorial advice only. No scripts, providers, or privileged actions.
 const skill=(name,role,triggers,when,steps,check,tools)=>({name,role,triggers,when,steps,check,tools,version:1});
 export const core={
@@ -46,8 +47,17 @@ export function catalog(layers){
  const entries={...core};
  for(const [id,r] of Object.entries({...personal,...project}))if(id.startsWith('custom-'))entries[id]={version:1,name:r.name,role:r.role,triggers:r.triggers};
  return Object.entries(entries).map(([id,s])=>({...s,id,version:({analysis:5,dialogue:3,planning:3,cuts:2,screening:4})[id]??s.version,enabled:project[id]?.enabled??personal[id]?.enabled??true,
-   personal:personal[id]?.guidance||undefined,project:project[id]?.guidance||undefined}));
+   personal:personal[id]?.guidance||undefined,project:project[id]?.guidance||undefined,...learnedFor(layers,id,[personal[id]?.guidance,project[id]?.guidance])}))
+  .map(s=>({...s,hash:skillHash(s)}));
 }
+const flat=s=>String(s??'').normalize('NFC').replace(/\[genre:[a-z-]+\]/gi,'').trim().replace(/\s+/g,' ');
+/** Small additions from memory, each with the id of its item. What the creator wrote already is not repeated. */
+function learnedFor(layers,id,written){
+ const rows=(layers.learned??[]).filter(l=>l.key===id&&!written.some(w=>flat(w).includes(flat(l.text)))).slice(0,3).map(l=>({id:l.id,text:flat(l.text)}));
+ return rows.length?{learned:rows}:{};
+}
+/** Changes with the built-in text, the creator's guidance or a learned addition, so a result can be tied to what was read. */
+export const skillHash=({steps,check,when,personal,project,learned})=>createHash('sha256').update(JSON.stringify([steps,check,when,personal??'',project??'',learned??[]])).digest('hex').slice(0,12);
 export function resolve(layers,{role='pd',intent='',ids=[]}={}){
  const query=intent.toLowerCase();
  const ranked=catalog(layers).filter(s=>s.enabled&&skillAllowed(role,s))

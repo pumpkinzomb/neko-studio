@@ -7,8 +7,8 @@ export async function getSessions() {
   return request<{activeSessionId: string; sessions: SessionSummary[]}>('/api/sessions');
 }
 
-export async function deleteSession(sessionId: string) {
-  return request<{activeSessionId: string; sessions: SessionSummary[]}>(`/api/sessions?session=${encodeURIComponent(sessionId)}`, {method: 'DELETE'});
+export async function deleteSession(sessionId: string, forget = false) {
+  return request<{activeSessionId: string; sessions: SessionSummary[]}>(`/api/sessions?session=${encodeURIComponent(sessionId)}${forget ? '&forget=1' : ''}`, {method: 'DELETE'});
 }
 
 export async function getAgentConfig() {
