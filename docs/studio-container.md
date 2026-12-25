@@ -10,6 +10,8 @@ Validate with `docker compose config --quiet`. When explicitly ready to build,
 use `docker compose build studio`. Before rollout, smoke test login, two independent
 accounts, subtitle rendering, a new project, restart and restore on the target architecture.
 The image uses Node 24, Python 3.12, the committed dependency locks, FFmpeg and Noto CJK.
+It holds only what account mode runs: no uv, faiss (the local agent's novel planner), browser packages, or 3D
+drivers. A new server-side npm package must be added to `web/server-modules.mjs`; a test checks the list.
 Apple Vision is unavailable on Linux. The health endpoint is a liveness check, not
 a provider or render probe.
 
