@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {fitSkills,foreign,memoryQuery,outcomeOf,readNotes,sameAdvice,spoken,strengthOf,tidyRule} from '../memory-core.mjs';
+import {fitSkills,foreign,memoryQuery,outcomeOf,readNotes,sameAdvice,sameHidden,spoken,strengthOf,tidyRule} from '../memory-core.mjs';
 import {catalog} from '../production-skills.mjs';
 import {composeSkills,honour,strategy} from '../production-director.mjs';
 import {continuityBrief} from '../continuity.mjs';
@@ -45,6 +45,14 @@ it('reads what became of an edit from the parts it changed',()=>{
  expect(outcomeOf(before,after,cut(c('a'),c('b',2)))).toBe('reversed');
  expect(outcomeOf(before,after,cut(c('a',1.1),c('b')))).toBe('redone');
  expect(outcomeOf(before,before,after)).toBe(null);
+ // Another cut in its place, also when its clips are numbered alike, is no verdict.
+ const from=(n,path,at=0)=>cut(...Array.from({length:n},(_,i)=>({id:'c'+i,path,startMs:at+i*1000,durationMs:1000,cues:[]})));
+ for(const n of [4,5,23]){
+  expect(outcomeOf(before,from(n,'a.mp4'),from(n,'b.mp4'))).toBe('replaced');
+  expect(outcomeOf(before,from(n,'a.mp4'),from(n,'a.mp4',90_000))).toBe('replaced');
+  expect(outcomeOf(before,from(n,'a.mp4'),before)).toBe('reversed');
+  expect(outcomeOf(before,from(n,'a.mp4'),from(n+1,'a.mp4'))).toBe('kept');
+ }
 });
 it('searches "go ahead" as the proposal it accepts and a short follow-up as what came before',()=>{
  expect(memoryQuery({request:'go ahead',proposal:'Hold the reaction. Lower the music.',earlier:'x'}).map(p=>p.text)).toEqual(['go ahead','Hold the reaction.','Lower the music.']);
@@ -88,4 +96,10 @@ it('keeps a continuity brief inside its budget and still names the idea, the sta
   expect(brief.next.length&&brief.decisions.length).toBeTruthy();
   if(role)expect(brief.decisions[0].role).toBe('editor');
  }
+});
+it('recognises a sentence with a line of the film left out, and not the opposite of it',()=>{
+ const whole='말하지 말라고 했어 자막은 항상 크게 해줘',part='… 자막은 항상 크게 해줘';
+ expect(sameHidden(part,whole)).toBe(true);expect(sameHidden(whole,part)).toBe(true);
+ for(const other of ['자막은 항상 크게 해줘 라고 하지 마','자막은 가끔 크게 해줘',part])expect(sameHidden(part,other),other).toBe(false);
+ expect(sameHidden('… 크게 해','이 줄은 크게 해')).toBe(false);
 });

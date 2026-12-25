@@ -33,6 +33,9 @@ export const genres={
  animation:genre('애니메이션',/애니메이션|애니(?!멀|메이션)|\banime\b|\banimat(?:ion|ed)\b/iu,
   'camera layout sound cuts','Design silhouettes, key poses, anticipation and holds first. Fix the model sheet, line, palette and how the world moves. Style rules beat photographic realism.',
   'Check the acting at pose level, arcs, spacing, contact and drift from the model sheet. A still that looks finished is not a moving shot.'),
+ tension:genre('공포 · 긴장',/공포|호러|긴장감|스릴러|서스펜스|\bhorror\b|\bsuspense\b|\bthriller\b|\bcreepy\b|\bscary\b/iu,
+  'sound cuts reaction camera','Say what the viewer is afraid of before it can happen, and keep that setup even when it is slow. Let quiet grow: hold the look, the breath and the empty corridor longer than feels safe, and keep long stretches without speech (mark them with timeline_edit silence). Cut late into a scare, not on it; leave the first second of the reaction whole. A joke or a laugh works as relief after a peak, not during the build.',
+  'Where does the dread start, peak and let go? Play the thirty seconds before each scare at 1×: a shortened pause, a caption that names the danger or music that arrives early gives it away. Vary the peaks; the same scare twice is a pattern. Check that quiet game sound was not cut or levelled away.'),
  wordless:genre('무대사 · 비언어',/무대사|대사\s*(?:가\s*)?없|말\s*없이|무언극|비언어|dialogue-free|no dialogue|wordless|without (?:words|dialogue)|silent film/iu,
   'camera sound layout cuts','Give every turn a visible or audible cause: a look, an object, a distance, a change of light, a sound that stops. Let the viewer infer; plant objects before they matter.',
   'Watch once without sound and once without picture. Name the beat where the story is lost. Do not repair it with captions before trying action, framing or sound.')

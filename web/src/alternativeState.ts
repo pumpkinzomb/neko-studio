@@ -9,7 +9,12 @@ type Channel={status:string;reason?:string;checked?:number;total?:number;matched
 export type RenderCheck={id:string;hash?:string;name:string;revision?:number;variant_id?:string;verdict:RenderState;identity:string;current:boolean;createdAt:string;
  channels:Record<'duration'|'frames'|'captions'|'audio',Channel>;scenes:{clip:string;mismatch:string[];unverified:string[]}[]};
 export type ViewerNote={id:string;revision:number;basis:string;isolation:string;observations:number;current:boolean;comparison:{status:'matched'|'differs'|'unverified';outdated:boolean}|null};
-export type Comparison={revision:number;review_revision:number;variants:Alternative[];pairs:{a:string;b:string;duration_delta_ms:number;differences:{clip:string;fields:string[]}[]}[];
+/** The name to show. The edit somebody had before opening another cut is kept under an automatic name. */
+export const cutName=(label:string,ko:boolean)=>{const auto=/^Cut at r(\d+)( \d+)?$/.exec(label);return auto?(ko?'편집하던 편집본':'Earlier edit')+' · r'+auto[1]+(auto[2]??''):label};
+export type KeptCut={id:string;label:string;revision:number;current?:boolean;note?:string;createdAt:string};
+type CutNumbers={totalMs:number;clips:number;beats:{atMs:number;label:string}[];captions:{cues:number;needs_check:number;noted?:number}};
+export type CutComparison={a:CutNumbers;b:CutNumbers;footage:{shared_ms:number;only_a_ms:number;only_b_ms:number}};
+export type Comparison={cuts:KeptCut[];revision:number;review_revision:number;variants:Alternative[];pairs:{a:string;b:string;duration_delta_ms:number;differences:{clip:string;fields:string[]}[]}[];
  renders:RenderCheck[];viewers:ViewerNote[];intent:{scenes:number}|null;available:{render_check:boolean}};
 
 /** What each scene of the current cut needs attention for. The strongest reason wins; no mark means nothing is known. */

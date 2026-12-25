@@ -1,4 +1,5 @@
 import {checkTimeline} from './timeline.mjs';
+import {openedAt,saveOpen} from './open-version.mjs';
 // Edit store snapshots may be up to 8 MiB (edit-store.mjs EDIT_STORE_MAX_BYTES), plus the request envelope.
 const TIMELINE_BODY_LIMIT=8*1024*1024+65536;
 import {lstat,realpath} from 'node:fs/promises';
@@ -34,15 +35,18 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
     const id=get?url.searchParams.get('session'):body?.session;
     if(typeof id!=='string'||!/^[A-Za-z0-9][\w-]{0,95}$/.test(id)||!await exists(id))return fail(404,'project');
     if(!review){
-      if(!get&&(!Number.isSafeInteger(body.revision)||body.revision<0||(!timeline&&!validSnapshot(body.data))))return fail(400,'snapshot');
+      if(!get&&(!Number.isSafeInteger(body.revision)||body.revision<0||(timeline?body.base!==undefined&&(!Number.isSafeInteger(body.base)||body.base<0):!validSnapshot(body.data))))return fail(400,'snapshot');
       try{
         if(timeline){
           if(!get){try{checkTimeline(body.data)}catch{return fail(400,'timeline')}}
           const timelineDb=stores.edits('timeline');
           res.setHeader?.('Cache-Control','no-store');
           if(get&&url.searchParams.has('versionOnly')&&timelineDb.version)return send(res,200,{revision:await timelineDb.version(id)});
-          const entry=await (get?timelineDb.read(id):timelineDb.save(id,body.revision,body.data));
-          return send(res,200,get&&url.searchParams.has('versionOnly')?{revision:entry.revision}:entry);
+          if(!get)return send(res,200,await saveOpen(stores,id,body.revision,body.data,body.base));
+          const entry=await timelineDb.read(id);
+          if(url.searchParams.has('versionOnly'))return send(res,200,{revision:entry.revision});
+          // Since when the timeline holds this cut, so a browser knows whether its draft is from before that.
+          return send(res,200,{...entry,opened_at:openedAt((await stores.edits('review').read(id)).data)});
         }
         const db=stores.edits('snapshot');
         const result=await (get?db.read(id):db.save(id,body.revision,body.data));

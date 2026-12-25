@@ -165,7 +165,10 @@ export NEKO_DATABASE_URL=postgres://neko:local-only@127.0.0.1:55432/neko_studio
 `compose.yaml` starts the same database next to the container preview. Migrations in
 `web/db/migrations/` run when the account server starts, under an advisory lock; run them by
 hand with `node web/db/database.mjs migrate` (or `status`). Migrations are forward-only, so keep
-each one backwards compatible with the release before it.
+each one backwards compatible with the release before it. A server refuses to start on a database
+whose `schema_migrations` is ahead of it, so a migration that only adds something the previous
+release never reads begins with `-- additive:`. It is recorded in `schema_additions` instead, and
+the previous release still starts.
 
 Only the account server holds database credentials. Project workers reach their own account's
 rows over the fork IPC channel (`worker-stores.mjs`); the account server binds every call to the

@@ -1,3 +1,5 @@
+import {shownClips} from './draftSync';
+import {watchTimeline} from './timelinePull';
 import {useContext} from 'react';
 import {AssetUse} from './assetUse';
 import CutTimeline from './cut/CutTimeline';
@@ -48,13 +50,14 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   const seed=files.find(f=>f.path==='production/manual-edit.json')?.url;
   useEffect(()=>{
     if(editing)return;
-    let ignore=false;
-    (async()=>{
-      const raw=localStorage.getItem('neko.manual.v1.'+projectId);
-      const data=raw?JSON.parse(raw):seed?await fetch(seed).then(r=>r.json()):null;
-      if(!ignore)bind(Array.isArray(data?.clips)?data.clips:[]);
-    })().catch(()=>{if(!ignore)bind([])});
-    return()=>{ignore=true};
+    let turn=0;
+    const read=()=>{
+      const now=++turn;
+      void shownClips(projectId,seed).catch(()=>[]).then(clips=>{if(now===turn)bind(clips)});
+    };
+    read();
+    const stop=watchTimeline(projectId,()=>0,read);
+    return()=>{turn=-1;stop()};
   },[editing,seed,projectId]);
   function selectShot(shot:string,fromGraph=false){
     select(shot);

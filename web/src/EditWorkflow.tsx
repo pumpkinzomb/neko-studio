@@ -8,7 +8,7 @@ import type {Clip} from './manualModel';
 import {EditAlternatives} from './EditAlternatives';
 import './editWorkflow.css';
 
-export function EditWorkflow({owner,clips,index,ko,pick,files,live}:{files:Artifact[];live?:Live;owner:string;clips:Clip[];index:number;ko:boolean;pick:(i:number)=>void}){
+export function EditWorkflow({owner,clips,index,ko,pick,files,live,said}:{said?:string;files:Artifact[];live?:Live;owner:string;clips:Clip[];index:number;ko:boolean;pick:(i:number)=>void}){
  const [versions,set]=useState<unknown[]>(),[failed,fail]=useState(false);
  const [focus,choose]=useState('');
  const [retry,reload]=useState(0);
@@ -83,6 +83,6 @@ export function EditWorkflow({owner,clips,index,ko,pick,files,live}:{files:Artif
    {matches.map(n=><button key={n.id} aria-pressed={active.id===n.clipId} onClick={()=>pick(n.index!)}>
     <small>#{n.index!+1} · {(n.at!/1000).toFixed(2)}s</small><span>{clips[n.index!].name}</span>
    </button>)}
-   <EditAlternatives owner={owner} clips={clips} index={clips.indexOf(active)} files={files} ko={ko} pick={pick}/>
+   <EditAlternatives owner={owner} clips={clips} index={clips.indexOf(active)} files={files} ko={ko} pick={pick} said={said}/>
  </div>;
 }

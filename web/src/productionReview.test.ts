@@ -57,3 +57,25 @@ it('separates missing evidence from fixes and ignores passes',()=>{
   else {expect(draft).toContain('확인 질문');expect(draft).not.toContain('수정안 A')}
  }
 })
+it('keeps a needed change open when the same film comes back under a new plan or after a return to draft',()=>{
+ const rejected=advance(screening,{type:'review',note:'cut',findings:[{...finding,role:'cut',verdict:'revise'}]})
+ const replanned=advance(rejected,{type:'submit',plan:{...plan,scenes:[{...plan.scenes[0],id:'other'}]},note:'new plan'})
+ const returned=advance(rejected,{type:'return',note:'rethink'})
+ for(const [book,id] of [[replanned,'other'],[returned,'a']] as const){
+  const same=advance(advance(book,{type:'attach',print}),{type:'review',note:'fine now',findings:[{...finding,id}]})
+  expect(same.phase).toBe('screening')
+  expect(()=>advance(same,{type:'finish',note:'done'})).toThrow()
+  // Another cut is judged on its own.
+  const next=advance(advance(book,{type:'attach',print:{...print,hash:'b'.repeat(64),edit:'second'}}),{type:'review',note:'ok',findings:[{...finding,id}]})
+  expect(next.phase).toBe('verified')
+ }
+})
+it('brings a finding back with the cut it was made on, also after another cut passed',()=>{
+ const seen=(b:ReturnType<typeof begin>,id='a')=>advance(b,{type:'review',note:'ok',findings:[{...finding,id,role:'cut'}]})
+ const rejected=advance(screening,{type:'review',note:'cut',findings:[{...finding,role:'cut',verdict:'revise'}]}),other={...print,hash:'b'.repeat(64),edit:'second'}
+ const fixed=seen(advance(rejected,{type:'attach',print:other}))
+ expect(fixed.phase).toBe('verified')
+ expect(seen(advance(fixed,{type:'attach',print})).phase).toBe('screening')
+ // The change made after that settles it again.
+ expect(seen(advance(seen(advance(fixed,{type:'attach',print})),{type:'attach',print:other})).phase).toBe('verified')
+})

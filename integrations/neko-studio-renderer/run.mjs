@@ -175,7 +175,7 @@ export async function runJob(job, api, ctx) {
     progress = {stage: 'done', done: total, total};
     const saved = path.join(projectDir, filename);
     // Without a record the file is still fine; it only has to be picked by hand later.
-    await ctx.recordExport?.({project: job.projectId, revision: job.recipe.timelineRevision, partial: job.recipe.job.look?.renderRange !== undefined,
+    await ctx.recordExport?.({project: job.projectId, revision: job.recipe.timelineRevision, captions: job.recipe.captions, partial: job.recipe.job.look?.renderRange !== undefined,
       preview: job.recipe.job.preview === true, format: job.label ?? '', file: saved, contentId})?.catch((e) => log('no revision record: ' + e.message));
     let play = null;
     try { play = await ctx.results?.add(saved); } catch (e) { log('no play link: ' + e.message); }

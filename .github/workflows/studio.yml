@@ -72,14 +72,14 @@ jobs:
           pipx install uv==0.9.18
           UV_PYTHON_DOWNLOADS=never "$(command -v uv)" sync --frozen --no-dev --no-install-project --python python3.12
           .venv/bin/python -c "import cv2; from agent_runtime import studio_board; import agents.camera_image_generator"
-          .venv/bin/python -m unittest tests/test_studio_board.py tests/test_export_review.py tests/test_render_compare.py tests/test_dialogue_review.py tests/test_media_evidence.py tests/test_reference_match.py
+          .venv/bin/python -m unittest tests/test_studio_board.py tests/test_export_review.py tests/test_render_compare.py tests/test_dialogue_review.py tests/test_media_evidence.py tests/test_reference_match.py tests/test_caption_pass.py
       - working-directory: web
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/tsc --noEmit
-          ./node_modules/.bin/vitest run --testTimeout=30000 --hookTimeout=30000 editor-example/ video-core.test.mjs video-benchmark.test.mjs edit-review.test.mjs render-origin.test.mjs web-link.test.mjs edit-workflow.test.mjs source-intelligence.test.mjs production-progress.test.mjs src/ test/roundtrip.test.mjs editorial-review.test.mjs production-director.test.mjs pd-collaboration.test.mjs accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs static-assets.test.mjs compress.test.mjs server-modules.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs pd-workflow.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
+          ./node_modules/.bin/vitest run --testTimeout=30000 --hookTimeout=30000 editor-example/ video-core.test.mjs video-benchmark.test.mjs edit-review.test.mjs edit-help.test.mjs draft-versions.test.mjs render-origin.test.mjs web-link.test.mjs edit-workflow.test.mjs source-intelligence.test.mjs production-progress.test.mjs src/ test/roundtrip.test.mjs editorial-review.test.mjs production-director.test.mjs pd-collaboration.test.mjs accounts.test.mjs google-entry.test.mjs social-login.test.mjs pd-usage.test.mjs funding.test.mjs config-store.test.mjs director.test.mjs edit-store.test.mjs static-assets.test.mjs compress.test.mjs server-modules.test.mjs studio-mcp.test.mjs oauth.test.mjs pd-chat.test.mjs pd-workflow.test.mjs publishing/ cut-route.test.mjs render-jobs.test.mjs db/ session-store.test.mjs knowledge.test.mjs production-projects.test.mjs production-storyboard.test.mjs site-pages.test.mjs scripts/indexnow.test.mjs scripts/search-release.test.mjs media-origin.test.mjs settings-summary.test.mjs
       # Only a reminder: the image build below takes new pictures itself, or fails. Committing them keeps later builds quick.
       - name: Are the editor pictures on the signed-out home current?
         if: ${{ !cancelled() }}
@@ -89,7 +89,7 @@ jobs:
         working-directory: integrations/neko-studio-mcp-bridge
         env:
           NEKO_TEST_DATABASE_URL: postgres://neko:ci-only@127.0.0.1:5432/neko_studio
-        run: node --test test/bridge.test.mjs test/local-review.test.mjs test/local-source.test.mjs test/local-media.test.mjs
+        run: node --test test/bridge.test.mjs test/local-review.test.mjs test/local-source.test.mjs test/local-captions.test.mjs test/local-media.test.mjs
       - name: Neko Studio renderer
         working-directory: integrations/neko-studio-renderer
         env:

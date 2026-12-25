@@ -29,7 +29,7 @@ import time
 
 from .safe_input import SAFE_INPUT
 
-VERSION = 4
+VERSION = 5
 WINDOW = 300_000  # ms per call with every picture decoded
 SURVEY = 3_600_000  # ms per call when only keyframes are decoded; longer files are paged with next_start_ms
 GRID = 100  # ms between compared pictures; anything shorter can still slip through
@@ -291,7 +291,8 @@ def fuse(start, end, step, rows, db, phrases, unit=50):
         heard = db[(at - start) // unit:max((at - start) // unit + 1, (stop - start) // unit)] if db else []
         if heard:
             moment['sound'] = {'peak_db': max(heard), 'silent': max(heard) <= SILENT}
-        said = [p for p in phrases if p['start_ms'] < stop and p['end_ms'] > at]
+        # A phrase stands once, where it begins; speech.phrases has its whole range.
+        said = [p for p in phrases if at <= max(p['start_ms'], start) < stop]
         if said:
             moment['speech'] = [p['text'] for p in said]
         out.append(moment)
@@ -506,12 +507,13 @@ def listen(path, start, end, language):
         model = WhisperModel(model_name(), device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)
     except Exception:  # noqa: BLE001 - any missing model or package means the same thing here
         return {'status': 'unavailable', 'phrases': []}
-    phrases = []
+    phrases, uncertain = [], []
     for at in range(start, end, SPEECH_WINDOW):
         words = list(decode(model, path, at, min(end, at + SPEECH_WINDOW), language_code(language), []))
         phrases += [{'start_ms': p['startMs'], 'end_ms': p['endMs'], 'text': p['text'].strip()}
                     for p in analyse({'cues': []}, words)['phrases'] if p['text'].strip()]
-    return {'status': 'recognised' if phrases else 'none_recognised', 'phrases': phrases}
+        uncertain += [{'start_ms': a, 'end_ms': b, 'text': text.strip(), 'confidence': p} for a, b, text, p in words if p < .6 and text.strip()]
+    return {'status': 'recognised' if phrases else 'none_recognised', 'phrases': phrases, 'uncertain': uncertain}
 
 
 def frame(path, at):
@@ -528,8 +530,12 @@ def frame(path, at):
     return base64.b64encode(raw).decode() if raw else None
 
 
-def stored(folder, name, make):
-    """Signals of an unchanged file and window are measured once. A damaged entry is measured again."""
+def stored(folder, name, make, keep=CACHE_FILES):
+    """Signals of an unchanged file and window are measured once. A damaged entry is measured again.
+
+    keep: files this folder may hold. Work that is only finished with all of its parts needs its own folder and
+    room for every one of them, or the last parts push out the first.
+    """
     if not folder:
         return make(), False
     root = Path(folder)
@@ -551,7 +557,7 @@ def stored(folder, name, make):
         json.dump({'version': VERSION, 'name': name, 'value': value}, out, ensure_ascii=False)
     os.replace(temp, target)
     try:
-        old = sorted(root.glob('s-*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[CACHE_FILES:]
+        old = sorted(root.glob('s-*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[keep:]
     except FileNotFoundError:  # another window tidied up at the same time
         old = []
     for extra in old:
@@ -601,13 +607,15 @@ def inspect(request):
     # Every picture of a long stretch takes minutes to decode. Keyframes find where to look closer.
     survey = max(end, last) - start > WINDOW
     step = request.get('step_ms')
-    step = max(250, math.ceil((end - start) / 60 / 50) * 50) if step is None else whole(step, 100, 10_000, 'step')
+    # How often pictures are measured, and how many rows are worth reading, are two questions.
+    fine = max(250, math.ceil((end - start) / 60 / 50) * 50) if step is None else whole(step, 100, 10_000, 'step')
+    step = max(fine, math.ceil((end - start) / 24 / 50) * 50) if step is None else fine
     if (end - start) / step > 600:
         raise ValueError('Too many steps')
     if request.get('speech') and end - start > SPEECH_LIMIT:
         raise ValueError('Speech needs a window of 60 seconds or less')
     # Pictures are sampled at least every half second, however coarse the reported moments are.
-    every = SURVEY_GRID if survey else min(step, 500)
+    every = SURVEY_GRID if survey else min(fine, 500)
     grid = SURVEY_GRID if survey else every / math.ceil(every / GRID)
     unit = 500 if survey else 50
     wanted = bool(request.get('speech'))

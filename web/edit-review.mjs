@@ -17,23 +17,24 @@ const basis=['caption_timing','sampled_media','watched','timeline_static'];
 export function reviewTools(project,read,write,editPlan){
  return [
   {name:'edit_compare',title:'Compare edit alternatives',hints:read,
-   description:'Saved alternatives of the cut with before/after, affected scenes, conflicts and evidence. Alternatives are compared only when they share a base revision. Nothing here changes the timeline. All results are for comparison only. Pass viewer_id only AFTER independent observations are saved, to reveal the intent beside them. A viewer who should stay blind must not call this tool; use timeline_read blind_viewer.',
-   inputSchema:object({...project,viewer_id:id},['project_id'])},
+   description:'cuts lists whole cuts kept side by side; cuts:[a,b] (ids, or current for the timeline) compares two: length, beats, captions, shared and unique source ranges. Otherwise step alternatives of the current cut with before/after, affected scenes, conflicts and evidence. Alternatives are compared only when they share a base revision. Nothing here changes the timeline. All results are for comparison only. Pass viewer_id only AFTER independent observations are saved, to reveal the intent beside them. A viewer who should stay blind must not call this tool; use timeline_read blind_viewer.',
+   inputSchema:object({...project,viewer_id:id,cuts:{type:'array',minItems:2,maxItems:2,items:{type:'string',pattern:'current|k-[0-9a-f]{12}',maxLength:14}}},['project_id'])},
   {name:'work_trace',title:'Read review notes and research',hints:read,
    description:'What was looked up and what reviews found, each tied to the revision it is about. state: open, unverified (a reviewer could not tell), recheck (that part changed after the last look), resolved, dismissed. basis timeline_static means the edit data was read; nobody watched it. render says whether a full render of the current cut exists to look at. Notes are not requests to edit. A viewer or judge who should stay blind must not call this. brief=true leaves out the chat history. role opens one craft\'s record on this video; trace_ids (t12, from continuity) open entries with reason, ranges, outcome and the memory behind them.',
    inputSchema:object({...project,brief:{type:'boolean'},role:{type:'string',enum:['pd',...trailFields.role.enum]},trace_ids:{type:'array',minItems:1,maxItems:20,items:{type:'string',pattern:'t[0-9]{1,15}',maxLength:16}}},['project_id'])},
   {name:'edit_review',title:'Save edit alternative or review evidence',hints:write,
    description:'Every action is optional, in any order, at the review_revision from edit_compare. '+
+    'cut_save: label keeps the whole current cut (or an earlier revision) as a full alternative; edit it with cut_id on timeline_edit or timeline_import. cut_switch: cut_id puts it on the timeline after keeping what is there. cut_rename, cut_remove, revision_name (revision + label). '+
     'variant_save: label + edit_plan (same shape as timeline_read; only_clips limits changes to the selected scenes). Never touches the timeline. To apply, send that edit_plan and plan_id with timeline_edit operation workflow. '+
     'variant_remove: variant_id. '+
-    'render_check: name (exports/cut-*.mp4) with revision or variant_id; compares decoded frames, sound and caption timing with that cut. Unproven rows stay unverified. '+
+    'render_check: name (exports/cut-*.mp4) with revision, variant_id or cut_id; compares decoded frames, sound and caption timing with that cut. Unproven rows stay unverified. '+
     'print_attach: name + current revision + memory_revision (screening review_revision); links that server export to the saved cut for screening. Refused unless the export was recorded as a full original-ratio render of exactly this revision. Closes no finding. '+
     'viewer_record: revision, basis (caption_timing, sampled_media, watched) and observations by output ms from a fresh viewer who has not seen the intent. With basis sampled_media add packets:[packet_id from viewer_packet]; observations outside those samples are refused. Frozen once saved. '+
     'intent_compare: viewer_id + comparisons {scene, result matched|differs|unobserved, observation_ids, note} after edit_compare revealed the intent. Scenes left out count as unobserved. '+
     trailDescription+'work_trace lists findings and sources again.',
    inputSchema:object({...project,review_revision:{type:'integer',minimum:0,maximum:2147483646},
-    action:{type:'string',enum:['variant_save','variant_remove','render_check','print_attach','viewer_record','intent_compare','finding_save','finding_check','research_save']},...trailFields,
-    label:text(80),note:text(600),edit_plan:editPlan,variant_id:id,revision:{type:'integer',minimum:1},memory_revision:{type:'integer',minimum:0,maximum:2147483646},
+    action:{type:'string',enum:['cut_save','cut_switch','cut_rename','cut_remove','revision_name','variant_save','variant_remove','render_check','print_attach','viewer_record','intent_compare','finding_save','finding_check','research_save']},...trailFields,
+    label:text(80),note:text(600),edit_plan:editPlan,variant_id:id,cut_id:id,revision:{type:'integer',minimum:1},memory_revision:{type:'integer',minimum:0,maximum:2147483646},
     edit_digest:{type:'string',pattern:'^[0-9a-f]{64}$',maxLength:64},
     name:{type:'string',pattern:'^cut-[\\w-]{1,80}\\.mp4$',maxLength:90},
     basis:{type:'string',enum:basis},packets:{type:'array',minItems:1,maxItems:20,items:packetId},
@@ -46,11 +47,12 @@ export function reviewTools(project,read,write,editPlan){
  ];
 }
 export const ACTION_FIELDS={
+ cut_save:['label'],cut_switch:['cut_id'],cut_rename:['cut_id','label'],cut_remove:['cut_id'],revision_name:['revision','label'],
  variant_save:['label','edit_plan'],variant_remove:['variant_id'],render_check:['name'],print_attach:['name','revision','memory_revision'],
  viewer_record:['revision','basis','observations'],intent_compare:['viewer_id','comparisons'],
  finding_save:['revision','basis','findings'],finding_check:['revision','basis','checks'],research_save:['sources'],
 };
-export const OPTIONAL_FIELDS={variant_save:['note'],variant_remove:[],render_check:['revision','variant_id'],print_attach:['note','edit_digest'],viewer_record:['note','packets'],intent_compare:['note'],
+export const OPTIONAL_FIELDS={cut_save:['note','revision'],cut_switch:['revision'],cut_rename:[],cut_remove:[],revision_name:[],variant_save:['note'],variant_remove:[],render_check:['revision','variant_id','cut_id'],print_attach:['note','edit_digest'],viewer_record:['note','packets'],intent_compare:['note'],
  finding_save:['role','packets'],finding_check:['packets'],research_save:[]};
 /** Why an export cannot be linked to the saved cut. Codes come from render-origin.mjs originIssue. */
 export const LINK_REASONS={

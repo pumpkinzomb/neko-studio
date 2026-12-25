@@ -2,7 +2,9 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {RefreshCw} from 'lucide-react';
 import type {Clip} from './manualModel';
 import type {Artifact} from './types';
-import {issueCount,scenePlan,sceneTones,type Comparison,type RenderCheck,type Tone} from './alternativeState';
+import {saveDraft} from './draftSync';
+import {formatTimecode} from './production';
+import {cutName,issueCount,scenePlan,sceneTones,type Comparison,type RenderCheck,type Tone,type CutComparison,type KeptCut} from './alternativeState';
 
 const states={ready:['적용 가능','Ready'],applied:['적용됨','Applied'],stale:['편집본이 바뀜','Cut has changed'],broken:['다시 만들 수 없음','Unavailable']};
 const verdicts={pass:['대조 일치','Matches'],fail:['불일치','Mismatch'],unverified:['미검증','Unverified'],matched:['의도와 일치','Matches intent'],differs:['의도와 다름','Differs from intent']};
@@ -44,11 +46,37 @@ function RenderResult({check,clips,ko,pick}:{check:RenderCheck;clips:Clip[];ko:b
  </article>;
 }
 
+/** Whole cuts kept beside the open one. They are there before anything is on the timeline, too. */
+export function KeptCuts({cuts,kept,ko,busy,open,send}:{cuts:KeptCut[];kept?:{id:string;numbers?:CutComparison};ko:boolean;busy:boolean;open:(c:KeptCut)=>void;send:(action:'cut_switch'|'cut_remove',id:string)=>void}){
+ const t=(a:string,b:string)=>ko?a:b,length=(ms:number)=>formatTimecode(Math.round(ms/1000));
+ // The same count as in the editor and the status: a note means it was listened to again.
+ const unsure=(x:CutComparison['a'])=>x.captions.needs_check-(x.captions.noted??0);
+ return cuts.map(c=>{
+  const chosen=kept?.id===c.id,n=chosen?kept.numbers:undefined;
+  const rows=n&&([[t('길이','Length'),n.a.totalMs,n.b.totalMs,length],[t('클립','Clips'),n.a.clips,n.b.clips],[t('자막','Captions'),n.a.captions.cues,n.b.captions.cues],
+   [t('살펴볼 자막','Unsure'),unsure(n.a),unsure(n.b)]] as [string,number,number,((ms:number)=>string)?][]).filter(([,now,then])=>now||then);
+  const shared=n&&[[t('겹치는 장면','Shared footage'),n.footage.shared_ms],[t('여기에만','only here'),n.footage.only_b_ms]].filter(([,ms])=>(ms as number)>=50).map(([name,ms])=>name+' '+((ms as number)/1000).toFixed(1)+'s').join(' · ');
+  return <article key={c.id} className="alt-card" data-chosen={chosen}>
+   <header><button type="button" aria-pressed={chosen} onClick={()=>open(c)}><strong>{cutName(c.label,ko)}</strong></button>
+    {c.current&&<span data-state="applied">{t('지금 편집 중','Open now')}</span>}</header>
+   {c.note&&<small>{c.note}</small>}
+   {chosen&&<>
+    {rows&&<dl>{rows.map(([name,now,then,show=String])=><div key={name}><dt>{name}</dt><dd>{show(now)} → {show(then)}</dd></div>)}</dl>}
+    {shared&&<small>{shared}</small>}
+    {n&&n.b.beats.length>0&&<small>{t('장면 흐름','Beats')}: {n.b.beats.map(b=>b.label).filter(Boolean).slice(0,8).join(' → ')}</small>}
+    <footer>{!c.current&&<button type="button" disabled={busy} onClick={()=>send('cut_switch',c.id)}>{t('이 편집본 열기','Open this cut')}</button>}
+     <button type="button" disabled={busy} onClick={()=>send('cut_remove',c.id)}>{t('목록에서 빼기','Remove')}</button></footer>
+   </>}
+  </article>;
+ });
+}
+
 /** Status of alternatives and evidence. Every control is optional; none unlocks another. */
-export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string;clips:Clip[];index:number;files:Artifact[];ko:boolean;pick:(i:number)=>void}){
+export function EditAlternatives({owner,clips,index,files,ko,pick,onKept,said,onSaid}:{owner:string;clips:Clip[];index:number;files:Artifact[];ko:boolean;pick:(i:number)=>void;onKept?:(count:number)=>void;said?:string;onSaid?:(text:string)=>void}){
  const t=(a:string,b:string)=>ko?a:b,k=ko?0:1;
  const url='/api/edit-review?session='+encodeURIComponent(owner);
  const [view,show]=useState<Comparison>(),[shared,share]=useState(true),[message,say]=useState(''),[busy,wait]=useState('');
+ const [kept,look]=useState<{id:string;numbers?:CutComparison}>(),[copy,setCopy]=useState('');
  const [chosen,choose]=useState<string>(),[detail,open]=useState<Detail>();
  const [op,setOp]=useState<'clip_trim'|'zoom'|'speed'>('clip_trim'),[value,setValue]=useState(''),[name,setName]=useState(''),[file,setFile]=useState('');
  const request=useRef(0);
@@ -58,7 +86,9 @@ export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string
    const res=await fetch(url,{cache:'no-store'}),data=await res.json();
    if(turn!==request.current)return;
    if(!res.ok)throw Error();
-   share(data.status!=='not_shared');show(data.status==='ok'?data:undefined);
+   share(data.revision>0||data.cuts?.length>0);show(data.status==='ok'?data:undefined);
+   onKept?.(data.cuts?.length??0);
+   return data as Comparison;
   }catch{if(turn===request.current)say(ko?'편집안 상태를 불러오지 못했어요.':'Could not load alternatives.')}
  },[url,ko]);
  useEffect(()=>{
@@ -71,23 +101,61 @@ export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string
   if(busy||!view)return;
   wait(kind);say('');
   try{
+   if(body.action==='cut_switch'||body.action==='cut_save'){
+    // What only this browser has goes to the server first, so "kept" is true for it as well.
+    const draft=await saveDraft(owner);
+    if(draft==='conflict'){say(t('서버에 더 새로운 편집본이 있어서 그대로 두었어요. 편집기에서 비교해 볼 수 있어요.','The server has a newer cut, so nothing was changed. You can compare them in the editor.'));return}
+    if(draft==='failed'){say(t('편집하던 내용을 서버에 저장하지 못해서 그대로 두었어요. 다시 시도하세요.','Your edit could not be saved to the server, so nothing was changed. Try again.'));return}
+    if(draft==='saved'){
+     const now=await load();
+     if(!now)return;
+     // Saving may have opened the version this edit belongs to, which can be the one asked for.
+     if(body.action==='cut_switch'&&now.cuts.some(c=>c.id===body.cut_id&&c.current)){say(done);return true}
+     body={...body,review_revision:now.review_revision};
+    }
+   }
    const res=await fetch('/api/edit-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:owner,...body})});
    const data=await res.json().catch(()=>({}));
-   if(res.ok&&data.status==='saved'){say(done);return true}
+   if(res.ok&&data.status==='saved'){say(done);if(body.action==='cut_switch')onSaid?.(done);return true}
    say(data.status==='conflict'?t('그 사이 편집본이나 검토 기록이 바뀌었어요. 최신 상태를 확인하고 다시 시도하세요. 바뀐 것은 없습니다.','The cut or its notes changed meanwhile. Nothing was changed; check the latest state and retry.'):
     data.status==='unchanged'?t('이미 같은 결과예요.','Already the same result.'):
     data.status==='busy'?t('다른 출력본을 검사 중이에요.','Another export is being checked.'):
-    t('처리하지 못했어요.','Could not complete.')+(data.reason?' '+data.reason:''));
+    body.action==='cut_save'&&view.cuts.some(c=>c.label===String(body.label).replace(/\s+/g,' ').trim())?t('같은 이름의 편집본이 이미 있어요. 이름만 바꾸면 보관할 수 있어요.','A cut with this name already exists. A different name will work.'):
+    body.action==='cut_save'&&view.cuts.length>=12?t('편집본은 12개까지 보관할 수 있어요. 하나를 빼면 새로 보관할 수 있어요.','You can keep up to 12 cuts. Removing one makes room.'):
+    t('처리하지 못했어요. 최신 상태를 확인하고 다시 시도하세요.','Could not complete. Check the latest state and try again.'));
   }catch{say(t('연결하지 못했어요. 다시 확인하세요.','Connection failed. Check again.'))}
   finally{wait('');void load()}
  }
+ async function compareCut(c:KeptCut){
+  if(kept?.id===c.id)return look(undefined);
+  look({id:c.id});
+  // With nothing on the timeline there is nothing to compare it with; opening it still works.
+  if(c.current||!view?.revision)return;
+  try{const res=await fetch(url+'&cuts=current,'+c.id,{cache:'no-store'});if(!res.ok)throw Error();const {comparison}=await res.json();look(now=>now?.id===c.id?{id:c.id,numbers:comparison}:now)}
+  catch{say(t('두 편집본을 비교하지 못했어요.','Could not compare the two cuts.'))}
+ }
+ async function keptAction(action:'cut_switch'|'cut_remove',cut_id:string){
+  if(!view)return;
+  const opening=action==='cut_switch';
+  const done=await send(action,{action,review_revision:view.review_revision,cut_id},opening?!view.revision?t('이 편집본을 열었어요.','This cut is open now.'):t('이 편집본을 열었어요. 편집하던 것도 그대로 보관했어요.','This cut is open now. The one you were editing is kept too.'):t('편집본을 목록에서 뺐어요.','Cut removed from the list.'));
+  // What it was compared with is not the open cut any more.
+  if(done)look(undefined);
+ }
+ // Opening the first cut moves this list to the workflow of that cut; what was said here goes along.
+ useEffect(()=>{if(said)say(said)},[said]);
  async function reveal(id:string){
   if(detail?.viewer.id===id)return open(undefined);
   try{const res=await fetch(url+'&viewer='+encodeURIComponent(id),{cache:'no-store'});if(!res.ok)throw Error();open(await res.json())}
   catch{say(t('관찰 기록을 불러오지 못했어요.','Could not load the observations.'))}
  }
- if(!shared)return <small>{t('서버에 저장된 편집본이 생기면 편집안과 렌더를 비교할 수 있어요.','Alternatives and render checks appear once the cut is saved to the server.')}</small>;
+ const none=!clips.length||!view?.revision,keptCuts=view&&<KeptCuts cuts={view.cuts} kept={kept} ko={ko} busy={!!busy} open={c=>void compareCut(c)} send={(action,id)=>void keptAction(action,id)}/>;
+ if(!shared)return !clips.length?null:<small>{t('서버에 저장된 편집본이 생기면 편집안과 렌더를 비교할 수 있어요.','Alternatives and render checks appear once the cut is saved to the server.')}</small>;
  if(!view)return message?<small role="status">{message}</small>:null;
+ if(none)return view.cuts.length||message?<section className="alt-panel">
+  <header><strong>{t('보관한 편집본','Kept cuts')}</strong></header>
+  {message&&<small role="status">{message}</small>}
+  {keptCuts}
+ </section>:null;
  const active=clips[index]??clips[0],exports=files.filter(f=>/^exports\/cut-[\w-]+\.mp4$/.test(f.path));
  const label=(id:string)=>{const i=clips.findIndex(c=>c.id===id);return i<0?id:'#'+(i+1)};
  const variant=view.variants.find(v=>v.id===chosen),amount=Number(value),checks=view.renders.slice(-3).reverse();
@@ -118,6 +186,13 @@ export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string
    return <small key={p.a+p.b}>{t('비교','Versus')} {other.label}: {p.differences.map(d=>label(d.clip)+' '+d.fields.map(f=>(fieldNames[f]??fieldNames.other)[k]).join('/')).join(' · ')}</small>;
   })}
 
+  {keptCuts}
+  <details><summary>{t('지금 편집본을 따로 보관','Keep a copy of this cut')}</summary>
+   <small>{t('전체 편집본을 이름 붙여 보관합니다. 계속 편집해도 보관한 편집본은 바뀌지 않아요.','Keeps the whole cut under a name. Editing on does not change the copy.')}</small>
+   <div className="alt-form"><input value={copy} maxLength={80} aria-label={t('편집본 이름','Cut name')} placeholder={t('이름','Name')} onChange={e=>setCopy(e.target.value)}/>
+    <button type="button" disabled={!!busy||!copy.trim()} onClick={async()=>{if(await send('keep',{action:'cut_save',review_revision:view.review_revision,label:copy},t('편집본을 보관했어요.','Cut kept.')))setCopy('')}}>{t('보관','Keep')}</button></div>
+  </details>
+
   <details><summary>{t('이 컷만 바꾼 편집안 만들기','New alternative for this cut only')}</summary>
    <small>{t('현재 편집본은 그대로 두고, 다른 컷이 바뀌면 저장하지 않아요.','Leaves the cut as it is and is refused if any other cut would change.')}</small>
    <div className="alt-form"><select aria-label={t('바꿀 항목','Change')} value={op} onChange={e=>setOp(e.target.value as typeof op)}>
@@ -135,7 +210,7 @@ export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string
      <option value="">{t('출력 파일 선택','Choose an export')}</option>{exports.map(f=><option key={f.path} value={f.name}>{f.name}</option>)}</select>
     <button type="button" disabled={!!busy||!file} onClick={()=>void send('render',{action:'render_check',review_revision:view.review_revision,name:file,...(variant&&variant.state!=='broken'?{variant_id:variant.id}:{revision:view.revision})},t('대조를 마쳤어요.','Check finished.'))}>
      {busy==='render'?t('대조 중…','Checking…'):variant?t('선택한 편집안과 대조','Check against alternative'):t('현재 편집본과 대조','Check against this cut')}</button></div>:
-    <small>{view.available.render_check?t('서버에 내보낸 컷이 아직 없어요.','No exported cut on the server yet.'):t('이 환경에서는 실행할 수 없어요.','Not available here.')}</small>}
+    <small>{view.available.render_check?t('서버에 내보낸 편집본이 아직 없어요.','No exported cut on the server yet.'):t('이 환경에서는 실행할 수 없어요.','Not available here.')}</small>}
    {checks.map(c=><RenderResult key={c.id} check={c} clips={clips} ko={ko} pick={pick}/>)}
   </details>
 
@@ -156,6 +231,6 @@ export function EditAlternatives({owner,clips,index,files,ko,pick}:{owner:string
     </>}
    </article>)}
   </details>
-  <small>{t('모든 단계는 선택 사항이고 결과는 비교용입니다. 경험 후보는 렌더 대조를 통과한 개선 중 최종 승인에서 직접 고른 것만 만들어져요. 미검증은 통과가 아닙니다.','Every step is optional and results are for comparison. Lessons come only from fixes with a passed render check that you pick at final sign-off. Unverified is not a pass.')}</small>
+  <small>{t('모든 단계는 선택 사항이고 결과는 비교용이에요. PD 기억은 편집에서 실제로 달라진 점과 직접 쓴 말을 바탕으로 해요. 미검증은 아직 확인되지 않았다는 뜻이에요.','Every step is optional, and results are for comparison. PD memory is based on what actually changed in your edits and on your own words. Unverified means not confirmed yet.')}</small>
  </section>;
 }

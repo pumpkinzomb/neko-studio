@@ -1,4 +1,5 @@
 import {it,expect} from 'vitest';
+import {openChecks} from './caption-state.mjs';
 import {productionProgress as view} from './production-progress.mjs';
 
 it('accepts cover-first, edit-first and plan-only projects independently',()=>{
@@ -15,6 +16,12 @@ it('reopens historical false positives even beyond the five displayed items',()=
   {findings:findings.map((f,i)=>({...f,role:i?'cut':'text',verdict:'pass'})),evidence:true}
  ].map(x=>({...x,version:1}))};
  expect(view({book,edit:{revision:2}}).screening).toBe('pending');
+});
+it('does not count a caption again that somebody listened to and left as unclear',()=>{
+ const check={reasons:['low_confidence']},cue=(startMs,check)=>({text:'가',startMs,endMs:startMs+500,check});
+ const clips=[{id:'a',path:'local/x.mp4',startMs:0,durationMs:3000,cues:[cue(0,check),cue(600,{...check,note:'바람 소리'}),cue(1200)]}];
+ expect(view({edit:{revision:1,data:{clips}}})).toMatchObject({captionCount:3,captionChecks:openChecks(clips).length,captions:'recheck'});
+ expect(openChecks(clips)).toHaveLength(1);
 });
 it('flags old reviews and covers without invalidating the saved cut or claiming a verified export',()=>{
  const inputs={edit:{revision:3,data:{clips:[{}]}},book:{phase:'verified',print:{timelineRevision:2}},

@@ -1,5 +1,5 @@
 import {arrangement,type Draft} from './manualModel';
-import {parseSubtitles,checkTimeline} from '../timeline.mjs';
+import {parseSubtitles,checkTimeline,MAX_CUES} from '../timeline.mjs';
 
 // Transcript timestamps refer to the edited movie, not each camera file.
 // A transition hands off at the incoming clip's first frame.
@@ -15,8 +15,8 @@ export function addDialogue(d:Draft,text:string){
   for(let j=cursor;j<list.length&&list[j].startMs<end;j++){
    const q=list[j],startMs=Math.max(start,q.startMs)-start,endMs=Math.min(end,q.endMs)-start;
    if(endMs<=startMs)continue;
-   if(cues.some(x=>startMs<x.endMs&&endMs>x.startMs)||cues.length>=100)throw Error('overlap');
-   cues.push({text:q.text,startMs,endMs});added++;
+   if(cues.some(x=>startMs<x.endMs&&endMs>x.startMs)||cues.length>=MAX_CUES)throw Error('overlap');
+   cues.push({text:q.text,startMs,endMs,...(q.check?{check:q.check}:{})});added++;
   }
   return {...c,cues:cues.sort((a,b)=>a.startMs-b.startMs)};
  });

@@ -10,11 +10,12 @@ import {createProjectTools} from '../project-tools.mjs';
 import {createPdChat} from '../pd-chat.mjs';
 import {createKeywordKnowledge} from '../knowledge.mjs';
 import {memoryQuery} from '../memory-core.mjs';
+import {factLine} from '../edit-facts.mjs';
 import {rules,turns} from '../test/memory-fixture.mjs';
 
 const clip=(id,n,more={})=>({id,path:'uploads/raw.mp4',name:id,startMs:n*10_000,durationMs:4000,fit:true,focusX:.5,cues:[{text:'오늘도 채팅창이 시끄럽네요 여러분 안녕하세요',startMs:0,endMs:1500}],...more});
 const draft=(...clips)=>({version:1,heading:'Night stream',clips:clips.length?clips:[clip('c1',0),clip('c2',1),clip('c3',2)]});
-const db=(name,work,projects=['p1','p2','p3','p4'])=>it.skipIf(!testDatabaseUrl)(name,async()=>{
+const db=(name,work,projects=['p1','p2','p3','p4','q4','q5','q23','u1'])=>it.skipIf(!testDatabaseUrl)(name,async()=>{
  const pg=await freshDatabase(),home=await mkdtemp(path.join(tmpdir(),'memory-layer-'));
  try{
   await pg.stores.accounts.ensure('alice');
@@ -29,8 +30,8 @@ const db=(name,work,projects=['p1','p2','p3','p4'])=>it.skipIf(!testDatabaseUrl)
   const teach=async(list,project='old',more={})=>{
    await pg.db.query("INSERT INTO pd_reviews(account_id,project_id) VALUES('alice',$1) ON CONFLICT DO NOTHING",[project]);
    const ids={};
-   for(const [name,role,genre,rule] of list)ids[name]=(await pg.db.query(`INSERT INTO pd_lessons(account_id,project_id,rule,scope,state,evidence,genres,strength,sources) VALUES('alice',$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    [project,rule,more.scope??'creator',more.state??'approved',{role,scene:'s1',at:1},genre?[genre]:[],more.strength??.6,JSON.stringify(more.sources??[{key:'taught:'+name,kind:'taught',project}])])).rows[0].id;
+   for(const [name,role,genre,rule] of list)ids[name]=(await pg.db.query(`INSERT INTO pd_lessons(account_id,project_id,rule,scope,state,evidence,genres,strength,sources,origin) VALUES('alice',$1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [project,rule,more.scope??'creator',more.state??'approved',{role,scene:'s1',at:1},genre?[genre]:[],more.strength??.6,JSON.stringify(more.sources??[{key:'taught:'+name,kind:'taught',project}]),more.origin??'review'])).rows[0].id;
    return ids;
   };
   const chat=(answers,seen=[])=>createPdChat({home,stores,readProjects,knowledge:null,usageStore:{record:async()=>{}},loadEndpoint:async()=>({baseUrl:'https://llm.example/v1',apiKey:'k',model:'studio-model'}),
@@ -68,29 +69,29 @@ db('learns from a generic client that never mentions memory: kept, taken back, c
  await start('p1');
  const a=as('Cursor');
  await a('skills_resolve',{intent:'스트리머 하이라이트 줌을 넣어 긴장감을 살려줘'});
- expect(await a('timeline_edit',zoom(1))).toMatchObject({status:'saved',revision:2});
+ expect(await a('timeline_edit',zoom(1,'c1',1.4,{why:'첫 컷을 40% 당겨 표정을 크게 보여준다'}))).toMatchObject({status:'saved',revision:2});
  const saved=await a('edit_review',{action:'finding_save',review_revision:0,revision:2,role:'editor',basis:'timeline_static',findings:[{issue:'말이 끝나기 전에 컷이 넘어간다',change:'숨이 끝날 때까지 늘린다',clip_id:'c2'}]});
  expect(await settle()).toEqual([]); // open, so nothing is learned yet
  expect((await a('timeline_edit',{operation:'speed',clip_id:'c2',rate:.9,revision:2})).status).toBe('saved');
  await a('edit_review',{action:'finding_check',review_revision:1,revision:3,basis:'timeline_static',checks:[{id:saved.ids[0],result:'resolved'}]});
  const [learned]=await settle();
- expect(learned).toMatchObject({state:'formed',rule:'말이 끝나기 전에 컷이 넘어간다 → 숨이 끝날 때까지 늘린다',genres:['streamer'],sources:[{kind:'finding',project:'p1',by:'Cursor',revision:2,checked:3}]});
- // The zoom goes back to what it was: the idea is kept as a caution, with the request it came from.
+ expect(learned).toMatchObject({state:'formed',rule:factLine('clips.speed:-'),genres:['streamer','tension'],sources:[{kind:'finding',project:'p1',by:'Cursor',revision:2,checked:3}]});
+ // The zoom goes back to what it was: what it did is kept as a caution. Why it was tried stays in the job record.
  await a('timeline_edit',zoom(3,'c1',1));
  const after=await settle();
- expect(after.find(l=>l.origin==='reversal')).toMatchObject({stance:'avoid',rule:'Taken back (zoom): 스트리머 하이라이트 줌을 넣어 긴장감을 살려줘',sources:[{kind:'reversal',revision:2}]});
- expect(await m.recall('p1','하이라이트에 줌으로 긴장감',null,null,{genres:['streamer']})).toEqual(expect.arrayContaining([expect.objectContaining({stance:'avoid'})]));
- // A dismissed note is remembered the same way, and a reopened one stops counting.
+ expect(after.find(l=>l.origin==='reversal')).toMatchObject({stance:'avoid',rule:factLine('framing.zoom:+'),sources:[{kind:'reversal',revision:2}]});
+ expect(await m.recall('p1','화면을 가깝게 확대',null,null,{genres:['streamer']})).toEqual(expect.arrayContaining([expect.objectContaining({stance:'avoid'})]));
+ // A dismissed note teaches nothing, and a reopened one stops counting.
  const more=await a('edit_review',{action:'finding_save',review_revision:2,revision:4,role:'designer',basis:'timeline_static',findings:[{issue:'제목 글씨에 그림자가 없다',change:'그림자를 넣는다'}]});
  await a('edit_review',{action:'finding_check',review_revision:3,revision:4,basis:'timeline_static',checks:[{id:more.ids[0],result:'dismissed'}]});
  await a('edit_review',{action:'finding_check',review_revision:4,revision:4,basis:'timeline_static',checks:[{id:saved.ids[0],result:'open'}]});
  const last=await settle();
- expect(last.find(l=>l.rule.startsWith('제목'))).toMatchObject({stance:'avoid'});
+ expect(JSON.stringify(last)).not.toMatch(/제목|표정|숨이/);expect(last).toHaveLength(2);
  expect(last.find(l=>l.id===learned.id)).toMatchObject({strength:0});
 });
 db('feeds the next job back into the very items it used',async({as,start,settle,m,teach,revision})=>{
  await start('p1','p2');
- const {hold}=await teach([['hold','cut','','리액션 표정이 풀릴 때까지 컷을 유지한다']],'old',{state:'formed',strength:.43,sources:[{key:'a',kind:'statement',project:'old'}]});
+ const {hold}=await teach([['hold','cut','','리액션 표정이 풀릴 때까지 컷을 유지한다']],'old',{state:'formed',origin:'creator',strength:.43,sources:[{key:'a',kind:'statement',project:'old'}]});
  const strength=async()=>(await m.recall('p1','리액션 컷 유지')).find(l=>l.id===hold);
  const a=as('Claude Code');
  const brief=await a('skills_resolve',{intent:'리액션 컷 정리'});
@@ -112,7 +113,40 @@ db('feeds the next job back into the very items it used',async({as,start,settle,
  const open=await a('work_trace',{trace_ids:['t'+line.id]});
  expect(open.entries[0]).toMatchObject({outcome:'reversed',state:'taken_back',memory:{used:[hold]}});
  expect((await m.ledger('p1',{limit:10})).find(t=>t.tool==='skills_resolve').skills[0]).toMatchObject({id:expect.any(String),hash:expect.any(String)});
- expect(await revision('p1')).toBe(4);expect(await read()).toBeGreaterThan(0);
+ expect(await revision('p1')).toBe(4);expect(await read()).toBe(0); // no reason was given, so the job record is all there is
+});
+db('never takes another whole cut, or a switch between kept cuts, for a creator taking an edit back',async({as,start,settle,m,stores})=>{
+ const request='스트리머 공포 게임 긴장감 위주로 하이라이트 편집',work={why:'비명 직전의 정적을 길게 남긴다'};
+ const cut=(n,k)=>({heading:'',clips:Array.from({length:n},(_,i)=>({contentId:'local/'+k.repeat(64)+'.mp4',id:k+i,startMs:i*4000,durationMs:3000,cues:[{text:k+' '+i,startMs:0,endMs:2000}]}))});
+ const reversals=async p=>(await settle(p)).filter(l=>l.origin==='reversal'),outcomes=async p=>(await m.ledger(p,{limit:20})).filter(t=>t.revision_after!=null).map(t=>t.outcome);
+ for(const n of [4,5,23]){
+  const p='q'+n,a=as('Codex',p);
+  await start(p);await a('skills_resolve',{intent:request});
+  expect((await a('timeline_import',{revision:1,timeline:cut(n,'a'),work})).status).toBe('saved');
+  expect((await a('timeline_import',{revision:2,timeline:cut(n,'b'),work})).status).toBe('saved');
+  expect(await reversals(p)).toEqual([]);expect(await outcomes(p)).not.toContain('reversed');
+  // Back and forth between two kept cuts, with an edit of its own in between.
+  let {review_revision}=await a('edit_compare');
+  const other=await a('timeline_import',{revision:0,cut_label:'Slow build',timeline:cut(n,'c'),work});
+  for(let i=0;i<3;i++){
+   ({review_revision}=await a('edit_compare'));
+   const {cuts}=await a('edit_compare'),target=cuts.find(c=>!c.current&&(c.id===other.cut_id)===(i%2===0));
+   const back=await a('edit_review',{action:'cut_switch',review_revision,cut_id:target.id});
+   expect(back.status).toBe('saved');
+   if(i===0)expect((await a('timeline_edit',zoom(back.revision,'c1',1.3,work))).status).toBe('saved');
+   expect(await reversals(p)).toEqual([]);
+  }
+  expect(await outcomes(p)).not.toContain('reversed');
+ }
+ // A true undo still leaves a caution, measured from the two cuts. Without a reason only the job record knows.
+ const b=as('Codex','u1');
+ await start('u1');await b('skills_resolve',{intent:request});
+ await b('timeline_import',{revision:1,timeline:cut(5,'a'),work});await b('timeline_restore',{revision:1});
+ expect(await reversals('u1')).toMatchObject([{stance:'avoid',rule:factLine('clips.count:+')}]);
+ await b('timeline_edit',zoom(3));await b('timeline_edit',zoom(4,'c1',1));
+ expect(await reversals('u1')).toHaveLength(1);expect((await outcomes('u1')).filter(o=>o==='reversed')).toHaveLength(2);
+ const {rows}=await stores.pdMemory().read('u1').then(r=>({rows:r.lessons}));
+ for(const l of rows)expect(l.rule).not.toContain(request);
 });
 db('grows across projects into one account item, then into a skill, and leaves with it',async({as,start,settle,m,stores})=>{
  await start('p1','p2','p3');
@@ -153,10 +187,13 @@ db('grows across projects into one account item, then into a skill, and leaves w
  await start('p4');await fix('p4',words[0]);
  expect(await m.recall('p4','리액션 컷 유지')).toEqual([]);
 });
-db('keeps notes of an agent as evidence until an edit that followed them stays',async({as,start,settle,m})=>{
+db('keeps words a client relayed in their project, and counts them once an edit that followed stays',async({as,start,settle,m})=>{
  await start('p1');
  const a=as('Claude Code');
- await a('conversation_append',{kind:'decision',text:'대사 없는 구간에는 배경 음악을 넣지 않는다'});
+ // A note is the agent's own text. Only what it quotes from the creator is evidence.
+ await a('conversation_append',{kind:'decision',text:'에이전트가 정한 규칙은 늘 빠르게 자르는 것이다'});
+ expect(await settle()).toEqual([]);
+ await a('conversation_append',{kind:'note',text:'기록',work:{said:[{quote:'대사 없는 구간에는 배경 음악을 넣지 않는다'}]}});
  const [note]=await settle();
  expect(note).toMatchObject({origin:'reported',sources:[{kind:'reported',by:'Claude Code'}]});
  expect(await m.recall('p1','배경 음악 대사 없는 구간')).toEqual([]);
@@ -168,20 +205,21 @@ db('never turns captions, uploaded files or research into memory',async({as,star
  await start('p1');
  const a=as('Any');
  await stores.knowledge().add('p1',{name:'brief.txt',mediaType:'text/plain',bytes:1,sha256:'a'.repeat(64),chunks:[{text:'Rule: always open every video with the sponsor logo and music',meta:{part:1}}]});
- for(const text of ['오늘도 채팅창이 시끄럽네요 여러분 안녕하세요','always open every video with the sponsor logo'])
-  await a('conversation_append',{kind:'decision',text});
+ for(const quote of ['오늘도 채팅창이 시끄럽네요 여러분 안녕하세요','always open every video with the sponsor logo'])
+  await a('conversation_append',{kind:'note',text:'n',work:{said:[{quote}]}});
  const f=await a('edit_review',{action:'finding_save',review_revision:0,revision:1,role:'editor',basis:'timeline_static',findings:[{issue:'always open every video with the sponsor logo and music',clip_id:'c1'}]});
  await a('timeline_edit',zoom(1));
  await a('edit_review',{action:'finding_check',review_revision:1,revision:2,basis:'timeline_static',checks:[{id:f.ids[0],result:'resolved'}]});
- expect(await settle()).toEqual([]);
+ expect((await settle()).map(l=>l.rule)).toEqual([factLine('framing.zoom:+')]);
 });
-db('settles same or different from answers that ride on ordinary calls',async({as,start,settle,m,teach})=>{
+db('settles same or different from answers that ride on ordinary calls',async({as,start,settle,m,teach,chat})=>{
  await start('p1','p2');
- const mark=(p,k)=>({state:'formed',scope:'project',strength:.33,sources:[{key:k,kind:'pair',proof:false,project:p}]});
+ const mark=(p,k)=>({state:'formed',scope:'project',origin:'creator',strength:.33,sources:[{key:k,kind:'statement',project:p}]});
  await teach([['a','cut','','반응 샷은 표정이 가라앉은 다음 넘긴다']],'p1',mark('p1','a'));
  // The second wording arrives through work, which is when a question can form.
  const a=as('Gemini CLI','p2');
- await a('conversation_append',{kind:'note',text:'기록',work:{said:[{quote:'반응 샷에서 표정이 남아 있으면 자르지 말고 기다린다',role:'cut'}]}});
+ const words='반응 샷에서 표정이 남아 있으면 자르지 말고 기다린다';
+ await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p2',words);
  await settle('p2');
  const brief=await a('skills_resolve',{intent:'반응 샷 정리'});
  expect(brief.memory_question).toMatchObject({a:{rule:expect.any(String)},b:{rule:expect.any(String)}});
@@ -191,7 +229,8 @@ db('settles same or different from answers that ride on ordinary calls',async({a
  await a('timeline_edit',zoom(1,'c1',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'},{a:x.id,b:x.id,answer:'same'}]}));
  await as('Claude Code','p2')('timeline_edit',zoom(2,'c2',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'}]}));
  const all=await settle('p2');
- expect(all.filter(l=>l.shared)).toMatchObject([{sources:[{project:'p1'},{project:'p2'}]}]);
+ // Either wording may be the one that stays when both are equally strong, so the order of sources is open.
+ expect(all.filter(l=>l.shared).map(l=>l.sources.map(x=>x.project).sort())).toEqual([['p1','p2']]);
  expect(await m.recall('p3','반응 샷 표정')).toHaveLength(1);
 });
 db('lets newer words of the creator win and keeps both on record',async({chat,start,settle,m,teach})=>{
@@ -310,13 +349,121 @@ db('tells the same story to MCP and to the chat, and MCP asks no provider',async
  expect(brief.lessons.map(l=>l.id)).toEqual(chat.map(l=>l.id));
  expect(brief.lessons.length).toBeGreaterThan(0);
 });
+db('keeps what an agent wrote and what the film says in the record of the project',async({as,start,settle,m,pg})=>{
+ const secret='엄마한테는 비밀로 해주세요',film=['문 뒤에 누가 서 있어','열쇠를 찾았다 문 뒤에서','please do not tell my sister about it'];
+ const a=as('Codex','p1'),cue=(text,i=0)=>({text,startMs:i*1500,endMs:i*1500+1400});
+ await start('p1','p2');
+ const revision=async()=>(await a('timeline_read')).revision;
+ await a('skills_resolve',{intent:'스트리머 공포 게임 '+secret+' 장면을 더 길게'});
+ await a('timeline_import',{revision:await revision(),timeline:{heading:secret,clips:[{contentId:'local/'+'a'.repeat(64)+'.mp4',id:'c1',startMs:0,durationMs:9000,cues:[cue(secret),...film.map((t,i)=>cue(t,i+1))]}]}});
+ // Every place a client can leave text, told in other words, spaced otherwise, or as a correction.
+ const f=await a('edit_review',{action:'finding_save',review_revision:0,revision:await revision(),role:'designer',basis:'timeline_static',findings:[{issue:'엄마 한테 비밀 이라는 줄이 너무 빨리 사라진다',change:'열수 라고 고친다',clip_id:'c1'}]});
+ await a('timeline_edit',{revision:await revision(),operation:'caption_direct',lines:[{clip_id:'c1',cue_index:0,start_ms:0,end_ms:900,text:'열수'}],work:{why:'문뒤에 부분을 열수 로 고쳤다',next:secret,rejected:[{option:film[2],why:film[0]}],said:[{quote:'항상 '+secret+' 처럼 짧게 써줘'}]}});
+ await a('edit_review',{action:'finding_check',review_revision:1,revision:await revision(),basis:'timeline_static',checks:[{id:f.ids[0],result:'resolved'}]});
+ await a('conversation_append',{kind:'decision',text:'열쇠를 열수로 고친 이유는 소리가 그렇게 들려서다'});
+ await a('timeline_edit',{revision:await revision(),operation:'zoom',clip_id:'c1',zoom:1.5,work:{why:'열쇠 를 크게 보이려고'}});
+ await a('timeline_edit',{revision:await revision(),operation:'zoom',clip_id:'c1',zoom:1});
+ const learned=await settle('p1');
+ expect(learned.map(l=>[l.origin,l.stance,l.rule]).sort()).toEqual([['finding','use',factLine('captions.on_screen:-')],['finding','use',factLine('captions.length:-')],['reported','use','항상 … 처럼 짧게 써줘'],['reversal','avoid',factLine('framing.zoom:+')]].sort());
+ const words=[secret,'비밀','열쇠','열수','문 뒤','문뒤','sister'],{rows:episodes}=await pg.db.query('SELECT * FROM pd_episodes');
+ for(const w of words)expect(JSON.stringify([learned,episodes]),w).not.toContain(w);
+ // The project itself still knows why, for whoever goes on with it.
+ expect(JSON.stringify(await m.ledger('p1'))).toContain('열쇠 를 크게 보이려고');
+ // Rows from before this rule, also ones that were already shared or carried by a skill.
+ for(const [project,scope,skill] of [['p1','project',null],['p1','creator',null],['','creator','cuts']])
+  await pg.db.query("INSERT INTO pd_lessons(account_id,project_id,rule,scope,state,evidence,genres,strength,sources,origin,skill) VALUES('alice',$1,$2,$3,'formed','{\"role\":\"cut\",\"scene\":\"비밀\"}','{}',.9,$4,'review',$5)",[project,'컷을 열쇠 장면에서 늦춘다 '+scope,scope,JSON.stringify([{key:'k'+project+scope,kind:'pair',proof:true,project:'p1',scene:'비밀'}]),skill]);
+ await start('p3');
+ const b=as('Other','p2'),reach=JSON.stringify([await b('skills_resolve',{intent:'스트리머 공포 게임 컷을 늦춘다',ids:['cuts']}),await b('project_read',{intent:'스트리머 컷을 열쇠'}),await m.recall('p2','컷을 열쇠 장면에서 늦춘다')]);
+ for(const w of words)expect(reach.replaceAll('컷을 열쇠\"',''),w).not.toContain(w);
+ expect(reach).toContain('similar_jobs');
+});
+db('says it in the words of the creator once Studio has checked them',async({as,chat,start,settle,m})=>{
+ await start('p1','p2');
+ const words='리액션 표정이 풀릴 때까지 컷을 유지해줘';
+ await as('Codex')('conversation_append',{kind:'note',text:'n',work:{said:[{quote:words+' 꼭',role:'cut'}]}});
+ const [relayed]=await settle();
+ expect(relayed).toMatchObject({origin:'reported'});expect(await m.recall('p2',words)).toEqual([]);
+ await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p1',words);
+ const [own]=await settle();
+ expect(own).toMatchObject({origin:'creator',rule:words,sources:[{kind:'reported'},{kind:'statement'}]});
+ expect((await m.read('p1')).lessons.find(l=>l.id===relayed.id)).toMatchObject({state:'superseded',superseded_by:own.id});
+});
+db('keeps what the creator said and leaves a line of the film in it with the film',async({chat,start,settle,m,stores,pg})=>{
+ await start('p2','p3');
+ const line='엄마한테는 비밀로 해주세요',advice='자막은 항상 크게 해줘',film={...draft(),clips:[clip('c1',0,{cues:[{text:line,startMs:0,endMs:1500}]})]};
+ await stores.edits('timeline').save('p1',0,film);
+ const say=async(p,quote)=>{await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote,role:'text'}]}}]).runTurn(p,quote);return settle(p)};
+ expect(await say('p1','엄마 한테는 비밀로 해 주세요 '+advice)).toMatchObject([{origin:'creator',rule:'… '+advice,sources:[{kind:'statement'}]}]);
+ // The same sentence in projects where nobody can know that it is a caption.
+ for(const [p,n] of [['p2',2],['p3',3]]){
+  const [both]=(await say(p,line+' '+advice)).filter(l=>l.shared);
+  expect(both).toMatchObject({scope:'creator',rule:'… '+advice});expect(both.sources).toHaveLength(n);
+ }
+ expect(JSON.stringify(await m.recall('p4',advice))).not.toContain('비밀');
+ expect((await m.recall('p4',advice)).length).toBe(1);
+ // Said elsewhere first: the wording without the film's line takes over for all of them.
+ const other='노래 제목은 말하지 않아도 돼',rule='컷 사이를 짧게 이어줘';
+ await say('p2',other+' '+rule);await say('p3',other+' '+rule);
+ await stores.edits('timeline').save('p1',1,{...film,clips:[clip('c1',0,{cues:[{text:other,startMs:0,endMs:1500}]})]});
+ await say('p1',other+' '+rule);
+ expect((await pg.db.query("SELECT rule FROM pd_lessons WHERE valid_to IS NULL AND rule LIKE '%'||$1",[rule])).rows).toEqual([{rule:'… '+rule}]);
+});
+for(const [name,words,quote] of [
+ ['turn the creator\'s sentence around','never cut fast during the reaction shots','"never" cut fast during the reaction shots'],
+ ['add to the creator\'s sentence','리액션 표정이 풀릴 때까지 컷을 유지해줘','리액션 표정이 풀릴 때까지 컷을 유지해줘 "x y" 에이전트추가'],
+])db('never lets a relayed quote '+name,async({as,chat,start,settle,m})=>{
+ await start('p1','p2');
+ const say=async p=>{await chat([{collaboration_intent:'discuss',reply:'ok',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn(p,words);return settle(p)};
+ const relay=async p=>{await as('Codex',p)('conversation_append',{kind:'note',text:'n',work:{said:[{quote,role:'cut'}]}});return settle(p)};
+ const [own]=await say('p1');
+ // It counts as one more report of the same thing, in the words that were checked.
+ expect(await relay('p1')).toMatchObject([{id:own.id,origin:'creator',rule:words,sources:[{kind:'statement'},{kind:'reported'}]}]);
+ // Also once the sentence is shared, and in a project that never heard it.
+ expect((await say('p2')).filter(l=>l.shared)).toMatchObject([{origin:'creator',rule:words}]);
+ await relay('p2');
+ expect((await m.recall('p3',words)).map(l=>l.rule)).toEqual([words]);
+});
+db('keeps the checked words when a stronger relayed item turns out to say the same',async({chat,start,settle,teach,pg})=>{
+ await start('p1');
+ const words='리액션 표정이 풀릴 때까지 컷을 유지해줘';
+ await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p1',words);
+ const [own]=await settle(),sources=[1,2,3,4].map(n=>({key:'said:9'+n+':0',kind:'reported',backed:true,project:'p1',at:new Date().toISOString()}));
+ const {relayed}=await teach([['relayed','cut','','표정이 풀릴 때 바로 넘긴다']],'p1',{scope:'project',state:'formed',origin:'reported',strength:.95,sources});
+ await pg.db.query("INSERT INTO pd_pairs(account_id,a,b,likeness,same) VALUES('alice',least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),.3,1)",[own.id,relayed]);
+ expect(await settle()).toMatchObject([{id:own.id,origin:'creator',rule:words}]);
+});
+db('lets the checked words of the creator refine a relayed sentence',async({as,chat,start,settle,m})=>{
+ await start('p1');
+ const words='노래 제목은 말하지 않아도 돼 컷 사이를 짧게 이어줘',said='"노래 제목은 말하지 않아도 돼" 컷 사이를 짧게 이어줘';
+ await as('Codex')('conversation_append',{kind:'note',text:'n',work:{said:[{quote:words,role:'cut'}]}});
+ const [relayed]=await settle();expect(relayed).toMatchObject({origin:'reported',rule:words});
+ await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:said,role:'cut'}]}}]).runTurn('p1',said);
+ const [own,...rest]=await settle();
+ expect(rest).toEqual([]);expect(own).toMatchObject({origin:'creator',rule:'… 컷 사이를 짧게 이어줘',sources:[{kind:'reported'},{kind:'statement'}]});
+ expect((await m.read('p1')).lessons.find(l=>l.id===relayed.id)).toMatchObject({state:'superseded',superseded_by:own.id});
+});
+db('answers an edit of a cut with 1,500 captions in about the time it takes without memory',async({as,start,stores,m})=>{
+ await start('p1');
+ const words='밤 문 열쇠 복도 소리 채팅 여러분 뒤에 누가 있어 잠깐 봤어 정말 이쪽 빨리'.split(' '),line=(i,n)=>Array.from({length:9},(_,k)=>words[(i*7+k*3+n)%words.length]+(i*k%97)).join(' ');
+ const cues=n=>Array.from({length:1500},(_,i)=>({text:line(i,i%50===0?n:0),startMs:i*400,endMs:i*400+390})),film=n=>({version:1,heading:'Long',clips:[{...clip('c1',0),durationMs:600_000,cues:cues(n)}]});
+ let at=await stores.edits('timeline').version('p1');
+ for(let n=0;n<22;n++)at=(await stores.edits('timeline').save('p1',at,film(n))).revision;
+ const a=as('Codex'),times=[];
+ for(let n=0;n<6;n++){
+  const from=performance.now(),r=await a('timeline_edit',{revision:at,operation:'zoom',clip_id:'c1',zoom:1.1+n/10,work:{why:'표정을 더 가까이 보여준다'}});
+  times.push(Math.round(performance.now()-from));expect(r.status).toBe('saved');at=r.revision;
+ }
+ // Several times what it takes on an idle machine, and far below what reading every caption cost.
+ expect(Math.max(...times),times.join()).toBeLessThan(700);
+ await m.consolidate('p1');
+});
 db('looks up similar jobs as records',async({as,start,settle})=>{
  await start('p1','p2');
  const a=as('Codex');
  await a('skills_resolve',{intent:'스트리머 공포 게임 하이라이트, 놀라는 순간 중심'});
  await a('timeline_edit',zoom(1));await a('timeline_edit',zoom(2,'c2'));await settle();
  const {similar_jobs}=await as('Codex','p2')('skills_resolve',{intent:'스트리머 공포 게임에서 놀라는 순간 모아줘'});
- expect(similar_jobs).toMatchObject([{project:'p1',genres:['streamer'],edits:2,kept:1,reversed:0}]);
+ expect(similar_jobs).toMatchObject([{project:'p1',genres:['streamer','tension'],edits:2,kept:1,reversed:0}]);
  expect((await as('Codex','p2')('skills_resolve',{intent:'광고 가격표 정리'})).similar_jobs).toBeUndefined();
 });
 db('keeps account experience when a project goes, and forgets it when asked',async({m,teach,pg})=>{
@@ -359,7 +506,7 @@ it.skipIf(!testDatabaseUrl)('carries approved lessons over as strong memory',asy
   await add('늦은 컷 → 맞는 컷','candidate','project',{...e,scene:'s2',proof:'render_check'});
   await pg.db.query("INSERT INTO pd_vectors VALUES('alice','p1',$1,'m','[1,0,0,0,0,0,0,0]')",[kept]);
   await pg.db.query("INSERT INTO pd_skill_sets(account_id,project_id,revision,rules) VALUES('alice','',1,$1)",[{cuts:{guidance:'내가 쓴 지침'}}]);
-  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql']);
+  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql','013_alternative_cuts.sql']);
   const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
   const check=async()=>{
    expect(await m.recall('p9','리액션 컷',null,null,{genres:['streamer']})).toMatchObject([{id:kept,strength:'strong',from:expect.arrayContaining(['taught'])}]);

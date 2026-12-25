@@ -12,6 +12,7 @@ export type TimelineEdit=
  |({type:'zoom';zoom:number|null}&Targets)
  |({type:'grade';grade:Grade|null}&Targets)
  |({type:'audio';muted?:boolean;gain?:number}&Targets)
+ |{type:'silence';clipId:string;at:number;length:number;on?:boolean;note?:string}
  |{type:'fade';ms:number;audio?:boolean}
  |{type:'markerAdd';id?:string;at:number;label?:string;color?:number}
  |{type:'markerRemove';id:string}
@@ -21,13 +22,15 @@ export type TimelineEdit=
  |{type:'layerRemove';index:number};
 export type Grade='warm'|'lift';
 export const GRADES:Grade[];
-export const MAX_CLIPS:number,MAX_ZOOM:number,MAX_GAIN:number,MAX_FADE_MS:number;
+export const MAX_CLIPS:number,MAX_ZOOM:number,MAX_GAIN:number,MAX_FADE_MS:number,MAX_CUES:number;
 export function clipLookIssue(c:object):string;
 export function draftLookIssue(d:object):string;
 export function makeClip(v:ClipFields,n?:number):import('./src/manualModel').Clip;
 export function timelineIssues(d:unknown):string[];
-export function parseSubtitles(input:string,duration:number,limit?:number):Array<{text:string;startMs:number;endMs:number}>;
+export function parseSubtitles(input:string,duration:number,limit?:number):Array<Pick<Cue,'text'|'startMs'|'endMs'|'check'>>;
 export function checkTimeline(d:unknown):Draft;
 export function arrangeTimeline(clips:Draft['clips']):{starts:number[];total:number;transitions:{type:string;durationMs:number}[]};
-export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:string;cues:number};
+export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:string;cues:number;needs_check:{number:number;atMs:number;reasons:string[]}[]};
+export function carryMarkers(before:Draft,after:Draft):Draft;
+export function correctedCue<T extends import('./src/captionDirection').Caption>(old:T,next:T):T;
 export const MIN_RATE:number, MAX_RATE:number;

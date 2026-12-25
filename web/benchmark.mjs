@@ -11,9 +11,9 @@ const label={type:'string',enum:['x','y']};
 export const roles=['before','after','reference','prior'];
 export const criteria=['story','clarity','attention','feeling','picture','pacing','sound'];
 const conditionKeys=['brief','source_ids','agent','effort','skills'];
-const entry=(mediaId,sourceId)=>object({role:{type:'string',enum:roles},name:{type:'string',pattern:'^cut-[\\w-]{1,80}\\.mp4$',maxLength:90},media_id:mediaId,
+const entry=(mediaId,sourceId)=>object({role:{type:'string',enum:roles},name:{type:'string',pattern:'^cut-[\\w-]{1,80}\\.mp4$',maxLength:90},media_id:mediaId,cut_id:{type:'string',pattern:'k-[0-9a-f]{12}',maxLength:14,description:'The kept cut (edit_compare) this file shows. Fills approach and source_ids when left out.'},
  conditions:object({approach:text(240,'Editing approach, e.g. reaction first or slow build.'),brief:text(1000,'The task exactly as given.'),source_ids:{type:'array',maxItems:40,items:sourceId},agent:text(120,'Model or person.'),
-  effort:text(120,'Budget: rounds, time or tools.'),skills:text(200,'Skill versions or set.')},['brief','source_ids','agent','effort','skills'])},['role','conditions']);
+  effort:text(120,'Budget: rounds, time or tools.'),skills:text(200,'Skill versions or set.')},['brief','agent','effort','skills'])},['role','conditions']);
 export function benchmarkTools(project,read,write,mediaId,sourceId){
  return [
   {name:'benchmark_read',title:'Read blind benchmarks',hints:read,
@@ -43,7 +43,7 @@ export function createRun(id,entries,varied,files,stamp){
  const kinds=entries.map(e=>e.role).sort().join('+');
  if(entries[0].role===entries[1].role)return {reason:'Give the two entries different roles'};
  if(files[0].key===files[1].key||files[0].hash&&files[0].hash===files[1].hash)return {reason:'Both entries are the same file'};
- if(varied==='approach'&&entries.some(e=>!e.conditions.approach?.trim()||!e.conditions.source_ids.length))return {reason:'Both cuts need approach and source_ids'};
+ if(varied==='approach'&&entries.some(e=>!e.conditions.approach?.trim()||!e.conditions.source_ids?.length))return {reason:'Both cuts need approach and source_ids'};
  const unequal=conditionIssues(entries,varied);
  const [a,b]=files.map(f=>f.output&&JSON.stringify([f.output.fps,f.output.resolution,f.output.quality]));
  if(a!==b||!a)unequal.push('output');
@@ -53,7 +53,7 @@ export function createRun(id,entries,varied,files,stamp){
  }
  const flip=randomInt(2)===1,order=flip?[1,0]:[0,1];
  return {run:{id,varied,comparable:kinds==='after+before',unequal,judgments:[],revealed:false,...stamp,
-  sides:Object.fromEntries(order.map((n,i)=>['xy'[i],{role:entries[n].role,conditions:entries[n].conditions,file:files[n].file,key:files[n].key,duration_ms:files[n].duration_ms}]))}};
+  sides:Object.fromEntries(order.map((n,i)=>['xy'[i],{role:entries[n].role,conditions:entries[n].conditions,file:files[n].file,key:files[n].key,...(files[n].cut?{cut:files[n].cut}:{}),duration_ms:files[n].duration_ms}]))}};
 }
 
 /** packets: read back from the server's own record. Returns {judgment} or {reason}. */

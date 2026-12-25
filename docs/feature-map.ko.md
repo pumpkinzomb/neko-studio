@@ -60,6 +60,8 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 
 - 저장마다 새 버전이 생기고 이전 버전은 지우지 않는다. 저장 시점의 버전이 다르면 충돌로 거절한다([`createPgEditStore`](../web/db/stores.mjs)).
 - 서버가 바뀌면 편집기가 약 2초마다 확인한다. 브라우저에 다른 변경이 없을 때만 자동 반영한다([`canPull`](../web/src/timelinePull.ts)).
+- 컷 전체를 여러 개 나란히 둘 수 있다([`cut-alternatives`](../web/cut-alternatives.mjs), 최대 12개). `edit_review`의 `cut_save`·`cut_switch`나 `timeline_import`의 `cut_label`로 만들고, 편집기에서는 그래프 · 편집 › 워크플로우에 보인다. 다른 컷으로 바꾸면 지금 컷은 먼저 보관된다.
+- 저장과 읽기 결과의 `work_state`는 기획, 자막, 검수가 어디까지 왔는지와 다음에 해 볼 만한 호출 하나를 알려 준다([`workState`](../web/work-state.mjs)). 막거나 순서를 정하지 않는다.
 - 편집 규칙은 [`applyTimeline`](../web/timeline.mjs) 한곳에 있고 편집기, AI PD, MCP가 함께 쓴다.
 - AI PD에게 가는 것: 메시지, 대화 요약과 최근 대화, 컷 정보, 자막. 프레임은 **화면 보여주기**를 켠 메시지에서 서버에 있는 파일만 보낸다. PC에서 연결만 한 원본은 보지 못한다.
 - AI PD와 MCP의 공개 이미지 찾기는 정해진 단어만 Wikimedia Commons로 보낸다([`discover`](../web/visual-research.mjs)).
@@ -80,7 +82,15 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 | 맥의 로컬 브리지(별도 설치) | `local_screening`, `local_source_scan`으로 PC의 원본을 인식 |
 | 직접 구성한 서버(선택 설치) | Studio의 Python 환경에 faster-whisper와 모델을 갖추면 `media_evidence`의 `speech`가 프로젝트 파일을 한 번에 60초까지 인식([`listen`](../agent_runtime/media_evidence.py)) |
 
-어느 도구로 인식하든 순서는 같다.
+저장한 컷 전체에 자막을 올릴 때는 한 번에 한다.
+
+- 맥에서는 `local_captions`가 아직 듣지 않은 클립을 짧은 창으로 나눠 듣고 새 버전 하나로 저장한다([`captionCut`](../integrations/neko-studio-mcp-bridge/local-captions.mjs)). `status: working`이면 같은 인자로 다시 부른다. 끝난 창은 컷 전체가 끝날 때까지 이 PC에 남아 이어서 진행된다. 화면 속 글씨를 이번에 못 읽으면 자막은 저장하고 클립에 `heard.screen: unread`를 남긴다. 다음 호출은 그 화면만 다시 읽는다.
+- 다른 인식기를 쓰면 단어와 시각을 `timeline_edit`의 `caption_pass`로 보낸다. 저장 규칙은 같다([`applyCaptionPass`](../web/caption-pass.mjs)). 이미 있는 자막의 문장은 바꾸지 않는다.
+- 자신 없는 자막에는 이유가 붙는다([`CHECK_REASONS`](../web/caption-state.mjs)). 표시는 읽기, 가져오기, 내보내기(WebVTT), 렌더 기록까지 따라가고 화면에는 나오지 않는다. 문장을 고치거나 편집기에서 **이대로 쓰기**를 누르면 사라진다. SRT에는 표시를 담을 곳이 없어, 문장과 시각이 그대로인 자막만 표시를 유지하고 사라진 수를 `marks`로 알린다. 이유가 없다고 맞는 자막이라는 뜻은 아니다. 또렷하게 잘못 들은 말은 표시되지 않는다.
+- 표시된 자막만 다시 듣기: `local_screening`의 `mode=dialogue`, `flagged=true`. 목록은 `timeline_read`의 `captions=needs_check`.
+- 일부러 비운 구간은 클립의 `quiet`에 적는다. 정적 검사는 말소리가 있는데 자막도 표시도 없는 구간만 알린다.
+
+한 구간만 다룰 때의 순서는 이렇다.
 
 1. **인식**: 결과는 도구를 부른 에이전트(서버 도구는 AI PD 포함)에게 문장과 시각으로 간다. 타임라인은 그대로다.
 2. **확인**: 에이전트와 제작자가 원본 소리와 대조한다. 인식 결과는 초안이고, 빈 구간이 무음이라는 뜻도 아니다([`review`](../agent_runtime/dialogue_timing.py)).
@@ -92,7 +102,7 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 - 출력 확인(`frames`, `blind_viewer`): 이 Mac에서 요청한 버전으로 렌더한 파일을 기록과 내용 해시로 찾아 선택 창 없이 연다([`findExport`](../integrations/neko-studio-renderer/exports.mjs)). 여러 개면 가장 최근 것을 쓰고 결과에 이름과 완료 시각을 적는다. 기록이 없는 예전 출력, 저장하지 않은 편집의 출력, 바뀐 파일, 서버에서 내려받은 파일은 선택 창에서 고른다.
 - 컷에 넣은 구간은 `local_screening`의 `speech`로 원본 72초씩 인식하고 `nextOffsetMs`로 이어 간다([`screening`](../integrations/neko-studio-mcp-bridge/local-review.mjs), [`scan`](../agent_runtime/speech_review.py)). 서버에 저장된 타임라인이 필요하다.
 - 컷에 넣기 전의 원본은 프로젝트에 등록한 뒤 `local_source_scan`의 `speech`로 24초씩 듣는다([`scanOriginal`](../integrations/neko-studio-mcp-bridge/local-source.mjs)).
-- 이미 있는 자막과 대조할 때는 `local_screening`의 `dialogue`를 쓴다. 대조 결과를 `timeline_read`의 `caption_check`로 보내면 그 문장은 Studio로 간다.
+- 이미 있는 자막과 대조할 때는 `local_screening`의 `dialogue`를 쓴다. 대조 결과를 `timeline_read`의 `caption_check`로 보내면 표시된 자막 가운데 같게 들린 것이 `settled`로 돌아온다. 그 줄을 `caption_direct`로 보내면 표시가 지워진다. 이때 그 문장은 Studio로 간다.
 - 모델은 `NEKO_SPEECH_MODEL`로 정하며 기본은 `small`이다([`model_name`](../agent_runtime/speech_review.py)).
 - 설치 순서: [브리지 README](../integrations/neko-studio-mcp-bridge/README.md)
 - 테스트: [local-review](../integrations/neko-studio-mcp-bridge/test/local-review.test.mjs), [local-source](../integrations/neko-studio-mcp-bridge/test/local-source.test.mjs), [dialogue_review](../tests/test_dialogue_review.py), [dialogueImport](../web/src/dialogueImport.test.ts), [captionModel](../web/src/captions/captionModel.test.ts). 인식 정확도는 이 테스트로 알 수 없다 **[미검증]**.
@@ -102,7 +112,7 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 검수는 모두 선택이다. 건너뛰어도 편집하고 출력할 수 있다.
 
 - [전문 자문](../web/pd-specialists.mjs): 편집자·디자이너·작가·음향·아트 디렉터·리서처 중 필요할 때만 채팅에서 한 번에 최대 두 역할을 부른다. 각자 자기 분야의 기억, 이 영상에서의 역할 기록, 스킬만 참고하고 PD가 판단한다. MCP의 timeline_read(review_role)는 읽기 전용 자료만 제공하며 실제 위임은 클라이언트가 한다. 블라인드 시청자는 별도다.
-- [새 편집안 비교](../web/benchmark.mjs): variant_save로 안을 따로 보존하고, 각각 출력한다. benchmark_record에서 varied=approach로 두 편집 의도를 기록한다. 원본 ID·요청·모델·작업량·스킬·출력 조건이 같아야 전후 비교가 된다. 다른 원본은 prior로 참고만 한다. 비교 전 새 안을 먼저 확정하고, 독립 판정 후 reveal한다. benchmark_read 목록은 공개된 판정만 항목별로 보여준다. 프로젝트당 비교 20건, 편집안 12개 한도이며 자동 삭제나 자동 학습은 없다.
+- [새 편집안 비교](../web/benchmark.mjs): cut_save(컷 전체)나 variant_save(일부 변경)로 안을 따로 보존하고, 각각 출력한다. benchmark_record에서 varied=approach로 두 편집 의도를 기록한다. 원본 ID·요청·모델·작업량·스킬·출력 조건이 같아야 전후 비교가 된다. 다른 원본은 prior로 참고만 한다. 비교 전 새 안을 먼저 확정하고, 독립 판정 후 reveal한다. benchmark_read 목록은 공개된 판정만 항목별로 보여준다. 프로젝트당 비교 20건, 편집안 12개 한도이며 자동 삭제나 자동 학습은 없다.
 
 - 렌더 대조는 화면·소리·자막 시각만 비교한다. 서버에서 내보낸 `exports/cut-*.mp4`가 대상이다([`createExportReviewer`](../web/studio-tools.mjs), [`reviewTools`](../web/edit-review.mjs)).
 - 근거 등급과 표본의 한계는 [영상 제작 코어](video-core.ko.md#검수-근거-등급)에 있다.

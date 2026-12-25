@@ -5,8 +5,9 @@ import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
 import {renderedRevision,saveOrigin} from './render-origin.mjs';
-import {GRADES, MAX_CLIPS, MIN_RATE, MAX_RATE} from './timeline.mjs';
+import {GRADES, MAX_CLIPS, MAX_CUES, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
+import {captionFacts} from './caption-state.mjs';
 import {generatedAsset} from './asset-paths.mjs';
 const standardMedia = /^exports\/cut-[\w-]+\.mp4$|^(?:production\/vimax\/scene_\d+\/shots\/\d+\/(?:first_frame|last_frame|video)|uploads\/[^/\\]+)\.(?:png|webp|jpe?g|gif|mp4|webm|mov|m4v)$/i;
 // local: false = server files only (/api/cut), true = content ids only (/api/local-render),
@@ -61,7 +62,7 @@ export function validateCut({shots, transitions, sessionId, portrait, preview, l
     if (!s || typeof s.path !== 'string' || !pathRule(local).test(s.path) || s.path.includes('\0') ||
         !Number.isInteger(s.durationMs) || s.durationMs < 100 || s.durationMs > (look?.style==='plain'||look?.style==='social'?limit:60000) ||
         (s.rate!==undefined&&(!Number.isFinite(s.rate)||s.rate<MIN_RATE||s.rate>MAX_RATE)) || !Number.isInteger(s.startMs) || s.startMs < 0 || s.startMs > 86400000 ||
-        !Array.isArray(s.cues) || s.cues.length > 100 || s.cues.some(c => !c || !Number.isInteger(c.startMs) || !Number.isInteger(c.endMs) ||
+        !Array.isArray(s.cues) || s.cues.length > MAX_CUES || s.cues.some(c => !c || !Number.isInteger(c.startMs) || !Number.isInteger(c.endMs) ||
           c.startMs < 0 || c.endMs <= c.startMs || c.endMs > s.durationMs || typeof c.text !== 'string' || !c.text.trim() || c.text.length > 500)) return false;
     total += s.durationMs;
   }
@@ -138,7 +139,7 @@ export async function localRecorder(root,data,readDraft,studio,p){
     // Only a source checkout on the creator's Mac renders locally, so the renderer folder is loaded on demand.
     const {recordExport}=await import('../integrations/neko-studio-renderer/exports.mjs');
     const {paths}=await import('../integrations/neko-studio-renderer/renderer.mjs');
-    return recordExport(p??paths(),{project:data.sessionId,studio,revision,partial:data.look?.renderRange!==undefined,
+    return recordExport(p??paths(),{project:data.sessionId,studio,revision,captions:captionFacts(data.shots),partial:data.look?.renderRange!==undefined,
       preview:data.preview,format:data.look?.style==='plain'?'none':'social',file:path.join(root,'.working_dir',data.sessionId,'exports',name)});
   };
 }

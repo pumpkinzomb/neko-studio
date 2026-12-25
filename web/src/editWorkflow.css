@@ -25,6 +25,8 @@
 .alt-panel details>* + * { margin-top:6px; }
 .alt-panel input { background:var(--surface); border:1px solid var(--line-strong); border-radius:7px; color:var(--ink); font:inherit; padding:8px; min-width:0; flex:1 1 64px; }
 .alt-card { display:flex; flex-direction:column; gap:6px; padding:9px; border:1px solid var(--line); border-radius:8px; }
+.alt-card header button { max-width:100%; }
+.alt-card header strong { min-width:0; overflow-wrap:anywhere; }
 .alt-card[data-chosen=true] { border-color:var(--blue); }
 .alt-card dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; margin:0; }
 .alt-card dl div { display:flex; justify-content:space-between; gap:6px; }

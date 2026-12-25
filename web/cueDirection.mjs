@@ -1,3 +1,5 @@
+import {correctedCue,MAX_CUES} from './timeline.mjs';
+import {cueCheckIssue} from './caption-state.mjs';
 // Resolve recipes to ordinary editable Studio fields. No renderer-specific metadata.
 const recipe=(ko,en,face,size,ink,look='dialogue',placement='lower',extra={})=>({
   ko,en,direction:{look,placement},typography:{face,size,ink,leading:119,outline:2,edge:'#101017',
@@ -9,6 +11,7 @@ export const recipes={
   aside:recipe('작은 속말','Quiet aside','gowunbatang',33,'#e5e5ea','aside','picture',{outline:1}),
   beat:recipe('가운데 한마디','Center beat','dohyeon',54,'#ffffff','emphasis','middle',{outline:3}),
   note:recipe('정보 라벨','Info label','bold',36,'#ffffff','dialogue','lower',{plate:true,shadow:false,outline:0}),
+  reading:recipe('화면 글 읽기','Reading aloud','gowundodum',34,'#cfe3f5'),
   lyric:recipe('리듬 · 가사','Lyric','bold',39,'#83efae','dialogue','lower',{outline:3})
 };
 export function recipeOf(q){
@@ -30,7 +33,7 @@ export function directBatch(d,lines){
   if(d.tracks?.some(t=>t.locked&&(t.role==='main'||t.role==='captions'||t.id===1)))throw Error('Locked caption or main track');
   const clips=new Map(d.clips.map(c=>[c.id,c])), changed=new Map(), touched=new Set();
   for(const [i,line] of lines.entries()){
-    const {clip_id:id,cue_index:j,profile,start_ms,end_ms,text,placement,point,style,spans}=line;
+    const {clip_id:id,cue_index:j,profile,start_ms,end_ms,text,placement,point,style,spans,check}=line;
     const error=why=>{throw Error('lines['+i+']: '+why)};
     const c=clips.get(id);
     if(!c)error('unknown clip');
@@ -44,7 +47,8 @@ export function directBatch(d,lines){
     if(!create)touched.add(q);
     if(profile)q=styleCue(q,profile);
     q={...q,text:text??q.text,startMs:start_ms??q.startMs,endMs:end_ms??q.endMs};
-    if(!q.text.trim()||q.endMs<=q.startMs||q.endMs>c.durationMs)error('invalid text or clip-relative timing');
+    if(!q.text.trim())error('text is empty');
+    if(q.endMs<=q.startMs||q.endMs>c.durationMs)error('end_ms must be after start_ms and within the clip ('+c.durationMs+' ms, clip-relative)');
     if(placement&&point)error('use point or placement, not both');
     if(placement){delete q.point;q.direction={look:q.direction?.look??'dialogue',placement}}
     if(point)q.point={...point};
@@ -68,6 +72,17 @@ export function directBatch(d,lines){
       }
       q.typography=t;
     }
+    if(!create)q=correctedCue(c.cues[j],q);
+    if(!create&&(placement||point)&&check===undefined&&q.check?.reasons.includes('covers_text')){
+      const reasons=q.check.reasons.filter(r=>r!=='covers_text');
+      if(reasons.length)q={...q,check:{...q.check,reasons}};else delete q.check;
+    }
+    if(check===null){q={...q};delete q.check}
+    else if(check){
+      const issue=cueCheckIssue(check);
+      if(issue)error(issue);
+      q={...q,check:{...check,reasons:[...check.reasons]}};
+    }
     if(create)cues.push(q);else cues[j]=q;
     changed.set(id,cues);
   }
@@ -75,7 +90,9 @@ export function directBatch(d,lines){
     const cues=changed.get(c.id);
     if(!cues)return c;
     cues.sort((a,b)=>a.startMs-b.startMs);
-    if(cues.length>100||cues.some((q,i)=>i&&q.startMs<cues[i-1].endMs))throw Error('Too many or overlapping captions in '+c.id);
+    if(cues.length>MAX_CUES)throw Error('More than '+MAX_CUES+' captions in '+c.id);
+    const hit=cues.findIndex((q,i)=>i&&q.startMs<cues[i-1].endMs);
+    if(hit>0)throw Error('Captions overlap in '+c.id+': "'+cues[hit-1].text.slice(0,30)+'" ends at '+cues[hit-1].endMs+' ms, "'+cues[hit].text.slice(0,30)+'" starts at '+cues[hit].startMs+' ms');
     return {...c,cues};
   })};
 }

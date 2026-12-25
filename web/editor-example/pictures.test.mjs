@@ -28,7 +28,8 @@ it('only what the page shows makes the pictures out of date',async()=>{
   expect(comment).toBe(now);
   expect(label).not.toBe(now);
   expect(style).not.toBe(now);
-},120000);
+// Four full page builds: about 25 s alone, several times that on a busy machine.
+},300000);
 
 it('pictures count as current only with the record of this page and their own bytes',async()=>{
   const folder=path.join(dir,'small'),root=path.join(dir,'root');

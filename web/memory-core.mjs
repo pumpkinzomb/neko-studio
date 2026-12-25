@@ -1,6 +1,7 @@
 // Studio's editing memory, the parts without a database: how evidence adds up, when two items say
 // the same, what an edit turned into, and how much of it fits a prompt. No model is called here and
 // nothing depends on which client did the work.
+import {shownClip} from './caption-state.mjs';
 import {specialists} from './pd-specialists.mjs';
 import {genreIds} from './genre-skills.mjs';
 
@@ -48,6 +49,34 @@ export function foreign(text,corpus){
  const pieces=words.length<=n?[words.join(' ')]:words.slice(0,words.length-n+1).map((_,i)=>words.slice(i,i+n).join(' '));
  const hay=corpus.map(t=>' '+flat(t)+' ');
  return pieces.some(p=>p&&hay.some(h=>h.includes(' '+p+' ')));
+}
+const LETTER=/[\p{L}\p{N}]/u,DENSE=/[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u4e00-\u9fff\uac00-\ud7a3]/u;
+/**
+ * A quote without the captions it repeats, however they are spaced. It looks for whole captions only: what may
+ * reach another project is decided by where words come from (memory-forming.mjs), not by this.
+ */
+export function withoutCaptions(text,lines){
+ const source=String(text??'').normalize('NFC'),at=[];
+ let plain='';
+ for(let i=0;i<source.length;i++)if(LETTER.test(source[i])){plain+=source[i].toLowerCase();at.push(i)}
+ const cut=new Uint8Array(source.length);
+ for(const line of lines){
+  const piece=[...String(line??'').normalize('NFC').toLowerCase()].filter(ch=>LETTER.test(ch)).join('');
+  if(piece.length<(DENSE.test(piece)?4:8))continue;
+  for(let i=plain.indexOf(piece);i>=0;i=plain.indexOf(piece,i+piece.length))cut.fill(1,at[i],at[i+piece.length-1]+1);
+ }
+ let out='';
+ for(let i=0;i<source.length;i++)if(!cut[i])out+=source[i];else if(!cut[i-1])out+='…';
+ return out;
+}
+const compact=s=>flat(s).replaceAll(' ','');
+/** Is one of these the other with captions left out ('…')? Everything around the gap has to be the same and say something by itself. */
+export function sameHidden(a,b){
+ if(a.includes('…')===b.includes('…'))return false;
+ const [part,whole]=a.includes('…')?[a,b]:[b,a],pieces=part.split('…').map(compact),hay=compact(whole);
+ if(pieces.join('').length<8||!hay.startsWith(pieces[0])||!hay.endsWith(pieces.at(-1)))return false;
+ let at=0;
+ return pieces.every(p=>{const i=hay.indexOf(p,at);at=i+p.length;return i>=0});
 }
 /** Every string inside a stored document. */
 export function strings(value,out=[]){
@@ -125,18 +154,35 @@ export const queryParts=q=>(typeof q==='string'?[{text:q.trim().slice(0,500),wei
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function pieces(draft){
  const {clips=[],overlays=[],...rest}=draft??{},out=new Map([['order',clips.map(c=>c.id)]]);
- for(const c of clips)out.set('clip:'+c.id,c);
+ // Captions are judged apart from the cut they sit on: adding or checking lines undoes no choice of footage.
+ for(const c of clips){
+  const {cues=[],...rest}=shownClip(c);
+  out.set('clip:'+c.id,rest);
+  if(cues.length)out.set('cues:'+c.id,cues);
+ }
  overlays.forEach((o,i)=>out.set('overlay:'+i,o));
  for(const [k,v] of Object.entries(rest))out.set(k,v);
  return out;
 }
-/** kept, reversed or redone: what became of the parts an edit changed. null when it changed nothing. */
+/** The same piece of footage under the same id. Imported cuts may number their clips alike. */
+const end=c=>c.startMs+c.durationMs*(c.rate??1);
+const stands=(c,list)=>list.some(x=>x.id===c.id&&(x.path===undefined||c.path===undefined||x.path===c.path&&(x.startMs===undefined||x.startMs<end(c)&&end(x)>c.startMs)));
+/** Another cut stands where this one was. That says nothing about the edit: neither kept nor taken back. */
+function replaced(before,after,now){
+ const [b,a,c]=[before,after,now].map(d=>d?.clips??[]);
+ const touched=a.filter(x=>!b.some(y=>same(shownClip(x),shownClip(y)))),mine=touched.length?touched:a;
+ return mine.length>0&&c.length>0&&mine.filter(x=>!stands(x,c)).length>mine.length/2&&c.filter(x=>!stands(x,a)&&!stands(x,b)).length>c.length/2;
+}
+/** kept, reversed, redone or replaced: what became of the parts an edit changed. null when it changed nothing. */
 export function outcomeOf(before,after,now){
+ if(replaced(before,after,now))return 'replaced';
  const [b,a,c]=[before,after,now].map(pieces);
  const changed=[...new Set([...b.keys(),...a.keys()])].filter(k=>!same(b.get(k),a.get(k)));
  if(!changed.length)return null;
- const share=m=>changed.filter(k=>same(c.get(k),m.get(k))).length/changed.length;
- return share(b)>=.6?'reversed':share(a)>=.6?'kept':'redone';
+ // Lines added around the ones an edit wrote leave those lines standing.
+ const holds=(k,then)=>same(c.get(k),then)||k.startsWith('cues:')&&!!then&&(said=>then.every(q=>said.has(q.text)))(new Set(c.get(k)?.map(x=>x.text)));
+ const share=ok=>changed.filter(ok).length/changed.length;
+ return share(k=>same(c.get(k),b.get(k)))>=.6?'reversed':share(k=>holds(k,a.get(k)))>=.6?'kept':'redone';
 }
 /** Choices a finished cut settled on. Only what can be read off without judging. */
 export function traitsOf(draft){

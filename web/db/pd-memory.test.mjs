@@ -4,13 +4,16 @@ import {begin,advance} from '../src/productionReview';
 import {adoptable,issueKey,unresolved} from '../review-state.mjs';
 import {reflect} from './pd-memory.mjs';
 import {editDigest} from '../edit-review.mjs';
+import {factLine} from '../edit-facts.mjs';
 import {createProjectTools} from '../project-tools.mjs';
 import {createPdChat} from '../pd-chat.mjs';
 import {createKnowledge} from '../knowledge.mjs';
 
 const plan={title:'One',goal:'punchline',scenes:[{id:'s1',seconds:4,intent:'reaction'}]};
 const output={fps:30,resolution:1080,quality:'standard'};
-const draftAt=n=>({version:1,heading:'r'+n,clips:[]});
+// Every revision holds the first clip and its caption a little longer and plays the second one slower.
+const draftAt=n=>({version:1,heading:'r'+n,clips:[{id:'c1',startMs:0,durationMs:8000+n*200,cues:[{text:'private line',startMs:0,endMs:1000+n*200}]},{id:'c2',startMs:20_000,durationMs:Math.round(20_000/(1-n*.02)),rate:1-n*.02,cues:[]}]});
+const held=factLine('clips.length:+'),slower=factLine('clips.speed:-');
 const bound=(x,n)=>({hash:x.repeat(64),edit:editDigest(draftAt(n),output),timelineRevision:n,output});
 const passed=(x,n,more={})=>({id:'r-'+x,hash:x.repeat(64),revision:n,identity:'attached_print',verdict:'pass',...more});
 /** Stored timeline revisions 1..n; returns a setter for the recorded render checks. */
@@ -143,8 +146,10 @@ database('forms memory from retested fixes without a sign-off or an approval',as
   const both=JSON.parse(JSON.stringify(advance(vague,screen(row(3,'pass','cut lands'),row(17,'pass','reaction holds',{issue:late})))));
   await m.change('p1',{type:'sync',revision:1,book:both});
   const before=await formed();
-  expect(before.map(l=>[l.state,l.rule]).sort()).toEqual([['formed','early cut → cut lands'],['formed','lost reaction → reaction holds']]);
-  expect(await m.recall('p1','reaction')).toMatchObject([{rule:'lost reaction → reaction holds',from:['render_proof'],strength:'strong'}]);
+  expect(before.map(l=>[l.state,l.rule]).sort()).toEqual([['formed',held],['formed',slower]].sort());
+  // What the reviewer wrote stays in the review record.
+  expect(JSON.stringify(before)).not.toMatch(/early cut|reaction|private line/);
+  expect((await m.recall('p1','컷 속도를 느리게'))[0]).toMatchObject({rule:slower,from:['render_proof'],strength:'strong'});
   // Signing off is one more signal, for the same items.
   await m.change('p1',{type:'sync',revision:2,book:JSON.parse(JSON.stringify(advance(both,{type:'finish',note:'ok'})))});
   const after=await formed();
@@ -157,7 +162,7 @@ database('lets render checks decide how strong a fix is, never whether it may be
   const base=[...opening,screen(row(3,'pass','lands'),row(20,'pass','holds')),{type:'attach',print:cut('c',3)},screen(row(9,'pass','all fine'))];
   const adopted=many([...base,{type:'finish',note:'ok',adopt:[early]}]);
   expect((await m.change('p1',{type:'sync',revision:0,book:adopted})).revision).toBe(1);
-  const proof=async()=>{await m.consolidate('p1');return (await m.read('p1')).lessons.find(l=>l.rule==='early cut → lands').sources[0].proof};
+  const proof=async()=>{await m.consolidate('p1');return (await m.read('p1')).lessons.find(l=>l.rule===held).sources[0].proof};
   expect(await proof()).toBe(false);
   const b=passed('b',2),c=passed('c',3);
   for(const renders of [[],[b],[c],                               // one of the two is missing
@@ -201,7 +206,9 @@ database('reads fixes of every plan version in one sync',async(pg,stores)=>{
   // The compact append path reaches the same result.
   expect(await m.change('p1',{type:'sync',revision:1,compact:true,offset:6,book:{...both,log:both.log.slice(6)}})).toEqual({ack:true,revision:2});
   await m.consolidate('p1');
-  expect((await m.read('p1')).lessons.map(l=>[l.rule,l.sources[0].proof])).toEqual([['reaction cut short → face settles first',true],['music drowns the voice → voice is clear',false]]);
+  expect((await m.read('p1')).lessons.map(l=>[l.rule,l.sources[0].proof])).toEqual([[held,false]]);
+  // The same thing twice is one item with both fixes behind it.
+  expect((await m.read('p1')).lessons[0].sources.map(s=>s.proof)).toEqual([false,true]);
 });
 it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections and respects revocation',async()=>{
  const pg=await freshDatabase();
@@ -225,8 +232,8 @@ it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections a
   await m.consolidate('p1');r=await m.read('p1');
   const change=async a=>r=await m.change('p1',{...a,revision:r.revision});
   expect(r.lessons[0].evidence).toMatchObject({oldAt:1,at:2,before:3,after:5});
-  expect(await m.recall('p1','crowded')).toHaveLength(1);
-  expect(await m.recall('p2','crowded')).toEqual([]);
+  expect(await m.recall('p1','captions on screen')).toHaveLength(1);
+  expect(await m.recall('p2','captions on screen')).toEqual([]);
   expect((await change({type:'sync',book})).revision).toBe(1);
   await expect(m.change('p1',{revision:0,type:'forget'})).rejects.toMatchObject({statusCode:409});
   const approve=scope=>change({type:'approve',rule:'자막 강조 '+scope,scope,id:r.lessons.find(x=>!x.valid_to).id});
@@ -243,7 +250,7 @@ it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections a
   expect(await m.recall('p3','자막',null,'editor')).toEqual([]);
   expect(await m.recall('p3','자막',null,'writer')).toMatchObject([{role:'text'}]);
   expect(await m.recall('p3','자막',null,'sound')).toEqual([]);
-  expect(await m.recall('p3','자막',null,'designer')).toMatchObject([{role:'text',support:[{source:'p1',scene:'s1',seconds:2}]}]);
+  expect(await m.recall('p3','자막',null,'designer')).toMatchObject([{role:'text',support:expect.arrayContaining([{id:expect.any(String),source:'p1'}])}]);
   expect(await pg.stores.forAccount('bob').pdMemory().recall('p2','자막')).toEqual([]);
   const common={stores,home:'.',readProjects:async()=>({sessions:[{sessionId:'p2',projectName:'P'}]}),knowledge:{search:async()=>({results:[],mode:'keyword'})}};
   const tools=createProjectTools(common);

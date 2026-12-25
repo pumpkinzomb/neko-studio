@@ -1,4 +1,5 @@
 import {arrangeTimeline} from './timeline.mjs';
+import {readableMs,shownClip} from './caption-state.mjs';
 
 // Editorial prompts, not a pass/fail standard. All times are output times.
 export function viewerCheck(draft){
@@ -10,7 +11,7 @@ export function viewerCheck(draft){
   const title=!!draft.heading&&text===draft.heading.trim()||
     ((style.size??0)>=60&&Math.abs((q.point?.y??1)-.5)<.3);
   const letters=Array.from(text.replace(/\s/g,'')).length;
-  const target=Math.max(title?2600:800,Math.ceil(letters*1000/(title?6:10))+300);
+  const target=title?Math.max(2600,Math.ceil(letters*1000/6)+300):Math.max(readableMs(text),Math.ceil(letters*100)+300);
   const visible=end-start-(style.exit?style.exitMs??0:0);
   const reasons=[];
   if(visible<target)reasons.push('reading');
@@ -37,6 +38,8 @@ export function viewerCheck(draft){
 }
 
 export function printKey(draft,output){
- return JSON.stringify({draft,output,view:'none',region:null},(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
+ // Notes to whoever works on the captions change no picture, so they never make a render outdated.
+ const shown=draft?.clips?{...draft,clips:draft.clips.map(shownClip)}:draft;
+ return JSON.stringify({draft:shown,output,view:'none',region:null},(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
   ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 }

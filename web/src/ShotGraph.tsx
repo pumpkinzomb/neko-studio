@@ -1,4 +1,7 @@
 import {EditWorkflow} from './EditWorkflow';
+import {EditAlternatives} from './EditAlternatives';
+import {shownClips} from './draftSync';
+import {watchTimeline} from './timelinePull';
 import {EditNodes} from './EditNodes';
 import {arrangement,type Clip} from './manualModel';
 import {LiveGraph,useLive} from './LiveCut';
@@ -85,14 +88,17 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
   const sourceDoc=files.find(f=>f.path==='production/manual-edit.json')?.url;
   useEffect(()=>{
     if(live)return;
-    let cancelled=false;
-    (async()=>{
-      const raw=localStorage.getItem('neko.manual.v1.'+owner);
-      const d=raw?JSON.parse(raw):sourceDoc?await fetch(sourceDoc).then(r=>r.json()):undefined;
-      if(!cancelled)setFallback({owner,clips:Array.isArray(d?.clips)?d.clips:[]});
-    })().catch(()=>{if(!cancelled)setFallback(undefined)});
-    return()=>{cancelled=true};
+    let turn=0;
+    // The open cut can change without an editor here.
+    const read=()=>{
+      const now=++turn;
+      void shownClips(owner??'',sourceDoc).then(clips=>{if(now===turn)setFallback({owner,clips})},()=>{if(now===turn)setFallback(undefined)});
+    };
+    read();
+    const stop=watchTimeline(owner??'',()=>0,read);
+    return()=>{turn=-1;stop()};
   },[owner,sourceDoc,!!live]);
+  const [keptCount,countKept]=useState(0),[opened,sayOpened]=useState<{owner?:string;text:string}>();
   const clips=live?.clips??(fallback?.owner===owner?fallback.clips:undefined);
   const bound=useMemo(()=>new Map((clips||[]).map((clip,i)=>[clip.id,{clip,i,file:files.find(f=>f.path===clip.path)}])),[clips,files]);
   function openCut(id:string){
@@ -154,7 +160,7 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
   if(live&&mode==='list')return <div className="shot-graph">{modes}<LiveGraph live={live} ko={ko}/></div>;
   if(clips?.length&&mode!=='refs'){
     const current=live?.index??pickedIndex??uses.find(u=>u.direct)?.i??0;
-    if(mode==='workflow')return <div className="shot-graph">{modes}<EditWorkflow key={owner} files={files} live={live} owner={owner} clips={clips} ko={ko} index={current} pick={i=>{
+    if(mode==='workflow')return <div className="shot-graph">{modes}<EditWorkflow key={owner} said={opened?.owner===owner?opened?.text:undefined} files={files} live={live} owner={owner} clips={clips} ko={ko} index={current} pick={i=>{
       const clip=clips[i];
       if(!clip)return;
       const key=nodeForShot.get(clip.id)??byPath.get(clip.path)??PLAN+clip.id;
@@ -176,13 +182,15 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
         else window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:id}}));
       }}/></div>;
   }
+  // Kept cuts are something to show, so a project with nothing else does not read as empty.
+  const onlyKept=!!clips&&!nodes.length&&!loading&&keptCount>0;
   return <div className="shot-graph">{modes}
-    <div className="graph-summary">{locale==='ko'?'기획 참조 · 카드를 눌러 원본과 연출 확인':'Plan references · Select a card to inspect'} · {t(edges.length === 1 ? 'graph.summaryOne' : 'graph.summary', {shots: graph.shots.length, edges: edges.length})}</div>
+    {!onlyKept&&<><div className="graph-summary">{locale==='ko'?'기획 참조 · 카드를 눌러 원본과 연출 확인':'Plan references · Select a card to inspect'} · {t(edges.length === 1 ? 'graph.summaryOne' : 'graph.summary', {shots: graph.shots.length, edges: edges.length})}</div>
     {nodes.length && !loading ? <div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding: .15, maxZoom: 1}}
       minZoom={.05} maxZoom={2} nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null}
       onNodeClick={(_, node) => {const i=live?.clips.findIndex(c=>c.id===planShotId?.(node.id+'/'));if(i!=null&&i>=0)live?.pick(i);if(!live)window.dispatchEvent(new CustomEvent('neko-graph-select',{detail:{id:owner,shot:planShotId?.(node.id+'/')}}));setFocus(null); select(node.id)}} onPaneClick={() => {setFocus(null);select('')}}>
       <Background gap={16} size={1}/><Controls showInteractive={false}/><FocusNode focus={focus}/>
-    </ReactFlow></div> : <div className="library-empty"><GitFork size={22}/>{loading ? t('graph.loadingShots') : t('storyboard.empty')}</div>}
+    </ReactFlow></div> : <div className="library-empty"><GitFork size={22}/>{loading ? t('graph.loadingShots') : t('storyboard.empty')}</div>}</>}
     {shot && <section className="graph-inspector"><header><strong>{shot.scene} · {shot.title}</strong>
       <button className="icon-button" aria-label={t('graph.closeDetails')} onClick={() => select('')}><X size={14}/></button></header>
       {[true,false].map(direct=>{
@@ -211,5 +219,6 @@ export default function ShotGraph({files, docs, loading, onPreview, planShotId, 
         const source = graph.shots.find(s => s.id === e.source)!;
         return <small key={e.source}>{source.scene} · {source.title} · {e.reasons.map(r => dependencyReasonLabel(r, t)).join(', ')}</small>;
       })}</section>}
+    {clips&&!clips.length&&!!owner&&<div className="edit-flow"><EditAlternatives owner={owner} clips={clips} index={0} files={files} ko={ko} pick={()=>{}} onKept={n=>{countKept(n);if(n)setMode('workflow')}} onSaid={text=>sayOpened({owner,text})}/></div>}
   </div>;
 }

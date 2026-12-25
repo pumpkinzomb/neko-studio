@@ -812,8 +812,8 @@ async function handleEditReview(request,response,url) {
   const code=r=>r.status==='conflict'||r.status==='busy'?409:r.status==='not_found'?404:['invalid','forbidden','broken'].includes(r.status)?400:['failed','unavailable'].includes(r.status)?422:200;
   const call=(id,name,args)=>tools.call(name,{...args,project_id:id},{source:'studio',author:'Studio'});
   if(request.method==='GET'){
-    const viewer=url.searchParams.get('viewer');
-    const result=await call(url.searchParams.get('session')||'','edit_compare',viewer?{viewer_id:viewer}:{});
+    const viewer=url.searchParams.get('viewer'),cuts=url.searchParams.get('cuts')?.split(',');
+    const result=await call(url.searchParams.get('session')||'','edit_compare',viewer?{viewer_id:viewer}:cuts?{cuts}:{});
     return sendJson(response,code(result),result);
   }
   if(request.method!=='POST')return sendJson(response,405,{status:'method'});

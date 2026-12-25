@@ -44,7 +44,7 @@ export async function linkExport(id:string,book:Book,name:string,draft:Draft):Pr
   const memory=url('pd-memory',id);
   const [remote,view]=await Promise.all([read<{revision:number;paused:boolean;book:Book|null}>(memory),readLinks(id)]);
   if(!remote)return {problem:'unavailable'};
-  if(!view)return {problem:'not_shared'};
+  if(!view?.revision)return {problem:'not_shared'};
   if(remote.paused)return {problem:'paused'};
   const known=remote.book?.log.length??0;
   if(remote.book&&stable(remote.book.log)!==stable(book.log.slice(0,known)))
@@ -69,7 +69,7 @@ export async function linkExport(id:string,book:Book,name:string,draft:Draft):Pr
 export async function checkRender(id:string,name:string,revision:number):Promise<LinkProblem|''>{
  try{
   const view=await readLinks(id);
-  if(!view)return 'not_shared';
+  if(!view?.revision)return 'not_shared';
   const res=await post('/api/edit-review',{session:id,action:'render_check',review_revision:view.review_revision,name,revision});
   return res.ok?'':problemOf(res.status,await res.json().catch(()=>null));
  }catch{return 'failed'}

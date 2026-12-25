@@ -2,7 +2,7 @@ import {isSpecialist,evidenceKinds} from '../pd-specialists.mjs';
 import {bound,step,rebase,proven,coversScenes,renderProof} from '../review-state.mjs';
 import {ageFactor,FADED,knownGenres,queryParts,readNotes,RECALL_LIMIT,sameAdvice,strengthOf,strengthWord} from '../memory-core.mjs';
 import {inGenre} from '../production-director.mjs';
-import {form} from './memory-forming.mjs';
+import {form,PORTABLE} from './memory-forming.mjs';
 import {editDigest} from '../edit-review.mjs';
 import {isDeepStrictEqual as same} from 'node:util';
 
@@ -66,7 +66,8 @@ export function reflect(book,previous){
       check(version>0&&x.phase==='screening'&&only(p,'name hash seconds edit timelineRevision output')&&hash(p.hash)&&hash(p.edit)&&string(p.name)&&positive(p.seconds));
       // The same file may gain a server identity once. That is a link, not a new cut.
       const seen=edits.get(p.hash),linked=!!seen&&!bound(seen)&&bound(p);
-      check(linked||(phase!=='revise'||p.hash!==print.hash)&&(!seen||seen.edit===p.edit));
+      // Watching a file again after a finding is no new cut either: its findings stay open, see retested().
+      check(linked||!seen||seen.edit===p.edit);
       if(p.timelineRevision!==undefined){
         check(Number.isSafeInteger(p.timelineRevision)&&p.timelineRevision>0&&only(p.output,'resolution fps quality'));
         check([720,1080,1440,2160].includes(p.output.resolution)&&[24,25,30,50,60].includes(p.output.fps)&&['compact','standard','high'].includes(p.output.quality));
@@ -125,7 +126,7 @@ export function createPdMemory(db,account){
   // Empty project_id is the account layer: what several jobs agree on, or what outlived its project.
   const visible=`l.account_id=$1 AND l.state IN ('approved','formed') AND l.valid_to IS NULL AND NOT s.paused
         AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused)
-        AND (l.project_id=$2 OR l.scope='creator' OR (l.scope='channel' AND l.channel<>'' AND (l.project_id='' OR l.channel=s.channel)
+        AND (l.project_id=$2 OR ${PORTABLE('l')} AND (l.scope='creator' OR l.scope='channel' AND l.channel<>'' AND (l.project_id='' OR l.channel=s.channel)
           AND l.channel=(SELECT channel FROM pd_reviews WHERE account_id=$1 AND project_id=$2)))`;
   const opted=`(s.semantic OR l.project_id='' AND l.embeddable) AND EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND semantic)`;
   // Everything that changes items takes this first, so background work and corrections never deadlock.
@@ -135,15 +136,16 @@ export function createPdMemory(db,account){
     return '['+xs.join(',')+']';
   }
   /** What a reader sees of one item: the advice, how sure it is, and where it comes from. */
-  function view(r){
+  const view=project=>r=>{
     const live=r.sources.filter(s=>!s.void&&s.kind!=='contradicted'),avoid=r.stance==='avoid'||r.turned;
     const projects=new Set(live.map(s=>s.project)).size,{kept=0,reversed=0}=r.stats;
-    const scenes=live.filter(s=>s.scene!==undefined).slice(-3).map(s=>({id:r.id,source:s.project,scene:s.scene,seconds:s.seconds??null}));
-    return {id:r.id,source:r.source,rule:r.rule,scope:r.scope,role:r.role,scene:r.scene,seconds:r.seconds,stance:avoid?'avoid':'use',strength:strengthWord(r.strength),
+    // A scene is named by whoever planned it, so the name stays in its project.
+    const scenes=live.filter(s=>s.scene!==undefined&&s.project===project).slice(-3).map(s=>({id:r.id,source:s.project,scene:s.scene,seconds:s.seconds??null}));
+    return {id:r.id,source:r.source,rule:r.rule,scope:r.scope,role:r.role,...(r.source===project?{scene:r.scene,seconds:r.seconds}:{}),stance:avoid?'avoid':'use',strength:strengthWord(r.strength),
       ...(r.genres?.length?{genres:r.genres}:{}),seen:{projects,...(kept?{kept:Math.round(kept*10)/10}:{}),...(reversed?{reversed:Math.round(reversed*10)/10}:{})},
       from:[...new Set(live.map(s=>s.kind==='pair'?s.proof?'render_proof':'screening':s.kind))].slice(0,4),
       support:scenes.length?scenes:live.slice(-2).map(s=>({id:r.id,source:s.project}))};
-  }
+  };
   async function read(id,q=db){
     const {rows}=await q.query(`SELECT revision,channel,paused,semantic,book,'[]'::jsonb AS lessons FROM pd_reviews WHERE ${where}`,[account,id]);
     const lessons=(await q.query(`SELECT to_jsonb(l)-'account_id'-'project_id' AS item,project_id FROM pd_lessons l WHERE account_id=$1 AND project_id IN ($2,'')
@@ -325,23 +327,23 @@ export function createPdMemory(db,account){
         const rest=pool.filter(r=>r.strength>=.5&&!r.turned&&!out.includes(r)&&!out.some(o=>sameAdvice(o.rule,r.rule))&&(r.state==='approved'||r.source===''||r.genres?.length)).sort((a,b)=>b.strength-a.strength||(a.id<b.id?-1:1));
         for(const r of rest.slice(0,Math.max(0,Math.min(2,limit-out.length))))take(r);
       }
-      return out.map(view);
+      return out.map(view(id));
     },
-    /** One or two earlier jobs like this one: what was done and how it turned out. A record, not a rule. */
-    async episodes(id,query,{genres=[],limit=2}={}){
-      const parts=queryParts(query);
-      if(!parts.length)return [];
-      const {rows}=await db.query(`SELECT e.*,(SELECT max(w*greatest(word_similarity(t,e.brief),word_similarity(e.brief,t))) FROM unnest($3::text[],$4::real[]) AS p(t,w))::float8 AS lex
-        FROM pd_episodes e JOIN pd_reviews s USING(account_id,project_id) WHERE e.account_id=$1 AND e.project_id<>$2 AND e.brief<>'' AND NOT s.paused
-        AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused) ORDER BY e.updated_at DESC LIMIT 100`,[account,id,parts.map(p=>p.text),parts.map(p=>p.weight)]);
-      return rows.map(e=>({e,score:e.lex+(e.genres.some(g=>genres.includes(g))?.25:0)+(e.status==='signed_off'?.05:0)})).filter(x=>x.score>=.3).sort((a,b)=>b.score-a.score).slice(0,limit)
-        .map(({e:{project_id,brief,genres,status,record:r}})=>({project:project_id,brief:brief.slice(0,200),genres,status,edits:r.edits,kept:r.kept,reversed:r.reversed,
+    /** One or two earlier jobs of the same kind, in numbers: what was done and how it turned out. A record, not a rule. */
+    async episodes(id,{genres=[],limit=2}={}){
+      if(!genres.length)return [];
+      const {rows}=await db.query(`SELECT e.* FROM pd_episodes e JOIN pd_reviews s USING(account_id,project_id) WHERE e.account_id=$1 AND e.project_id<>$2 AND e.genres && $3::text[] AND e.record ? 'facts' AND NOT s.paused
+        AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused) ORDER BY e.updated_at DESC LIMIT 100`,[account,id,genres]);
+      const fit=e=>e.genres.filter(g=>genres.includes(g)).length+(e.status==='signed_off'?.5:0);
+      return rows.sort((a,b)=>fit(b)-fit(a)).slice(0,limit)
+        .map(({project_id,brief,genres,status,record:r})=>({project:project_id,brief,genres,status,edits:r.edits,kept:r.kept,reversed:r.reversed,
           ...Object.fromEntries(['fixed','said','taken_back'].map(k=>[k,(r[k]??[]).slice(0,2).map(x=>x.text.slice(0,120))]).filter(([,v])=>v.length))}));
     },
     /** One compact question about two items of this job's reach, for whoever is working anyway. May be ignored. */
     question:id=>db.tx(async q=>{
       const {rows:[p]}=await q.query(`SELECT p.a,p.b,x.rule AS x,y.rule AS y FROM pd_pairs p JOIN pd_lessons x ON x.account_id=$1 AND x.id=p.a JOIN pd_lessons y ON y.account_id=$1 AND y.id=p.b
         WHERE p.account_id=$1 AND p.asked<3 AND (p.asked_at IS NULL OR p.asked_at<now()-interval '5 minutes') AND x.valid_to IS NULL AND y.valid_to IS NULL
+        AND (x.project_id=$2 OR ${PORTABLE('x')}) AND (y.project_id=$2 OR ${PORTABLE('y')})
         AND NOT EXISTS (SELECT 1 FROM pd_reviews s WHERE s.account_id=$1 AND s.project_id IN ($2,x.project_id,y.project_id) AND s.paused)
         ORDER BY (x.project_id=$2 OR y.project_id=$2) DESC,p.likeness DESC,p.a,p.b LIMIT 1 FOR UPDATE OF p SKIP LOCKED`,[account,id]);
       if(!p)return null;
@@ -356,7 +358,8 @@ export function createPdMemory(db,account){
      */
     trace:(id,t)=>db.tx(async q=>{
       await hold(q);
-      const notes=readNotes(t.notes),client=line(t.client,80),edit=Number.isSafeInteger(t.revisionAfter);
+      const edit=Number.isSafeInteger(t.revisionAfter),client=line(t.client,80);
+      const notes=readNotes(t.notes);
       const {rows:[last]}=await q.query("SELECT shown,used,request,role FROM pd_traces WHERE "+where+" AND client=$3 AND tool IN ('skills_resolve','project_read','timeline_read') AND at>now()-interval '6 hours' ORDER BY id DESC LIMIT 1",[account,id,client]);
       const carried=edit&&t.source!=='pd'&&last;
       const {rows:mine}=await q.query('SELECT l.id FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) WHERE '+visible+' AND l.id=ANY($3::uuid[])',[account,id,uuids([...t.shown??[],...t.used??[],...notes.used])]);

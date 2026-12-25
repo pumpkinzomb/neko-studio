@@ -4,7 +4,7 @@
 // methods, and is always bound to one account.
 import {randomBytes} from 'node:crypto';
 import {CONVERSATION_MAX_SUMMARY, CONVERSATION_ROLES, checkMessage} from '../conversation-store.mjs';
-import {historyRow, historyWindow, serializeEditData, validateProjectId} from '../edit-store.mjs';
+import {checkPart, EDIT_SCOPES, historyRow, historyWindow, revisionConflict, serializeEditData, validateProjectId} from '../edit-store.mjs';
 import {measure, projectKey} from '../pd-usage.mjs';
 import {createSkills} from './pd-skills.mjs';
 import {createPdMemory} from './pd-memory.mjs';
@@ -46,8 +46,33 @@ export function createAccountStore(db) {
 
 export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline) {
   checkAccount(accountId);
-  if (!['timeline', 'snapshot', 'source', 'review', 'design', 'benchmark'].includes(scope)) throw Error('Unknown edit scope');
+  if (!EDIT_SCOPES.includes(scope)) throw Error('Unknown edit scope');
   const key = [accountId, scope];
+  async function append(projectId, parts) {
+    validateProjectId(projectId);
+    for (const part of parts) checkPart(part);
+    const texts = parts.map((part) => serializeEditData(part.data));
+    const saved = await db.tx(async (client) => {
+      // Always in the same order, so two pairs never wait for each other.
+      for (const lock of parts.map((part) => 'edits/' + accountId + '/' + part.scope + '/' + projectId).sort()) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
+      const done = [];
+      for (const [i, part] of parts.entries()) {
+        const row = (await client.query(`SELECT MAX(revision) AS revision FROM edit_revisions
+          WHERE account_id = $1 AND scope = $2 AND project_id = $3`, [accountId, part.scope, projectId])).rows[0];
+        const currentRevision = row.revision ?? 0;
+        if (currentRevision !== part.expected) throw revisionConflict(currentRevision, i > 0);
+        await client.query('INSERT INTO edit_revisions (account_id, scope, project_id, revision, data, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+          [accountId, part.scope, projectId, currentRevision + 1, texts[i], new Date().toISOString()]);
+        done.push({revision: currentRevision + 1, data: JSON.parse(texts[i])});
+      }
+      return done[0];
+    });
+    // Notify only after COMMIT. Losing the transport must not turn a saved edit into a failed write.
+    if(scope==='timeline'&&saved.revision){
+      try{onTimeline?.(accountId,projectId,saved.revision)}catch{/* reconnect reads the latest version */}
+    }
+    return saved;
+  }
   return {
     async version(projectId) {
       validateProjectId(projectId);
@@ -76,30 +101,9 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline)
         ORDER BY revision DESC LIMIT $5`, [...key, projectId, below, n]);
       return rows.map(historyRow);
     },
-    async save(projectId, expectedRevision, data) {
-      validateProjectId(projectId);
-      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid('The expected revision must be a non-negative integer.', 'EDIT_STORE_INVALID');
-      const text = serializeEditData(data);
-      const saved = await db.tx(async (client) => {
-        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['edits/' + key.join('/') + '/' + projectId]);
-        const row = (await client.query(`SELECT MAX(revision) AS revision FROM edit_revisions
-          WHERE account_id = $1 AND scope = $2 AND project_id = $3`, [...key, projectId])).rows[0];
-        const currentRevision = row.revision ?? 0;
-        if (currentRevision !== expectedRevision) {
-          throw Object.assign(new Error('The edit was changed elsewhere. Reload and try again.'), {
-            statusCode: 409, code: 'EDIT_REVISION_CONFLICT', currentRevision});
-        }
-        const revision = currentRevision + 1;
-        await client.query('INSERT INTO edit_revisions (account_id, scope, project_id, revision, data, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-          [...key, projectId, revision, text, new Date().toISOString()]);
-        return {revision, data: JSON.parse(text)};
-      });
-      // Notify only after COMMIT. Losing the transport must not turn a saved edit into a failed write.
-      if(scope==='timeline'&&saved.revision){
-        try{onTimeline?.(accountId,projectId,saved.revision)}catch{/* reconnect reads the latest version */}
-      }
-      return saved;
-    },
+    save: (projectId, expectedRevision, data) => append(projectId, [{scope, expected: expectedRevision, data}]),
+    /** This save and one in another scope of the same project, or neither. `also` is {scope, revision, data}. */
+    saveWith: (projectId, expectedRevision, data, also) => append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}]),
     close() {},
   };
 }

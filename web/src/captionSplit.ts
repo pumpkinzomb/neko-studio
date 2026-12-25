@@ -1,4 +1,5 @@
 import type {Caption} from './captionDirection';
+import {MAX_CUES} from '../timeline.mjs';
 
 const width=(s:string)=>Array.from(s).reduce((n,c)=>n+(c===' '?.32:c.charCodeAt(0)<128?.55:1),0);
 function slice(q:Caption,from:number,to:number,startMs:number,endMs:number):Caption{
@@ -12,7 +13,7 @@ function slice(q:Caption,from:number,to:number,startMs:number,endMs:number):Capt
 
 // Energy bins are 100 ms in source time. Only trust a dip relative to both neighbours.
 export function splitScene(cues:Caption[],offset=0,energy:number[]=[],eligible:(index:number)=>boolean=()=>true,rate=1){
- let budget=100-cues.length,pauses=0;
+ let budget=MAX_CUES-cues.length,pauses=0;
  const changes:{index:number;original:string;parts:Caption[]}[]=[];
  function split(q:Caption,depth=0):Caption[]{
   const span=q.endMs-q.startMs;

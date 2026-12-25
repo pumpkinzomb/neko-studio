@@ -47,7 +47,7 @@ it('asks only for the packages a mode uses, so a missing recogniser stops speech
    assert.equal(JSON.parse(input).cache!==undefined,mode==='survey');
    return Buffer.from(JSON.stringify({contentId,mode}));
   });
- assert.deepEqual(packages,{survey:['numpy'],speech:['faster-whisper'],frames:[],audio:[]});
+ assert.deepEqual(packages,{survey:['faster-whisper'],speech:['faster-whisper'],frames:[],audio:[]});
 });
 it('returns frames and sound of one original together, caches per project and never sends a path',async()=>{
  const contentId='local/'+'c'.repeat(64)+'.mov',m={status:'ok',linkedSources:[contentId]};
@@ -69,7 +69,7 @@ it('returns frames and sound of one original together, caches per project and ne
  assert.notEqual(seen[0].spec.cache,seen[1].spec.cache);
  await scanOriginal({...a,start_ms:0,duration_ms:3600000},m,async()=>'/private/film.mov',execute);
  assert.equal(seen[2].spec.duration_ms,3600000);
- for(const wrong of [{duration_ms:3600001},{mode:'survey'},{times_ms:[61000]},{frames:undefined,times_ms:[70000]}])
+ for(const wrong of [{duration_ms:3600001},{mode:'survey'},{frames:undefined,times_ms:[70000]}])
   await assert.rejects(scanOriginal({...a,...wrong},m,async()=>'/private/film.mov',execute));
  await assert.rejects(scanOriginal(a,m,async()=>'/x',async()=>Buffer.from(JSON.stringify({error:'Selected original does not match'}))));
 });
@@ -87,4 +87,32 @@ it('matches a reference edit against the registered original only, without names
  await assert.rejects(matchReference(a,{status:'ok'},async()=>{asked++}));
  assert.equal(asked,0);
  await assert.rejects(matchReference(a,m,async()=>'/x',async()=>Buffer.from(JSON.stringify({error:'Selected original does not match'}))));
+});
+it('surveys without a voice detector when this Mac has none, and says what each quiet signal can tell',async()=>{
+ const contentId='local/'+'e'.repeat(64)+'.mp4',m={status:'ok',linkedSources:[contentId]},packages=[];
+ const summary={contentId,mode:'survey',startMs:0,endMs:120000,durationMs:120000,buckets:[],voicePauses:[{atMs:40000,endMs:70000,lengthMs:30000}],voiceStops:[{atMs:90000,silentMs:4000}],regionChanges:[{kind:'face_change',atMs:20000,change:30}]};
+ const [part]=await scanOriginal({project_id:'p',contentId,mode:'survey'},m,async()=>'/private/film.mp4',async(cmd,argv)=>{
+  packages.push(argv.filter((x,i)=>argv[i-1]==='--with').join());
+  if(packages.length===1)throw Object.assign(Error('Command failed /private/film.mp4'),{stderr:Buffer.from('Because faster-whisper was not found in the cache')});
+  return Buffer.from(JSON.stringify(summary));
+ });
+ assert.deepEqual(packages,['faster-whisper','numpy']);
+ const out=JSON.parse(part.text),of=reason=>out.situationWindows.find(w=>w.reason===reason);
+ assert.deepEqual(['voice_pause','voice_stop','face_change'].map(k=>of(k)?.atMs),[40000,90000,20000]);
+ assert.equal(of('voice_pause').endMs,73000); // what breaks the silence is part of the window
+ assert.match(out.reading.voice_stop,/muted microphone/);
+});
+it('takes exact times over a count of frames, and names the argument that is wrong',async()=>{
+ const contentId='local/'+'f'.repeat(64)+'.mp4',m={status:'ok',linkedSources:[contentId]};
+ const times_ms=Array.from({length:12},(_,i)=>i*10000);
+ // The call that used to fail without a reason.
+ let spec;
+ await scanOriginal({project_id:'p',contentId,mode:'evidence',frames:12,step_ms:10000,start_ms:0,duration_ms:120000,times_ms},m,async()=>'/x',async(c,a,input)=>{spec=JSON.parse(input);return Buffer.from(JSON.stringify({key:contentId,frames:[]}))});
+ assert.deepEqual(spec.times_ms,times_ms);assert.equal(spec.frames,undefined);
+ const say=(more,why)=>assert.rejects(scanOriginal({project_id:'p',contentId,mode:'evidence',...more},m,async()=>'/x'),e=>e.category==='invalid_argument'&&why.test(e.detail));
+ await say({start_ms:5000,duration_ms:1000,times_ms:[9000]},/times_ms: 9000 is outside the window 5000 to 6000/);
+ await say({mode:'survey',frames:3},/frames belongs to mode evidence, not survey/);
+ await say({speech:true,duration_ms:90000},/up to 60000 ms/);
+ await say({contentId:'local/'+'0'.repeat(64)+'.mp4'},/not linked to this project/);
+ await say({mode:'frames'},/needs times_ms/);
 });

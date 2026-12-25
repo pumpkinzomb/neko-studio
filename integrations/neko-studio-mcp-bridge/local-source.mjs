@@ -2,17 +2,18 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {select} from './local-media.mjs';
+import {explain,invalid} from './local-errors.mjs';
 import {run} from './local-review.mjs';
 import {verifiedStamp} from '../neko-studio-renderer/media.mjs';
 
 const caps={survey:300000,speech:24000,frames:300000,audio:12000,evidence:3600000};
 // Levels, picture change and recognised words stay on this device, apart per project. Never frames or sound.
-const cacheFor=id=>path.join(os.homedir(),'.cache','neko-studio','evidence',createHash('sha256').update(id).digest('hex').slice(0,24));
+export const cacheFor=id=>path.join(os.homedir(),'.cache','neko-studio','evidence',createHash('sha256').update(id).digest('hex').slice(0,24));
 const ms={type:'integer',minimum:0,maximum:604800000};
 const device='^local/[a-f0-9]{64}[.](mp4|mov|webm|m4v|mp3|wav|aac|m4a|ogg|flac)$';
 export const sourceTool={
  name:'local_source_scan',
- description:'Explore a registered local original outside the cut. evidence: up to 12 real frames with sound level and picture change on the same moments; go wide, then revisit a window with a smaller step_ms or exact times_ms (repeated windows are cached on this device); beyond 300000 ms, up to 3600000 ms, it is a keyframe survey; coverage.unshown_ms and revisit name what no frame showed; speech=true adds recognised words, up to 60000 ms. A source linked in the bound project folder is read without a dialog; otherwise a native selection opens. Results go to this agent, not Studio. Original ms. Survey 5s sound and frame-change signals (up to 300s); follow nextStartMs. Inspect situationWindows before/after via frames and audio, including quiet spans. Signals are not humour or viewing evidence. Speech ASR up to 24s. Mode frames: 1–6 absolute times in the requested window. step_ms, frames and speech belong to evidence. Audio up to 12s. Use source_record separately for intended notes only.',
+ description:'Explore a registered local original outside the cut. evidence: up to 12 real frames with sound level and picture change on the same moments; go wide, then revisit a window with a smaller step_ms or exact times_ms, which replace frames (repeated windows are cached on this device); beyond 300000 ms, up to 3600000 ms, it is a keyframe survey; coverage.unshown_ms and revisit name what no frame showed; speech=true adds recognised words, up to 60000 ms. A source linked in the bound project folder is read without a dialog; otherwise a native selection opens. Results go to this agent, not Studio. Original ms. Survey 5s sound and frame-change signals (up to 300s); follow nextStartMs. Inspect situationWindows before/after via frames and audio, including quiet spans. It also names long silences of somebody who was talking, a voice that breaks off, and a face camera or game that jumps alone. Signals are not humour or viewing evidence. Speech ASR up to 24s. Mode frames: 1–6 absolute times in the requested window. step_ms, frames and speech belong to evidence. Audio up to 12s. Use source_record separately for intended notes only.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','contentId','mode'],properties:{
    project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$'},
    contentId:{type:'string',pattern:device},mode:{type:'string',enum:Object.keys(caps)},
@@ -39,21 +40,28 @@ export async function matchReference(args,media,choose=select,execute=run,find=a
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$/.test(id)||typeof contentId!=='string'||!new RegExp(device).test(contentId)||
     media?.status!=='ok'||!media.linkedSources?.includes(contentId)||!Number.isSafeInteger(start)||start<0||
     !Number.isSafeInteger(length)||length<1000||length>1800000||
-    reference!==undefined&&(typeof reference!=='string'||!new RegExp(device).test(reference)||!media.linkedSources.includes(reference)))throw Error('Invalid source');
+    reference!==undefined&&(typeof reference!=='string'||!new RegExp(device).test(reference)||!media.linkedSources.includes(reference)))throw invalid('Invalid source or window: contentId and reference_contentId must be linked to this project (media_list linkedSources), start_ms 0 or more, duration_ms 1000 to 1800000.');
  const original=await find(id,contentId)??await choose(id,'Select the original to compare on this device');
  const edit=(reference?await find(id,reference):null)??await choose(id,'Select the reference edit to compare on this device');
  const verified=await verifiedStamp(original,contentId),editVerified=reference&&await verifiedStamp(edit,reference);
  const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12','--with','numpy','python','-B','-m','agent_runtime.reference_match'],
    JSON.stringify({original,edit,content:contentId,...(verified?{verified}:{}),...(reference?{edit_content:reference}:{}),...(editVerified?{edit_verified:editVerified}:{}),start_ms:start,duration_ms:length}))).toString());
- if(out.error||out.content!==contentId)throw Error('Mismatched source');
+ if(out.error||out.content!==contentId)throw Object.assign(Error('Mismatched source'),{stdout:JSON.stringify({error:out.error??'Selected original does not match'})});
  const {content,...result}=out;
  return [{type:'text',text:JSON.stringify({status:'ok',original:contentId,...(reference?{reference}:{}),use:'evaluation_only',...result})}];
 }
 
+/** What each signal can and cannot tell, next to the signals themselves. */
+const READING={
+ voice_pause:'Somebody who had been talking says nothing for a long while. It may be tension, reading, loading, or an empty chair: look at the face.',
+ voice_stop:'A voice breaks off at full loudness and stays silent. It may be a scare, or a muted microphone.',
+ face_change:'The face camera jumps while the game does not: often a reaction. Only movement is measured, never an expression.',
+ game_change:'The game jumps while the face stays still: a cut, a menu, or something the streamer has not noticed yet.',
+ not_covered:'camera is missing when no fixed picture-in-picture was found. voice no_detector means no voice detector on this Mac; quiet talk under loud game sound can be missed. A page sees only its own five minutes.'};
 // Independent of ASR, previous cuts and project lessons. Diversify by signal
 // before taking a second peak; a quiet beat is not a discarded beat.
-export function situationWindows({buckets=[],startMs,endMs,durationMs}){
- const groups=[[],[],[],[]];
+export function situationWindows({buckets=[],startMs,endMs,durationMs,voicePauses=[],voiceStops=[],regionChanges=[]}){
+ const groups=[[],[],[],[],[],[],[]];
  const finite=Number.isFinite;
  for(const [i,row] of buckets.entries()){
    const prev=buckets[i-1], db=row.rmsDb, change=row.change;
@@ -68,15 +76,19 @@ export function situationWindows({buckets=[],startMs,endMs,durationMs}){
      if(d<=-8)add(3,'sound_drop',row.startMs,-d);
    }
  }
+ for(const p of voicePauses)groups[4].push({reason:'voice_pause',at:p.atMs,score:p.lengthMs,until:p.endMs});
+ for(const p of voiceStops)groups[5].push({reason:'voice_stop',at:p.atMs,score:p.silentMs});
+ for(const p of regionChanges)groups[6].push({reason:p.kind,at:p.atMs,score:p.change});
  for(const g of groups)g.sort((a,b)=>b.score-a.score);
  const out=[];
  for(let round=0;round<2;round++)for(const g of groups){
    const pick=g.find(p=>out.every(w=>Math.abs(w.atMs-p.at)>=7500));
    if(!pick)continue;
-   const {at,reason}=pick;
+   const {at,reason,until}=pick;
    // Look across survey page boundaries when the original continues.
    out.push({reason,atMs:at,startMs:Math.max(0,at-8000),
-     endMs:Math.min(durationMs??endMs,at+6000),verified:false});
+     // What breaks a silence belongs to it.
+     endMs:Math.min(durationMs??endMs,Math.max(at+6000,Math.min((until??0)+3000,at+40000))),verified:false});
  }
  // Mark blind spots separately: signal peaks miss sustained looks, HUD
  // changes and stillness. These probes are not detected events.
@@ -103,22 +115,29 @@ export async function scanOriginal(args,media,choose=select,execute=run,find=asy
  const valid=t=>Number.isSafeInteger(t)&&t>=0&&t<=604800000;
  if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$/.test(id)||
     typeof contentId!=='string'||!new RegExp(device).test(contentId)||
-    media?.status!=='ok'||!media.linkedSources?.includes(contentId)||
-    !Object.hasOwn(caps,mode)||!valid(start)||!valid(length)||length<1||length>caps[mode]||
-    typeof language!=='string'||!/^(auto|[a-z]{2,3})$/.test(language))throw Error('Invalid source');
- if(mode==='frames'&&(!Array.isArray(times)||!times.length||times.length>6||
-    !times.every(t=>valid(t)&&t>=start&&t<start+length)))throw Error('Invalid frame times');
- const evidence=mode==='evidence';
- if(!evidence&&(step!==undefined||count!==undefined||speech!==undefined)||evidence&&times!==undefined&&(count!==undefined||
-    !Array.isArray(times)||!times.length||times.length>12||!times.every(t=>valid(t)&&t>=start&&t<start+length)))throw Error('Invalid evidence options');
+    media?.status!=='ok')throw invalid('project_id or contentId is malformed, or the project could not be read.');
+ if(!media.linkedSources?.includes(contentId))throw invalid('contentId is not linked to this project. media_list linkedSources names the ones that are; local_project_media links a file.');
+ if(!Object.hasOwn(caps,mode))throw invalid('mode must be one of '+Object.keys(caps).join(', ')+'.');
+ if(!valid(start))throw invalid('start_ms must be a whole number of ms from the start of the original.');
+ if(!valid(length)||length<1||length>caps[mode])throw invalid('duration_ms for mode '+mode+' is 1 to '+caps[mode]+'.');
+ if(typeof language!=='string'||!/^(auto|[a-z]{2,3})$/.test(language))throw invalid('language must be auto or a Whisper language code such as ko, en or ja.');
+ const evidence=mode==='evidence',most=evidence?12:6;
+ if(!evidence)for(const [name,value] of Object.entries({step_ms:step,frames:count,speech}))if(value!==undefined)throw invalid(name+' belongs to mode evidence, not '+mode+'.');
+ if(mode==='frames'&&times===undefined)throw invalid('mode frames needs times_ms: 1 to 6 absolute source times.');
+ if((evidence||mode==='frames')&&times!==undefined){
+  if(!Array.isArray(times)||!times.length||times.length>most)throw invalid('times_ms takes 1 to '+most+' times in mode '+mode+'.');
+  const off=times.find(t=>!valid(t)||t<start||t>=start+length);
+  if(off!==undefined)throw invalid('times_ms: '+off+' is outside the window '+start+' to '+(start+length)+'. Times are absolute source ms; set start_ms and duration_ms around them.');
+ }
+ if(speech&&evidence&&length>60000)throw invalid('speech=true reads up to 60000 ms per call. Shorten duration_ms.');
  const file=await find(id,contentId)??await choose(id,'Share original '+mode+' with agent · '+start+' ms');
  // Hashed a moment ago to find it: the tool need not read it all again while nothing about the file changed.
  const verified=await verifiedStamp(file,contentId);
  if(evidence){
   const out=JSON.parse((await execute('uv',['run','--offline','--no-project','--python','3.12',...(speech?['--with','faster-whisper']:[]),
     'python','-B','-m','agent_runtime.media_evidence','--content'],JSON.stringify({path:file,key:contentId,cache:cacheFor(id),...(verified?{verified}:{}),start_ms:start,duration_ms:length,language,
-     ...(step===undefined?{}:{step_ms:step}),...(times?{times_ms:times}:{}),...(count===undefined?{}:{frames:count}),...(speech?{speech:true}:{})}))).toString());
-  if(out.error||out.key!==contentId)throw Error('Mismatched source');
+     ...(step===undefined?{}:{step_ms:step}),...(times?{times_ms:times}:count===undefined?{}:{frames:count}),...(speech?{speech:true}:{})}))).toString());
+  if(out.error||out.key!==contentId)throw Object.assign(Error('Mismatched source'),{stdout:JSON.stringify({error:out.error??'Selected original does not match'})});
   const {frames:shots,events,planned_ms,...rest}=out;
   return [{type:'text',text:JSON.stringify({...rest,contentId,mode,reviewed:false})},
    ...shots.flatMap(f=>[{type:'text',text:f.at+' source ms'},{type:'image',mimeType:'image/jpeg',data:f.data}])];
@@ -128,11 +147,15 @@ export async function scanOriginal(args,media,choose=select,execute=run,find=asy
  if(mode==='survey')spec.cache=cacheFor(id);
  // Each mode asks only for what it uses. One missing package used to stop all of them.
  const needs={speech:['--with','faster-whisper'],survey:['--with','numpy']}[mode]??[];
- const output=await execute('uv',['run','--offline','--no-project','--python','3.12',
-    ...needs,'python','-B','-m','agent_runtime.source_scan',file],JSON.stringify(spec));
+ const scan=packages=>execute('uv',['run','--offline','--no-project','--python','3.12',
+    ...packages,'python','-B','-m','agent_runtime.source_scan',file],JSON.stringify(spec));
+ let output;
+ // Voice detection comes with faster-whisper. A Mac without it still gets levels and picture changes.
+ if(mode==='survey')output=await scan(['--with','faster-whisper']).catch(error=>{if(explain(error).category!=='missing_dependency')throw error});
+ output??=await scan(needs);
  const {frames,audio,...summary}=JSON.parse(output.toString());
- if(summary.contentId!==contentId||summary.mode!==mode)throw Error('Mismatched source');
- if(mode==='survey')summary.situationWindows=situationWindows(summary);
+ if(summary.contentId!==contentId||summary.mode!==mode)throw Object.assign(Error('Mismatched source'),{stdout:JSON.stringify({error:'Selected original does not match'})});
+ if(mode==='survey'){summary.situationWindows=situationWindows(summary);summary.reading=READING}
  const content=[{type:'text',text:JSON.stringify(summary)}];
  for(const frame of frames??[])content.push({type:'text',text:frame.at+' source ms'},
     {type:'image',mimeType:'image/jpeg',data:frame.data});

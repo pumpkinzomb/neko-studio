@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it} from 'vitest';
 import {EventEmitter} from 'node:events';
-import {migrate, migrationStatus} from './database.mjs';
+import {migrate, migrationFiles, migrationStatus} from './database.mjs';
 import {freshDatabase, testDatabaseUrl} from '../test/pg.mjs';
 import {createWorkerStores, serveWorkerStores} from '../worker-stores.mjs';
 
@@ -19,6 +19,23 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     expect(await migrate(db)).toContain('001_core.sql');
     expect(await migrate(db)).toEqual([]);
     expect((await migrationStatus(db)).pending).toEqual([]);
+  });
+
+  it('lets the previous server start again after a migration that only added something', async () => {
+    const {db} = await database();
+    const versions = async (table) => (await db.query(`SELECT version FROM ${table} ORDER BY version`)).rows.map((r) => r.version);
+    // An older server compares schema_migrations with its own newest file, 012, and knows no other table.
+    expect(Math.max(...await versions('schema_migrations'))).toBe(12);
+    expect(await versions('schema_additions')).toEqual([13]);
+    expect((await migrationStatus(db)).applied.map((r) => r.version)).toEqual(migrationFiles().map((f) => f.version));
+    // Back and forward again changes nothing, also where 013 was recorded the old way.
+    expect(await migrate(db)).toEqual([]);
+    await db.query('INSERT INTO schema_migrations (version, name) SELECT version, name FROM schema_additions');
+    await db.query('DROP TABLE schema_additions');
+    expect(await migrate(db)).toEqual([]);
+    // A change an older server could damage is still refused.
+    await db.query("INSERT INTO schema_migrations (version, name) VALUES (999, '999_later.sql')");
+    await expect(migrate(db)).rejects.toThrow(/newer Studio version/);
   });
 
   it('keeps append-only edit revisions per account, scope and project', async () => {
@@ -79,6 +96,23 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     expect(await usage.summary('p1')).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'chat', calls: 1, input: 10, output: 2, usd: 0.5, failed: 0}),
       expect.objectContaining({calls: 1, input: null, usd: null, incomplete: 1, failed: 1})]));
     expect(await stores.forAccount('bobby').usage().summary('p1')).toEqual([]);
+  });
+
+  it('saves an edit with its companion together, or neither of them', async () => {
+    const {stores} = await database();
+    await stores.accounts.ensure('alice');
+    const edits = (scope) => stores.forAccount('alice').edits(scope);
+    await edits('timeline').save('p', 0, {v: 1});
+    await edits('review').save('p', 0, {r: 1});
+    expect(await edits('timeline').saveWith('p', 1, {v: 2}, {scope: 'review', revision: 1, data: {r: 2}}))
+      .toMatchObject({revision: 2, data: {v: 2}});
+    // The companion moved on: the edit itself must not be written either.
+    await expect(edits('timeline').saveWith('p', 2, {v: 3}, {scope: 'review', revision: 1, data: {r: 3}}))
+      .rejects.toMatchObject({statusCode: 409, code: 'EDIT_COMPANION_CONFLICT', currentRevision: 2});
+    await expect(edits('timeline').saveWith('p', 1, {v: 3}, {scope: 'review', revision: 2, data: {r: 3}}))
+      .rejects.toMatchObject({statusCode: 409, currentRevision: 2});
+    expect(await edits('timeline').read('p')).toMatchObject({revision: 2, data: {v: 2}});
+    expect(await edits('review').read('p')).toMatchObject({revision: 2, data: {r: 2}});
   });
 
   it('serves a worker only its own account over IPC, without keys', async () => {

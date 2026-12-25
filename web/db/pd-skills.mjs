@@ -1,3 +1,4 @@
+import {PORTABLE} from './memory-forming.mjs';
 import {isSpecialist} from '../pd-specialists.mjs';
 import {isDeepStrictEqual} from 'node:util';
 
@@ -27,7 +28,7 @@ export function createSkills(db,account){
     return [key?'project':'personal',{revision:found?.revision??0,rules:found?.rules??{}}];
    }));
    // Learned guidance is a pointer to the memory item, so retiring the item takes it out of the skill.
-   const learned=(await db.query(`SELECT l.skill AS key,l.id,l.rule AS text FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) WHERE l.account_id=$1 AND l.skill IS NOT NULL AND l.valid_to IS NULL AND NOT s.paused
+   const learned=(await db.query(`SELECT l.skill AS key,l.id,l.rule AS text FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) WHERE l.account_id=$1 AND l.skill IS NOT NULL AND l.valid_to IS NULL AND ${PORTABLE('l')} AND NOT s.paused
     AND NOT EXISTS (SELECT 1 FROM pd_reviews WHERE account_id=$1 AND project_id=$2 AND paused) ORDER BY l.strength DESC,l.id`,[account,id??''])).rows;
    return learned.length?{...layers,learned}:layers;
   },

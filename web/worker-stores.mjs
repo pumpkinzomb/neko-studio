@@ -5,7 +5,7 @@
 
 const METHODS = {
   sources: ['list'],
-  edits: ['read', 'version', 'readRevision', 'list', 'save'],
+  edits: ['read', 'version', 'readRevision', 'list', 'save', 'saveWith'],
   conversations: ['append', 'recent', 'range', 'get', 'count', 'summary', 'setSummary'],
   usage: ['record', 'summary'],
   skills: ['read','change','history','clear'],

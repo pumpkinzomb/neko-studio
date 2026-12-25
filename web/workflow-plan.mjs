@@ -28,7 +28,7 @@ export function simulatePlan(project,data,{revision,steps,targets,only_clips},ap
   for(const id of order){
     const step=nodes.get(id);
     const prior=next;
-    try{next=apply(next,step);}catch{throw Error('Cannot apply step '+id);}
+    try{next=apply(next,step);}catch(error){throw Error('Cannot apply step '+id+(error?.message&&error.message!=='invalid timeline'?': '+error.message:''));}
     changes.push({id,operation:step.operation,clip_id:step.clip_id,changed:!isDeepStrictEqual(prior,next)});
   }
   const previous=new Map(data.clips.map((c,i)=>[c.id,{clip:c,left:data.clips[i-1]?.id}]));
@@ -48,7 +48,8 @@ export function simulatePlan(project,data,{revision,steps,targets,only_clips},ap
     if(only_clips.some(id=>!previous.has(id)))throw Error('Unknown selected scene');
     const rest=d=>d.clips.filter(c=>!allowed.has(c.id));
     const old=rest(data),kept=rest(next),escaped=old.filter((c,i)=>!isDeepStrictEqual(c,kept[i])).map(c=>c.id);
-    const {clips:_a,...before}=data,{clips:_b,...after}=next;
+    // Markers follow their footage when a selected scene changes length.
+    const {clips:_a,markers:_m,...before}=data,{clips:_b,markers:_n,...after}=next;
     if(escaped.length||old.length!==kept.length||!isDeepStrictEqual(before,after))
       throw Error('Plan changes scenes outside the selection: '+escaped.slice(0,5).join(', '));
   }

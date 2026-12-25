@@ -14,6 +14,7 @@ import {regionAt,rangeText,type Region} from './RenderRange';
 import {LayerPanel} from './LayerPanel';
 import {useEffects} from './EffectClipboard';
 import {rippleEdit} from './rippleEdit';
+import {readOrigin,writeDraft,writeOrigin,type Origin} from './draftSync';
 import {EditHistory,historyShortcut} from './editHistory';
 import {Undo2,Redo2} from 'lucide-react';
 import {connectFile,localPaths} from './localMedia';
@@ -45,6 +46,7 @@ import {InsertControls,InsertPreview} from './VideoInserts';
 import {visibleInserts,sliceInserts} from './videoLayers';
 import {captionStyle} from './captionDirection';
 import {Layers,TrackStack} from './TrackStack';
+import {openChecks} from '../caption-state.mjs';
 import {Join,publish} from './LiveCut';
 import {arrangement} from './manualModel';
 import type {Transition} from './cut/cutModel';
@@ -360,7 +362,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    if(!result){fail(t('리플 이동 시 클립이 겹쳐 편집하지 않았어요.','Ripple would overlap clips. No changes made.'));return}
    if(change(result)&&ms!=null)jump(ms,false,result.clips,timelineLength(result));
  }
- const [history]=useState(()=>new EditHistory<{draft:Draft;index:number;time:number}>());
+ const [history]=useState(()=>new EditHistory<{draft:Draft;index:number;time:number;origin:Origin}>());
+ /** The version this draft belongs to; every undo step keeps its own. */
+ const origin=useRef<Origin>(null!);origin.current??=readOrigin(id);
  const gesture=useRef<symbol>();
  const editor=useRef<HTMLElement>(null);
  useEffect(()=>{
@@ -377,16 +381,17 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    try{
      const next=JSON.stringify(d);
      if(remember&&next===JSON.stringify(draft))return true;
-     localStorage.setItem(key,next);
-     if(remember)history.push({draft,index,time},gesture.current);
+     writeDraft(id,next,origin.current);
+     if(remember)history.push({draft,index,time,origin:origin.current},gesture.current);
      review([]);proofUrl('');set(d);pick(Math.max(0,Math.min(i,d.clips.length-1)));
      run(false);fail('');link([]);return true;
    }catch(e){fail(String(e));return false}
  }
  function restoreEdit(direction:'undo'|'redo'){
    if(!active||!ready||progress||reading.current)return;
-   history.restore(direction,{draft,index,time},entry=>{
+   history.restore(direction,{draft,index,time,origin:origin.current},entry=>{
      if(!change(entry.draft,entry.index,false))return false;
+     origin.current=entry.origin;writeOrigin(id,entry.origin);
      const clip=entry.draft.clips[entry.index];
      const same=clip?.id===c?.id&&clip?.startMs===c?.startMs;
      pending.current=same?0:entry.time;
@@ -963,6 +968,14 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    provisional.current=undefined;
    set({version:1,heading:'',clips:[],overlays:[]});pick(0);seek(0);
  }
+ // Captions somebody still has to check, in the order they play; after the last one it starts over.
+ const flagged=useMemo(()=>openChecks(clips),[clips]);
+ function nextCheck(){
+   const q=flagged.find(q=>Math.floor((q.atMs+q.endMs)/2)>before+time)??flagged[0];
+   // On a phone the card stays open; its own "Show frame" goes to the picture.
+   if(q){jump(Math.floor((q.atMs+q.endMs)/2));switchTab('clip')}
+   return q;
+ }
  function openCaptions(){
    pauseStage();setFocus('clip');setClipTab('captions');switchTab('clip');
    if(panels.inspector)togglePanel('inspector');
@@ -1087,9 +1100,11 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  <header className="nle-top">
   <button type="button" className="nle-back" onClick={()=>{if(pendingAsset)bridge.done?.(pendingAsset.token);pauseStage();onClose?.()}} title={t('프로젝트로 돌아가기','Back to project')}><ArrowLeft size={16}/><span>{t('프로젝트로','Back to project')}</span></button>
   <div className="nle-title"><strong title={title}>{title||t('영상 편집','Video editor')}</strong>
-   <TimelineSync assets={assets} jump={compareJump} key={id} provisional={provisional.current===draft} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} restore={next=>{
+   <TimelineSync assets={assets} jump={compareJump} key={id} provisional={provisional.current===draft} onState={setServerTimeline} active={active&&ready&&!progress&&!playAll} id={id} ko={ko} draft={draft} origin={origin} restore={(next,opened)=>{
      const incoming=independent(next);
      if(!change(incoming,Math.max(0,incoming.clips.findIndex(x=>x.id===c?.id))))return false;
+     // The version before is kept as it was, so this one starts its own undo steps.
+     if(opened)history.clear();
      if(!clips.length&&incoming.clips.length){
        const layout=arrangement(incoming.clips);
        jump(reviewPosition(incoming.clips,layout.starts,entry?.shot,startAt*1000,layout.total),false,incoming.clips,layout.total);
@@ -1221,7 +1236,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
     </select></label>
     <label>{t('짧은 반응 · 화면 왼쪽 위','Reaction · top left')}<input maxLength={18} value={rawCue.reaction??''} onChange={e=>update({cues:c.cues.map(q=>q===rawCue?{...q,reaction:e.target.value}:q)})}/></label>
    </section>}
-   <Layers effects={effects} previewCue={ms=>jump(before+ms)} {...{c,update,time,ko,assets}}/>
+   <Layers effects={effects} checks={{count:flagged.length,next:nextCheck}} previewCue={ms=>jump(before+ms)} {...{c,update,time,ko,assets}}/>
   </>}
   {clipTab==='overlays'&&<>
    <LayerPanel openBase={type=>{pauseStage();setClipTab(type==='visual'?'basic':type==='text'?'captions':'audio')}}

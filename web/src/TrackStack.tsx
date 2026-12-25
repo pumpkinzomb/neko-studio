@@ -5,6 +5,7 @@ import {SplitPreview} from './SplitPreview';
 import {type EffectProps,EffectButtons,captionStyle,pasteCaption} from './EffectClipboard';
 import {useMarkers} from './MarkerBar';
 import {recipes,recipeOf,styleCue} from '../cueDirection.mjs';
+import {correctedCue} from '../timeline.mjs';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
 import type {ImportSource} from './sourceLength';
@@ -21,7 +22,7 @@ import {usePlayheadScrub,useTimelineKeys} from './usePlayheadScrub';
 import {cutBoundaries} from './playheadEdit';
 import {usePointerReorder} from './usePointerReorder';
 import {ruler,readScale,type Scale} from './timelineRuler';
-import {direct,defaultDirection,type Direction} from './captionDirection';
+import {direct,defaultDirection,type Direction,checkText} from './captionDirection';
 import {useEffect,useMemo,useState,useRef} from 'react';
 import type {MusicMap} from './musicMap';
 import {analyzeInBackground} from './audioAnalysis';
@@ -165,7 +166,7 @@ export function TrackStack({region,setRegion,dropLayer,onMaps,insertion,setFps,e
    aria-label={ko?'재생 위치':'Playhead'} aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(playhead)}
    aria-valuetext={Math.round(playhead*fps/1000)+'f'} {...scrubbers}/>{trim.guide}</div></div>{handles}</section>
 }
-export function Layers({effects,c,update,time,ko,assets,previewCue}:EffectProps & {previewCue?:(ms:number)=>void;c:Clip;update:(x:Partial<Clip>)=>void;time:number;ko:boolean;assets:Artifact[]}){
+export function Layers({effects,c,update,time,ko,assets,previewCue,checks}:EffectProps & {previewCue?:(ms:number)=>void;checks?:{count:number;next:()=>{clip_id:string;cue_index:number}|undefined};c:Clip;update:(x:Partial<Clip>)=>void;time:number;ko:boolean;assets:Artifact[]}){
  const t=(a:string,b:string)=>ko?a:b;
  function styleAt(i:number,patch:Partial<Direction>){
    update({cues:c.cues.map((x,j)=>i===j?direct(patch.placement?{...x,point:undefined}:x,{...(x.direction??defaultDirection),...patch},'user'):x)});
@@ -174,11 +175,34 @@ export function Layers({effects,c,update,time,ko,assets,previewCue}:EffectProps 
  const add=(kind:Fx['kind'],path?:string)=>update({fx:[...fx,{kind,path,at,duration:Math.min(c.durationMs-at,kind==='image'?1800:350),position:'center'}]});
  const [label,setLabel]=useState('');
  const images=assets.filter(f=>f.kind==='image'&&(f.path.startsWith('uploads/')||f.path.startsWith('local/')));
- return <section className="mx-props">
+ const same=(q:Clip['cues'][number],next:Clip['cues'][number])=>correctedCue(q,next);
+ // The next caption can be in another clip. Its card goes under the button once that clip is drawn and laid out;
+ // from the top, as a card can be taller than the panel.
+ const list=useRef<HTMLElement>(null),goal=useRef<{clip_id:string;cue_index:number}>(undefined),settled=useRef<number>(undefined);
+ useEffect(()=>{
+   const q=goal.current;
+   if(!q||q.clip_id!==c.id)return;
+   goal.current=undefined;
+   requestAnimationFrame(()=>list.current?.querySelectorAll('.cue-card')[q.cue_index]?.scrollIntoView({block:'start'}));
+ });
+ // The button that clears a mark goes away with it. Focus moves on to the next caption, or to this one's words.
+ useEffect(()=>{
+   const i=settled.current;
+   if(i===undefined)return;
+   settled.current=undefined;
+   const to=list.current?.querySelector('.cue-next')??list.current?.querySelectorAll('.cue-card')[i]?.querySelector('textarea');
+   (to as HTMLElement|null|undefined)?.focus();
+ });
+ const [,redraw]=useState(0);
+ return <section className="mx-props" ref={list}>
+ {!!checks?.count&&<button type="button" className="cue-next" onClick={()=>{goal.current=checks.next()||undefined;redraw(n=>n+1)}}>{t('살펴볼 자막 '+checks.count+'개 · 다음 보기',checks.count+(checks.count===1?' unsure caption':' unsure captions')+' · Next')}</button>}
  {c.cues.map((q,i)=><div className="cue-card" key={i} data-current={time>=q.startMs&&time<q.endMs||undefined}>
  <header><strong>{t('자막 ','Caption ')}{i+1}</strong>
  <small>{((q.endMs-q.startMs)/1000).toFixed(3)} s</small>
  <button type="button" aria-label={t('자막 삭제 ','Delete caption ')+(i+1)} onClick={()=>update({cues:c.cues.filter(x=>x!==q)})}>×</button></header>
+ {q.check&&<div className="cue-treatment"><small className="cue-doubt" title={[checkText(q.check,ko),q.check.note,q.check.heard&&t('들린 말','Heard')+': '+q.check.heard].filter(Boolean).join(' · ')}>
+  <span data-state="recheck">{checkText(q.check,ko)}</span>{q.check.note&&' · '+q.check.note}{q.check.heard&&' · '+t('들린 말','Heard')+': '+q.check.heard}</small>
+ <button type="button" onClick={()=>{settled.current=i;update({cues:c.cues.map(x=>{if(x!==q)return x;const {check,...rest}=x;return rest})})}}>{t('이대로 쓰기','Keep as is')}</button></div>}
  <div className="cue-treatment">
  <select aria-label={t('대사 연출','Line treatment')+' '+(i+1)} disabled={q.styleLocked} value={recipeOf(q)}
    onChange={e=>{const k=e.target.value;if(k)update({cues:c.cues.map(x=>x===q?styleCue(q,k):x)})}}>
@@ -187,8 +211,8 @@ export function Layers({effects,c,update,time,ko,assets,previewCue}:EffectProps 
  </select>
  {previewCue&&<button type="button" onClick={()=>previewCue(Math.floor((q.startMs+q.endMs)/2))}>{t('장면 보기','Show frame')}</button>}
  </div>
- <RangeInput label={'CC '+(i+1)} limit={500} value={q.text} style={q.typography} put={(text,typography)=>update({cues:c.cues.map((x,j)=>i===j?{...q,text,typography}:x)})}/>
- <div className="cue-times">{(['startMs','endMs'] as const).map(k=><label key={k}>{k==='startMs'?t('시작 (초)','Start (s)'):t('종료 (초)','End (s)')}<input type="number" min={0} max={c.durationMs/1000} step=".001" value={q[k]/1000} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?{...q,[k]:Math.round(+e.target.value*1000)}:x)})}/></label>)}</div>
+ <RangeInput label={'CC '+(i+1)} limit={500} value={q.text} style={q.typography} put={(text,typography)=>update({cues:c.cues.map((x,j)=>i===j?same(q,{...q,text,typography}):x)})}/>
+ <div className="cue-times">{(['startMs','endMs'] as const).map(k=><label key={k}>{k==='startMs'?t('시작 (초)','Start (s)'):t('종료 (초)','End (s)')}<input type="number" min={0} max={c.durationMs/1000} step=".001" value={q[k]/1000} onChange={e=>update({cues:c.cues.map((x,j)=>i===j?same(q,{...q,[k]:Math.round(+e.target.value*1000)}):x)})}/></label>)}</div>
  <div className="caption-direction">
  <select aria-label={t('자막 스타일','Caption style')} value={q.direction?.look??'dialogue'} onChange={e=>styleAt(i,{look:e.target.value as Direction['look']})}>
  <option value="dialogue">{t('대사','Dialogue')}</option><option value="emphasis">{t('강조','Emphasis')}</option><option value="aside">{t('보조','Aside')}</option></select>

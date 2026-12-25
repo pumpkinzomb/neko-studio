@@ -8,7 +8,13 @@ export const looks = {
 } as const;
 export const placements = ['lower','picture','middle'] as const;
 export type Direction={look:keyof typeof looks;placement:typeof placements[number]};
-export type Caption={comicRole?:Direction['look'];reaction?:string;typography?:Typography;point?:{x:number;y:number;size?:number};startMs:number;endMs:number;text:string;direction?:Direction;styleLocked?:boolean};
+/** Why a caption is not sure yet. It is shown as usual; see caption-state.mjs. */
+export type CueCheck={reasons:string[];confidence?:number;heard?:string;note?:string};
+/** Why a caption still needs a check, in the creator's words. */
+const checkReasons:Record<string,[string,string]>={low_confidence:['잘 안 들림','Hard to hear'],overlapping_sound:['다른 소리와 겹침','Sound over the voice'],foreign_speech:['다른 언어','Another language'],guessed_name:['이름·숫자 추정','Guessed name or number'],
+ timing_unverified:['시간 추정','Timing is a guess'],not_listened:['아직 안 들어봄','Not listened to yet'],differs_from_audio:['소리와 다름','Differs from the sound'],covers_text:['화면 글씨와 겹침','Covers on-screen text'],too_short:['표시 시간 짧음','Shown too briefly']};
+export const checkText=(check:CueCheck,ko:boolean)=>check.reasons.map(r=>checkReasons[r]?.[ko?0:1]??r).join(' · ');
+export type Caption={check?:CueCheck;comicRole?:Direction['look'];reaction?:string;typography?:Typography;point?:{x:number;y:number;size?:number};startMs:number;endMs:number;text:string;direction?:Direction;styleLocked?:boolean};
 export const defaultDirection:Direction={look:'dialogue',placement:'lower'};
 
 export function direct(c:Caption,d:Direction,by:'user'|'pd'):Caption{

@@ -1,5 +1,6 @@
 // The browser alone: server export -> link -> compare -> choose what to adopt. The panel's own
 // functions talk to the real tools and PostgreSQL; only the pixel comparison is stubbed.
+import {factLine} from './edit-facts.mjs';
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -18,7 +19,8 @@ import {checkRender,linkExport,readLinks} from './src/renderLink';
 const output={fps:30,resolution:720,quality:'standard'},full={fps:30,frames:120};
 const plan={title:'T',goal:'G',scenes:[{id:'s1',seconds:4,intent:'I'}]};
 const evidence={title_promise:'t',scene_continuity:'s',reading_and_placement:'r',exit_and_reaction:'e'};
-const draftAt=n=>({version:1,heading:'cut '+n,clips:[{id:'a',path:'uploads/a.mp4',name:'a',startMs:0,durationMs:4000,cues:[]}]});
+const closer=factLine('framing.zoom:+');
+const draftAt=n=>({version:1,heading:'cut '+n,clips:[{id:'a',path:'uploads/a.mp4',name:'a',startMs:0,durationMs:4000,zoom:1+n/10,cues:[]}]});
 const review=(verdict,note,issue)=>({type:'review',note,evidence,findings:[{id:'s1',role:'cut',at:1,note,verdict,...(issue?{issue}:{})}]});
 const local=(x,edit)=>({type:'attach',print:{name:x+'.mp4',hash:x.repeat(64),seconds:4,edit}});
 const act=(book,...actions)=>JSON.parse(JSON.stringify(actions.reduce(advance,book)));
@@ -79,7 +81,7 @@ pg('goes from a saved cut to a proven memory without any MCP client or approval'
   await s.sync(book);
   const formed=async()=>{await s.stores.pdMemory().consolidate('p1');return (await s.memory()).lessons};
   const [weak]=await formed();
-  expect(weak).toMatchObject({state:'formed',rule:'late → lands',sources:[{kind:'pair',proof:false}]});
+  expect(weak).toMatchObject({state:'formed',rule:closer,sources:[{kind:'pair',proof:false}]});
   s.state.verdict='unverified';
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
   expect((await formed())[0].strength).toBe(weak.strength);
@@ -162,7 +164,7 @@ pg('keeps findings of an unlinked render open and learns only from an edit made 
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
   await s.sync(act(book,{type:'finish',note:'ok'}));
   await s.stores.pdMemory().consolidate('p1');
-  expect((await s.memory()).lessons).toMatchObject([{rule:'still late → lands',strength:expect.closeTo(.636,2)}]);
+  expect((await s.memory()).lessons).toMatchObject([{rule:closer,strength:expect.closeTo(.636,2)}]);
  }finally{await s.done()}
 },20000);
 

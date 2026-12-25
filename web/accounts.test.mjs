@@ -1,6 +1,7 @@
 import {it as test,expect,afterEach} from 'vitest';
 import {freshDatabase,testDatabaseUrl} from './test/pg.mjs';
 import {editDigest} from './edit-review.mjs';
+import {factLine} from './edit-facts.mjs';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {request} from 'node:http';
@@ -130,7 +131,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     // The same edit review tools serve the workflow view of an account worker.
     const review='/api/edit-review?session='+id;
     expect((await B(review)).status).toBe(404);
-    expect((await A(review)).json()).toMatchObject({status:'not_shared'});
+    expect((await A(review)).json()).toMatchObject({status:'ok',revision:0,cuts:[],variants:[]});
     expect((await A('/api/edit-review','POST',{session:id,action:'variant_remove'},'https://other.example')).status).toBe(403);
     const file='/api/artifact?session='+id+'&path=uploads/demo.txt';
     expect((await A('/api/uploads?session='+id+'&name=demo.txt','POST','only A')).status).toBeLessThan(300);
@@ -176,7 +177,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await A('/api/studio-edits','PUT',snapshot)).status).toBe(409);
     // Through HTTP and the worker channel: a fix is proven only by a passed check of this very render.
     const alice=pg.stores.forAccount('alice'),output={fps:30,resolution:1080,quality:'high'};
-    const saved=(await alice.edits('timeline').read(id)).revision,draftAt=n=>({version:1,heading:'r'+n,clips:[]});
+    const saved=(await alice.edits('timeline').read(id)).revision,draftAt=n=>({version:1,heading:'r'+n,clips:[{id:'c1',startMs:0,durationMs:4000+n*200,cues:[]}]});
     for(const n of [1,2])await alice.edits('timeline').save(id,saved+n-1,draftAt(n));
     const at=extra=>({date:'2026-12-24T00:00:00Z',version:1,note:'n',...extra});
     const print=(x,n)=>({hash:x.repeat(64),edit:editDigest(draftAt(n),output),timelineRevision:saved+n,output,name:'cut.mp4',seconds:5});
@@ -189,7 +190,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     // Saved whatever the checks say; they only decide how much the memory it leaves is worth.
     expect((await A(memory,'POST',{type:'sync',revision:1,book:signed0})).status).toBe(200);
     const check={id:'r-000000000000',hash:'b'.repeat(64),revision:saved+2,identity:'attached_print',channels:{}};
-    const learned=async()=>{await alice.pdMemory().consolidate(id);return (await A(memory)).json().lessons.find(l=>l.rule==='late → lands')};
+    const learned=async()=>{await alice.pdMemory().consolidate(id);return (await A(memory)).json().lessons.find(l=>l.rule===factLine('clips.length:+'))};
     expect(await learned()).toBeUndefined(); // memory is paused for this project
     expect((await A(memory,'POST',{type:'settings',channel:'series',paused:false,revision:2})).status).toBe(200);
     for(const [n,verdict] of [undefined,'unverified','fail','pass'].entries()){

@@ -14,8 +14,17 @@ export const EDIT_STORE_MAX_BYTES = 8 * 1024 * 1024;
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const SCHEMA_VERSION = 1;
 
+export const EDIT_SCOPES = ['timeline', 'snapshot', 'source', 'review', 'design', 'benchmark', 'alternative'];
+export function checkPart({scope, expected}) {
+  if (!EDIT_SCOPES.includes(scope)) throw invalid('Unknown edit scope');
+  if (!Number.isSafeInteger(expected) || expected < 0) throw invalid('The expected revision must be a non-negative integer.');
+}
+/** `companion`: the second of two saves that belong together was out of date. Nothing was written. */
+export const revisionConflict = (currentRevision, companion = false) => Object.assign(new Error('The edit was changed elsewhere. Reload and try again.'),
+  {statusCode: 409, code: companion ? 'EDIT_COMPANION_CONFLICT' : 'EDIT_REVISION_CONFLICT', currentRevision});
+
 export function createEditStore(root,scope='snapshot') {
-  if(!['timeline','snapshot','source','review','design','benchmark'].includes(scope))throw Error('Unknown edit scope');
+  if(!EDIT_SCOPES.includes(scope))throw Error('Unknown edit scope');
   const db = openDatabase(root);
   const newest = db.prepare('SELECT revision FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
@@ -28,6 +37,29 @@ export function createEditStore(root,scope='snapshot') {
   const ensureOpen = () => {
     if (closed) throw new Error('The edit store is closed.');
   };
+
+  function append(projectId, parts) {
+    ensureOpen();
+    validateProjectId(projectId);
+    const rows = parts.map((part) => {
+      checkPart(part);
+      return {...part, key: part.scope === 'snapshot' ? projectId : part.scope + ':' + projectId, text: serializeEditData(part.data)};
+    });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const saved = rows.map(({key, expected, text}, i) => {
+        const currentRevision = Number(newest.get(key)?.revision ?? 0);
+        if (currentRevision !== expected) throw revisionConflict(currentRevision, i > 0);
+        insert.run(key, currentRevision + 1, text, new Date().toISOString());
+        return {revision: currentRevision + 1, data: JSON.parse(text)};
+      });
+      db.exec('COMMIT');
+      return saved;
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   return {
     version(projectId) {
@@ -65,32 +97,12 @@ export function createEditStore(root,scope='snapshot') {
     },
 
     save(projectId, expectedRevision, data) {
-      ensureOpen();
-      validateProjectId(projectId);
-      if(scope!=='snapshot')projectId=scope+':'+projectId;
-      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-        throw invalid('The expected revision must be a non-negative integer.');
-      }
-      const text = serializeEditData(data);
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const row = latest.get(projectId);
-        const currentRevision = row ? Number(row.revision) : 0;
-        if (currentRevision !== expectedRevision) {
-          throw Object.assign(new Error('The edit was changed elsewhere. Reload and try again.'), {
-            statusCode: 409,
-            code: 'EDIT_REVISION_CONFLICT',
-            currentRevision,
-          });
-        }
-        const revision = currentRevision + 1;
-        insert.run(projectId, revision, text, new Date().toISOString());
-        db.exec('COMMIT');
-        return {revision, data: JSON.parse(text)};
-      } catch (error) {
-        if (db.isTransaction) db.exec('ROLLBACK');
-        throw error;
-      }
+      return append(projectId, [{scope, expected: expectedRevision, data}])[0];
+    },
+
+    /** This save and one in another scope of the same project, or neither. `also` is {scope, revision, data}. */
+    saveWith(projectId, expectedRevision, data, also) {
+      return append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}])[0];
     },
 
     close() {

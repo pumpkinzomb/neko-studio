@@ -42,7 +42,9 @@ export function rewireCuts(draft,ids,from,to,lengthMs){
    if(!targets.delete(c.id))return c;
    if(c.path!==from)throw Error('stale');
    if(lengthMs!==null&&(!Number.isSafeInteger(lengthMs)||c.startMs+Math.ceil(c.durationMs*(c.rate??1))>lengthMs))throw Error('short');
-   return {...c,path:to};
+   // What was heard belongs to the old footage.
+   const {heard,quiet,...rest}=c;
+   return {...rest,path:to};
  });
  if(targets.size)throw Error('stale');
  const next={...draft,clips};

@@ -13,11 +13,12 @@ export function createLocalStores(root,onTimeline) {
     edits: (scope = 'snapshot') => once('edits:' + scope, () => {
       const store=createEditStore(root,scope);
       if(scope!=='timeline'||!onTimeline)return store;
-      return {...store,save(id,...args){
-        const saved=store.save(id,...args);
+      const told=save=>(id,...args)=>{
+        const saved=save(id,...args);
         try{onTimeline(id,saved.revision)}catch{/* already committed */}
         return saved;
-      }};
+      };
+      return {...store,save:told(store.save),saveWith:told(store.saveWith)};
     }),
     conversations: () => once('conversations', () => createConversationStore(root)),
     usage: () => once('usage', () => usageStore(root)),

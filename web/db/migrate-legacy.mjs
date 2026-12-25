@@ -17,6 +17,7 @@ import {existsSync, lstatSync, readdirSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
+import {EDIT_SCOPES} from '../edit-store.mjs';
 import {databaseConfig, migrate, migrationStatus, openDatabase} from './database.mjs';
 
 const ACCOUNT = /^[a-z][a-z0-9-]{2,29}$/;
@@ -45,7 +46,8 @@ export function readLegacyAccount(home, account) {
     provider: existsSync(path.join(dir, 'identity.json')) ? 'password' : account.startsWith('id-') ? 'google' : 'legacy',
     edits: read(path.join(work, 'studio.sqlite3'), (src) => all(src, 'edit_revisions',
       'SELECT project_id, revision, data, created_at FROM edit_revisions ORDER BY project_id, revision').map((r) => {
-      const scope = /^(timeline|source):/.exec(r.project_id)?.[1] ?? 'snapshot';
+      // edit-store.mjs keeps every scope but the snapshot under "<scope>:<project>".
+      const named = r.project_id.slice(0, Math.max(0, r.project_id.indexOf(':'))), scope = EDIT_SCOPES.includes(named) ? named : 'snapshot';
       return {scope, projectId: scope === 'snapshot' ? r.project_id : r.project_id.slice(scope.length+1),
         revision: Number(r.revision), data: r.data, createdAt: r.created_at};
     })),
@@ -68,9 +70,7 @@ export function listLegacyAccounts(home) {
 /** Source row counts, the numbers verify() compares against. */
 export function sourceCounts(legacy) {
   return {
-    snapshotRevisions: legacy.edits?.filter((e) => e.scope === 'snapshot').length ?? 0,
-    sourceRevisions: legacy.edits?.filter((e) => e.scope === 'source').length ?? 0,
-    timelineRevisions: legacy.edits?.filter((e) => e.scope === 'timeline').length ?? 0,
+    ...Object.fromEntries(EDIT_SCOPES.map((scope) => [scope + 'Revisions', legacy.edits?.filter((e) => e.scope === scope).length ?? 0])),
     messages: legacy.conversations?.messages.length ?? 0,
     summaries: legacy.conversations?.summaries.length ?? 0,
     usageCalls: legacy.usage?.length ?? 0,
@@ -81,9 +81,8 @@ export function sourceCounts(legacy) {
 export async function databaseCounts(db, account) {
   const one = async (sql) => Number((await db.query(sql, [account])).rows[0].n);
   return {
-    snapshotRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'snapshot'"),
-    sourceRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'source'"),
-    timelineRevisions: await one("SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = 'timeline'"),
+    ...Object.fromEntries(await Promise.all(EDIT_SCOPES.map(async (scope) => [scope + 'Revisions',
+      await one(`SELECT COUNT(*) n FROM edit_revisions WHERE account_id = $1 AND scope = '${scope}'`)]))),
     messages: await one('SELECT COUNT(*) n FROM conversation_messages WHERE account_id = $1'),
     summaries: await one('SELECT COUNT(*) n FROM conversation_summaries WHERE account_id = $1'),
     usageCalls: await one('SELECT COUNT(*) n FROM usage_calls WHERE account_id = $1'),
@@ -176,7 +175,7 @@ export async function migrateLegacy({home, db, dryRun = false, verifyOnly = fals
 }
 
 function table(report) {
-  const keys = ['sourceRevisions', 'snapshotRevisions', 'timelineRevisions', 'messages', 'summaries', 'usageCalls', 'mcpGrants'];
+  const keys = [...EDIT_SCOPES.map((scope) => scope + 'Revisions'), 'messages', 'summaries', 'usageCalls', 'mcpGrants'];
   const lines = [`${report.dryRun ? 'DRY RUN — nothing written. ' : ''}${report.accounts.length} account(s) under ${report.home}`];
   for (const a of report.accounts) {
     lines.push(`- ${a.account} (${a.provider}) ${Object.entries(a.sources).map(([k, v]) => k.replace('.sqlite3', '') + '=' + v).join(' ')}`);

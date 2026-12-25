@@ -3,29 +3,38 @@ import {EditComparison} from './EditComparison';
 import type {Artifact} from './types';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import {canPull,warnOnUnload,watchTimeline} from './timelinePull';
+import {draftKey,follow,readSynced,saveBody,writeOrigin,writeSynced,type Origin,type ServerCut,type Synced} from './draftSync';
+import type {MutableRefObject} from 'react';
 import type {Draft} from './manualModel';
 import {checkTimeline} from '../timeline.mjs';
 
-export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional=false,saveRequest=0,onState}:{assets:Artifact[];jump:(id:string,at:number)=>void;provisional?:boolean;active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft)=>boolean;saveRequest?:number;onState?:(state:string)=>void}){
+/** The same edit, however it was written down. */
+function same(a:Draft,b:Draft){try{return stable(checkTimeline(a))===stable(checkTimeline(b))}catch{return false}}
+
+export function TimelineSync({id,ko,draft,restore,origin,assets,jump,active,provisional=false,saveRequest=0,onState}:{assets:Artifact[];jump:(id:string,at:number)=>void;provisional?:boolean;active:boolean;id:string;ko:boolean;draft:Draft;restore:(d:Draft,opened?:boolean)=>boolean;origin:MutableRefObject<Origin>;saveRequest?:number;onState?:(state:string)=>void}){
  const [rev,setRev]=useState<number>();
  const [busy,setBusy]=useState(false),[msg,note]=useState('');
  const [conflict,block]=useState(false);
  const t=(k:string,e:string)=>ko?k:e;
  const live=useRef(draft);live.current=draft;
  const baseline=useRef('');
- const baseKey='neko.compare.base.'+id;
- const [other,remember]=useState<{revision:number;data:Draft}>();
+ const [other,remember]=useState<ServerCut>();
  const [show,compare]=useState(false);
- const prior=useRef<{revision:number;data:Draft}>();
+ const prior=useRef<Synced>();
  function mark(revision:number,data:Draft){
    const value={revision,data};
    prior.current=value;baseline.current=JSON.stringify(data);
-   try{localStorage.setItem(baseKey,JSON.stringify(value))}catch{try{localStorage.removeItem(baseKey)}catch{/* no persistent baseline */}}
+   writeSynced(id,value);
  }
+ /** The draft is the server's cut from here on. Call after it was applied, so the step before keeps its own origin. */
+ function join(next:ServerCut){origin.current=follow(origin.current,next).origin;writeOrigin(id,origin.current)}
  const changes=useMemo(()=>other?compareEdits(draft,other.data,prior.current?.data):[],[draft,other]);
  function resolve(next:Draft){
    if(!other||live.current!==draft)return;
    if(stable(next)!==stable(draft)&&!restore(next))return;
+   // Kept or mixed edits stay with the version they were made in; only the server's own cut is the one open there.
+   const elsewhere=origin.current.revision===undefined||other.opened_at!==undefined&&other.opened_at>origin.current.revision;
+   if(stable(next)===stable(other.data)||!elsewhere)join(other);
    mark(other.revision,other.data);setRev(other.revision);remember(undefined);
    block(false);compare(false);setOpen(false);note('');
  }
@@ -51,19 +60,25 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
       return result;
     };
     try{
+      const saved=readSynced(id),here=localStorage.getItem(draftKey(id));
+      // The same draft was saved outside this editor, before opening or keeping a version.
+      if(rev!==undefined&&saved&&saved.revision>rev&&here===JSON.stringify(live.current)&&same(saved.data,live.current)){
+        mark(saved.revision,saved.data);join({...saved,opened_at:undefined});setRev(saved.revision);return;
+      }
       if(rev!==undefined&&announced<=rev&&(await get(true)).revision<=rev)return;
-      const next=await get();
+      const next:ServerCut=await get();
       if(abort.signal.aborted)return;
       if(paused()){deferred=true;return}
-      if(!next.revision){if(rev===undefined)setRev(0);return}
+      if(!next.revision){if(rev===undefined){join(next);setRev(0)}return}
       const data=checkTimeline(next.data),json=JSON.stringify(data),current=JSON.stringify(live.current);
       if(rev!==undefined&&next.revision<=rev)return;
+      const opened=follow({...origin.current},next).opened;
       if(stable(data)!==stable(live.current)){
         if(!prior.current){
           try{
-            const old=JSON.parse(localStorage.getItem(baseKey)||'null');
-            if(old&&Number.isSafeInteger(old.revision)&&old.revision>0&&old.revision<=next.revision){
-              const before=checkTimeline(old.data);
+            const old=readSynced(id);
+            if(old&&old.revision<=next.revision){
+              const before=old.data;
               if(old.revision===next.revision&&stable(before)===stable(data)){
                 mark(next.revision,data);setRev(next.revision);return;
               }
@@ -71,17 +86,17 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
             }
           }catch{/* Unknown ancestor: require an explicit choice. */}
         }
-        const stored=localStorage.getItem('neko.manual.v1.'+id);
+        const stored=localStorage.getItem(draftKey(id));
         const fresh=rev===undefined&&stored===null&&current===JSON.stringify({version:1,heading:'',clips:[],overlays:[]});
         const cleanOnOpen=rev===undefined&&stored===current&&prior.current&&
           prior.current.revision<next.revision&&stable(prior.current.data)===stable(live.current);
-        if((!fresh&&!cleanOnOpen&&!canPull(rev,next.revision,baseline.current,current,stored))||!apply.current(data)){
-          setRev(next.revision);remember({revision:next.revision,data});
+        if((!fresh&&!cleanOnOpen&&!canPull(rev,next.revision,prior.current&&same(prior.current.data,live.current)?current:baseline.current,current,stored))||!apply.current(data,opened)){
+          setRev(next.revision);remember({revision:next.revision,data,opened_at:next.opened_at});
           block(true);return;
         }
-        note(t('새 편집을 반영했어요. 실행 취소할 수 있어요.','Edit synced. Undo available.'));
+        note(opened?t('다른 편집본을 열었어요.','Another cut is open now.'):t('새 편집을 반영했어요. 실행 취소할 수 있어요.','Edit synced. Undo available.'));
       }else note('');
-      mark(next.revision,data);setRev(next.revision);
+      join(next);mark(next.revision,data);setRev(next.revision);
     }catch{if(!abort.signal.aborted)note(t('서버 연결 대기 · 초안 유지','Offline · draft retained'))}
     finally{pending=false;if(!paused())resume()}
   }
@@ -106,7 +121,7 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
   setBusy(true);note('');
   try{
    const r=await fetch(url,save?{method:'PUT',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({session:id,revision:rev,data:checkTimeline(draft)})}:{cache:'no-store'});
+     body:saveBody(id,rev,origin.current,draft)}:{cache:'no-store'});
    if(r.status===409){setRev(undefined);remember(undefined);block(false);note(t('서버 변경 확인 중','Checking for changes'));return}
    if(!r.ok)throw Error();
    const result=await r.json();
@@ -117,6 +132,8 @@ export function TimelineSync({id,ko,draft,restore,assets,jump,active,provisional
     if(!restore(checkTimeline(result.data)))throw Error();
    }
    if(!Number.isSafeInteger(result.revision)||result.revision<=0)throw Error();
+   // What was saved is what this draft was made from now, whichever version the server put it in.
+   join(save?{...result,opened_at:undefined}:result);
    mark(result.revision,checkTimeline(result.data));setRev(result.revision);block(false);remember(undefined);
    note(save?(live.current===draft?t('저장됨','Saved'):t('이후 변경은 미저장','More edits pending')):t('불러옴','Loaded'));
   }catch{note(t('동기화 실패 · 브라우저 초안 유지','Sync failed · browser draft retained'))}finally{setBusy(false)}

@@ -388,6 +388,11 @@ html.nle-open,html.nle-open body{overflow:hidden}
 .manual.nle .cue-card .cue-treatment :is(select,button){box-sizing:border-box;height:32px;min-width:0;font-size:12px;padding:0 8px}
 .manual.nle .cue-card .cue-treatment select{flex:1 1 118px;width:auto}
 .manual.nle .cue-card .cue-treatment button{white-space:nowrap}
+.manual.nle .cue-card .cue-treatment small{flex:1 1 118px;min-width:0;margin:0;overflow-wrap:anywhere}
+.manual.nle .cue-card [data-state=recheck]{color:var(--blue)}
+.manual.nle .cue-card .cue-treatment small.cue-doubt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:1.5;opacity:1;color:var(--ink)}
+.manual.nle .mx-props>.cue-next{position:sticky;top:-13px;z-index:2}
+.manual.nle .cue-card{scroll-margin-top:46px}
 .manual.nle .cue-card[data-current]{border-color:color-mix(in srgb,var(--blue) 55%,var(--line))}
 .manual.nle .cue-card header{display:flex;gap:10px;align-items:center;padding:0;background:transparent;border:0}
 .manual.nle .cue-card header strong{font-weight:600;font-size:13px}

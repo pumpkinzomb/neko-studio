@@ -102,7 +102,8 @@ docker run --rm -i --init --network none --read-only --cap-drop ALL \
   Never install the YouTube app secret in GitHub Actions or a browser.
    A failing health check reactivates the previous image, not
   an older database. Migrations (web/db/migrations) run at startup and are forward-only,
-  so keep each one backwards compatible with the previous release. Before upgrades
+  so keep each one backwards compatible with the previous release and mark it
+  `-- additive:` (web/README.md); without the mark the previous image refuses to start. Before upgrades
   and scheduled shutdowns drain all renders; this is a downtime-based preview.
 * The two optional systemd timers invoke neko-studio@.service: daily cold backup at
   04:00 UTC and optional polling every 15 minutes. No units are installed by the repo.

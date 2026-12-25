@@ -221,11 +221,18 @@ it('runs a whole local job through the bridge without a dialog and never sends t
   await chmod(path.join(bin,'uv'),0o755);
   const seen=[];
   const linked=[];
+  let newServer=false;
   const server=createServer(async(req,res)=>{
     let body='';
     for await(const c of req)body+=c;
     seen.push(body);
-    const {id:rpc,params}=JSON.parse(body),{name,arguments:args}=params;
+    const {id:rpc,method,params}=JSON.parse(body),{name,arguments:args}=params??{};
+    if(method==='tools/list'){
+      seen.pop();
+      const tool=(name,...fields)=>({name,inputSchema:{type:'object',properties:Object.fromEntries(fields.map(f=>[f,{}]))}});
+      res.setHeader('Content-Type','application/json');
+      return res.end(JSON.stringify({jsonrpc:'2.0',id:rpc,result:{tools:[tool('timeline_read',...(newServer?['blind_source']:[])),tool('timeline_edit',...(newServer?['heard']:[]))]}}));
+    }
     if(name==='project_source_register')linked.push(args.contentId);
     const data=name==='media_list'?{status:'ok',linkedSources:linked}
       :name==='timeline_read'?{status:'ok',revision:1,totalMs:1000,clips:[{id:'c',contentId:id,durationMs:1000,cues:[]}]}
@@ -253,10 +260,50 @@ it('runs a whole local job through the bridge without a dialog and never sends t
   // Bound but not linked yet: reading is refused before anything opens.
   assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).error);
   assert.equal(asked,0);
-  assert.deepEqual(JSON.parse((await call('local_project_media',{action:'link',path:file})).result.content[0].text),{name:'raw.mp4',contentId:id,registered:true});
+  const {elapsed_ms,...linkedNow}=JSON.parse((await call('local_project_media',{action:'link',path:file})).result.content[0].text);
+  assert.ok(elapsed_ms>=0);
+  assert.deepEqual(linkedNow,{name:'raw.mp4',contentId:id,registered:true});
   for(const start_ms of [0,300000,600000])assert.ok((await call('local_source_scan',{contentId:id,mode:'survey',start_ms})).result);
   assert.ok((await call('local_screening',{revision:1,mode:'speech',clip_id:'c'})).result);
   assert.equal(asked,0);
+  // A wrong argument comes back with its reason and the time it took.
+  const wrong=await call('local_source_scan',{contentId:id,mode:'survey',frames:3});
+  assert.equal(wrong.error.data.category,'invalid_argument');assert.match(wrong.error.message,/frames belongs to mode evidence/);assert.ok(wrong.error.data.elapsed_ms>=0);
+  // Updated before the server: it takes neither a caption pass nor the flag, so neither is started or kept.
+  const tools=async()=>(await forward({jsonrpc:'2.0',id:2,method:'tools/list'}))[0].result.tools.map(x=>x.name);
+  assert.ok(!(await tools()).includes('local_captions'));
+  const calls=seen.length;
+  assert.match((await call('local_captions',{revision:1})).error.message,/update_studio.*nothing was listened to/);
+  assert.equal(seen.slice(calls).filter(b=>b.includes('timeline_edit')).length,0);
+  await call('skills_resolve',{blind_source:true});await call('edit_compare',{});
+  assert.equal(JSON.parse(seen.at(-1)).params.arguments.blind_source,undefined);
+  newServer=true;
+  assert.ok((await tools()).includes('local_captions'));
+  // Blind mode stays on for later calls until it is taken back, also when they leave the flag out.
+  const sent=()=>JSON.parse(seen.at(-1)).params.arguments;
+  await call('timeline_import',{blind_source:true});await call('edit_compare',{});assert.equal(sent().blind_source,true);
+  assert.match((await call('local_screening',{revision:1,mode:'frames',times_ms:[1]})).error.message,/Pass blind_source=false to leave blind mode/);
+  // The other local tools go on working, also with the flag the bridge adds.
+  assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).result);
+  // A finished edit stays closed as well, before Studio or a file is asked, and a tool without a project is blind too.
+  let quiet=seen.length;
+  assert.match((await call('local_reference_match',{contentId:id})).error.message,/blind_source.*finished edit/);
+  assert.equal(seen.length,quiet);assert.equal(asked,0);
+  await forward({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'settings_read',arguments:{}}});assert.equal(sent().blind_source,true);
+  await call('edit_compare',{blind_source:false});await call('edit_compare',{});assert.equal(sent().blind_source,undefined);
+  await forward({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'settings_read'}});assert.equal(sent()?.blind_source,undefined);
+  // Sent together with the first blind call, on a bridge that has not even asked what the server can do.
+  {
+    const both=createForwarder({file:creds,envUrl:undefined}),go=(name,args)=>both({jsonrpc:'2.0',id:4,method:'tools/call',params:{name,arguments:{project_id:'p',...args}}});
+    quiet=seen.length;
+    await Promise.all([go('skills_resolve',{blind_source:true}),go('conversation_read',{}),go('edit_compare',{})]);
+    assert.deepEqual(seen.slice(quiet).map(b=>JSON.parse(b).params.arguments.blind_source),[true,true,true]);
+  }
+  // Every local tool says what it does then, and one that does not is refused.
+  const {LOCAL_BLIND,localBlindIssue,finishedFilm}=await import('../local-blind.mjs');
+  assert.deepEqual((await tools()).filter(n=>n.startsWith('local_')).sort(),Object.keys(LOCAL_BLIND).sort());
+  assert.match(localBlindIssue('local_brand_new'),/not been declared/);
+  assert.ok(finishedFilm('/p','/p/Exports/a.mp4')&&!finishedFilm('/p','/p/Sources/a.mp4')&&!finishedFilm('/Exports/p','/Exports/p/a.mp4'));
   await rm(file);
   assert.ok((await call('local_source_scan',{contentId:id,mode:'survey'})).error);
   assert.equal(asked,1);

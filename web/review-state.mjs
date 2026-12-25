@@ -18,7 +18,12 @@ const sameMoment=(a,b)=>a.id===b.id&&(a.role??'direction')===(b.role??'direction
 
 /** Applies one log item to the open issues and to `closed`, the issues verified by a later render. */
 export function step(open,closed,item,print,index){
-  if(item.plan||item.phase==='draft'){open.clear();closed.clear()}
+  if(item.plan||item.phase==='draft'){
+    // A new plan starts with a clean list, but it does not fix a film: see rebase().
+    open.held=new Map([...open.held??[],...open]);
+    if(item.plan)open.scenes=new Set(item.plan.scenes?.map(s=>s.id));
+    open.clear();closed.clear();
+  }
   // Every finding of one review is judged against the state before that review.
   const before=new Map(open);
   for(const f of item.findings??[]){
@@ -35,6 +40,8 @@ export function step(open,closed,item,print,index){
       const old=open.get(k);
       if(!old||!retested(old.print,print,item.evidence))continue;
       open.delete(k);
+      // Settled by another cut. Restoring the one it was found on brings it back.
+      (open.held??=new Map()).set(k,old);
       closed.set(k,{key:k,before:old,finding:f,print,index,evidence:item.evidence});
     }
   }
@@ -48,14 +55,24 @@ export function track(open,item,print){
 /** Tied to a stored timeline revision by the server, not merely attached in a browser. */
 export const bound=print=>!!print?.timelineRevision&&!!print.output;
 
+/** The same film, or another file of the same saved cut. */
+const sameCut=(a,b)=>!!a&&!!b&&(a.hash===b.hash||a.edit!==undefined&&a.edit===b.edit||a.timelineRevision!=null&&a.timelineRevision===b.timelineRevision);
 /**
- * Linking the very file a finding was made on gives that finding a server baseline: same bytes,
- * same picture. It closes nothing. Findings from any other browser-only file keep their own print.
+ * A film was attached. What was found on this very cut under an earlier plan is open again: a new plan or a
+ * return to draft changes nothing in the picture. Findings on other cuts stay behind with their plan.
+ * Linking the very file a finding was made on also gives that finding a server baseline: same bytes, same
+ * picture. It closes nothing. Findings from any other browser-only file keep their own print.
  */
 export function rebase(open,print){
+  // One whose scene the new plan no longer has could never be passed, so it steps aside for another cut and
+  // comes back with its own.
+  for(const [k,o] of open)if(o.carried&&!sameCut(o.print,print)&&!open.scenes?.has(o.finding.id)){open.delete(k);(open.held??=new Map()).set(k,o)}
+  for(const [k,o] of open.held??[])if(sameCut(o.print,print)){open.held.delete(k);open.set(k,{...o,carried:true})}
   if(!bound(print))return;
   for(const [k,o] of open)if(o.print?.hash===print.hash&&!bound(o.print))open.set(k,{...o,print});
 }
+/** Findings from before log entry `since` that were made on the very cut that is attached now. */
+export const stillOpen=(book,since)=>[...unresolved(book).values()].filter(o=>o.index<since&&sameCut(o.print,book.print));
 
 /**
  * May a pass on `next` settle a finding made on `old`? From a browser-only print it may, as the
@@ -68,15 +85,17 @@ export function retested(old,next,evidence){
     ['fps','resolution','quality'].every(k=>old.output?.[k]===next.output?.[k]);
 }
 
-/** Open issues and verified fixes of the current plan version. */
+/** Open issues and verified fixes of the current plan version, with what an earlier plan left open on this cut. */
 export function replay(book){
   const open=new Map(),closed=new Map();
   let print;
   for(const [i,item] of (book?.log??[]).entries()){
-    if(item.version!==book.version)continue;
+    if(item.plan||item.phase==='draft')print=undefined;
     if(item.print){print=item.print;rebase(open,print)}
     step(open,closed,item,print,i);
   }
+  // Nothing has been recorded under this plan version yet.
+  if(book?.log?.length&&book.log.at(-1).version!==book.version){open.clear();closed.clear()}
   return {open,closed};
 }
 export const unresolved=book=>replay(book).open;

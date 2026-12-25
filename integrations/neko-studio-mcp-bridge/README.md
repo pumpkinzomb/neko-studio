@@ -27,6 +27,40 @@ If `registered` is null, check that list before registering the returned ID with
 `project_source_register`. Do not repeat the file operation. Older projects with no recorded
 IDs need an initial link; an existing timeline continues to work without registration.
 
+## Captions for a whole cut (optional, macOS)
+
+`local_captions` takes a `project_id` and the saved `revision`. It listens to every clip nobody has
+listened to yet, in windows of up to 24 seconds, and works for about 70 seconds per call so it stays
+below the client's limit. `status: working` means call it again with the same arguments; finished
+windows are cached on this Mac. The last call saves one new revision. Existing captions keep their
+words. Doubtful lines carry a reason and stay visible in the picture as usual.
+
+Sound and pictures stay on this Mac; the recognised words, their times and confidence go to Studio.
+It needs the same setup as dialogue mode below. On-screen text is read with macOS Vision when the
+Swift tools are installed, otherwise that check is reported as not done.
+
+To listen again to the doubtful lines only, use `local_screening` with `mode: dialogue` and
+`flagged: true` (a larger cached model is preferred), then pass its `caption_check` to
+`timeline_read`. Lines heard the same way come back as
+`settled`, ready to send with `timeline_edit` `caption_direct` to clear their marks. A clearly pronounced mishearing gets no mark.
+
+A pass stops when its call has run long enough and goes on from there in the next one; finished windows
+are kept on this Mac until the whole cut is done. When the text in the picture cannot be read this time,
+the words are saved anyway and the clip remembers it, so a later call reads only the pictures.
+
+Blind mode: after a call with `blind_source: true` the bridge adds it to every later call for that project
+on this connection, also for a helper on the same one and for calls sent at the same time.
+`blind_source: false` on any call ends it. Tools are closed in blind mode unless they are named as open:
+Studio's in `web/blind-mode.mjs`, the local ones in `local-blind.mjs`. A test fails when a new tool is in neither
+list. Finished films stay out of sight wherever they lie: a file called `cut-…` or `final_video…`, and on this
+Mac everything in the project's `Exports` folder. Give raw footage another name.
+
+Update the server before the bridge. With an older server the bridge does not offer `local_captions` and
+does not keep blind mode.
+
+Local tools answer a failure with a safe category and what to change, never a path on this Mac, and
+every result has `elapsed_ms`.
+
 ## Local screening (optional, macOS)
 
 With local projects enabled and a restarted bridge, local_screening reads

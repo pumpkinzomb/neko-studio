@@ -25,6 +25,7 @@ import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 import {createGunzip} from 'node:zlib';
+import {finishedFilm,LOCAL_BLIND,localBlindIssue} from './local-blind.mjs';
 
 export const CLIENT_NAME = 'Neko Agent (Paseo)';
 export const BRIDGE_VERSION = '1.0.0';
@@ -36,6 +37,8 @@ const LOCK_STALE_MS = 45_000; // longer than any legitimate refresh (one HTTP ca
 const LOCK_WAIT_MS = 60_000;
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const BODY_LIMIT = 8 * 1024 * 1024;
+// A local tool exists once it says what it does for an editor who works blind.
+const LOCAL = Object.keys(LOCAL_BLIND);
 export const REAUTH_CODE = -32001;
 
 const log = (...parts) => process.stderr.write('[neko-studio-mcp] ' + parts.join(' ') + '\n');
@@ -426,62 +429,131 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
   }
 
   /** Finds sources the creator linked to the project, so reading them again opens no dialog. */
-  async function linkedFinder(linkedSources) {
+  async function linkedFinder(linkedSources, blind) {
     const {linkedFile} = await import('./local-media.mjs');
     const {paths} = await import('../neko-studio-renderer/renderer.mjs');
-    return (id, contentId) => linkedFile(paths(), id, contentId, linkedSources);
+    if (!blind) return (id, contentId) => linkedFile(paths(), id, contentId, linkedSources);
+    const {projectRoot} = await import('../neko-studio-renderer/projects.mjs'), {LocalError} = await import('./local-errors.mjs');
+    return async (id, contentId) => {
+      const file = await linkedFile(paths(), id, contentId, linkedSources);
+      if (file && finishedFilm(await projectRoot(paths(), id), file)) throw new LocalError('blind_source', 'This source is a finished film in the Exports folder, so it stays closed while you work blind.');
+      return file;
+    };
   }
 
-  return async function forward(msg) {
+  /** One of the tools that run on this Mac. Studio is asked through the same connection, never told a path. */
+  async function localTool(name,args,creds,msg){
+    const {LocalError}=await import('./local-errors.mjs');
+    const call=async(tool,params)=>{
+      const [read]=await forward({...msg,params:{name:tool,arguments:params}});
+      const data=read?.result?.structuredContent??(read?.result&&parseJson(read.result.content?.[0]?.text));
+      if(!data)throw new LocalError('studio_unavailable',read?.error?.message??'Studio gave no answer. Try again.');
+      return data;
+    };
+    const closed=args.blind_source===true&&localBlindIssue(name,args);
+    if(closed)throw new LocalError('blind_source',closed);
+    const project=args.project_id,json=value=>({content:[{type:'text',text:JSON.stringify(value)}]});
+    const media=()=>call('media_list',{project_id:project,limit:1});
+    const {paths}=await import('../neko-studio-renderer/renderer.mjs');
+    if(name==='local_project_media'){
+      const check=await call('project_read',{project_id:project});
+      if(check.status!=='ok')throw new LocalError('invalid_argument','project_id is not a project of this connection.');
+      const {localMedia,registerLinked}=await import('./local-media.mjs');
+      const linked=await localMedia(paths(),args,choose);
+      return json(await registerLinked(linked,project,params=>forward({...msg,params})));
+    }
+    if(name==='local_source_scan'||name==='local_reference_match'){
+      const list=await media(),{matchReference,scanOriginal}=await import('./local-source.mjs');
+      return {content:await (name==='local_source_scan'?scanOriginal:matchReference)(args,list,choose,undefined,await linkedFinder(list.linkedSources,args.blind_source))};
+    }
+    const flagged=name==='local_screening'&&args.flagged===true;
+    if(name==='local_captions'||flagged){
+      if(!flagged&&!(await abilities(creds)).captions)throw new LocalError('update_studio','This Studio server does not take a caption pass yet, so nothing was listened to. It works once the server is updated.');
+      if(flagged&&args.mode!=='dialogue')throw new LocalError('invalid_argument','flagged belongs to mode dialogue.');
+      const {captionCut,checkFlagged}=await import('./local-captions.mjs');
+      const value=await (flagged?checkFlagged:captionCut)(args,{call,find:await linkedFinder((await media()).linkedSources,args.blind_source)});
+      return {...json(value),isError:!['ok','saved','unchanged','working'].includes(value.status)};
+    }
+    const t=await call('timeline_read',{project_id:project,...(args.cut_id?{cut_id:args.cut_id}:{}),...(args.mode==='blind_viewer'?{blind_viewer:true}:{detail:'full'})});
+    if(t.status!=='ok')throw new LocalError('invalid_argument',t.reason??'No timeline is saved for this project yet.');
+    const {screening}=await import('./local-review.mjs'),{findExport}=await import('../neko-studio-renderer/exports.mjs');
+    const findRender=(id,revision)=>findExport(paths(),{project:id,revision,studio:new URL(creds.resource).origin});
+    const find=['speech','dialogue'].includes(args.mode)?await linkedFinder((await media()).linkedSources,args.blind_source):undefined;
+    return {content:await screening(args,t,choose,undefined,find,findRender)};
+  }
+  // Once an editor works blind on a project, every later call of this connection does, also from a helper it
+  // started, until blind_source=false. Nobody has to remember it.
+  const blind=new Set();
+  /** Runs before anything is awaited, so a call sent right behind the first blind one is blind as well. */
+  function markBlind(msg){
+    const args=msg.params?.arguments,id=args?.project_id;
+    if(msg.method!=='tools/call')return;
+    if(typeof id==='string'){
+      if(args.blind_source===false)blind.delete(id);
+      if(args.blind_source===true)blind.add(id);
+    }
+    // A tool that names no project may still show one, so it counts as blind while any project is.
+    return args?.blind_source!==false&&(typeof id==='string'?blind.has(id):args?.blind_source===true||blind.size>0);
+  }
+  async function keepBlind(msg,on,creds){
+    const args=msg.params?.arguments;
+    if(msg.method!=='tools/call'||!on&&args?.blind_source===undefined)return msg;
+    // An older server refuses the flag almost everywhere; adding it would only break the calls that follow.
+    if(!(await abilities(creds)).blind){
+      blind.clear();
+      if(args?.blind_source!==false)return msg;
+      const {blind_source,...rest}=args;
+      return {...msg,params:{...msg.params,arguments:rest}};
+    }
+    return on&&args?.blind_source!==true?{...msg,params:{...msg.params,arguments:{...args,blind_source:true}}}:msg;
+  }
+  // The bridge and the server are updated apart from each other, so ask what this server can do.
+  let able={};
+  function learn(tools){
+    const has=(name,field)=>{const t=tools.find(t=>t.name===name);return t?!!t.inputSchema?.properties?.[field]:undefined};
+    for(const [k,v] of Object.entries({blind:has('timeline_read','blind_source'),captions:has('timeline_edit','heard')}))if(v!==undefined)able[k]=v;
+  }
+  async function abilities(creds){
+    // What is missing may arrive with the next update; what is there stays.
+    if(able.blind&&able.captions)return able;
+    let cursor;
+    do{
+      const list=parseResponse(await post(creds,rpcCall('tools/list',cursor?{cursor}:{})))[0]?.result;
+      // No answer says nothing about the server. Never leave blind mode for that.
+      if(!list)return {blind:true,captions:true};
+      learn(list.tools??[]);cursor=list.nextCursor;
+    }while(cursor);
+    return able;
+  }
+  const rpcCall=(method,params)=>({jsonrpc:'2.0',id:'neko-bridge',method,params});
+
+  async function forward(msg) {
     const isRequest = msg.id !== undefined && msg.id !== null && typeof msg.method === 'string';
     const fail = (code, message, data) => isRequest ? [rpcError(msg.id, code, message, data)] : [];
+    const working=markBlind(msg);
     try {
       let creds = await validCredentials(file);
+      msg=await keepBlind(msg,working,creds);
       const local=process.platform==='darwin'&&['tools/list','tools/call'].includes(msg.method)&&
         !creds.scope?.split(/\s+/).includes('render')&&await localEnabled(file);
       // Its arguments can hold a path of this Mac, so the call never travels to Studio.
       if(msg.method==='tools/call'&&msg.params?.name==='local_project_media'&&!(local&&isRequest))
         return fail(-32602,'Local projects are off. They need macOS and enable-local-projects.');
-      if(local&&isRequest&&msg.method==='tools/call'&&['local_source_scan','local_reference_match'].includes(msg.params?.name)){
-        const args=msg.params.arguments??{};
-        const [read]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
-        if(!read?.result||read.result.isError)return fail(-32602,'Media unavailable');
+      if(local&&isRequest&&msg.method==='tools/call'&&LOCAL.includes(msg.params?.name)){
+        const {explain}=await import('./local-errors.mjs'),began=Date.now(),name=msg.params.name;
+        // The time a call took goes back with every answer, so an agent can size the next one.
         try{
-          const {matchReference,scanOriginal}=await import('./local-source.mjs');
-          const content=await (msg.params.name==='local_source_scan'?scanOriginal:matchReference)(args,read.result.structuredContent,choose,undefined,
-            await linkedFinder(read.result.structuredContent?.linkedSources));
-          return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
-        }catch{return fail(-32602,'Check linked original, selection, source window and offline dependencies.')}
-      }
-      if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_screening'){
-        const args=msg.params.arguments??{};
-        const [read]=await forward({...msg,params:{name:'timeline_read',arguments:{project_id:args.project_id,...(args.mode==='blind_viewer'?{blind_viewer:true}:{detail:'full'})}}});
-        if(!read?.result||read.result.isError)return fail(-32602,'Timeline unavailable');
-        const {screening}=await import('./local-review.mjs');
-        try{
-          let find;
-          const {findExport}=await import('../neko-studio-renderer/exports.mjs');
-          const {paths}=await import('../neko-studio-renderer/renderer.mjs');
-          const findRender=(project,revision)=>findExport(paths(),{project,revision,studio:new URL(creds.resource).origin});
-          if(['speech','dialogue'].includes(args.mode)){
-            const [media]=await forward({...msg,params:{name:'media_list',arguments:{project_id:args.project_id,limit:1}}});
-            find=await linkedFinder(media?.result?.structuredContent?.linkedSources);
-          }
-          const content=await screening(args,read.result.structuredContent,choose,undefined,find,findRender);
-          return [{jsonrpc:'2.0',id:msg.id,result:{content}}];
-        }catch{return fail(-32602,'Check revision, selection, clip size and offline dependencies. No review confirmed.')}
-      }
-      if(local&&isRequest&&msg.method==='tools/call'&&msg.params?.name==='local_project_media'){
-        const args=msg.params.arguments??{};
-        const [check]=await forward({...msg,params:{name:'project_read',arguments:{project_id:args.project_id}}});
-        if(!check?.result||check.result.isError)return fail(-32602,'Project unavailable');
-        const {localMedia,registerLinked}=await import('./local-media.mjs');
-        const {paths}=await import('../neko-studio-renderer/renderer.mjs');
-        try{
-          const linked=await localMedia(paths(),args,choose);
-          const result=await registerLinked(linked,args.project_id,params=>forward({...msg,params}));
-          return [{jsonrpc:'2.0',id:msg.id,result:{content:[{type:'text',text:JSON.stringify(result)}]}}];
-        }catch{return fail(-32602,'Local operation cancelled or unavailable; check folder and file conflicts.')}
+          const {content,isError}=await localTool(name,msg.params.arguments??{},creds,msg);
+          const first=content.find(c=>c.type==='text'&&c.text.startsWith('{')),took={elapsed_ms:Date.now()-began};
+          if(first)first.text=JSON.stringify({...JSON.parse(first.text),...took});else content.push({type:'text',text:JSON.stringify(took)});
+          return [{jsonrpc:'2.0',id:msg.id,result:{content,...(isError?{isError}:{})}}];
+        }catch(error){
+          if(error instanceof ReauthError||error instanceof UsageError)throw error;
+          const {category,detail}=explain(error);
+          // The full reason stays on this Mac, in the log of the client that started the bridge.
+          log(name+': '+category+' · '+(error?.message??error));
+          return fail(-32602,category+': '+detail,{category,detail,elapsed_ms:Date.now()-began});
+        }
       }
       let res = await post(creds, msg);
       if (res.status === 401) {
@@ -496,9 +568,12 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       }
       if (res.status === 429) return fail(-32004, 'Neko Studio rate limit reached; retry in a minute.');
       const messages = parseResponse(res);
-      if(local&&msg.method==='tools/list'&&!msg.params?.cursor){
-        const list=messages.find(m=>m.id===msg.id)?.result?.tools;
-        if(Array.isArray(list))list.push((await import('./local-media.mjs')).tool,(await import('./local-review.mjs')).reviewTool,(await import('./local-source.mjs')).sourceTool,(await import('./local-source.mjs')).referenceTool);
+      const listed=msg.method==='tools/list'?messages.find(m=>m.id===msg.id)?.result?.tools:undefined;
+      if(Array.isArray(listed))learn(listed);
+      if(local&&!msg.params?.cursor&&Array.isArray(listed)){
+        listed.push((await import('./local-media.mjs')).tool,(await import('./local-review.mjs')).reviewTool,(await import('./local-source.mjs')).sourceTool,(await import('./local-source.mjs')).referenceTool);
+        // Listening for minutes to words this server would refuse helps nobody.
+        if((await abilities(creds)).captions)listed.push((await import('./local-captions.mjs')).captionsTool);
       }
       if (res.status >= 400 && !messages.length) return fail(-32603, `Neko Studio returned HTTP ${res.status}.`);
       if (msg.method === 'initialize') {
@@ -512,7 +587,8 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
       log('request failed: ' + e.message);
       return fail(-32603, 'Neko Studio bridge error: ' + e.message);
     }
-  };
+  }
+  return forward;
 }
 
 export async function serve({input = process.stdin, output = process.stdout, file = credentialsPath()} = {}) {

@@ -1,4 +1,4 @@
-import {bound,effectivePhase,reviewPhase} from './review-state.mjs';
+import {bound,effectivePhase,reviewPhase,stillOpen} from './review-state.mjs';
 import {learning} from './skill-review.mjs';
 import {createHash} from 'node:crypto';
 import {viewerCheck,printKey} from './viewer-check.mjs';
@@ -47,12 +47,12 @@ export async function recordScreening(store,id,a,{revision,data},skillUse=[]){
   if(!revision||!a.print)return invalid('A rendered timeline is required');
   if(a.print_hash&&a.print_hash!==a.print.hash)return invalid('Mismatched render hash');
   if(print?.hash===a.print.hash&&print.timelineRevision===revision&&book.phase!=='revise'&&!a.plan&&!a.findings)return {status:'unchanged',phase:effectivePhase(book),revision,review_revision:ver};
-  if(book?.phase==='revise'&&print?.timelineRevision===revision)return invalid('Edit the rejected timeline before rescreening');
   const {hash,seconds,output}=a.print;
   if(![24,25,30,50,60].includes(output.fps)||![720,1080,1440,2160].includes(output.resolution)||
     Math.abs(seconds*1000-viewerCheck(data).total)>1000/output.fps+2)return invalid('Expected full length native-aspect render');
   // A file that was only attached in a browser has no server identity yet; giving it one is not a repeat.
-  if(book?.log.some(x=>x.print?.hash===hash&&bound(x.print)))return invalid('Already seen print; render the revision again');
+  // The same cut may be watched again, also after a finding asked for a change; an older file is not this revision.
+  if(book?.log.some(x=>x.print?.hash===hash&&bound(x.print)&&x.print.timelineRevision!==revision))return invalid('Already seen print; render the revision again');
   if(a.plan||!plan){
    plan=a.plan??{title:data.heading?.trim()||'Timeline',goal:'Full edit playback',scenes:[{id:'full',intent:'Review the entire cut',seconds}]};
    log.push({...item,phase:'review',version:++item.version,plan});
@@ -60,19 +60,25 @@ export async function recordScreening(store,id,a,{revision,data},skillUse=[]){
   item.phase='screening';
   item.print=print={hash,seconds,edit:digest(data,output),name:'Studio r'+revision+'.mp4',timelineRevision:revision,output};
   if(a.findings){log.push({...item});delete item.print}
- }else if(a.action!=='review'||effectivePhase(book)!=='screening'||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings){
+ }else if(a.action!=='review'||!['screening','revise'].includes(effectivePhase(book))||!print||print.timelineRevision!==revision||print.hash!==a.print_hash||!a.findings){
   return invalid('Attach current render through MCP first');
+ }else if(book.phase==='revise'){
+  // More seen on the same print. The log says that it was watched once more.
+  log.push({...item,phase:'screening',print});
  }
  if(a.action==='review'||(a.action==='attach'&&a.findings)){
   if(a.findings.some(f=>f.verdict==='pass')&&!a.evidence)return invalid('Playback evidence required for passes');
   if(skillUse.length)item.skillUse=skillUse;
-  item.findings=a.findings;item.phase=reviewPhase(a.action==='attach'&&a.plan?null:book,print,a.findings,a.evidence);
+  item.findings=a.findings;item.phase=reviewPhase({version:item.version,log:[...(book?.log??[]),...log]},print,a.findings,a.evidence);
   if(a.evidence)item.evidence=a.evidence;
  }
  const next={phase:item.phase,version:item.version,plan,...(print?{print}:{}),log:[...log,item]};
  try{
   const result=await store.change(id,{type:'sync',revision:ver,expectedTimeline:revision,compact:true,...(book?{offset:book.log.length}:{}),book:next});
-  return {status:'saved',phase:item.phase,revision,review_revision:result.revision};
+  // Looking again at the cut that got a finding is fine, also under a new plan, and settles nothing. That is all there is to say.
+  const same=a.action!=='submit'&&stillOpen({...next,log:[...(book?.log??[]),...next.log]},book?.log.length??0).length>0;
+  return {status:'saved',phase:item.phase,revision,review_revision:result.revision,
+   ...(same?{note:'Revision '+revision+' is the cut the open findings were made on, so they stay open. A render of a later revision can settle them.'}:{})};
  }catch(e){
   if(e.statusCode===409)return {status:'conflict'};
   if([400,413].includes(e.statusCode))return invalid('Check scene ids, times, render identity and review history');

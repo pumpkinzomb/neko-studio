@@ -15,6 +15,7 @@ import path from 'node:path';
 import {validateCut} from './cut-route.mjs';
 import {renderLookProblem} from './render-look.mjs';
 import {renderedRevision} from './render-origin.mjs';
+import {captionFacts} from './caption-state.mjs';
 import {isRenderGrant} from './mcp-auth-store.mjs';
 import {limiter, resourceUrl} from './oauth.mjs';
 import {readSessionState, resolveArtifactPath} from './server-lib.mjs';
@@ -341,6 +342,9 @@ export function createRenderJobs({readDraft, registerSources, readSources=async(
       // The PC notes this next to the finished file, so local tools can tell which cut it shows.
       const revision = await Promise.resolve(readDraft?.(account, prepared.projectId)).then((saved) => renderedRevision(value.job, value.origin, saved ?? undefined)).catch(() => null);
       if (revision) prepared.recipe.timelineRevision = revision;
+      // What was known about the captions when this was rendered. Facts for later, not a condition.
+      prepared.recipe.captions = captionFacts(value.job.shots);
+      prepared.facts = {...(revision ? {revision} : {}), captions: prepared.recipe.captions};
       try {
         const job = await renders.create(account, prepared);
         wake(account);

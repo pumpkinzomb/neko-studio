@@ -4,7 +4,7 @@ import {useI18n} from './LocaleContext';
 import './productionProgress.css';
 
 const items=[
- ['plan','기획','Plan'],['sources','원본','Sources'],['cut','편집본','Cut'],
+ ['plan','기획','Plan'],['sources','원본','Sources'],['cut','편집본','Cut'],['captions','자막','Captions'],
  ['screening','시사','Review'],['thumbnail','썸네일','Thumbnail'],['export','출력본','Export'],
 ] as const;
 const labels={
@@ -12,7 +12,7 @@ const labels={
  pending:['검토 중','In review'],verified:['검증됨','Verified'],recheck:['재확인 권장','Check again'],
  revise:['수정 의견','Feedback'],unknown:['미확인','Unknown']
 };
-type Progress=Record<typeof items[number][0],keyof typeof labels>&{revision:number;clips:number;scenes:number};
+type Progress=Record<typeof items[number][0],keyof typeof labels>&{revision:number;clips:number;scenes:number;captionCount:number;captionChecks:number};
 export function ProductionProgress({id}:{id:string}){
  const ko=useI18n().locale==='ko';
  const [open,setOpen]=useState(false),[tick,refresh]=useState(0);
@@ -43,9 +43,10 @@ export function ProductionProgress({id}:{id:string}){
    <button type="button" aria-label={ko?'현황 새로고침':'Refresh status'} onClick={()=>refresh(n=>n+1)}><RefreshCw size={14}/></button>
    {failed?<small role="status">{ko?'현황을 불러오지 못했어요.':'Could not load status.'}</small>:!data?<small>…</small>:
    <dl>{items.map(([key,kr,en])=>{
-    const state=data[key],n=key==='cut'?data.clips:key==='plan'?data.scenes:0;
+    const state=data[key],n=key==='cut'?data.clips:key==='plan'?data.scenes:key==='captions'?data.captionCount:0;
+    const captions=ko?n+'개'+(data.captionChecks?' · 살펴볼 '+data.captionChecks:''):n+(data.captionChecks?' · '+data.captionChecks+' unsure':'');
     return <div key={key}><dt>{ko?kr:en}</dt>
-     <dd data-state={state}>{n>0?(key==='cut'?(ko?n+'클립':n+' clips'):(ko?n+'장면':n+' scenes')):(labels[state]??labels.unknown)[ko?0:1]}</dd>
+     <dd data-state={state}>{n>0?key==='captions'?captions:(key==='cut'?(ko?n+'클립':n+' clips'):(ko?n+'장면':n+' scenes')):(labels[state]??labels.unknown)[ko?0:1]}</dd>
     </div>;
    })}</dl>}
   </>}

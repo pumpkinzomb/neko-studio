@@ -24,13 +24,13 @@ const checkAccount = (id) => {
   return id;
 };
 const cols = `id, account_id, project_id, label, status, stage, done, total, claimed_by, attempts, lease_expires_at,
-  result::text AS result, error, missing::text AS missing, created_at, updated_at, claimed_at, finished_at`;
+  result::text AS result, error, missing::text AS missing, facts::text AS facts, created_at, updated_at, claimed_at, finished_at`;
 const fullCols = cols + ', recipe::text AS recipe, media::text AS media';
 
 /** What the browser sees: no recipe, no server paths. */
 function view(row) {
   if (!row) return null;
-  return {id: row.id, projectId: row.project_id, label: row.label, status: row.status, stage: row.stage ?? null,
+  return {id: row.id, projectId: row.project_id, label: row.label, ...(row.facts ? JSON.parse(row.facts) : {}), status: row.status, stage: row.stage ?? null,
     done: Number(row.done), total: Number(row.total), device: row.claimed_by ?? null, attempts: Number(row.attempts),
     result: parse(row.result), error: row.error ?? null, missing: parse(row.missing),
     createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), claimedAt: num(row.claimed_at), finishedAt: num(row.finished_at)};
@@ -59,7 +59,7 @@ export function createPgRenderStore(db, {now = Date.now} = {}) {
 
   return {
     /** Adds a queued job. Throws 409 RENDER_JOB_LIMIT when the account has too many open jobs. */
-    async create(accountId, {projectId, label, recipe, media}) {
+    async create(accountId, {projectId, label, recipe, media, facts = null}) {
       checkAccount(accountId);
       return db.tx(async (q) => {
         await lock(q, accountId);
@@ -71,8 +71,8 @@ export function createPgRenderStore(db, {now = Date.now} = {}) {
         const open = Number((await q.query(`SELECT COUNT(*) n FROM render_jobs WHERE account_id = $1 AND status IN ('queued', 'claimed', 'rendering')`, [accountId])).rows[0].n);
         if (open >= MAX_OPEN_JOBS) throw Object.assign(new Error('Too many render jobs in progress.'), {statusCode: 409, code: 'RENDER_JOB_LIMIT'});
         const id = randomBytes(8).toString('hex');
-        await q.query(`INSERT INTO render_jobs (id, account_id, project_id, label, recipe, media, status, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $7)`, [id, accountId, projectId, label, JSON.stringify(recipe), JSON.stringify(media), t]);
+        await q.query(`INSERT INTO render_jobs (id, account_id, project_id, label, recipe, media, status, created_at, updated_at, facts)
+          VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $7, $8)`, [id, accountId, projectId, label, JSON.stringify(recipe), JSON.stringify(media), t, facts && JSON.stringify(facts)]);
         return view((await q.query(`SELECT ${cols} FROM render_jobs WHERE id = $1`, [id])).rows[0]);
       });
     },

@@ -3,12 +3,13 @@
 // the conversation, the review trail, the screening history and the plans, and every line is
 // checked against the cut as it is now. Both sides of a change of mind stay, in order.
 import {createHash} from 'node:crypto';
+import {shownClip} from './caption-state.mjs';
 import {closed,findingView} from './review-trail.mjs';
 import {bound,effectivePhase,unresolved} from './review-state.mjs';
 
 export const BRIEF_CHARS=3500;
 const clip=(x,n)=>{const t=String(x??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t};
-const digest=c=>createHash('sha256').update(JSON.stringify(c)).digest('hex').slice(0,16);
+const digest=c=>createHash('sha256').update(JSON.stringify(shownClip(c))).digest('hex').slice(0,16);
 const KIND_ROLE={cut:'editor',text:'designer',sound:'sound',direction:'pd'};
 const by=t=>[t.client,t.model].filter(Boolean).join(' · ');
 const isEdit=t=>t.revision_after!=null;

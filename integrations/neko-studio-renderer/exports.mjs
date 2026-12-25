@@ -22,10 +22,11 @@ const isRevision = (v) => Number.isSafeInteger(v) && v > 0;
  * partial: only a range of the timeline was rendered.
  * contentId: when the caller has just hashed this file.
  */
-export async function recordExport(p, {project, studio, revision, partial = false, preview = false, format = '', file, contentId}, now = Date.now) {
+export async function recordExport(p, {project, studio, revision, partial = false, preview = false, format = '', file, contentId, captions}, now = Date.now) {
   const saved = await realpath(file), completedAt = now();
   const record = {version: 1, project, studio, revision: isRevision(revision) ? revision : null, partial, preview, format,
-    contentId: contentId ?? await mediaId(saved), name: path.basename(saved), file: saved, completedAt: new Date(completedAt).toISOString()};
+    contentId: contentId ?? await mediaId(saved), name: path.basename(saved), file: saved, completedAt: new Date(completedAt).toISOString(),
+    ...(captions ? {captions} : {})};
   await writePrivateJson(path.join(folder(p, project), completedAt + '-' + randomBytes(4).toString('hex') + '.json'), record);
   return record;
 }

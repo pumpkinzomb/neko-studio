@@ -9,6 +9,8 @@ export class EditHistory<T> {
  constructor(private readonly limit=60){}
  canUndo(){return this.history.length>0}
  canRedo(){return this.redoStack.length>0}
+ /** Another version was opened: its undo steps start with it. */
+ clear(){this.history=[];this.redoStack=[];this.group=undefined}
  push(previous:T,group?:symbol){
    if(!group||this.group!==group){
      this.history.push(previous);

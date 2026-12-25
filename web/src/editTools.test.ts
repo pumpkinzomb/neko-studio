@@ -1,4 +1,5 @@
 import {it,expect} from 'vitest';
+import {MAX_CUES} from '../timeline.mjs';
 import {splitScene} from './captionSplit';
 import {capture,captionStyle,pasteCaption,pasteInsert} from './EffectClipboard';
 import type {Insert} from './videoLayers';
@@ -43,7 +44,7 @@ it('prefers Korean phrase boundaries, snaps to a nearby source dip and rebases m
 it('protects short, locked and bilingual cues and respects the server cap',()=>{
  const keep=[{...q,endMs:2100},{...q,styleLocked:true},{...q,text:text+'\ntranslation'}];
  expect(splitScene(keep).next).toEqual(keep);
- expect(splitScene(Array(99).fill(q)).next.length).toBe(100);
+ expect(splitScene(Array(MAX_CUES-1).fill(q)).next.length).toBe(MAX_CUES);
 });
 it('preserves all words and keeps readable contiguous cue lengths without a waveform',()=>{
  const long={...q,text:('🎬 '+text+' ').repeat(4).trim(),endMs:14500};

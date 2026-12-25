@@ -59,31 +59,38 @@ export function openDatabase(config, {max = 6} = {}) {
 
 export function migrationFiles() {
   return readdirSync(MIGRATIONS).filter((f) => /^\d{3}_[a-z0-9_]+\.sql$/.test(f)).sort()
-    .map((file) => ({version: Number(file.slice(0, 3)), name: file, sql: readFileSync(path.join(MIGRATIONS, file), 'utf8')}));
+    .map((file) => ({version: Number(file.slice(0, 3)), name: file, sql: readFileSync(path.join(MIGRATIONS, file), 'utf8')}))
+    .map((file) => ({...file, additive: file.sql.startsWith('-- additive:')}));
 }
+
+// A server refuses a database whose schema_migrations is ahead of its own files. That is right for a change it
+// could damage, and leaves no way back from a failed release. A migration that only adds something the previous
+// server never looks at starts with "-- additive:" and is recorded beside it, where an older server does not look.
+const RECORD = {false: 'schema_migrations', true: 'schema_additions'};
 
 /**
  * Applies pending migrations in order, each in its own transaction, under an
  * advisory lock so two starting servers never race. Returns applied names.
- * Migrations are forward-only; a database newer than this code is refused.
+ * Migrations are forward-only; a database newer than this code is refused, except for additive ones.
  */
 export async function migrate(db) {
   const client = await db.pool.connect();
   try {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK]);
-    await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    for (const table of Object.values(RECORD)) await client.query(`CREATE TABLE IF NOT EXISTS ${table} (
       version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-    const done = new Set((await client.query('SELECT version FROM schema_migrations')).rows.map((r) => r.version));
+    const versions = async (table) => (await client.query(`SELECT version FROM ${table}`)).rows.map((r) => r.version);
+    const strict = await versions(RECORD.false), done = new Set([...strict, ...await versions(RECORD.true)]);
     const files = migrationFiles();
     const newest = Math.max(0, ...files.map((f) => f.version));
-    if ([...done].some((v) => v > newest)) throw Error('The database was migrated by a newer Studio version.');
+    if (strict.some((v) => v > newest)) throw Error('The database was migrated by a newer Studio version.');
     const applied = [];
     for (const file of files) {
       if (done.has(file.version)) continue;
       await client.query('BEGIN');
       try {
         await client.query(file.sql);
-        await client.query('INSERT INTO schema_migrations (version, name) VALUES ($1, $2)', [file.version, file.name]);
+        await client.query('INSERT INTO ' + RECORD[file.additive] + ' (version, name) VALUES ($1, $2)', [file.version, file.name]);
         await client.query('COMMIT');
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
@@ -99,8 +106,11 @@ export async function migrate(db) {
 }
 
 export async function migrationStatus(db) {
-  const exists = (await db.query("SELECT to_regclass('schema_migrations') AS t")).rows[0].t;
-  const done = exists ? (await db.query('SELECT version, name, applied_at FROM schema_migrations ORDER BY version')).rows : [];
+  const done = [];
+  for (const table of Object.values(RECORD)) {
+    if ((await db.query('SELECT to_regclass($1) AS t', [table])).rows[0].t) done.push(...(await db.query(`SELECT version, name, applied_at FROM ${table}`)).rows);
+  }
+  done.sort((a, b) => a.version - b.version);
   const applied = new Set(done.map((r) => r.version));
   return {applied: done, pending: migrationFiles().filter((f) => !applied.has(f.version)).map((f) => f.name)};
 }

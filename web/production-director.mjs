@@ -2,6 +2,7 @@ import {skillAllowed} from './pd-specialists.mjs';
 // Advisory composition, never an approval, an edit, or a model invocation.
 import {resolve,catalog} from './production-skills.mjs';
 import {genres,genreIds,genreKey} from './genre-skills.mjs';
+import {bareSpeech,unheard} from './caption-state.mjs';
 
 export const modes=genreIds;
 // Avoid treating excluded formats as positive evidence for a new production.
@@ -19,9 +20,15 @@ export function creatorContext(recent=[],fallback=''){
 }
 
 // Evidence prompts, never a proxy for listening, approval or an edit lock.
-export function streamerReview(clips=[]){
+export function streamerReview(clips=[],tension=false){
  const candidates=clips.map(c=>{
-   const spans=c.cues.map(q=>[q.startMs,q.endMs]).sort((a,b)=>a[0]-b[0]);
+   // Where the caption pass listened, only a voice without a caption is worth another listen; silence somebody meant never is.
+   if(c.heard&&!unheard(c).length){
+    const [longest]=bareSpeech(c).sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]));
+    return {clipId:c.id,clipOffsetMs:longest?.[0]??0,gapMs:longest?longest[1]-longest[0]:0};
+   }
+   const meant=(c.quiet??[]).map(q=>[(q.from-c.startMs)/(c.rate??1),(q.to-c.startMs)/(c.rate??1)]);
+   const spans=[...c.cues.map(q=>[q.startMs,q.endMs]),...meant].sort((a,b)=>a[0]-b[0]);
    let end=0,gap=0,at=0;
    for(const [a,b] of [...spans,[c.durationMs,c.durationMs]]){
      if(a-end>gap){gap=a-end;at=end}
@@ -35,8 +42,8 @@ export function streamerReview(clips=[]){
      omissions:'After drafting use source_read with unused_ranges=true, source_id and end_ms. Inspect omitted setup and reaction tails. Never rank fun by loudness.',
      benchmark:'Use an isolated original-only context. Reveal earlier and official cuts only after freezing the draft. Never promote a baseline to a lesson.'},
    discovery:'Log source time, exact line or silent action, setup, reversal, reaction tail and later callback. Compare against rejected moments outside the cut. Rank character beats before progress milestones.',
-   edit:'Preserve delivery, hesitation and the breath after a joke. Remove narration of visible actions. Do not move a reaction to another cause.',
-   captions:'Cover intelligible speech in the original words and rhythm. Compare to audio, not ASR alone. Never invent inner monologue. Use a distinct aside only for a second joke; never reveal the turn early.',
+   edit:'Preserve delivery, hesitation and the breath after a joke. Remove narration of visible actions. Do not move a reaction to another cause.'+(tension?' Before a scare keep the slow part: silence, hesitation and an empty screen are the build, not dead air.':''),
+   captions:'Cover intelligible speech in the original words and rhythm. Compare to audio, not ASR alone. A line you are unsure of goes up marked as unsure rather than missing. Never invent inner monologue. Use a distinct aside only for a second joke; never reveal the turn early.',
    playback:'Review at 1x without commentary captions. Cite why each beat lands, shorten or replace weak beats and recheck joins. Report unwatched or unverified parts.',
    listenFirst:candidates.slice(0,5), note:'Clip-relative gaps to audition, not evidence of speech or missing captions. No quota.'
  };
@@ -64,7 +71,7 @@ export function strategy(intent='',requested,context='',clips=[],start){
  const selected=requested??(direct.length?direct:fallback);
  const ids=[...new Set(selected)].filter(k=>modes.includes(k));
  return {basis:requested?'explicit':direct.length?'intent':ids.length?'context':'general',
-  modes:ids,...(ids.includes('streamer')?{streamerReview:streamerReview(clips)}:{}),beats:ids.map(id=>({id,plan:genres[id].plan,check:genres[id].check})),
+  modes:ids,...(ids.includes('streamer')?{streamerReview:streamerReview(clips,ids.includes('tension'))}:{}),beats:ids.map(id=>({id,plan:genres[id].plan,check:genres[id].check})),
   ...(start?{starting_point:start}:{}),method:methods[start]??methods.footage};
 }
 

@@ -21,6 +21,8 @@
 .compare-grid article{display:flex;flex-direction:column;gap:10px;min-width:0}
 .compare-grid video,.compare-grid p{width:100%;height:min(68dvh,680px);object-fit:contain;border-radius:10px;background:#08090c;display:grid;place-items:center;color:#bbb}
 .compare-grid footer{justify-content:space-between}
+.compare-grid footer select{flex:1 1 0}
+.compare-grid footer a{flex:none}
 .compare-grid a{color:var(--blue)}
 @media(max-width:560px){.compare-grid{grid-template-columns:1fr}.compare-grid video,.compare-grid p{height:52dvh}}
 .cut-timeline button.cut-launch{color:white}

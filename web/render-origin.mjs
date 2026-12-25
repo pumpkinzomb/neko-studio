@@ -6,6 +6,7 @@ import path from 'node:path';
 import {arrangeTimeline} from './timeline.mjs';
 import {printKey} from './viewer-check.mjs';
 import {mediaId} from './render-jobs.mjs';
+import {captionFacts} from './caption-state.mjs';
 
 const HASH=/^[a-f0-9]{64}$/;
 // Hidden, so it is neither listed as a project file nor reachable as an upload name.
@@ -30,7 +31,7 @@ const settings=o=>({fps:o?.fps??30,resolution:o?.resolution??1080,quality:o?.qua
 
 export function originOf(job,hash){
  const scope=jobScope(job),edit=HASH.test(job.origin?.edit??'')?job.origin.edit:undefined;
- return {version:1,project:job.sessionId,hash,output:settings(job.look?.output),createdAt:new Date().toISOString(),
+ return {version:1,project:job.sessionId,hash,output:settings(job.look?.output),captions:captionFacts(job.shots),createdAt:new Date().toISOString(),
   ...(scope?{scope}:{cut:cutDigest({...job.look,clips:job.shots,transitions:job.transitions}),...(edit?{edit}:{})})};
 }
 /** What a render shows of the footage; captions and sound can be restyled per platform. */
