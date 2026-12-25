@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {it} from 'node:test';
-import {screening} from '../local-review.mjs';
+import {screening,toolEnv} from '../local-review.mjs';
 it('samples only the export with bounded audio and output time, not the pitch',async()=>{
  const t={status:'ok',revision:3,totalMs:14500,heading:'secret',clips:[{id:'private-id'}]};
  const a={project_id:'p',revision:3,mode:'blind_viewer',offset_ms:12000};
@@ -54,4 +54,12 @@ it('scans caption-free clips offline; rejects invalid ranges and muted audio bef
  const read=async opts=>JSON.parse((await screening(opts,t,pick,run))[0].text).speech_review;
  assert.deepEqual(await read(a),{recheck:[]});
  assert.deepEqual((await read({...a,language:'ja',include_words:true})).words,[1]);
+});
+
+it('finds uv and FFmpeg when an app starts the bridge with a short PATH',()=>{
+  const env=toolEnv({HOME:'/Users/x',PATH:'/usr/bin:/bin',KEEP:'1'});
+  assert.equal(env.PATH,'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:/Users/x/.local/bin');
+  assert.equal(env.KEEP,'1');
+  assert.equal(toolEnv({PATH:'/opt/homebrew/bin:/usr/local/bin'}).PATH,'/opt/homebrew/bin:/usr/local/bin');
+  assert.equal(toolEnv({}).PATH,'/opt/homebrew/bin:/usr/local/bin');
 });

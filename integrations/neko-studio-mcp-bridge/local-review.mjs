@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {select} from './local-media.mjs';
 import {verifiedStamp} from '../neko-studio-renderer/media.mjs';
@@ -18,9 +19,17 @@ export const reviewTool={
  annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
 };
 
+// An app starts the bridge with a short PATH that leaves out where uv and FFmpeg are installed on a Mac
+// (Homebrew), so the tools it starts, and those they start, also look in the usual places.
+export function toolEnv(env=process.env){
+ const dirs=(env.PATH??'').split(path.delimiter).filter(Boolean);
+ for(const dir of ['/opt/homebrew/bin','/usr/local/bin',...(env.HOME?[path.join(env.HOME,'.local','bin')]:[])])
+  if(!dirs.includes(dir))dirs.push(dir);
+ return {...env,PATH:dirs.join(path.delimiter)};
+}
 export function run(cmd,args,input){
  return new Promise((resolve,reject)=>{
-  const child=execFile(cmd,args,{cwd:root,timeout:180000,maxBuffer:2000000,encoding:'buffer'},
+  const child=execFile(cmd,args,{cwd:root,timeout:180000,maxBuffer:2000000,encoding:'buffer',env:toolEnv()},
    (err,stdout)=>err?reject(err):resolve(stdout));
   child.stdin.on('error',()=>{});child.stdin.end(input);
  });
