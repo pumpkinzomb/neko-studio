@@ -22,25 +22,51 @@ function all(node:ReactNode):ReactElement<any>[]{
 }
 const text=(node:ReactNode):string=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(''):isValidElement(node)?text((node as ReactElement<any>).props.children):'';
 function hold(render:(hands:Parameters<typeof Row>[0]['hands'])=>ReactNode){
- const state={draft:null as Draft,marks:[] as Mark[],sought:[] as string[]};
- const now=()=>all(render({ko:true,draft:state.draft,write:d=>{state.draft=d},mark:m=>state.marks.push(m),seek:b=>state.sought.push(b.id)}));
+ const state={draft:null as Draft,more:undefined as string|undefined,marks:[] as Mark[],sought:[] as string[]};
+ const now=()=>all(render({ko:true,more:state.more,ask:b=>{state.more=b},draft:state.draft,write:d=>{state.draft=d},mark:m=>state.marks.push(m),seek:b=>state.sought.push(b.id)}));
  const button=(name:string)=>now().find(e=>e.type==='button'&&text(e.props.children)===name);
  return {state,now,button,press:(name:string)=>button(name)!.props.onClick(),type:(value:string)=>now().find(e=>e.type==='textarea')!.props.onChange({target:{value}}),
   key:(key:string,isComposing=false)=>now().find(e=>e.props.className==='sheet-box')!.props.onKeyDown({key,nativeEvent:{isComposing},stopPropagation(){},preventDefault(){}})};
 }
 const row=(b:Beat,more={})=>hold(hands=><Row beat={b} source="" missing={false} linked={false} hands={hands} {...more}/>);
 
-it('shows the top lines, the rows and one line that says it is optional',()=>{
- const html=card(sheet());
- for(const x of ['<dt>약속</dt><dd>문 뒤에 뭐가 있나</dd>','<dt>길이</dt><dd>1분 30초</dd>','<dt>자막</dt><dd>필요한 곳만</dd>','<dt>오프닝</dt><dd>뒤의 장면을 먼저 · 비명</dd>','<dt>엔딩</dt><dd>문이 닫힌다</dd>','설정 화면<small> 기다림뿐</small>',
-  '12:04–12:20','문 앞에 선다','시청자에게 필요한 것</small>문이 이미 열려 있었다','다시 보기 · 아까 그 문','새로 만들 장면','시트는 선택이에요. 그냥 편집해도 돼요.'])expect(html).toContain(x);
+// What a reader gets, without what is only for a screen reader or a tooltip.
+const seen=(html:string)=>html.replace(/<span class="visually-hidden">.*?<\/span>/g,'').replace(/<[^>]+>/g,'|').replace(/\|+/g,'|');
+it('leads with the promise, says the choices in one line and keeps their reasons one tap away',()=>{
+ const html=card(sheet()).replaceAll('\u00a0',' ');
+ expect(html).toContain('<p class="sheet-promise">문 뒤에 뭐가 있나</p>');
+ expect(html).toContain('<details class="sheet-choices"><summary><span>1분 30초 · 자막 필요한 곳만 · 뒤의 장면을 먼저 · 뺀 것 1개</span>');
+ for(const x of ['<dt>오프닝</dt><dd>뒤의 장면을 먼저 · 비명</dd>','<dt>엔딩</dt><dd>문이 닫힌다</dd>','설정 화면<small> 기다림뿐</small>','시트는 선택이에요. 그냥 편집해도 돼요.'])expect(html).toContain(x);
+ // Nothing is said twice: a policy without a note is already in the line.
+ expect(html).not.toContain('<dt>자막</dt>');
  expect(html).not.toMatch(/편집본에 없음|disabled|role="alert"|undefined|승인|확정|필수|revision|cold_open|where_needed/);
+ // Nothing behind the line, nothing to open.
+ expect(card(sheet({},{opening:{kind:'straight'},ending:undefined,left_out:undefined})).replaceAll('\u00a0',' ')).toContain('<p class="sheet-choices">1분 30초 · 자막 필요한 곳만 · 바로 시작</p>');
  // Only what somebody wrote has a line, and one row is a whole sheet.
  const bare=card({revision:1,link:[],not_in_cut:[],design:{beats:[beats[2]]}});
- expect(bare).not.toMatch(/<dt>|sheet-ask/);expect(bare).toContain('제목 카드');
- // Long ones fold; nothing is dropped.
- const long=card(sheet({},{beats:Array.from({length:14},(_,i)=>({id:'n'+i,state:'planned' as const,situation:'장면'+i})),left_out:Array.from({length:5},(_,i)=>({what:'뺌'+i,why:'이유'}))}));
- expect(long.match(/2개 더 보기/g)).toHaveLength(2);expect(long).toContain('장면13');expect(long).toContain('뺌4');
+ expect(bare).not.toMatch(/<dt>|sheet-ask|sheet-promise|sheet-choices|시청자에게/);expect(bare).toContain('제목 카드');
+});
+it('a row says what happens first, then the need and the device, and never an id',()=>{
+ const html=card(sheet()),words=seen(html);
+ expect(words).toContain('|문 앞에 선다|12:04|문이 이미 열려 있었다| → |다시 보기 “아까 그 문”|');expect(words).toContain('|제목 카드|새로 만들 장면|');
+ expect(html).toContain('title="12:04–12:20"');expect(html).toContain('시청자에게 필요한 것: </span>문이 이미 열려 있었다');
+ expect(words).not.toMatch(/b[123]/);expect(html.match(/aria-label="[^"]*b[123][^"]*"/)).toBeNull();
+ expect(html).toContain('aria-label="빼기: 문 앞에 선다"');
+});
+it('folds a long list, and a fold of one row is no fold',()=>{
+ const long=(n:number,more:Partial<Sheet>={})=>card(sheet(more,{beats:Array.from({length:n},(_,i)=>({id:'n'+i,state:'planned' as const,situation:'장면'+i}))}));
+ expect(long(7)).not.toContain('더 보기');
+ const html=long(14);expect(html).toContain('나머지 8개 더 보기');expect(html).toContain('장면13');expect(html).toContain('<ol start="7">');
+ // What is missing from the cut is not hidden by the fold.
+ expect(long(14,{not_in_cut:['n1','n12']})).toContain('나머지 8개 더 보기 · 편집본에 없음 1개');
+});
+it('without a pointer, one mark per row brings its actions and puts them away',()=>{
+ const r=row(beats[0]),more=()=>r.now().find(e=>e.props.className==='sheet-more')!;
+ expect(more().props['aria-expanded']).toBe(false);more().props.onClick();
+ expect(r.state.more).toBe('b1');expect(more().props['aria-expanded']).toBe(true);expect(r.now().find(e=>e.type==='li')!.props['data-open']).toBe(true);
+ more().props.onClick();expect(r.state).toMatchObject({more:undefined,marks:[]});
+ // A row that is out shows the way back by itself.
+ expect(row({...beats[0],reaction:{what:'drop'}}).now().some(e=>e.props.className==='sheet-more')).toBe(false);
 });
 it('takes a row out and puts it back with one tap each, asking nothing',()=>{
  const r=row(beats[0]);r.press('빼기');
@@ -63,7 +89,7 @@ it('opens a box in the row: save sends the words, cancel and Escape send nothing
  expect(again.now().some(e=>e.props.className==='sheet-note')).toBe(true);
  again.press('고치기');expect(again.state.draft!.text).toBe('더 짧게');expect(again.button('저장')!.props.disabled).toBe(true);
  // A box open elsewhere is not this row's.
- expect(all(<Row beat={beats[1]} source="" missing={false} linked={false} hands={{ko:true,draft:{at:'beat:b1',text:''},write(){},mark(){},seek(){}}}/>).some(e=>e.type===Box)).toBe(false);
+ expect(all(<Row beat={beats[1]} source="" missing={false} linked={false} hands={{ko:true,ask(){},draft:{at:'beat:b1',text:''},write(){},mark(){},seek(){}}}/>).some(e=>e.type===Box)).toBe(false);
 });
 it('takes an answer by tap or in words, and keeps every choice open afterwards',()=>{
  const ask=sheet().design.asks![0],q=(answer?:string)=>hold(hands=><Ask ask={ask} answer={answer} hands={hands}/>);

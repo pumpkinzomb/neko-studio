@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {ChevronDown,Ellipsis,Play} from 'lucide-react'
 import {useI18n} from './LocaleContext'
 import './ideaSheet.css'
 
@@ -49,46 +50,52 @@ export function sheetSentence({design:d,not_in_cut:out,captions}:Sheet,ko:boolea
  return [ko?`시트 장면 ${n}개`:`Sheet: ${n} ${n===1?'scene':'scenes'}`,out.length>0&&(ko?`편집본에 없는 장면 ${out.length}개`:`${out.length} not in the cut`),
   policy&&(ko?`자막 ${policy}`:`captions: ${policy.toLowerCase()}`)+(cues===undefined?'':ko?`, 지금 ${cues}개`:`, ${cues} now`)].filter(Boolean).join(' · ')
 }
-/** The lines above the rows: only what somebody wrote. */
-export function topLines(d:Design,ko:boolean):[string,string][]{
+/** The choices as one short line, which breaks between them and not inside one. */
+export function choices(d:Design,ko:boolean){
+ const k=ko?0:1,policy=d.captions&&POLICY[d.captions.policy]?.[k],n=d.left_out?.length??0
+ return [d.runtime_s&&length(d.runtime_s,ko),policy&&(ko?`자막 ${policy}`:`captions ${policy.toLowerCase()}`),d.opening&&OPENING[d.opening.kind]?.[k],n>0&&(ko?`뺀 것 ${n}개`:`${n} left out`)].filter(Boolean).map(x=>String(x).replaceAll(' ','\u00a0')).join(' · ')
+}
+/** What that line leaves unsaid, for whoever opens it. Empty when it already says everything. */
+export function details(d:Design,ko:boolean):[string,string][]{
  const k=ko?0:1,t=(a:string,b:string)=>ko?a:b,and=(a?:string,b?:string)=>[a,b].filter(Boolean).join(' · ')
- return ([[t('약속','Promise'),d.promise],[t('길이','Length'),d.runtime_s&&length(d.runtime_s,ko)],[t('자막','Captions'),d.captions&&and(POLICY[d.captions.policy]?.[k],d.captions.note)],
-  [t('오프닝','Opening'),d.opening&&and(OPENING[d.opening.kind]?.[k],d.opening.note)],[t('엔딩','Ending'),d.ending?.note]] as [string,string|undefined][]).filter((x):x is [string,string]=>!!x[1])
+ return ([[t('자막','Captions'),d.captions?.note&&and(POLICY[d.captions.policy]?.[k],d.captions.note)],
+  [t('오프닝','Opening'),d.opening?.note&&and(OPENING[d.opening.kind]?.[k],d.opening.note)],[t('엔딩','Ending'),d.ending?.note]] as [string,string|undefined][]).filter((x):x is [string,string]=>!!x[1])
 }
 
 /** One box is open at a time: on a row, or on a question. */
 export type Draft={at:string;text:string}|null
-type Hands={ko:boolean;draft:Draft;write:(d:Draft)=>void;mark:(m:Mark)=>void;seek:(b:Beat)=>void}
+/** more: the row whose actions were asked for by tap. With a pointer or the keyboard they show by themselves. */
+type Hands={ko:boolean;more?:string;ask:(beat?:string)=>void;draft:Draft;write:(d:Draft)=>void;mark:(m:Mark)=>void;seek:(b:Beat)=>void}
 
 /** Takes the place of the quiet actions. Escape leaves everything as it was. */
 export function Box({label,hint,from='',hands:{ko,draft,write},save}:{label:string;hint?:string;from?:string;hands:Hands;save:(text:string)=>void}){
  const text=draft?.text??'',said=text.trim()
  return <div className="sheet-box" onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.stopPropagation();e.preventDefault();write(null)}}}>
   <textarea autoFocus aria-label={label} placeholder={hint} maxLength={300} rows={2} value={text} onChange={e=>write({at:draft!.at,text:e.target.value})}/>
-  <p className="sheet-actions"><button type="button" disabled={!said||said===from} onClick={()=>save(said)}>{ko?'저장':'Save'}</button><button type="button" onClick={()=>write(null)}>{ko?'취소':'Cancel'}</button></p>
+  <p className="sheet-save"><button type="button" disabled={!said||said===from} onClick={()=>save(said)}>{ko?'저장':'Save'}</button><button type="button" onClick={()=>write(null)}>{ko?'취소':'Cancel'}</button></p>
  </div>
 }
-/** One scene: when it is in the footage, what is seen, what a viewer needs there. */
+/** One scene: what happens, then what a viewer needs there and how. When it is and what can be done to it stay at the edge. */
 export function Row({beat:b,source,missing,linked,hands}:{beat:Beat;source:string;missing:boolean;linked:boolean;hands:Hands}){
- const {ko,draft,write,mark,seek}=hands,t=(a:string,e:string)=>ko?a:e,r=b.reaction,dropped=r?.what==='drop',at='beat:'+b.id
- const s=b.source,time=s?s.start_ms===undefined||s.end_ms===undefined?t('원본','Source'):clock(s.start_ms)+'–'+clock(s.end_ms):t('새로 만들 장면','To be made')
- const state=[dropped&&t('뺐어요','Left out'),missing&&t('편집본에 없음','Not in the cut')].filter(Boolean).join(' · ')
+ const {ko,more,ask,draft,write,mark,seek}=hands,t=(a:string,e:string)=>ko?a:e,r=b.reaction,dropped=r?.what==='drop',at='beat:'+b.id,editing=draft?.at===at,open=more===b.id
+ const s=b.source,timed=s&&s.start_ms!==undefined&&s.end_ms!==undefined,from=timed?clock(s.start_ms!):'',how=b.devices??[]
  const body=<>
-  <span className="sheet-when"><b>{b.id}</b><span>{source&&<>{source} </>}{time}</span></span>
   <span className="sheet-seen">{b.situation}</span>
-  {b.viewer&&<span className="sheet-viewer"><small>{t('시청자에게 필요한 것','What the viewer needs')}</small>{b.viewer}</span>}
-  {!!b.devices?.length&&<span className="sheet-devices">{b.devices.map((d,i)=><span key={i}>{DEVICE[d.kind]?.[ko?0:1]??d.kind}{(d.line||d.note)&&<> · {d.line||d.note}</>}</span>)}</span>}
+  <span className="sheet-when">{linked&&<Play size={9} fill="currentColor" aria-hidden/>}{source&&<>{source} · </>}{timed?<span title={from+'–'+clock(s.end_ms!)}>{from}</span>:s?t('원본','Source'):t('새로 만들 장면','To be made')}</span>
+  {dropped?<span className="sheet-state">{t('뺐어요','Left out')}</span>:<>
+   {missing&&<span className="sheet-state">{t('편집본에 없음','Not in the cut')}</span>}
+   {(b.viewer||how.length>0)&&<span className="sheet-why">
+    {b.viewer&&<><span className="visually-hidden">{t('시청자에게 필요한 것: ','What the viewer needs: ')}</span>{b.viewer}</>}
+    {how.length>0&&<><span className="visually-hidden">{t(' 편집 방법: ',' How: ')}</span>{b.viewer&&<span aria-hidden> → </span>}<span className="sheet-how">{how.map(d=>(DEVICE[d.kind]?.[ko?0:1]??d.kind)+(d.line?` “${d.line}”`:d.note?` ${d.note}`:'')).join(', ')}</span></>}
+   </span>}</>}
  </>
- return <li data-beat={b.id} data-dropped={dropped||undefined} data-missing={missing||undefined}>
+ return <li data-beat={b.id} data-dropped={dropped||undefined} data-missing={missing||undefined} data-open={open||undefined} data-editing={editing||undefined}>
   {linked?<button type="button" className="sheet-beat" title={t('편집본에서 이 장면 보기','See this scene in the cut')} onClick={()=>seek(b)}>{body}</button>:<div className="sheet-beat">{body}</div>}
-  <div className="sheet-foot">
-   {r?.what==='change'&&r.text&&draft?.at!==at&&<p className="sheet-note"><small>{t('고칠 점','To change')}</small>{r.text}</p>}
-   {state&&<small className="sheet-state">{state}</small>}
-   {draft?.at===at?<Box label={t(`${b.id} 고칠 점`,`What to change in ${b.id}`)} hint={t('어떻게 바꾸면 좋을지 적어 주세요','How should it change?')} from={r?.what==='change'?r.text:''} hands={hands} save={text=>mark({beat:b.id,what:'change',text})}/>:
-    <p className="sheet-actions">{dropped?<button type="button" aria-label={t(`${b.id} 다시 넣기`,`Put ${b.id} back`)} onClick={()=>mark({beat:b.id,what:'keep'})}>{t('다시 넣기','Put back')}</button>:
-     <button type="button" aria-label={t(`${b.id} 빼기`,`Leave out ${b.id}`)} onClick={()=>mark({beat:b.id,what:'drop'})}>{t('빼기','Leave out')}</button>}
-     <button type="button" data-at={at} aria-label={t(`${b.id} 고치기`,`Change ${b.id}`)} onClick={()=>write({at,text:r?.what==='change'?r.text??'':''})}>{t('고치기','Change')}</button></p>}
-  </div>
+  {r?.what==='change'&&r.text&&!editing&&<p className="sheet-note"><small>{t('고칠 점','To change')}</small>{r.text}</p>}
+  {editing?<Box label={t('고칠 점: ','What to change: ')+b.situation} hint={t('어떻게 바꾸면 좋을지 적어 주세요','How should it change?')} from={r?.what==='change'?r.text:''} hands={hands} save={text=>mark({beat:b.id,what:'change',text})}/>:<>
+   {!dropped&&<button type="button" className="sheet-more" aria-expanded={open} aria-label={t('이 장면 바꾸기: ','Change this scene: ')+b.situation} onClick={()=>ask(open?undefined:b.id)}><Ellipsis size={16} aria-hidden/></button>}
+   <p className="sheet-actions"><button type="button" data-at={at} aria-label={t('고치기: ','Change: ')+b.situation} onClick={()=>write({at,text:r?.what==='change'?r.text??'':''})}>{t('고치기','Change')}</button>
+    <button type="button" data-out aria-label={(dropped?t('다시 넣기: ','Put back: '):t('빼기: ','Leave out: '))+b.situation} onClick={()=>mark({beat:b.id,what:dropped?'keep':'drop'})}>{dropped?t('다시 넣기','Put back'):t('빼기','Leave out')}</button></p></>}
  </li>
 }
 /** Something the agent could not decide. Tapped or answered in words, or left as it is. */
@@ -102,23 +109,33 @@ export function Ask({ask:a,answer,hands}:{ask:{id:string;q:string;options?:strin
     <button type="button" data-at={at} data-own aria-label={t('직접 답하기: ','Answer in words: ')+a.q} onClick={()=>write({at,text:own?answer:''})}>{own?t('고쳐 쓰기','Rewrite'):t('직접 쓰기','In my words')}</button></p>}
  </div>
 }
-const ROWS=12,LEFT=3
+/** Rows shown at once. One more is shown rather than folded: the fold would take its place. */
+const ROWS=6
+function Fold({ko,label,children}:{ko:boolean;label:string;children:React.ReactNode}){
+ return <details className="sheet-rest"><summary><span>{label}</span><span>{ko?'접기':'Show less'}</span><ChevronDown size={14} aria-hidden/></summary>{children}</details>
+}
 /** The card. It shows and offers; nothing in it waits, and leaving it alone is fine. */
 export function SheetBody({sheet,words,hands}:{sheet:Sheet;words?:string;hands:Hands}){
  const {ko}=hands,t=(a:string,e:string)=>ko?a:e,{design:d}=sheet
  const sources=[...new Set(d.beats.flatMap(b=>b.source?[b.source.source_id]:[]))],linked=new Set(sheet.link.filter(l=>l.in_cut.length).map(l=>l.beat)),out=new Set(sheet.not_in_cut)
  // A time says nothing about which footage it is in once there are several.
  const row=(b:Beat)=><Row key={b.id} beat={b} source={b.source&&sources.length>1?t('원본 ','Source ')+(sources.indexOf(b.source.source_id)+1):''} missing={out.has(b.id)} linked={linked.has(b.id)} hands={hands}/>
- const left=d.left_out??[],gone=(x:{what:string;why:string},i:number)=><span key={i}>{x.what}<small> {x.why}</small></span>
- const more=(n:number)=>t(`${n}개 더 보기`,`${n} more`)
+ const line=choices(d,ko),rest=details(d,ko),left=d.left_out??[]
+ const shown=d.beats.length>ROWS+1?ROWS:d.beats.length,folded=d.beats.slice(shown),lost=folded.filter(b=>out.has(b.id)&&b.reaction?.what!=='drop').length
+ const need=d.beats.some(b=>b.viewer),how=d.beats.some(b=>b.devices?.length)
  return <>
   <small className="sheet-title">{t('구성 시트','Idea sheet')}</small>
+  {d.promise&&<p className="sheet-promise">{d.promise}</p>}
   {words&&<p className="sheet-words">{words}</p>}
-  <dl>{topLines(d,ko).map(([name,line])=><div key={name}><dt>{name}</dt><dd>{line}</dd></div>)}
-   {left.length>0&&<div><dt>{t('뺀 것','Left out')}</dt><dd className="sheet-left">{left.slice(0,LEFT).map(gone)}{left.length>LEFT&&<details><summary>{more(left.length-LEFT)}</summary>{left.slice(LEFT).map(gone)}</details>}</dd></div>}</dl>
-  <ol>{d.beats.slice(0,ROWS).map(row)}</ol>
-  {d.beats.length>ROWS&&<details><summary>{more(d.beats.length-ROWS)}</summary><ol>{d.beats.slice(ROWS).map(row)}</ol></details>}
-  {d.asks?.map(a=><Ask key={a.id} ask={a} answer={d.answers?.find(x=>x.ask===a.id)?.text} hands={hands}/>)}
+  {rest.length||left.length?<details className="sheet-choices"><summary><span>{line||t('자세히','Details')}</span><ChevronDown size={14} aria-hidden/></summary>
+   <dl>{rest.map(([name,x])=><div key={name}><dt>{name}</dt><dd>{x}</dd></div>)}
+    {left.length>0&&<div><dt>{t('뺀 것','Left out')}</dt><dd>{left.map((x,i)=><span key={i}>{x.what}<small> {x.why}</small></span>)}</dd></div>}</dl>
+  </details>:line&&<p className="sheet-choices">{line}</p>}
+  {/* Says once how a row reads, so that no row has to. */}
+  <p className="sheet-key"><span>{t(`장면 ${d.beats.length}개`,`${d.beats.length} ${d.beats.length===1?'scene':'scenes'}`)}</span>{need&&<span aria-hidden>{t('시청자에게 필요한 것','What the viewer needs')}{how&&t(' → 편집 방법',' → how')}</span>}</p>
+  <ol>{d.beats.slice(0,shown).map(row)}</ol>
+  {folded.length>0&&<Fold ko={ko} label={t(`나머지 ${folded.length}개 더 보기`,`${folded.length} more`)+(lost?t(` · 편집본에 없음 ${lost}개`,` · ${lost} not in the cut`):'')}><ol start={shown+1}>{folded.map(row)}</ol></Fold>}
+  {!!d.asks?.length&&<div className="sheet-asks">{d.asks.map(a=><Ask key={a.id} ask={a} answer={d.answers?.find(x=>x.ask===a.id)?.text} hands={hands}/>)}</div>}
  </>
 }
 /** Shows a moment of the cut in whichever player is on the page; a production opens its editor there. */
@@ -130,7 +147,7 @@ export function seekTo(id:string,sheet:Sheet,beat:Beat){
 }
 export function IdeaSheet({id,sheet,words}:{id:string;sheet:Sheet;words?:string}){
  const ko=useI18n().locale==='ko',t=(a:string,e:string)=>ko?a:e
- const [draft,write]=useState<Draft>(null),[note,say]=useState(''),busy=useRef(false),root=useRef<HTMLElement>(null),left=useRef('')
+ const [draft,write]=useState<Draft>(null),[more,ask]=useState<string>(),[note,say]=useState(''),busy=useRef(false),root=useRef<HTMLElement>(null),left=useRef('')
  // Closing the box takes the focus with it; it goes back to where it was opened.
  useEffect(()=>{
   if(draft){left.current=draft.at;return}
@@ -154,7 +171,7 @@ export function IdeaSheet({id,sheet,words}:{id:string;sheet:Sheet;words?:string}
   finally{busy.current=false}
  }
  return <section ref={root} className="idea-sheet" aria-label={t('구성 시트','Idea sheet')}>
-  <SheetBody sheet={sheet} words={words} hands={{ko,draft,write:d=>{say('');write(d)},mark:m=>void mark(m),seek:b=>seekTo(id,sheet,b)}}/>
+  <SheetBody sheet={sheet} words={words} hands={{ko,more,ask,draft,write:d=>{say('');write(d)},mark:m=>void mark(m),seek:b=>seekTo(id,sheet,b)}}/>
   <small role="status">{note}</small>
   <small className="sheet-free">{t('시트는 선택이에요. 그냥 편집해도 돼요.','The sheet is optional. You can just edit.')}</small>
  </section>
