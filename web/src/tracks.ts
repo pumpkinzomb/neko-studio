@@ -4,6 +4,8 @@ export type Kind='visual'|'text'|'audio';
 export type Track={id:number;name:string;customName?:boolean;type:Kind;role:'overlay'|'main'|'captions'|'source'|'effects';locked?:boolean;hidden?:boolean;collapsed?:boolean};
 export const isStill=(path:string)=>/\.(png|jpe?g|webp|gif)$/i.test(path);
 export const isSound=(path:string)=>/\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(path);
+/** What a layer is called on the timeline. A shape has no file. */
+export const layerName=(v:Insert,ko:boolean)=>v.shape?(ko?{arrow:'화살표',ring:'원',box:'상자'}:{arrow:'Arrow',ring:'Ring',box:'Box'})[v.shape.kind]:v.label||v.path.split('/').pop();
 export function tracks(d:Draft):Track[]{
  if(d.tracks)return d.tracks;
  const used=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
@@ -46,7 +48,7 @@ export function activeItems(c:Clip,rows:Track[]){
 }
 export function outputItems(d:Draft){
  const rows=tracks(d);
- const items=d.clips.flatMap((c,shot)=>activeItems(c,rows).map(({t,v,z})=>({...v,shot,z,kind:t.type==='text'?'title':t.type==='audio'?'audio':isStill(v.path)?'picture':'video'})));
+ const items=d.clips.flatMap((c,shot)=>activeItems(c,rows).map(({t,v,z})=>({...v,shot,z,kind:t.type==='text'?'title':t.type==='audio'?'audio':v.shape?'shape':isStill(v.path)?'picture':'video'})));
  if(items.length>40||items.filter(i=>i.kind==='video'||i.kind==='audio').length>12)throw Error('Max 40 layers / 12 video or audio inserts');
  return items;
 }
@@ -84,6 +86,7 @@ export function detachAudio(d:Draft,index:number,at:number,ko:boolean):Draft{
 // Derive the display number from creation order, never from the vertical stack.
 export function trackLabel(row:Track,rows:Track[],ko:boolean){
  const n=2+rows.filter(t=>t.type===row.type&&t.id<row.id).length;
+ if(ko&&row.name==='Direction')return '연출'; // devices.mjs names its tracks so
  const name=roleName(row.type,ko)+' '+n;
  const generated=/^(?:Visual|Video|비주얼|비디오|Audio|오디오|Text|텍스트) [0-9]+$|^V[23]$/i.test(row.name);
  return (!generated||row.customName)&&row.name.trim()?row.name.trim():name;

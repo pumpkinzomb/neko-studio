@@ -1,6 +1,6 @@
 import {trackContext} from './trackContext';
 import type {ImportSource} from './sourceLength';
-import {trackLabel,timelineRows,addRow,removeRow,patchRow,orderRow,roleName,isStill,isSound,type Track} from './tracks';
+import {trackLabel,timelineRows,addRow,removeRow,patchRow,orderRow,roleName,layerName,isStill,isSound,type Track} from './tracks';
 import {Lock,EyeOff,VolumeX,ChevronRight,ChevronDown,Film,Type,Music} from 'lucide-react';
 import {snapMove,snapPoints} from './trimModel';
 import {useEffect,useLayoutEffect,useRef,useState,type DragEvent,type MouseEvent} from 'react';
@@ -161,7 +161,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
   {clips.flatMap((clip,i)=>(clip.inserts??[]).map((v,slot)=>{
     if(v.lane!==lane)return null;
     const start=starts[i]+v.at;
-    return <button key={clip.id+':'+slot} aria-pressed={picked.includes(slot)} title={(v.label||v.path)+t(' · Shift+클릭으로 여러 클립 선택',' · Shift-click to select multiple clips')} draggable={!busy&&!locked} data-muted={!!v.hidden||!!hidden}
+    return <button key={clip.id+':'+slot} aria-pressed={picked.includes(slot)} title={(v.shape?layerName(v,ko):v.label||v.path)+t(' · Shift+클릭으로 여러 클립 선택',' · Shift-click to select multiple clips')} draggable={!busy&&!locked} data-muted={!!v.hidden||!!hidden}
       onContextMenu={e=>show(e,lane,clip.id,start,slot)}
       onDragStart={e=>{
         const r=e.currentTarget.getBoundingClientRect();
@@ -178,7 +178,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
         select({items,slots:locked?[]:[slot]});jump(start);
       }} style={{left:pct(start),width:pct(v.duration)}}>
       {v.keyframes?.filter(k=>k.ms>=0&&k.ms<v.duration).map(k=><b className="motion-diamond" key={k.ms} aria-hidden="true" style={{left:100*k.ms/v.duration+'%'}}>◆</b>)}
-      {v.hidden?'◌ ':''}{v.label||v.path.split('/').pop()}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,(type!=='audio'&&!v.sourceAudio)||!!hidden||!!v.hidden,v.rate,v.gain)}</button>
+      {v.hidden?'◌ ':''}{layerName(v,ko)}{!collapsed&&clipWave(v.path,v.sourceMs,v.duration,(type!=='audio'&&!v.sourceAudio)||!!hidden||!!v.hidden,v.rate,v.gain)}</button>
   }))}
   {!locked&&!collapsed&&handles(lane)}
   {hover?.lane===lane&&<span className="drop-marker" data-snapped={hover.snapped} style={{left:pct(hover.ms)}}/>}
@@ -196,7 +196,7 @@ export function useLaneMenu({dropLayer,importSource,fps,clipWave,snap,handles,dr
    {row&&<>
    <button role="menuitem" onClick={()=>{open(undefined);commit(patchRow(draft,row.id,{collapsed:!row.collapsed}))}}>{row.collapsed?t('펼치기','Expand'):t('접기','Collapse')}</button>
    {item&&!row.locked&&<>
-    {row.type==='visual'&&!isStill(item.path)&&<button role="menuitem" onClick={()=>{open(undefined);commit({...draft,clips:clips.map(x=>x===c?{...x,inserts:x.inserts?.map(v=>v===item?{...v,sourceAudio:!v.sourceAudio}:v)}:x)})}}>{item.sourceAudio?t('영상 음소거','Mute video audio'):t('영상 소리 켜기','Enable video audio')}</button>}
+    {row.type==='visual'&&!item.shape&&!isStill(item.path)&&<button role="menuitem" onClick={()=>{open(undefined);commit({...draft,clips:clips.map(x=>x===c?{...x,inserts:x.inserts?.map(v=>v===item?{...v,sourceAudio:!v.sourceAudio}:v)}:x)})}}>{item.sourceAudio?t('영상 음소거','Mute video audio'):t('영상 소리 켜기','Enable video audio')}</button>}
     <button role="menuitem" onClick={()=>{open(undefined);jump(starts[index]+item.at)}}>{t('클립 시작점으로','Go to clip')}</button>
     {list.filter(l=>l.type===row.type&&!l.locked&&l.id!==row.id).map(l=><button key={l.id} onClick={()=>{open(undefined);put({id:c.id,lane:row.id,slot:menu.slot},l.id,starts[index]+item.at)}}>{t('이동','Move')} → {l.name}</button>)}
     <button onClick={()=>commit({...draft,clips:clips.map(x=>x===c?{...c,inserts:c.inserts?.map(v=>v===item?{...v,hidden:!v.hidden}:v)}:x)})}>{item.hidden?t('클립 표시','Show clip'):t('클립 숨기기','Hide clip')}</button>

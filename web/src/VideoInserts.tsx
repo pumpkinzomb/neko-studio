@@ -6,6 +6,7 @@ import {MotionTools,MaskPad} from './MotionTools';
 import {maskStyle,type LayerMask} from './layerMask';
 import type {Ease} from './keyframes';
 import {LayerPicture,PictureFields,cropStyle} from './LayerCrop';
+import {ShapeFields,ShapePicture} from './LayerShape';
 import {TEXT_MIN} from '../timeline.mjs';
 import {poseAt,setPose,removeKey,maxKeys} from './keyframes';
 import {RangeInput} from './TextSelection';
@@ -16,7 +17,7 @@ import type {Clip} from './manualModel';
 import type {Artifact} from './types';
 import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
-import {canPlace,isSound,isStill,type Track} from './tracks';
+import {canPlace,isSound,isStill,layerName,type Track} from './tracks';
 
 function TimedMedia({src,at,playing,audio,linked=false,gain,mask,look,measure,level,rate=1}:{look?:CSSProperties;measure?:(ratio:number)=>void;linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
@@ -44,14 +45,15 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put,level=
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
- const point=text?{x:v.x/100,y:v.y/100}:{x:(v.size/2+free*v.x/100)/100,y:(v.size/2+free*v.y/100)/100};
+ const centred=text||!!v.shape;
+ const point=centred?{x:v.x/100,y:v.y/100}:{x:(v.size/2+free*v.x/100)/100,y:(v.size/2+free*v.y/100)/100};
  const pos=(n:number)=>free?Math.max(0,Math.min(100,Math.round((n*100-v.size/2)*100/free))):50;
  const shown=isStill(v.path)?<img crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight){const ratio=img.naturalWidth/img.naturalHeight;img.style.setProperty('--media-ratio',String(ratio));measure(ratio)}}} style={{objectFit:'contain',pointerEvents:'none',...(look??maskStyle(v.mask))}} alt=""/>:media;
- return <StageItem typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked||((base.keyframes?.length??0)>=maxKeys&&!base.keyframes?.some(k=>k.ms===ms))}
-   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask||picture?'size':undefined})}}
-   save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:text?Math.round(p.x*100):pos(p.x),y:text?Math.round(p.y*100):pos(p.y)}))}
+ return <StageItem edgeless={!!v.shape} typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked||((base.keyframes?.length??0)>=maxKeys&&!base.keyframes?.some(k=>k.ms===ms))}
+   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask||picture||v.shape?'size':undefined})}}
+   save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:centred?Math.round(p.x*100):pos(p.x),y:centred?Math.round(p.y*100):pos(p.y)}))}
    text={v.label} limit={100} min={TEXT_MIN} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
-   {text?v.label:picture?<LayerPicture crop={v.crop} frame={v.frame} mask={v.mask} ratio={ratio} edit={cropping?crop=>put({...base,crop:crop.w===100&&crop.h===100?undefined:crop}):undefined}>{shown}</LayerPicture>:shown}
+   {text?v.label:v.shape?<ShapePicture shape={v.shape}/>:picture?<LayerPicture crop={v.crop} frame={v.frame} mask={v.mask} ratio={ratio} edit={cropping?crop=>put({...base,crop:crop.w===100&&crop.h===100?undefined:crop}):undefined}>{shown}</LayerPicture>:shown}
  </StageItem>
 }
 
@@ -118,11 +120,14 @@ export function InsertControls({cropping,setCropping,detach,maps,effects,jump,pa
        if(!row.locked&&canPlace(c,next,v))update({inserts:items.map(x=>x===v?next:x)});
       };
       const file=assets.find(f=>f.path===v.path);
-      const video=!text&&!audio&&!isStill(v.path);
+      const drawn=!!v.shape;
+      const video=!text&&!audio&&!drawn&&!isStill(v.path);
       const map=file&&maps[file.url];
       return <details key={i} open={active||list.length===1}>
-       <summary title={file?.name}>{audio?'♫ ':''}{v.label||file?.name||v.path.split('/').pop()}</summary>
+       <summary title={file?.name}>{audio?'♫ ':''}{v.label||file?.name||layerName(v,ko)}</summary>
        <div className="insert-fields">
+       {v.device&&<small className="device-note">{t('연출','Direction')}: {v.device.kind}{v.device.beat?' · '+v.device.beat:''}{v.device.note?' · '+v.device.note:''}</small>}
+       {v.shape&&<ShapeFields shape={v.shape} {...{ko,pause}} locked={row.locked} put={shape=>put({shape})}/>}
        {video&&<label><input type="checkbox" disabled={row.locked} checked={v.sourceAudio===true} onChange={e=>put({sourceAudio:e.target.checked})}/>{t('영상 원음','Clip audio')}</label>}
        {(audio||video&&v.sourceAudio)&&<>
         {video&&detach&&map&&<button type="button" disabled={row.locked} onClick={()=>detach(v)}>{t('오디오 분리','Detach audio')}</button>}
@@ -150,8 +155,8 @@ export function InsertControls({cropping,setCropping,detach,maps,effects,jump,pa
         {segment<0&&<small>{t('앞쪽 키를 선택하세요.','Select the earlier key.')}</small>}
        </label>}
        {!audio&&keys.length>0&&<MotionTools {...{v,segment,ko,locked:row.locked,pause,jump,put,text}}/>}
-       {!text&&!audio&&<PictureFields {...{v,ko,pause,put}} locked={row.locked} cropping={cropping===items.indexOf(v)} setCropping={on=>{setCropping(on?items.indexOf(v):undefined);if(on&&!active)jump(v.at)}}/>}
-       {!text&&!audio&&<label>{t('마스크','Mask')}
+       {!text&&!audio&&!drawn&&<PictureFields {...{v,ko,pause,put}} locked={row.locked} cropping={cropping===items.indexOf(v)} setCropping={on=>{setCropping(on?items.indexOf(v):undefined);if(on&&!active)jump(v.at)}}/>}
+       {!text&&!audio&&!drawn&&<label>{t('마스크','Mask')}
         <select disabled={row.locked} value={v.mask?.shape??'off'} onChange={e=>{
           pause();const shape=e.target.value;put({mask:shape==='circle'||shape==='rect'||shape==='ellipse'||shape==='diamond'?{size:90,feather:8,...v.mask,shape}:undefined});
         }}><option value="off">{t('없음','None')}</option><option value="circle">{t('원형','Circle')}</option>
@@ -163,7 +168,7 @@ export function InsertControls({cropping,setCropping,detach,maps,effects,jump,pa
          <input disabled={row.locked} type="range" min={k==='size'?5:0} max={100} value={v.mask![k]}
            onPointerDown={pause} onChange={e=>put({mask:{...v.mask!,[k]:+e.target.value}})}/>
        </label>)}
-       {!text&&!isStill(v.path)&&<label>{t('속도 · 길이 고정','Speed · fixed duration')}
+       {!text&&!drawn&&!isStill(v.path)&&<label>{t('속도 · 길이 고정','Speed · fixed duration')}
         <select disabled={row.locked} value={v.rate??1} onChange={e=>{pause();put({rate:+e.target.value})}}>
          {[.25,.5,.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
         </select></label>}
@@ -171,7 +176,7 @@ export function InsertControls({cropping,setCropping,detach,maps,effects,jump,pa
        {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} min={TEXT_MIN} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}
        <div className="insert-actions"><button disabled={row.locked} onClick={()=>put({hidden:!v.hidden})}>{audio?(v.hidden?t('음소거 해제','Unmute clip'):t('음소거','Mute clip')):v.hidden?t('표시','Show'):t('숨기기','Hide')}</button>
        <button disabled={row.locked} onClick={()=>{setCropping(undefined);update({inserts:items.filter(x=>x!==v)})}}>{t('제거','Remove')}</button></div>
-       {(['at','sourceMs','duration'] as const).map((k,j)=>k==='sourceMs'&&(text||isStill(v.path))?null:
+       {(['at','sourceMs','duration'] as const).map((k,j)=>k==='sourceMs'&&(text||drawn||isStill(v.path))?null:
         <label key={k}>{(ko?['타임라인 시작 (초)','원본 시작 (초)','길이 (초)']:['Timeline start (s)','Source in (s)','Length (s)'])[j]}
         <input disabled={row.locked} type="number" step=".001" min={0} value={v[k]/1000}
          onChange={e=>put({[k]:Math.min(86400000,Math.max(0,Math.round(+e.target.value*1000)))})}/></label>)}

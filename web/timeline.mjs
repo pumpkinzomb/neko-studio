@@ -23,6 +23,30 @@ export function pictureLookIssue(v){
     return 'frame: width 1..12 (per 1000 of the frame width) and color #rrggbb';
   return '';
 }
+export const SHAPES=['arrow','ring','box'];
+/**
+ * Why a drawn shape cannot be kept, or ''. agent_runtime/edit_layers.py _shape has the same rules.
+ * x/y is the tip of an arrow and the middle of a ring or box. size: a ring is that percent of the shorter frame side
+ * across, an arrow half as long, a box that percent of the frame both ways. weight is per 100 of the ring's width,
+ * so the line grows with the shape. angle: where the arrow points, 0 right, 90 down.
+ */
+export function shapeIssue(s){
+  if(s===undefined)return '';
+  if(!s||typeof s!=='object'||!SHAPES.includes(s.kind))return 'shape: kind is '+SHAPES.join(', ');
+  if(!/^#[0-9a-f]{6}$/i.test(s.color))return 'shape: color #rrggbb';
+  if(s.angle!==undefined&&(!Number.isInteger(s.angle)||Math.abs(s.angle)>180))return 'shape: angle -180..180, where the arrow points (0 right, 90 down)';
+  if(s.weight!==undefined&&(!int(s.weight)||s.weight>12||s.kind==='arrow'&&!s.weight))return 'shape: weight 1..12, or 0 for a ring or box without a line';
+  return s.fill!==undefined&&(!int(s.fill)||s.fill>100)?'shape: fill 0..100, how solid the inside of a ring or box is':'';
+}
+/** Why the note of which device something belongs to cannot be kept, or ''. was: what a punch-in or emphasis changed. */
+export function deviceIssue(v){
+  if(v===undefined)return '';
+  const name=(x,n)=>text(x,n)&&!!x;
+  if(!v||typeof v!=='object'||!name(v.id,48)||!name(v.kind,20)||v.beat!==undefined&&!name(v.beat,48)||v.note!==undefined&&!text(v.note,120)||
+    v.anchor!==undefined&&(!v.anchor||!name(v.anchor.clip_id,150)||!int(v.anchor.source_ms))||v.was!==undefined&&(!v.was||typeof v.was!=='object'))
+    return 'device: id and kind, optional beat, note (120 characters) and anchor {clip_id, source_ms}';
+  return '';
+}
 const badRate=r=>!Number.isFinite(r)||r<MIN_RATE||r>MAX_RATE;
 /** Why a marker cannot be kept, or ''. seen: ids already used. */
 export function markerIssue(m,seen=new Set()){
@@ -30,7 +54,7 @@ export function markerIssue(m,seen=new Set()){
   if(seen.has(m.id))return 'marker id '+m.id+' is already used; remove it first or pass another marker_id';
   if(!int(m.at))return 'marker '+m.id+': at must be a whole output time in ms';
   if(!text(m.label,100))return 'marker '+m.id+': label must be text up to 100 characters';
-  return !int(m.color)||m.color>3?'marker '+m.id+': color must be 0..3':'';
+  return !int(m.color)||m.color>3?'marker '+m.id+': color must be 0..3':deviceIssue(m.device);
 }
 export function checkTimeline(d){
   if(!d||d.version!==1)fail();
@@ -58,10 +82,10 @@ export function checkTimeline(d){
     ids.add(c.id);
     for(const [j,q] of c.cues.entries()){
       if(!q||!text(q.text,4000)||!int(q.startMs)||!int(q.endMs)||q.endMs<=q.startMs)fail(of+' cue '+j+': needs text and 0 <= startMs < endMs');
-      const issue=cueCheckIssue(q.check);
+      const issue=cueCheckIssue(q.check)||deviceIssue(q.device);
       if(issue)fail(of+' cue '+j+': '+issue);
     }
-    const issue=clipLookIssue(c)||listeningIssue(c);
+    const issue=clipLookIssue(c)||listeningIssue(c)||deviceIssue(c.device);
     if(issue)fail(of+': '+issue);
   }
   for(const key of ['tracks','overlays'])if(d[key]!==undefined&&!Array.isArray(d[key]))fail(key+' must be a list');
@@ -76,6 +100,9 @@ export function checkTimeline(d){
     const look=pictureLookIssue(layer);
     if(look)fail(look);
     if((layer.crop||layer.frame)&&d.tracks?.some(t=>t.id===layer.lane&&t.type!=='visual'))fail('crop and frame belong to a picture or video on a visual track');
+    const drawn=shapeIssue(layer.shape)||deviceIssue(layer.device);
+    if(drawn)fail(drawn);
+    if(layer.shape&&(layer.path||layer.mask||layer.crop||layer.frame||d.tracks?.some(t=>t.id===layer.lane&&t.type!=='visual')))fail('shape: on a visual track, without a source, mask, crop or frame');
     const keys=layer.keyframes;
     if(keys===undefined)continue;
     if(!Array.isArray(keys)||keys.length>32)fail('keyframes must be a list of at most 32');
@@ -329,6 +356,7 @@ function slice(c,a,b){
   const cues=c.cues.filter(q=>q.startMs<b&&q.endMs>a).map(q=>({...q,startMs:Math.max(0,q.startMs-a),endMs:Math.min(b,q.endMs)-a}));
   return {...c,startMs:c.startMs+Math.round(a*(c.rate??1)),durationMs:b-a,cues,...(fx?{fx}:{})};
 }
+export {slice as sliceClip};
 /** A complete clip from loose fields (MCP import and clip_add). Paths are checked by checkTimeline. */
 export function makeClip(v,n=1){
   if(!v||typeof v!=='object'||Array.isArray(v))fail();
@@ -450,15 +478,16 @@ const EDITS={
     const v=op.layer;
     if(!v||typeof v!=='object')fail('layer must be an object');
     if(d.clips.some(c=>c.inserts?.length))fail('some clips have attached inserts; detach them in Studio first');
-    const row=rows(d).find(t=>t.id===v.lane),path=String(v.path??'');
+    const row=rows(d).find(t=>t.id===v.lane),path=String(v.path??''),drawn=!!v.shape&&row?.type==='visual';
     if(!row||row.role!=='overlay')fail('layer.lane '+v.lane+' is not an overlay track; add one with track_add');
     if(row.locked)fail('track '+v.lane+' is locked');
-    if((row.type==='text'?!!path||!text(v.label,80)||!v.label.trim():!path||row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):row.type!=='visual'||SOUND.test(path)))fail('layer does not fit track '+v.lane+' ('+row.type+'): text tracks take a label, audio tracks sound or video, visual tracks pictures or video');
+    if(v.shape&&(!drawn||path))fail('a shape goes on a visual track and has no source');
+    if(!drawn&&(row.type==='text'?!!path||!text(v.label,80)||!v.label.trim():!path||row.type==='audio'?!(SOUND.test(path)||MOVIE.test(path)):row.type!=='visual'||SOUND.test(path)))fail('layer does not fit track '+v.lane+' ('+row.type+'): text tracks take a label, audio tracks sound or video, visual tracks pictures or video');
     const video=row.type==='visual'&&MOVIE.test(path);
     if(v.sourceAudio!==undefined&&(!video||typeof v.sourceAudio!=='boolean'))fail('sourceAudio is true or false on a video layer');
     const layer={...(video?{sourceAudio:v.sourceAudio??true}:{}),lane:v.lane,path,at:v.at,duration:v.duration,sourceMs:v.sourceMs??0,x:v.x??50,y:v.y??50,size:v.size??100,opacity:v.opacity??100,
       ...(v.gain!==undefined?{gain:v.gain}:{}),...(v.rate!==undefined&&v.rate!==1?{rate:v.rate}:{}),...(v.label!==undefined?{label:v.label}:{}),
-      ...(v.mask!==undefined?{mask:{size:90,feather:8,...v.mask}}:{}),...Object.fromEntries(['typography','keyframes','crop','frame'].filter(k=>v[k]!==undefined).map(k=>[k,v[k]]))};
+      ...(v.mask!==undefined?{mask:{size:90,feather:8,...v.mask}}:{}),...Object.fromEntries(['typography','keyframes','crop','frame','shape','device'].filter(k=>v[k]!==undefined).map(k=>[k,v[k]]))};
     const min=row.type==='text'?TEXT_MIN:10;
     if(layer.typography!==undefined&&(row.type!=='text'||!layer.typography||typeof layer.typography!=='object'))fail('typography is an object on a text layer');
     if(layer.keyframes!==undefined&&(row.type==='audio'||!Array.isArray(layer.keyframes)||layer.keyframes.some(k=>!int(k?.ms)||k.ms>=layer.duration||k.size<min)))fail('keyframes: on a picture, video or text layer, ms inside the layer, size '+min+' or more');

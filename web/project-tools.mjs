@@ -43,7 +43,8 @@ import {simulatePlan} from './workflow-plan.mjs';
 import {editWorkflow,impactedCuts,reviewCuts} from './edit-workflow.mjs';
 import {readOrigin,originIssue} from './render-origin.mjs';
 import {ACTION_FIELDS,LINK_REASONS,OPTIONAL_FIELDS,clipDifferences,compareIntent,editDigest,emptyReview,intentDigest,intentOf,newId,observationIssue,openRows,put,renderExpectations,renderIdentity,renderScenes,renderVerdict,revealIntent,reviewTools,variantState} from './edit-review.mjs';
-import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, TEXT_MIN, timelineIssues} from './timeline.mjs';
+import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, SHAPES, TEXT_MIN, timelineIssues} from './timeline.mjs';
+import {cardOf,deviceCounts,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 import {applyCaptionPass,HEARD} from './caption-pass.mjs';
 import {captionFacts,CHECK_REASONS,flaggedCues,shortCues} from './caption-state.mjs';
@@ -109,6 +110,9 @@ const CROP = {type: 'object', description: 'Part of the source picture to show, 
   properties: {x: percent, y: percent, w: span(5, 100), h: span(5, 100)}, required: ['x', 'y', 'w', 'h'], additionalProperties: false};
 const FRAME = {type: 'object', description: 'Border drawn inside the picture edge of a video or picture layer; width per 1000 of the frame width.',
   properties: {width: span(1, 12), color: LAYER_INK}, required: ['width', 'color'], additionalProperties: false};
+const SHAPE = {type: 'object', description: 'Drawn, without a source. x/y: tip of an arrow, middle of a ring or box. size: width of a ring in percent of the shorter frame side, an arrow is half as long, a box that percent of the frame. angle: where the arrow points, 0 right, 90 down.',
+  properties: {kind: {type: 'string', enum: SHAPES}, color: LAYER_INK, angle: span(-180, 180), weight: span(0, 12), fill: percent}, required: ['kind', 'color'], additionalProperties: false};
+const DEVICE = {type: 'object', additionalProperties: true, description: 'Set by operation device. Send it back unchanged.', properties: {id: {type: 'string', maxLength: 48}, kind: {type: 'string', maxLength: 20}}, required: ['id', 'kind']};
 const LAYER_TYPE = {type: 'object', additionalProperties: true, description: 'Look of a text layer. plate puts a dark plate behind the words. Its size is the layer size.',
   properties: {face: {type: 'string', enum: ['bold', 'regular', 'serif', 'gowunbatang', 'gowundodum', 'dohyeon', 'blackhansans', 'jua', 'gaegu']}, ink: LAYER_INK, edge: LAYER_INK, accent: LAYER_INK,
     keyword: {type: 'string', maxLength: 60}, plate: {type: 'boolean'}, outline: span(0, 10), leading: span(100, 180), shadow: {type: 'boolean'}, shadowColor: LAYER_INK, shadowOpacity: percent,
@@ -119,13 +123,13 @@ const LAYER = {type: 'object', additionalProperties: true, description: 'An audi
     sourceAudio: {type:'boolean',description:'Include the audio stream of this video layer. Defaults on for new video inserts.'},
     gain: {...percent, description: 'Audio level in percent.'}, rate: {type: 'number'}, label: {type: 'string', maxLength: 80},
     x: percent, y: percent, size: {type: 'integer', minimum: 10, maximum: 100, description: 'Percent of the frame for a picture or video; for text the letter size per 1000 of the frame width, at least ' + TEXT_MIN + '.'}, opacity: percent,
-    keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK, crop: CROP, frame: FRAME, typography: LAYER_TYPE},
+    keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK, crop: CROP, frame: FRAME, shape: SHAPE, device: DEVICE, typography: LAYER_TYPE},
   required: ['lane', 'at', 'duration']};
 const TRACK = {type: 'object', additionalProperties: true, properties: {id: {type: 'integer', minimum: 1}, name: {type: 'string', minLength: 1, maxLength: 60},
   type: {type: 'string', enum: ['visual', 'audio', 'text']}, role: {type: 'string', enum: ['overlay', 'main', 'captions', 'source', 'effects']},
   locked: {type: 'boolean'}, hidden: {type: 'boolean'}}, required: ['id', 'type']};
 const MARKER = {type: 'object', additionalProperties: false, properties: {id: {type: 'string', minLength: 1, maxLength: 150}, at: ms,
-  label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3}}, required: ['at']};
+  label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3}, device: DEVICE}, required: ['at']};
 const TIMELINE = {type: 'object', additionalProperties: true,
   description: 'The whole timeline, in the shape timeline_read detail=full returns (that output can be edited and sent back). Computed fields (totalMs, outputStartMs, transitions, layer_index) are ignored.',
   properties: {heading: {type: 'string', maxLength: 500, description: 'Title shown at the top (empty for none).'},
@@ -150,7 +154,7 @@ const directedLine=schema({
 },['clip_id']);
 const OPERATIONS = ['caption_direct','caption_pass','silence','title', 'caption', 'focus', 'subtitles', 'speed', 'layer_speed', 'mask', 'keyframes',
   'clip_add', 'clip_remove', 'clip_move', 'clip_split', 'clip_trim', 'zoom', 'grade', 'clip_audio', 'fade',
-  'marker_add', 'marker_remove', 'track_add', 'track_remove', 'layer_add', 'layer_remove'];
+  'marker_add', 'marker_remove', 'track_add', 'track_remove', 'layer_add', 'layer_remove', 'device', 'device_remove'];
 // Operations that act on clip_id or a list of clip_ids.
 const TARGETED = new Set(['zoom', 'grade', 'clip_audio']);
 // What each timeline_edit operation reads. Other arguments are ignored.
@@ -158,7 +162,7 @@ const NEEDS = {caption_direct:['lines'], caption_pass:['heard'], silence:['clip_
   speed: ['clip_id', 'rate'], layer_speed: ['layer_index', 'rate'], mask: ['layer_index', 'mask'], keyframes: ['layer_index', 'keys'],
   clip_add: ['clip'], clip_remove: ['clip_id'], clip_move: ['clip_id', 'index'], clip_split: ['clip_id', 'at_ms'], clip_trim: ['clip_id'],
   zoom: ['zoom'], grade: ['grade'], clip_audio: [], fade: ['fade_out_ms'], marker_add: ['at_ms'], marker_remove: ['marker_id'],
-  track_add: ['track_type'], track_remove: ['track_id'], layer_add: ['layer'], layer_remove: ['layer_index']};
+  track_add: ['track_type'], track_remove: ['track_id'], layer_add: ['layer'], layer_remove: ['layer_index'], device: ['device'], device_remove: ['device_id']};
 // At least one of these per operation.
 const ONE_OF = {clip_trim: ['start_ms', 'duration_ms'], clip_audio: ['muted', 'gain']};
 // The title probe the Studio export review uses for an intro title.
@@ -316,7 +320,8 @@ const DEFINITIONS = [
       'zoom (clip_id or clip_ids, zoom 1..' + MAX_ZOOM + ', 1 resets); grade (clip_id or clip_ids, grade ' + GRADES.join('/') + ' or none); ' +
       'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
       'markers keep their place in the footage when clip lengths change; marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
-      'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain, x, y, size, opacity, and crop, frame, mask, keyframes, or label with typography on a text track); layer_remove (layer_index). ' +
+      'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain, x, y, size, opacity, and crop, frame, mask, keyframes, or label with typography on a text track, or shape on a visual one); layer_remove (layer_index). ' +
+      'device (device object): a way to point the viewer at something, placed as one revision with tracks and margins worked out. replay (at_ms, from, region, line), arrow (at_ms, to, shape), punch_in (at_ms or clip_id with start_ms, region), notice (at_ms = the moment, text, lead_ms), title_card (text, sub, backdrop), cold_open (from, line), emphasis (at_ms, text = the word), hold (at_ms), counter (items), sound_cue (at_ms, sound). dry_run=true returns the result, the card with its advice, and notes, without saving; notes never block. device_remove (device_id) takes it away. ' +
       'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, ...cutArg, revision: {type: 'integer', minimum: 1},
@@ -329,7 +334,7 @@ const DEFINITIONS = [
       subtitles: {type: 'string', minLength: 1, maxLength: 60_000}, rate: {type: 'number', minimum: 0.25, maximum: 2},
       layer_index: {type: 'integer', minimum: 0}, mask: MASK, keys: {type: 'array', items: KEY, minItems: 1, maxItems: 32},
       clip_ids: {type: 'array', items: {type: 'string', maxLength: 150}, minItems: 1, maxItems: MAX_CLIPS},
-      clip: CLIP, layer: LAYER, index: {type: 'integer', minimum: 0}, at_ms: ms, start_ms: ms, duration_ms: {type: 'integer', minimum: 100, maximum: 3_600_000},
+      clip: CLIP, layer: LAYER, device: deviceSchema({source: Object.fromEntries(Object.entries(SOURCE).map(([k, {description, ...rule}]) => [k, rule])), ms, percent}), device_id: {type: 'string', minLength: 1, maxLength: 48}, index: {type: 'integer', minimum: 0}, at_ms: ms, start_ms: ms, duration_ms: {type: 'integer', minimum: 100, maximum: 3_600_000},
       zoom: LOOK.zoom, grade: {type: 'string', enum: [...GRADES, 'none']}, muted: LOOK.muted, gain: LOOK.gain,
       fade_out_ms: {type: 'integer', minimum: 0, maximum: MAX_FADE_MS}, fade_audio: {type: 'boolean'},
       marker_id: {type: 'string', minLength: 1, maxLength: 150}, label: {type: 'string', maxLength: 100}, color: {type: 'integer', minimum: 0, maximum: 3},
@@ -403,6 +408,11 @@ function typeOf(value) {
 
 function checkValue(rule, value, key) {
   // A value nobody is held to (work.memory): a wrong shape there never refuses the call it rides on.
+  if (rule.anyOf) {
+    // The reason comes from the form the caller was writing.
+    const issues = rule.anyOf.map((r) => checkValue(r, value, key));
+    return issues.includes(null) ? null : issues[rule.anyOf.findIndex((r) => r.type === typeOf(value))] ?? key + ' must be a ' + rule.anyOf.map((r) => r.type).join(' or ');
+  }
   if (rule.type === undefined) return null;
   const types = Array.isArray(rule.type) ? rule.type : [rule.type];
   const actual = typeOf(value);
@@ -473,6 +483,7 @@ function scrubPaths(value, projectId) {
 }
 
 function compactTimeline(data) {
+  const devices = placedDevices(data);
   return {
     heading: data.heading,
     totalMs: arrangeTimeline(data.clips).total,
@@ -482,6 +493,7 @@ function compactTimeline(data) {
       ...(c.quiet ? {quiet: c.quiet} : {}),
       cues: c.cues.map(({text, startMs, endMs, styleLocked, check}) => ({text, startMs, endMs, ...(styleLocked ? {locked: true} : {}), ...(check ? {needs_check: check.reasons} : {})}))})),
     overlays: (data.overlays ?? []).length,
+    ...(devices.length ? {devices} : {}),
   };
 }
 
@@ -1438,7 +1450,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return {status: 'saved', id: message.id};
     },
     async timeline_edit(args, ctx, {sessionId: id}) {
-      if(args.lines!==undefined&&args.operation!=='caption_direct'||args.dry_run!==undefined&&!['caption_direct','caption_pass'].includes(args.operation))
+      if(args.lines!==undefined&&args.operation!=='caption_direct'||args.dry_run!==undefined&&!['caption_direct','caption_pass','device'].includes(args.operation))
         return {status:'invalid',reason:'lines and dry_run require caption_direct'};
       if(args.heard!==undefined&&args.operation!=='caption_pass')return {status:'invalid',reason:'heard belongs to operation caption_pass'};
       if(args.operation==='workflow')return onCut(id,args,async (db,cut)=>{
@@ -1470,6 +1482,15 @@ export function createProjectTools({home, stores = createLocalStores(home), read
             extra={caption_pass:pass.report};
             if(args.dry_run)return {status:'valid',dry_run:true,revision,...extra};
             if(isDeepStrictEqual(next,data))return {status:'unchanged',revision,...extra};
+          }else if(args.operation==='device'||args.operation==='device_remove'){
+            const device_id=args.device_id,adding=args.operation==='device',sources=adding?await sourceResolver(id,data):undefined;
+            const {next:changed,kind=args.device?.kind,...made}=adding?placeDevice(data,args.device,{file:v=>withPath(v,sources,args.device.sound?'sound':'from').path}):removeDevice(data,device_id);
+            next=checkTimeline(carryMarkers(data,changed));
+            if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
+            const reply={...(adding?{}:{device_id}),kind,...made,...(adding?{card:cardOf(kind)}:{}),in_cut:deviceCounts(next)[kind]?.in_cut??0,layer_count:layerCount(next)};
+            // The id is chosen when it is saved.
+            if(args.dry_run){const {device_id:_,...shown}=reply;return {status:'valid',dry_run:true,revision,...shown}}
+            return save(db,id,revision,next,{operation:args.operation,...reply},cut);
           }else{
             const sources = await sourceResolver(id, data);
             next = checkTimeline(carryMarkers(data,applyTimeline(data, editOperation(args, sources))));
@@ -1794,7 +1815,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
 /** Replaces mediaId / contentId in one clip or layer object with its project path. Throws with .source on an unknown id. */
 function withPath(item, sources, at, optional = false) {
   const {mediaId, contentId, path: ignored, outputStartMs, layer_index: index, ...rest} = item;
-  if (optional && mediaId === undefined && contentId === undefined) return rest; // text layers have no media
+  if (optional && mediaId === undefined && contentId === undefined) return item.shape ? {...rest, path: ''} : rest; // text layers and shapes have no media
   if (contentId !== undefined) {
     if (typeof contentId !== 'string' || !DEVICE_ID.test(contentId)) throw Object.assign(new Error('source'), {source: at + '.contentId is not a device content id'});
     return {...rest, path: contentId};
@@ -1856,7 +1877,7 @@ function editOperation(args, sources = new Map()) {
     case 'marker_remove': return {type: 'markerRemove', id: args.marker_id};
     case 'track_add': return {type: 'trackAdd', kind: args.track_type, name: args.name};
     case 'track_remove': return {type: 'trackRemove', id: args.track_id};
-    case 'layer_add': return {type: 'layerAdd', layer: withPath(args.layer, sources, 'layer', !!args.layer.label)};
+    case 'layer_add': return {type: 'layerAdd', layer: withPath(args.layer, sources, 'layer', !!(args.layer.label || args.layer.shape))};
     case 'layer_remove': return {type: 'layerRemove', index: args.layer_index};
   }
   switch (args.operation) {

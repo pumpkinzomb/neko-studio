@@ -35,7 +35,7 @@ export function trimBounds(d:Draft,{index:i,track,edge,slot}:Target){
  const min=v?Math.min(100,v.duration):Math.max(100,2*tail,2*(transitions[i-1]?.durationMs??0));
  const source=v?Math.floor(v.sourceMs/(v.rate??1)):Math.floor(c.startMs/(c.rate??1));
  if(v&&slot!=null){
-   let low=Math.max(0,d.overlays?0:out-60000,v.label||isStill(v.path)?0:start-source);
+   let low=Math.max(0,d.overlays?0:out-60000,v.label||v.shape||isStill(v.path)?0:start-source);
    let high=d.overlays?total:Math.min(total,start+60000);
    d.clips.forEach((clip,j)=>clip.inserts?.forEach(other=>{
      if(other===v||other.lane!==track)return;
@@ -47,7 +47,7 @@ export function trimBounds(d:Draft,{index:i,track,edge,slot}:Target){
      max:edge==='in'?out-min:high,original:edge==='in'?start:out};
  }
  const mainLimit=Math.max(length,60000);
- const before=v?(v.label||isStill(v.path)?v.at:Math.min(v.at,source)):Math.min(mainLimit-length,source);
+ const before=v?(v.label||v.shape||isStill(v.path)?v.at:Math.min(v.at,source)):Math.min(mainLimit-length,source);
  const after=v?c.durationMs-v.at-length:mainLimit-length;
  return {start,out,length,min:edge==='in'?start-before:out-length+min,
    max:edge==='in'?start+Math.min(length-min,86400000-source):out+after,

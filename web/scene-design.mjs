@@ -5,6 +5,7 @@
 // The idea sheet is the same document with a few optional fields: what a viewer needs per beat, how the
 // captions are meant, what is left out, what is still open. No tool reads it as a condition.
 import {arrangeTimeline} from './timeline.mjs';
+import {cardOf,deviceCounts,deviceKinds,placedDevices} from './devices.mjs';
 export const starts=['idea','script','images','generated','footage','mixed','partial_edit'];
 export const startingPoint={type:'string',enum:starts,description:'What the work starts from. idea, script, images and generated need no source footage or timeline; partial_edit touches only the named part.'};
 const text=(maxLength,description)=>({type:'string',minLength:1,maxLength,...(description?{description}:{})});
@@ -14,8 +15,6 @@ const object=(properties,required=[])=>({type:'object',properties,required,addit
 const ms={type:'integer',minimum:0,maximum:604_800_000};
 const carriers=['face','body','action','voice','words','sound','music','silence','framing','camera','light','colour','space','prop','edit','text'];
 
-/** Ways to point a viewer at something. The catalogue that explains and places them replaces this list. */
-export const deviceKinds=['replay','arrow','punch_in','notice','title_card','cold_open','emphasis','hold','counter','sound_cue'];
 const stamp={by:{type:'string',enum:['creator','told'],description:'Filled in by Studio, like at.'},at:text(40)};
 
 const look=object({framing:text(200),camera:text(200),light:text(200),colour:text(200),space:text(200),motion:text(200),join:text(200)});
@@ -138,17 +137,27 @@ const LISTED=20;
 /** What a reader can compare, worked out from the records as they are now and never stored. */
 export function sheetFacts(design,{revision=0,data}={},media=x=>x){
  const clips=revision?data?.clips??[]:[],open=openAsks(design),policy=design.captions?.policy;
- const asks=open.length?{open_asks:open}:{};
- if(!clips.length)return {...(policy?{captions:{policy}}:{}),...asks};
+ const asks=open.length?{open_asks:open}:{},named=new Set(design.beats.flatMap(b=>(b.devices??[]).map(v=>v.kind)));
+ const cards=named.size?{cards:deviceKinds.filter(k=>named.has(k)).map(cardOf)}:{};
+ if(!clips.length)return {...(policy?{captions:{policy}}:{}),...asks,...cards};
  const {starts,total}=arrangeTimeline(clips),beats=sourced(design),cues=clips.reduce((n,c)=>n+(c.cues?.length??0),0);
  const part=(b,c,i)=>{
   const [from,to]=shows(c),s=b.source,a=Math.max(from,s.start_ms??from),z=Math.min(to,s.end_ms??to),rate=c.rate??1;
   return {clip_id:c.id,out_ms:Math.round(starts[i]+(a-from)/rate),ms:Math.round((z-a)/rate)};
  };
- const link=beats.map(b=>{const all=clips.flatMap((c,i)=>holds(b,c,media)?[part(b,c,i)]:[]);return {beat:b.id,in_cut:all.slice(0,LISTED),...(all.length>LISTED?{more:all.length-LISTED}:{})}});
+ const placed=placedDevices(data);
+ /** What the row asked for beside what carries its id. One placed device answers one planned one of its kind. */
+ const beside=b=>{
+  const own=placed.filter(v=>v.beat===b.id),left=own.map(v=>v.kind),open=(b.devices??[]).map(v=>v.kind).filter(k=>{const i=left.indexOf(k);if(i<0)return true;left.splice(i,1);return false});
+  return {...(own.length?{devices_placed:own.map(({device_id,kind,out_ms})=>({device_id,kind,out_ms}))}:{}),...(open.length?{planned_not_placed:open}:{})};
+ };
+ const link=beats.map(b=>{const all=clips.flatMap((c,i)=>holds(b,c,media)?[part(b,c,i)]:[]);return {beat:b.id,in_cut:all.slice(0,LISTED),...(all.length>LISTED?{more:all.length-LISTED}:{}),...beside(b)}});
+ // A row without footage, such as a title card, is only found through its devices.
+ const without_footage=design.beats.filter(b=>!b.source).map(b=>({beat:b.id,...beside(b)})).filter(b=>b.devices_placed||b.planned_not_placed),devices=deviceCounts(data);
  const bare=clips.flatMap((c,i)=>beats.some(b=>holds(b,c,media))?[]:[{clip_id:c.id,out_ms:starts[i],ms:c.durationMs}]);
  return {timeline_revision:revision,link,not_in_cut:link.filter(l=>!l.in_cut.length).map(l=>l.beat),
   cut_without_beat:bare.slice(0,LISTED),...(bare.length>LISTED?{cut_without_beat_total:bare.length}:{}),
+  ...(without_footage.length?{without_footage}:{}),...(Object.keys(devices).length?{devices}:{}),...cards,
   captions:{...(policy?{policy}:{}),cues,per_minute:total?Math.round(cues/(total/60_000)*10)/10:0},...asks,
   review:'Compare what a fresh viewer reported with each row\'s viewer line; say where the promise was or was not kept, with times.'};
 }

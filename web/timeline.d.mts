@@ -18,7 +18,7 @@ export type TimelineEdit=
  |{type:'markerRemove';id:string}
  |{type:'trackAdd';kind:'audio'|'visual'|'text';name?:string}
  |{type:'trackRemove';id:number}
- |{type:'layerAdd';layer:Partial<import('./src/videoLayers').Insert>&{lane:number;path:string;at:number;duration:number}}
+ |{type:'layerAdd';layer:Partial<import('./src/videoLayers').Insert>&{lane:number;path?:string;at:number;duration:number}}
  |{type:'layerRemove';index:number};
 export type Grade='warm'|'lift';
 export const GRADES:Grade[];
@@ -34,5 +34,8 @@ export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:
 export function carryMarkers(before:Draft,after:Draft):Draft;
 export function correctedCue<T extends import('./src/captionDirection').Caption>(old:T,next:T):T;
 export function pictureLookIssue(v:object):string;
+export function shapeIssue(s:unknown):string;
+export function deviceIssue(v:unknown):string;
+export function sliceClip(c:import('./src/manualModel').Clip,a:number,b:number):import('./src/manualModel').Clip;
 export const TEXT_MIN:number;
 export const MIN_RATE:number, MAX_RATE:number;

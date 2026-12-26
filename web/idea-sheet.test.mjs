@@ -2,7 +2,8 @@
 // decides nothing: no call here is refused, reordered or held up because of what a sheet says or lacks.
 import {afterEach,expect,it} from 'vitest';
 import {studio} from './test/core-fixture.mjs';
-import {beatsOutside,deviceKinds,patchDesign,sheetFacts} from './scene-design.mjs';
+import {beatsOutside,patchDesign,sheetFacts} from './scene-design.mjs';
+import {deviceKinds} from './devices.mjs';
 import {draftSheet,intentState,workState} from './work-state.mjs';
 import {mediaIdFor} from './project-tools.mjs';
 

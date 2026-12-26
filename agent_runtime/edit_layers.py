@@ -210,6 +210,76 @@ def _frame_box(v, thick):
     return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{v['frame']['color'][1:]}@1:t={thick}:replace=1,"
 
 
+EDGE = '#101017'
+
+
+def _shape(v):
+    """The checked shape of a 'shape' layer. web/timeline.mjs shapeIssue has the same rules and says what the numbers mean."""
+    s = v.get('shape')
+    if (not isinstance(s,dict) or s.get('kind') not in ('arrow','ring','box')
+            or not isinstance(s.get('color'),str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',s['color'])
+            or type(s.get('angle',45)) is not int or abs(s.get('angle',45))>180
+            or type(s.get('weight',4)) is not int or not (s['kind']=='arrow')<=s.get('weight',4)<=12
+            or type(s.get('fill',0)) is not int or not 0<=s.get('fill',0)<=100):
+        raise ValueError('Invalid shape')
+    return s
+
+
+def _draw_shape(plan, v):
+    """A full-frame transparent picture of the shape. web/src/LayerShape.tsx draws the same figure in the editor."""
+    import math
+    from PIL import Image,ImageColor,ImageDraw
+    s = _shape(v)
+    W,H = plan.width,plan.height
+    img = Image.new('RGBA',(W,H))
+    x,y = W*v['x']/100,H*v['y']/100
+    across = min(W,H)*v['size']/100
+    weight = s.get('weight',4)
+    ink = ImageColor.getrgb(s['color'])
+    inside = (*ink,round(255*s.get('fill',0)/100))
+    # In hundredths of the ring's width: the line and the dark edge around it.
+    line,edge = weight,weight*.3
+    if s['kind']=='box':
+        pen = ImageDraw.Draw(img)
+        w,h = W*v['size']/200,H*v['size']/200
+        at = 0
+        for wide,colour in ((edge,EDGE),(line,s['color']),(edge,EDGE),(0,inside)):
+            inset = round(at*across/100)
+            box = (round(x-w)+inset,round(y-h)+inset,round(x+w)-1-inset,round(y+h)-1-inset)
+            if box[2]>=box[0] and box[3]>=box[1]:
+                pen.rectangle(box,fill=colour)
+            at += wide
+        return img
+    # Drawn four times as large and scaled down, for smooth edges.
+    zoom,pad = 4,math.ceil(across*edge/100)+2
+    left,top = math.floor(x-across/2)-pad,math.floor(y-across/2)-pad
+    side = math.ceil(across)+2*pad+1
+    tile = Image.new('RGBA',(side*zoom,side*zoom))
+    pen = ImageDraw.Draw(tile)
+    unit = across*zoom/100
+    cx,cy = (x-left)*zoom,(y-top)*zoom
+    if s['kind']=='ring':
+        radius = 50
+        for wide,colour in ((edge,EDGE),(line,s['color']),(edge,EDGE),(0,inside)):
+            r = radius*unit
+            pen.ellipse((cx-r,cy-r,cx+r,cy+r),fill=colour)
+            radius -= wide
+    else:
+        turn = math.radians(s.get('angle',45))
+        points = [(cx+(a*math.cos(turn)-b*math.sin(turn))*unit,cy+(a*math.sin(turn)+b*math.cos(turn))*unit)
+                  for a,b in _arrow(weight)]
+        pen.line(points+points[:2],fill=EDGE,width=max(1,round(2*edge*unit)),joint='curve')
+        pen.polygon(points,fill=s['color'])
+    img.paste(tile.resize((side,side),Image.Resampling.LANCZOS),(left,top))
+    return img
+
+
+def _arrow(weight):
+    """Outline of an arrow that points right, tip at 0,0 and 50 long."""
+    head,half,shaft = 3*weight+4,1.6*weight+2,weight/2
+    return [(0,0),(-head,-half),(-head,-shaft),(-50,-shaft),(-50,shaft),(-head,shaft),(-head,half)]
+
+
 def _animated_layer(i, idx, v, label, plan, start, end, fps):
     keys = _keys(v) or [dict(v,ms=0)]
     mask = _mask_factor(v)
@@ -223,7 +293,7 @@ def _animated_layer(i, idx, v, label, plan, start, end, fps):
         size = _curve(keys,'size',local)
         opacity = _curve(keys,'opacity',f'N*1000/{fps}')
         box = _curve(keys,'size',main)
-    title = v['kind']=='title'
+    title = v['kind'] in ('title','shape')   # a full-frame plate with its point in the middle
     base = max(k['size'] for k in keys) if title else 100
     width,height = (f'max(2,2*round({d}*{size}/{2*base}))' for d in (plan.width,plan.height))
     if title:
@@ -262,8 +332,8 @@ def video_stack(inputs, plan, layers, project, fps, probe):
     """Place scene inserts with optional linked sound below graphics and subtitles, above the primary cut."""
     if not isinstance(layers, list) or len(layers)>52 or not all(isinstance(v,dict) for v in layers):
         raise ValueError("Invalid layer list")
-    inserts=[v for v in layers if v.get('kind') in ('video','picture','title')]
-    others=[v for v in layers if v.get('kind') not in ('video','picture','title')]
+    inserts=[v for v in layers if v.get('kind') in ('video','picture','title','shape')]
+    others=[v for v in layers if v.get('kind') not in ('video','picture','title','shape')]
     if len(inserts)>40 or sum(v.get('kind') in ('video','audio') for v in layers)>12:
         raise ValueError("Too many video inserts")
     used={}
@@ -304,7 +374,14 @@ def video_stack(inputs, plan, layers, project, fps, probe):
         idx=inputs.count('-i')
         w,h=(max(2,round(n*v['size']/200)*2) for n in (plan.width,plan.height))
         ox,oy=f"(W-w)*{v['x']}/100",f"(H-h)*{v['y']}/100"
-        if v['kind']=='title':
+        if v['kind']=='shape':
+            if v.get('keyframes'):
+                v=dict(v,x=50,y=50,size=max(k['size'] for k in v['keyframes']))
+            temp=Path(inputs[inputs.index('-i')+1]).parent/f'shape-layer-{i}.png'
+            _draw_shape(plan,v).save(temp)
+            inputs.extend(['-i',str(temp)])
+            w,h=plan.width,plan.height
+        elif v['kind']=='title':
             from PIL import Image
             from .cut_render import _font
             from .portrait_layout import balanced_lines
@@ -364,7 +441,7 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             continue
         rate = _rate(v)
         cut,thick = _picture_look(v, plan)
-        native = None if cut or thick else layer_filter(int('z' in v and v['kind'] != 'title'), i, idx, previous_video,
+        native = None if cut or thick else layer_filter(int('z' in v and v['kind'] not in ('title','shape')), i, idx, previous_video,
                               start, fps, stop=end, width=w, height=h, x=v['x'], y=v['y'],
                               level=v['opacity'], rate=rate)
         previous_video=i+1

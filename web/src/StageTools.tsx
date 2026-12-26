@@ -6,7 +6,8 @@ import './stageTools.css';
 
 export type Point={x:number;y:number;size?:number};
 const bound=(x:number,r:number)=>Math.max(r,Math.min(1-r,x));
-export function StageItem({typography,point,save,style,children,text,edit,label,locked,pause,limit=500,min=30}:{
+export function StageItem({edgeless,typography,point,save,style,children,text,edit,label,locked,pause,limit=500,min=30}:{
+ /** The point itself stays in the frame, not the whole box around it. */ edgeless?:boolean;
  typography?:import('./Typography').Typography;point?:Point;save:(p:Point)=>void;style:CSSProperties;children?:ReactNode;text?:string;
  edit?:(s:string,style?:import('./Typography').Typography)=>void;label:string;locked?:boolean;pause:()=>void;limit?:number;min?:number;
 }){
@@ -49,7 +50,7 @@ export function StageItem({typography,point,save,style,children,text,edit,label,
    if(locked||writing||e.button!==0)return;
    pause();const node=e.currentTarget;node.focus({preventScroll:true});
    const r=node.getBoundingClientRect(),f=node.parentElement!.getBoundingClientRect();
-   drag.current={centers:lowerCenters(node),x:e.clientX,y:e.clientY,px:r.left+r.width/2-f.left,py:r.top+r.height/2-f.top,w:f.width,h:f.height,rx:Math.min(.5,r.width/2/f.width),ry:Math.min(.5,r.height/2/f.height)};
+   drag.current={centers:lowerCenters(node),x:e.clientX,y:e.clientY,px:r.left+r.width/2-f.left,py:r.top+r.height/2-f.top,w:f.width,h:f.height,rx:edgeless?0:Math.min(.5,r.width/2/f.width),ry:edgeless?0:Math.min(.5,r.height/2/f.height)};
    try{node.setPointerCapture(e.pointerId)}catch{}
  }}
  onPointerMove={e=>{
