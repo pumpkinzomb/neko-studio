@@ -231,7 +231,7 @@ it('runs a whole local job through the bridge without a dialog and never sends t
       seen.pop();
       const tool=(name,...fields)=>({name,inputSchema:{type:'object',properties:Object.fromEntries(fields.map(f=>[f,{}]))}});
       res.setHeader('Content-Type','application/json');
-      return res.end(JSON.stringify({jsonrpc:'2.0',id:rpc,result:{tools:[tool('timeline_read',...(newServer?['blind_source']:[])),tool('timeline_edit',...(newServer?['heard']:[]))]}}));
+      return res.end(JSON.stringify({jsonrpc:'2.0',id:rpc,result:{tools:[tool('timeline_read',...(newServer?['blind_source']:[])),tool('timeline_edit',...(newServer?['heard','note_ids']:[]))]}}));
     }
     if(name==='project_source_register')linked.push(args.contentId);
     const data=name==='media_list'?{status:'ok',linkedSources:linked}

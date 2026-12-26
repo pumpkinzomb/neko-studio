@@ -176,6 +176,20 @@ def read_pictures(jobs, screen, spent, budget, idle):
     return 'read'
 
 
+def windows(start, end):
+    """One stretch in windows of at most WINDOW. A longer one is cut where the footage has its 24 s marks, not from its
+    own start, so moving an in point asks for a new first window and finds the others again. A short piece at either
+    end goes along with its neighbour: half a second alone tells a recogniser nothing."""
+    if end-start <= WINDOW:
+        return [(start, end)]
+    marks = [start, *range((start//WINDOW+1)*WINDOW, end, WINDOW), end]
+    if len(marks) > 2 and marks[1]-marks[0] < 1500:
+        del marks[1]
+    if len(marks) > 2 and marks[-1]-marks[-2] < 1500:
+        del marks[-2]
+    return list(zip(marks, marks[1:]))
+
+
 def load():
     from faster_whisper import WhisperModel
     from .speech_review import model_name
@@ -210,12 +224,8 @@ def listen_all(request, model=load, clock=time.monotonic, screen=read_screen):
             raise ValueError('file_changed')
         duration, todo = length_of(path), []
         for r in source['ranges']:
-            for a in range(r['from_ms'], r['to_ms'], WINDOW):
-                b = min(r['to_ms'], a+WINDOW)
-                # Half a second alone tells a recogniser nothing; the window before it takes it along.
-                if todo and todo[-1][0] == r['clip_id'] and todo[-1][2] == a and b-a < 1500:
-                    todo[-1] = (r['clip_id'], todo[-1][1], b)
-                elif known(source['content'], a, b):
+            for a, b in windows(r['from_ms'], r['to_ms']):
+                if known(source['content'], a, b):
                     todo.append((r['clip_id'], a, b))
                 else:
                     todo += [(r['clip_id'], x, min(b, x+size)) for x in range(a, b, size)]

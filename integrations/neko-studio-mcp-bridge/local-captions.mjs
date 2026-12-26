@@ -9,7 +9,7 @@ import {verifiedStamp} from '../neko-studio-renderer/media.mjs';
 const cut={type:'string',pattern:'^k-[0-9a-f]{12}$',maxLength:14,description:'A kept alternative cut instead of the current one.'};
 export const captionsTool={
  name:'local_captions',
- description:'Mac. Puts every spoken line of a saved cut up as captions: listens offline to all footage nobody has listened to yet, writes the words with their timing, marks doubtful lines with the reason (low confidence, game sound over the voice, another language, numbers, text already in the picture) and saves once as a new revision. Captions that exist keep their words; the ones that sound different are marked. status working means call it again with the same arguments: it goes on where it stopped. status saved carries what is left to check. Linked sources only, no dialog, no upload of sound or pictures.',
+ description:'Mac. Puts every spoken line of a saved cut up as captions: listens offline to all footage nobody has listened to yet, writes the words with their timing, marks doubtful lines with the reason (low confidence, game sound over the voice, another language, numbers, text already in the picture) and saves once as a new revision. Editing may go on meanwhile: lines land where the cut shows that footage by then. When the idea sheet asks for captions only where needed, or none, the lines are kept as notes and nothing is put up; the reply says so and how to put chosen ones up. Captions that exist keep their words; the ones that sound different are marked. status working means call it again with the same arguments: it goes on where it stopped. status saved carries what is left to check. Linked sources only, no dialog, no upload of sound or pictures.',
  inputSchema:{type:'object',additionalProperties:false,required:['project_id','revision'],properties:{
   project_id:{type:'string',pattern:'^[a-zA-Z0-9][a-zA-Z0-9-]{0,95}$'},revision:{type:'integer',minimum:1},cut_id:cut,blind_source:{type:'boolean'},
   clip_ids:{type:'array',minItems:1,maxItems:500,items:{type:'string',maxLength:150},description:'Only these clips. Default: the whole cut.'},
@@ -41,11 +41,14 @@ export async function captionCut(args,{call,find,execute=run,seconds=70}){
  if(!/^(auto|[a-z]{2,3})$/.test(language))throw invalid('language must be auto or a Whisper language code such as ko, en or ja.');
  const t=await call('timeline_read',{...scope,detail:'full'});
  if(t.status!=='ok')throw invalid(t.reason??'No timeline is saved for this project yet.');
- if(t.revision!==revision)throw invalid('revision '+revision+' is not the saved one. The cut is at revision '+t.revision+'; call again with it, finished parts are kept.');
+ if(t.revision<revision)throw invalid('revision '+revision+' is not saved yet. The cut is at revision '+t.revision+'.');
+ // Somebody may go on editing while this Mac listens. What there is to hear is read from the cut as it is now;
+ // the revision goes along as given, so Studio knows what was changed on purpose since.
  const unknown=clip_ids?.find(id=>!t.clips.some(c=>c.id===id));
- if(unknown)throw invalid('clip_ids: '+unknown+' is not in this revision.');
+ if(unknown&&t.revision===revision)throw invalid('clip_ids: '+unknown+' is not in this revision.');
+ const footage=new Map(t.clips.map(c=>[c.id,c.contentId]));
  const todo=t.clips.filter(c=>!clip_ids||clip_ids.includes(c.id)).map(c=>({c,ranges:unheardRanges(c),pictures:unreadPictures(c)})).filter(x=>x.ranges.length||x.pictures);
- if(!todo.length)return {status:'unchanged',revision,note:'Every clip with sound was already listened to.',...(t.work_state?{work_state:t.work_state}:{})};
+ if(!todo.length)return {status:'unchanged',revision:t.revision,note:'Every clip with sound was already listened to.',...(t.work_state?{work_state:t.work_state}:{})};
  const sources=new Map(),unreachable=[];
  for(const {c,ranges,pictures} of todo){
   if(!sources.has(c.contentId??c.mediaId)){
@@ -81,9 +84,10 @@ export async function captionCut(args,{call,find,execute=run,seconds=70}){
  const heard=out.heard.filter(h=>h.speech||h.words.length||h.screen_text);
  const later=unread?{screen_text_note:'The text in the picture could not be read this time, so captions may cover some of it. The words are complete. local_captions reads only what is missing when it is called again, for example when this Mac is less busy.'}:{};
  if(!heard.length)return {status:'unchanged',revision,screen_text:out.screen_text,...later,...away};
- const saved=await call('timeline_edit',{...scope,revision,operation:'caption_pass',heard});
+ const saved=await call('timeline_edit',{...scope,revision,operation:'caption_pass',...(clip_ids?{clip_ids}:{}),heard:heard.map(h=>({...h,source_id:footage.get(h.clip_id)}))});
  return {...saved,listened_ms:all,model:out.model,screen_text:out.screen_text,...later,...away,
-  ...(saved.status==='conflict'?{note:'The cut changed meanwhile. Call again with the new revision; what was heard is kept.',next:{tool:'local_captions',arguments:{...args,revision:saved.revision}}}:{})};
+  // Only when somebody saves faster than Studio can place the lines.
+  ...(saved.status==='conflict'?{note:'The cut kept changing. Call again; the finished parts are kept on this Mac.',next:again}:{})};
 }
 
 /** Marked captions, listened to once more and on their own, with a stronger model when this Mac has one. */

@@ -32,7 +32,10 @@ IDs need an initial link; an existing timeline continues to work without registr
 `local_captions` takes a `project_id` and the saved `revision`. It listens to every clip nobody has
 listened to yet, in windows of up to 24 seconds, and works for about 70 seconds per call so it stays
 below the client's limit. `status: working` means call it again with the same arguments; finished
-windows are cached on this Mac. The last call saves one new revision. Existing captions keep their
+windows are cached on this Mac. The last call saves one new revision. Editing can go on in the meantime:
+each line lands where the cut shows that footage by then, and lines that were deleted or silenced stay out.
+When the idea sheet asks for captions only where needed, or none, the lines are kept as source notes instead
+and nothing is put up; the reply says so and how to put chosen ones up. Existing captions keep their
 words. Doubtful lines carry a reason and stay visible in the picture as usual.
 
 Sound and pictures stay on this Mac; the recognised words, their times and confidence go to Studio.

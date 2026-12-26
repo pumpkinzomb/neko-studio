@@ -35,7 +35,7 @@ export function listeningIssue(c){
 const STILL=/\.(png|jpe?g|gif|webp)$/i;
 export const audible=c=>!c.muted&&c.gain!==0&&!STILL.test(c.path??'');
 export const sourceEnd=c=>c.startMs+Math.round(c.durationMs*(c.rate??1));
-const isSpeech=q=>!['aside','note','title'].includes(q.direction?.look);
+export const isSpeech=q=>!['aside','note','title'].includes(q.direction?.look);
 /** Parts of the clip's footage the pass has not listened to, in source ms. */
 export function unheard(c){
  if(!audible(c))return [];

@@ -3,7 +3,7 @@
 // looks at this before it runs. An agent that goes its own way gets the same facts in the same words again.
 import {isDeepStrictEqual as same} from 'node:util';
 import {arrangeTimeline} from './timeline.mjs';
-import {captionFacts,flaggedCues,shownClip} from './caption-state.mjs';
+import {captionFacts,flaggedCues,minus,shownClip,unheard} from './caption-state.mjs';
 import {bound} from './review-state.mjs';
 import {beatsOutside,openAsks} from './scene-design.mjs';
 
@@ -134,7 +134,7 @@ function invert(holes=[],end=0){
  * small: the request is one adjustment or delegated outright, so no sheet is suggested.
  * cut_id: set when this describes a kept alternative rather than the current cut.
  */
-export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,design_revision,small,messages,rejected,observations,linked,cover,looks=[],exports:files,jobs,before={},media=x=>x}){
+export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,design_revision,small,messages,rejected,observations,listened={},linked,cover,looks=[],exports:files,jobs,before={},media=x=>x}){
  const stages=[],offers={},base={project_id,...(cut_id?{cut_id}:{})},add=(stage,state,detail)=>stages.push({stage,state,detail});
  const clips=revision?data?.clips??[]:[];
  // ---- footage
@@ -156,11 +156,19 @@ export function workState({project_id,cut_id,revision=0,data,book,doc,production
  else add('cut','done','r'+revision+' · '+count(clips.length,'clip')+' · '+clock(arrangeTimeline(clips).total));
  if(clips.length){
   // ---- captions
-  const f=captionFacts(clips),flagged=flaggedCues(clips).filter(q=>!q.note);
+  // Where the sheet wants fewer captions, what was heard is kept as notes. That footage was listened to as well.
+  const policy=['where_needed','none'].includes(design?.captions?.policy)?design.captions.policy:null;
+  const notes=policy?(observations??[]).filter(o=>/^h-/.test(o.id)):[],said=new Set(notes.map(o=>o.source_id+'\n'+o.text));
+  const f=captionFacts(clips),todo=policy?clips.filter(c=>minus(unheard(c),listened[media(c.path)]??[]).some(([a,b])=>b-a>=120)).length:f.clips_with_sound-f.clips_listened;
+  // A caption chosen from the notes is what was heard.
+  if(notes.length)f.not_compared_with_audio-=clips.reduce((n,c)=>n+(unheard(c).length?c.cues.filter(q=>said.has(media(c.path)+'\n'+q.text)).length:0),0);
+  if(f.not_compared_with_audio<0)f.not_compared_with_audio=0;
+  const flagged=flaggedCues(clips).filter(q=>!q.note);
   const bare=f.speech_without_caption;
-  add('captions',!f.clips_with_sound||f.clips_listened===f.clips_with_sound&&!bare?'done':f.clips_listened||f.cues?'partial':'none',
-   (f.clips_with_sound?f.clips_listened+' of '+count(f.clips_with_sound,'clip')+' with sound listened to':'no clip has sound')+' · '+count(f.cues,'caption')+(bare?' · '+count(bare,'stretch','stretches')+' of speech without a caption':''));
-  if(f.clips_with_sound>f.clips_listened)offers.captions={why:'puts every spoken line up, doubtful ones marked',tool:'local_captions',arguments:{...base,revision},
+  const heardClips=f.clips_with_sound-todo;
+  add('captions',!f.clips_with_sound||!todo&&!bare?'done':heardClips||f.cues?'partial':'none',
+   (f.clips_with_sound?heardClips+' of '+count(f.clips_with_sound,'clip')+' with sound listened to':'no clip has sound')+' · '+count(f.cues,'caption')+(bare?' · '+count(bare,'stretch','stretches')+' of speech without a caption':'')+(notes.length?' · '+count(notes.length,'heard line')+' kept as notes':''));
+  if(todo)offers.captions={why:policy?'keeps what is said as notes to choose from; the sheet asks for '+(policy==='none'?'no captions':'captions only where needed')+', so nothing is put up':'puts every spoken line up, doubtful ones marked',tool:'local_captions',arguments:{...base,revision},
    then:'without the Mac tools: timeline_edit caption_pass with words from your own recogniser'};
   // ---- caption review
   const looked=f.needs_check-flagged.length;

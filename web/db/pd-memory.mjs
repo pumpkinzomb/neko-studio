@@ -530,7 +530,9 @@ export function createPdMemory(db,account){
     genres:async id=>(await db.query('SELECT genres FROM pd_reviews WHERE '+where,[account,id])).rows[0]?.genres??[],
     /**
      * Writes one line of the work ledger. Ids that this account cannot see are dropped. An edit without
-     * its own reason, role or memory carries those of the last brief the same client asked for.
+     * its own reason, role or memory carries those of the last brief asked for over the same connection. Several
+     * agents may share one: an edit that names its role goes by a brief for that role, or one that named none
+     * (pd), before it goes by somebody else's.
      * block, quoted: the memory text that went out with this reply, and the ids it quotes.
      */
     trace:(id,t)=>db.tx(async q=>{
@@ -541,7 +543,8 @@ export function createPdMemory(db,account){
       const news=(t.genres?.length||tone)&&(await q.query('SELECT genres,tone FROM pd_reviews WHERE '+where,[account,id])).rows[0];
       const genres=t.genres?.length&&!same(news?.genres,knownGenres(t.genres)),feel=tone&&tone!==news?.tone;
       if(genres||feel||!edit&&t.shown?.length||t.source==='pd'||t.used?.length||notes.used.length)await hold(q);
-      const {rows:[last]}=await q.query("SELECT shown,used,request,asked,role FROM pd_traces WHERE "+where+" AND client=$3 AND tool IN ('skills_resolve','project_read','timeline_read') AND at>now()-interval '6 hours' ORDER BY id DESC LIMIT 1",[account,id,client]);
+      const {rows:[last]}=await q.query("SELECT shown,used,request,asked,role FROM pd_traces WHERE "+where+" AND client=$3 AND mcp_grant=$4 AND tool IN ('skills_resolve','project_read','timeline_read') AND at>now()-interval '6 hours' ORDER BY ($5<>'' AND role NOT IN ($5,'pd')),id DESC LIMIT 1",
+        [account,id,client,line(t.grant,80),notes.role??'']);
       const carried=edit&&t.source!=='pd'&&last,asked=line(t.request||(carried?last.asked||last.request:''),1000);
       const {rows:mine}=await q.query('SELECT l.id FROM pd_lessons l JOIN pd_reviews s USING(account_id,project_id) WHERE '+visible+' AND l.id=ANY($3::uuid[])',[account,id,uuids([...t.shown??[],...t.used??[],...notes.used])]);
       const seen=new Set(mine.map(r=>r.id)),shown=uuids(t.shown).filter(x=>seen.has(x)),used=uuids([...t.used??[],...notes.used]).filter(x=>seen.has(x));

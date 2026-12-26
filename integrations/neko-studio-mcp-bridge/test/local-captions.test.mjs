@@ -32,7 +32,7 @@ it('listens only to what nobody has heard, in calls that fit, and saves once',as
  const heard=[{clip_id:'new',from_ms:10_000,to_ms:22_000,words:[],speech:[]}];
  const saved=await captionCut({project_id:'p',revision:3},{call,find,execute:pass(heard)});
  assert.equal(saved.status,'saved');
- assert.deepEqual(calls.filter(c=>c.tool==='timeline_edit').map(c=>c.args),[{project_id:'p',revision:3,operation:'caption_pass',heard}]);
+ assert.deepEqual(calls.filter(c=>c.tool==='timeline_edit').map(c=>c.args),[{project_id:'p',revision:3,operation:'caption_pass',heard:[{...heard[0],source_id:A}]}]);
  assert.ok(!JSON.stringify([working,saved,calls]).includes('/private/'));
  assert.equal((await captionCut({project_id:'p',revision:3,clip_ids:['done']},{call,find,execute:async()=>assert.fail()})).status,'unchanged');
  assert.deepEqual(unheardRanges(clip('x',0,{heard:{from:50,to:5950,speech:[]}})),[]);
@@ -44,7 +44,18 @@ it('goes on in smaller windows after a call that took too long, and only then ca
  await captionCut({project_id:'busy',revision:3},{call,find,execute:async(c,a,input)=>{size=JSON.parse(input).window_ms;return pass([])()}});
  assert.equal(size,8000);
  await assert.rejects(captionCut({project_id:'busy',revision:3},{call,find,execute:killed}),e=>explain(e).category==='timeout');
- await assert.rejects(captionCut({project_id:'busy',revision:2},{call,find}),e=>/at revision 3/.test(explain(e).detail));
+ await assert.rejects(captionCut({project_id:'busy',revision:4},{call,find}),e=>/at revision 3/.test(explain(e).detail));
+});
+it('goes on while somebody edits, and tells Studio which cut it was asked to listen to',async()=>{
+ // Asked at r1; meanwhile c2 went out of the cut, c1 starts later and c3 is new.
+ const {call,calls}=studio([clip('c1',2000),clip('c3',50_000)]),args={project_id:'p',revision:1,clip_ids:['c1','c2']};
+ let spec;
+ const heard=[{clip_id:'c1',from_ms:2000,to_ms:8000,words:[],speech:[]}];
+ const saved=await captionCut(args,{call,find,execute:async(c,a,input)=>{spec=JSON.parse(input);return pass(heard)()}});
+ assert.deepEqual(spec.sources[0].ranges,[{clip_id:'c1',from_ms:2000,to_ms:8000}]);
+ assert.deepEqual(calls.at(-1).args,{project_id:'p',revision:1,operation:'caption_pass',clip_ids:['c1','c2'],heard:[{...heard[0],source_id:A}]});
+ assert.equal(saved.status,'saved');
+ await assert.rejects(captionCut({...args,revision:3},{call,find}),e=>/c2 is not in this revision/.test(explain(e).detail));
 });
 it('comes back for pictures nobody could read, and for nothing else',async()=>{
  const cue=(startMs,endMs)=>({text:'x',startMs,endMs}),heard={from:0,to:6000,speech:[[0,900]],screen:'unread'};
@@ -62,7 +73,7 @@ it('comes back for pictures nobody could read, and for nothing else',async()=>{
  assert.equal(none.status,'unchanged');assert.match(none.screen_text_note,/calle?d again/);assert.equal(said().length,0);
  const found={...entry,screen_text:[]};
  assert.equal((await go(see('read',[found]))).status,'saved');
- assert.deepEqual(said()[0].args.heard,[found]);
+ assert.deepEqual(said()[0].args.heard,[{...found,source_id:A}]);
  assert.equal(unreadPictures(clip('x',0,{heard:{from:0,to:6000,speech:[]}})),null);
 });
 it('listens to the marked captions again and hands back the edit that settles them',async()=>{

@@ -86,6 +86,8 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 
 - 맥에서는 `local_captions`가 아직 듣지 않은 클립을 짧은 창으로 나눠 듣고 새 버전 하나로 저장한다([`captionCut`](../integrations/neko-studio-mcp-bridge/local-captions.mjs)). `status: working`이면 같은 인자로 다시 부른다. 끝난 창은 컷 전체가 끝날 때까지 이 PC에 남아 이어서 진행된다. 화면 속 글씨를 이번에 못 읽으면 자막은 저장하고 클립에 `heard.screen: unread`를 남긴다. 다음 호출은 그 화면만 다시 읽는다.
 - 다른 인식기를 쓰면 단어와 시각을 `timeline_edit`의 `caption_pass`로 보낸다. 저장 규칙은 같다([`applyCaptionPass`](../web/caption-pass.mjs)). 이미 있는 자막의 문장은 바꾸지 않는다.
+- 듣는 동안 편집이 계속돼도 된다. `caption_pass`만은 들은 시점의 이전 버전 번호를 받고, 지금 컷에서 그 원본 구간을 보여 주는 클립에 줄을 놓는다([`onFootage`](../web/caption-pass.mjs)). 이미 들은 구간, 지운 자막, `quiet`로 표시하거나 음소거한 곳에는 올리지 않고, 컷에서 빠진 구간은 `not_in_cut`으로 알린다.
+- 아이디어 시트의 `captions.policy`가 `where_needed`나 `none`이면 들은 줄을 자막으로 올리지 않고 소스 노트로 남긴다([`keepHeard`](../web/heard-notes.mjs)). `source_read`(`channel=speech`)로 읽고, 고른 줄은 `caption_pass`의 `note_ids`로 한 번에 올린다. 시트가 없거나 `every_line`이면 모든 줄이 올라간다.
 - 자신 없는 자막에는 이유가 붙는다([`CHECK_REASONS`](../web/caption-state.mjs)). 표시는 읽기, 가져오기, 내보내기(WebVTT), 렌더 기록까지 따라가고 화면에는 나오지 않는다. 문장을 고치거나 편집기에서 **이대로 쓰기**를 누르면 사라진다. SRT에는 표시를 담을 곳이 없어, 문장과 시각이 그대로인 자막만 표시를 유지하고 사라진 수를 `marks`로 알린다. 이유가 없다고 맞는 자막이라는 뜻은 아니다. 또렷하게 잘못 들은 말은 표시되지 않는다.
 - 표시된 자막만 다시 듣기: `local_screening`의 `mode=dialogue`, `flagged=true`. 목록은 `timeline_read`의 `captions=needs_check`.
 - 일부러 비운 구간은 클립의 `quiet`에 적는다. 정적 검사는 말소리가 있는데 자막도 표시도 없는 구간만 알린다.

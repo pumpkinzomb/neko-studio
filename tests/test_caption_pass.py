@@ -74,6 +74,21 @@ class CaptionPass(unittest.TestCase):
         done = self.listen(model, window_ms=8000, seconds=150)
         self.assertEqual([h['to_ms']-h['from_ms'] for h in done['heard']], [24_000, 8000, 8000, 8000, 2000])
 
+    def test_moving_an_in_point_asks_only_for_the_first_window_again(self):
+        source = self.request['sources'][0]
+        with patch.object(c, 'length_of', return_value=200_000), patch.object(c, 'listen', side_effect=lambda *a: {'words': [], 'speech': [], 'languages': []}) as listen:
+            def again(start, end):
+                before = listen.call_count
+                got = c.listen_all({**self.request, 'sources': [{**source, 'ranges': [{'clip_id': 'a', 'from_ms': start, 'to_ms': end}]}]}, model=object)
+                spans = [(h['from_ms'], h['to_ms']) for h in got['heard']]
+                self.assertEqual((spans[0][0], spans[-1][1]), (start, end))
+                self.assertTrue(all(x[1] == y[0] for x, y in zip(spans, spans[1:])))
+                return listen.call_count-before
+            self.assertEqual([again(10_000, 130_000), again(10_000, 130_000), again(10_800, 130_000), again(10_000, 125_000), again(9000, 131_000)], [6, 0, 1, 1, 2])
+        # A clip that fits one window stays one, wherever it lies, and no window is a scrap.
+        self.assertEqual(c.windows(20_000, 40_000), [(20_000, 40_000)])
+        self.assertEqual(c.windows(23_000, 97_000), [(23_000, 48_000), (48_000, 72_000), (72_000, 97_000)])
+
     def test_a_voice_without_words_is_asked_again_and_marked(self):
         model = Model()
         spans = [(1000, 3000), (12_000, 13_000)]

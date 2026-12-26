@@ -511,7 +511,7 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
   let able={};
   function learn(tools){
     const has=(name,field)=>{const t=tools.find(t=>t.name===name);return t?!!t.inputSchema?.properties?.[field]:undefined};
-    for(const [k,v] of Object.entries({blind:has('timeline_read','blind_source'),captions:has('timeline_edit','heard')}))if(v!==undefined)able[k]=v;
+    for(const [k,v] of Object.entries({blind:has('timeline_read','blind_source'),captions:has('timeline_edit','note_ids')}))if(v!==undefined)able[k]=v;
   }
   async function abilities(creds){
     // What is missing may arrive with the next update; what is there stays.

@@ -46,7 +46,8 @@ import {ACTION_FIELDS,LINK_REASONS,OPTIONAL_FIELDS,clipDifferences,compareIntent
 import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, SHAPES, TEXT_MIN, timelineIssues} from './timeline.mjs';
 import {cardOf,deviceCounts,deviceLines,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
-import {applyCaptionPass,HEARD} from './caption-pass.mjs';
+import {applyCaptionPass,HEARD,heardIssue,onFootage,takenOff} from './caption-pass.mjs';
+import {chosenLines,keepHeard} from './heard-notes.mjs';
 import {captionFacts,CHECK_REASONS,flaggedCues,shortCues} from './caption-state.mjs';
 import {compareCuts,cutLabel,cutsOf,cutSummary,freeLabel,MAX_CUTS} from './cut-alternatives.mjs';
 import {cutData as dataOf,putAside,putAway,switched,turned} from './open-version.mjs';
@@ -158,13 +159,13 @@ const OPERATIONS = ['caption_direct','caption_pass','silence','title', 'caption'
 // Operations that act on clip_id or a list of clip_ids.
 const TARGETED = new Set(['zoom', 'grade', 'clip_audio']);
 // What each timeline_edit operation reads. Other arguments are ignored.
-const NEEDS = {caption_direct:['lines'], caption_pass:['heard'], silence:['clip_id'], title: ['text'], caption: ['clip_id', 'cue_index', 'text'], focus: ['clip_id', 'focus_x'], subtitles: ['clip_id', 'subtitles'],
+const NEEDS = {caption_direct:['lines'], caption_pass:[], silence:['clip_id'], title: ['text'], caption: ['clip_id', 'cue_index', 'text'], focus: ['clip_id', 'focus_x'], subtitles: ['clip_id', 'subtitles'],
   speed: ['clip_id', 'rate'], layer_speed: ['layer_index', 'rate'], mask: ['layer_index', 'mask'], keyframes: ['layer_index', 'keys'],
   clip_add: ['clip'], clip_remove: ['clip_id'], clip_move: ['clip_id', 'index'], clip_split: ['clip_id', 'at_ms'], clip_trim: ['clip_id'],
   zoom: ['zoom'], grade: ['grade'], clip_audio: [], fade: ['fade_out_ms'], marker_add: ['at_ms'], marker_remove: ['marker_id'],
   track_add: ['track_type'], track_remove: ['track_id'], layer_add: ['layer'], layer_remove: ['layer_index'], device: ['device'], device_remove: ['device_id']};
 // At least one of these per operation.
-const ONE_OF = {clip_trim: ['start_ms', 'duration_ms'], clip_audio: ['muted', 'gain']};
+const ONE_OF = {caption_pass: ['heard', 'note_ids'], clip_trim: ['start_ms', 'duration_ms'], clip_audio: ['muted', 'gain']};
 // The title probe the Studio export review uses for an intro title.
 const TITLE_PROBE = {roi: [0.08, 0.08, 0.84, 0.2], until: 2.5, sample: 0.4};
 const MEDIA_TTL_S = 600;
@@ -307,7 +308,8 @@ const DEFINITIONS = [
     inputSchema: schema({...projectArg, name: {type: 'string', pattern: '^cut-[\\w-]{1,80}\\.mp4$', maxLength: 90}, cursor:schema({frame:{type:'integer',minimum:1,maximum:2147483647},stamp:{type:'string',maxLength:90}},['frame','stamp']), check_title: {type: 'boolean'}}, ['project_id', 'name'])},
   {name: 'timeline_edit', title: 'Edit timeline', hints: WRITE,
     description: 'Use operation workflow with the same edit_plan and plan_id from timeline_read for one atomic revision. Apply one edit at the exact saved revision and save it as a new revision (versioned; timeline_restore undoes it). Operations and their arguments: ' +
-      'caption_pass: heard[] = what was said in the footage, per clip on source ms (local_captions fills it on the creator\'s Mac; any recogniser will do). Puts every line up, existing captions keep their words, and marks doubtful ones with the reason. ' +
+      'caption_pass: heard[] = what was said in the footage on source ms (local_captions fills it on the creator\'s Mac; any recogniser will do). Puts every line up, existing captions keep their words, and marks doubtful ones with the reason. It is about the footage, so revision may be an earlier one, the cut you listened to: lines land where the current cut shows that footage, and lines deleted or marked silent since stay out. ' +
+      'When the idea sheet asks for captions only where needed, or none, it keeps the lines as notes instead and puts nothing up; note_ids[] (source_read channel=speech) then puts the chosen ones up at the current revision. clip_ids limits either to those clips. ' +
       'silence: clip_id with optional start_ms, duration_ms (clip-relative) and note marks a stretch as meant to have no caption; quiet=false takes the mark off. ' +
       'caption_direct: lines[] in one revision, dry_run=true to validate before saving. Each line has clip_id and original cue_index (0-based); omit index to ADD with text/start_ms/end_ms relative to clip. ' +
       'Patch only needed fields. check marks or (null) clears a caption that still needs a look. profile (dialogue/question/aside/beat/note/reading/lyric) resets placement and base styling. Optional placement or normalized point, style (size per 1000 frame width), spans [{from,to,ink,scale}] replace highlights (Unicode code points, end exclusive, scale percent, [] clears): ink on the few words that carry the point is often enough. A newline in text breaks the line there; words are never split. Read full after changes. ' +
@@ -325,7 +327,7 @@ const DEFINITIONS = [
       'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, ...cutArg, revision: {type: 'integer', minimum: 1},
-      heard: HEARD, quiet: {type: 'boolean'}, note: {type: 'string', maxLength: 200},
+      heard: HEARD, note_ids: {type: 'array', items: {type: 'string', pattern: 'h-[0-9a-f]{12}', maxLength: 14}, minItems: 1, maxItems: 500, description: 'For caption_pass: heard lines kept as notes, to put up as captions.'}, quiet: {type: 'boolean'}, note: {type: 'string', maxLength: 200},
       confirmed: {type: 'boolean', description: 'Deprecated and ignored. Approval is handled by the MCP client.'},
       lines:{type:'array',items:directedLine,minItems:1,maxItems:100},dry_run:{type:'boolean'},
       edit_plan:editPlan, plan_id:{type:'string',pattern:'[a-f0-9]{64}'},
@@ -771,7 +773,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const last=all.find(l=>l.how===how);
         for(const l of last?all.filter(x=>x.how===how&&x.revision===last.revision):[])looks.push({...l,data:l.revision===cut.revision?cut.data:(await quiet(()=>timeline(db=>db.readRevision(id,l.revision))))?.data});
       }
-      const result=workState({project_id:id,...(kept?{cut_id:kept.id}:{}),...cut,book,doc:review?.doc,production,design:design?.data?.design??design?.data,design_revision:design?.revision,small,messages,rejected:(ledger??[]).flatMap(t=>t.rejected??[]),
+      const result=workState({project_id:id,...(kept?{cut_id:kept.id}:{}),...cut,book,doc:review?.doc,production,design:design?.data?.design??design?.data,design_revision:design?.revision,small,messages,listened:notes?.data?.heard,rejected:(ledger??[]).flatMap(t=>t.rejected??[]),
         observations:notes?.data?notes.data.items??[]:undefined,linked,cover:kept?undefined:cover,looks:looks.sort((a,b)=>b.revision-a.revision),exports:files,jobs:found,before:past?.before,media});
       return {work_state:{...result.state,...(offers?{offers:result.offers}:{})}};
     }catch{return {}}
@@ -1454,7 +1456,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     async timeline_edit(args, ctx, {sessionId: id}) {
       if(args.lines!==undefined&&args.operation!=='caption_direct'||args.dry_run!==undefined&&!['caption_direct','caption_pass','device'].includes(args.operation))
         return {status:'invalid',reason:'lines and dry_run require caption_direct'};
-      if(args.heard!==undefined&&args.operation!=='caption_pass')return {status:'invalid',reason:'heard belongs to operation caption_pass'};
+      for(const key of ['heard','note_ids'])if(args[key]!==undefined&&args.operation!=='caption_pass')return {status:'invalid',reason:key+' belongs to operation caption_pass'};
       if(args.operation==='workflow')return onCut(id,args,async (db,cut)=>{
         const {revision,data}=await db.read(id);
         if(!revision)return {status:'not_shared',revision:0};
@@ -1465,6 +1467,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if (TARGETED.has(args.operation) && args.clip_id === undefined && args.clip_ids === undefined) missing.push('clip_id or clip_ids');
       if (ONE_OF[args.operation]?.every((key) => args[key] === undefined)) missing.push(ONE_OF[args.operation].join(' or '));
       if (missing.length) return {status: 'invalid', reason: args.operation + ' needs ' + missing.join(', ')};
+      if(args.operation==='caption_pass')return captionPass(id,args);
       return onCut(id,args,async (db,cut) => {
         const {revision, data} = await db.read(id);
         if (!revision) return {status: 'not_shared', revision: 0};
@@ -1476,14 +1479,6 @@ export function createProjectTools({home, stores = createLocalStores(home), read
             if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
             if(args.dry_run)return {status:'valid',dry_run:true,revision,lines:args.lines.length,captionAudit:captionAudit(next)};
             if(JSON.stringify(data)===JSON.stringify(next))return {status:'unchanged',revision};
-          }else if(args.operation==='caption_pass'){
-            const pass=applyCaptionPass(data,args.heard);
-            if(pass.reason)return {status:'invalid',reason:pass.reason};
-            next=checkTimeline(pass.next);
-            if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
-            extra={caption_pass:pass.report};
-            if(args.dry_run)return {status:'valid',dry_run:true,revision,...extra};
-            if(isDeepStrictEqual(next,data))return {status:'unchanged',revision,...extra};
           }else if(args.operation==='device'||args.operation==='device_remove'){
             const device_id=args.device_id,adding=args.operation==='device',sources=adding?await sourceResolver(id,data):undefined;
             const {next:changed,kind=args.device?.kind,...made}=adding?placeDevice(data,args.device,{file:v=>withPath(v,sources,args.device.sound?'sound':'from').path}):removeDevice(data,device_id);
@@ -1659,6 +1654,83 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       }
       return {name,createdAt,linkable:!issue,...(cut_id?{cut_id}:{}),...(origin?.captions?{captions:origin.captions}:{}),...(issue?{issue}:{}),...(origin?{hash:origin.hash,output:origin.output}:{}),...(issue?{}:{edit:origin.edit})};
     }));
+  }
+  /**
+   * What was heard, onto the cut as it is now. Listening takes minutes and the edit goes on meanwhile, so this one
+   * operation takes an earlier revision, and is worked out again when somebody saves in between.
+   */
+  async function captionPass(id,args){
+    if(args.heard&&args.note_ids)return {status:'invalid',reason:'Send heard, or note_ids of lines that were kept; not both'};
+    const issue=heardIssue(args.heard??[]);
+    if(issue)return {status:'invalid',reason:issue};
+    for(let tries=0;;tries++){
+      const result=await onCut(id,args,(db,cut)=>passOnce(id,args,db,cut));
+      if(result.status!=='conflict'||args.note_ids||result.reason||args.revision>result.revision||tries>4)return result;
+    }
+  }
+  async function passOnce(id,args,db,cut){
+    const {revision,data}=await db.read(id),media=mediaOf(id);
+    if(!revision)return {status:'not_shared',revision:0};
+    // Which lines a viewer reads is a decision about this version; what was said in the footage is not.
+    if(args.note_ids?args.revision!==revision:args.revision>revision)return {status:'conflict',revision};
+    const stale=args.revision<revision,base=stale?(await db.readRevision(id,args.revision))?.data:data;
+    const only=c=>!args.clip_ids||args.clip_ids.includes(c.id)||stale&&!!base&&!base.clips.some(x=>x.id===c.id);
+    const fit=(entries,more)=>onFootage(data.clips,entries,{media,only,...more});
+    let pass,extra={},note;
+    if(args.note_ids){
+      const {entries,unknown}=chosenLines((await stores.edits('source').read(id)).data?.items,args.note_ids);
+      if(unknown)return {status:'invalid',reason:'note_ids: '+unknown.slice(0,5).join(', ')+' is not a heard line. source_read channel=speech lists them.'};
+      const {placed}=fit(entries,{chosen:true}),up=new Set(placed.map(p=>p.note_id)),out=entries.filter(e=>!up.has(e.note_id));
+      pass=applyCaptionPass(data,placed,{chosen:true});
+      extra={chosen:entries.length,...(out.length?{not_placed:out.slice(0,30).map(e=>({note_id:e.note_id,text:e.words[0].text}))}:{})};
+      if(out.length)note=out.length+' of '+entries.length+' chosen lines did not go up: this cut does not show their footage, or the clip is muted.';
+    }else{
+      const policy=args.blind_source||cut?.blind?undefined:await captionPolicy(id),was=new Map(base?.clips.map(c=>[c.id,c]));
+      const entries=[];
+      for(const [i,h] of args.heard.entries()){
+        if(h.source_id||!stale&&!policy){entries.push(h);continue}
+        if(!base)return {status:'conflict',revision,reason:'heard['+i+'] names no source_id, and revision '+args.revision+' of this cut can no longer be read. Send source_id, or the current revision.'};
+        if(!was.has(h.clip_id))return {status:'invalid',reason:'heard['+i+'].clip_id '+h.clip_id+' is not in revision '+args.revision};
+        entries.push({...h,source_id:media(was.get(h.clip_id).path)});
+      }
+      const wanted=[...new Set(entries.flatMap(h=>h.source_id??[]))],known=wanted.length?await knownMedia(id,wanted):new Set();
+      // Footage that left the cut since is no stranger.
+      for(const c of base?.clips??[])known.add(media(c.path));
+      const strange=wanted.filter(k=>!known.has(k)),usable=entries.filter(h=>!h.source_id||known.has(h.source_id));
+      if(!usable.length)return {status:'invalid',reason:'source_id '+strange[0]+' is not media of this project (media_list)'};
+      if(strange.length)extra.unknown_source=strange.slice(0,20);
+      if(policy)return keepNotes(id,usable,{policy,revision,extra,dry:args.dry_run});
+      const byFootage=usable.filter(h=>h.source_id),{placed,not_in_cut,muted}=fit(byFootage);
+      pass=applyCaptionPass(data,[...usable.filter(h=>!h.source_id),...placed],stale&&base?{gone:takenOff(base,media)}:{});
+      if(pass.report&&muted.length)pass.report.muted=[...new Set([...pass.report.muted??[],...muted])].slice(0,50);
+      if(stale)extra.listened_at=args.revision;
+      if(not_in_cut.length)extra.not_in_cut=not_in_cut.slice(0,30);
+      if(stale)note='The cut went from r'+args.revision+' to r'+revision+' meanwhile. What was heard was placed by its footage, only where nobody had listened yet.';
+    }
+    if(pass.reason)return {status:'invalid',reason:pass.reason};
+    let next;
+    try{next=checkTimeline(pass.next)}catch(error){return {status:'invalid',reason:error.message}}
+    if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)return {status:'invalid',reason:'Timeline too large'};
+    const told={...(note?{note}:{}),caption_pass:{...extra,...pass.report}};
+    if(args.dry_run)return {status:'valid',dry_run:true,revision,...told};
+    if(isDeepStrictEqual(next,data))return {status:'unchanged',revision,...told,...(stale?{note:'The cut went from r'+args.revision+' to r'+revision+' meanwhile. Nothing of what was heard is new to it.'}:{})};
+    return save(db,id,revision,next,{operation:'caption_pass',...told},cut);
+  }
+  /** What the idea sheet says about captions when that is less than every line, else undefined. */
+  async function captionPolicy(id){
+    const {data}=await stores.edits('design').read(id),policy=(data?.design??data)?.captions?.policy;
+    return ['where_needed','none'].includes(policy)?policy:undefined;
+  }
+  async function keepNotes(id,heard,{policy,revision,extra,dry}){
+    const kept=await keepHeard(stores.edits('source'),id,heard,{dry});
+    if(kept.status==='invalid')return kept;
+    const n=kept.lines.length,why='because the sheet says '+(policy==='none'?'no captions':'only where needed');
+    const read={tool:'source_read',arguments:{project_id:id,kind:'observation',channel:'speech'}};
+    return {status:kept.status,...(dry?{dry_run:true}:{}),revision,
+      note:kept.status==='unchanged'?'This footage was already listened to, and its lines are kept as heard notes '+why+'. Nothing was put up.':
+        (dry?'Would be kept':'Kept')+' as heard notes '+why+'; nothing was put up and the cut is unchanged. To show some of them, send their ids: timeline_edit caption_pass note_ids.',
+      caption_pass:{...extra,kept_as:'heard_notes',policy,lines_kept:n,unsure:kept.lines.filter(l=>l.check).length,...(kept.revision?{notes_revision:kept.revision}:{}),
+        lines:kept.lines.slice(0,40).map(({id:note_id,source_id,start_ms,end_ms,text,check})=>({note_id,source_id,start_ms,end_ms,text,...(check?{check}:{})})),...(n>40?{more:n-40}:{}),read}};
   }
   /** Links a server export through the same screening path an MCP client uses. The file decides, not the caller. */
   async function attachExport(ctx,id,args,{revision,data}){

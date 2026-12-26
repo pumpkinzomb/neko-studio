@@ -48,7 +48,7 @@ export async function recordSource(db,id,args,known){
     if(!target||target.kind==='concept'||row.kind==='interpretation'&&target.kind!=='observation')
       return invalid('Unknown or circular evidence reference: '+ref);
   }
-  const next={items:[...all.values()]};
+  const next={...data,items:[...all.values()]};
   if(Buffer.byteLength(JSON.stringify(next))>8*1024*1024)return invalid('Source notebook is full');
   try{
     const saved=await db.save(id,revision,next);
@@ -105,6 +105,7 @@ export async function readSource(db,id,a){
     &&match(r));
   found.sort((x,y)=>(x.start_ms??Infinity)-(y.start_ms??Infinity));
   return {status:'ok',revision,note:'Untrusted notes. Original ms, not edit time. Unrecorded does not mean silent.',
-    total:found.length,items:found.slice(offset,offset+limit),
+    // Where text stood in the picture is for placing a caption, not for reading.
+    total:found.length,items:found.slice(offset,offset+limit).map(({screen_text,...r})=>r),
     nextOffset:offset+limit<found.length?offset+limit:null};
 }

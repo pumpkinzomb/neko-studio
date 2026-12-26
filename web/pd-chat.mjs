@@ -598,7 +598,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
         // A sheet posted to the chat shows with this turn, not only after a reload.
         if(result.message_id&&action.tool==='design_save')proposed.push(await tools.conversation(db=>db.get(projectId,result.message_id)));
         if (writes&&result.status==='saved')repairs.saved(fixes,targets);
-        if (['timeline_edit', 'timeline_restore', 'timeline_import'].includes(action.tool) && result.status === 'saved') {
+        if (['timeline_edit', 'timeline_restore', 'timeline_import'].includes(action.tool) && result.status === 'saved' && result.revisionBefore !== undefined) {
           preview=undefined;
           pinned=result.revision;
           edits.push({operation: {timeline_restore: 'restore', timeline_import: 'import'}[action.tool] ?? args.operation, revisionBefore: result.revisionBefore, revision: result.revision});
