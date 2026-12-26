@@ -33,7 +33,6 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {currentAccount} from './accountStorage';
 import {createProductionProject, deleteSession, getAgentConfig, getArtifacts, getProductionProject, getSessions, updateProductionProject, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ProductionProgress} from './ProductionProgress';
 import {usePlanningBrief} from './PlanningBrief';
@@ -442,14 +441,14 @@ export default function App() {
     catch (error) { setLoadError(String(error)); }
   }
 
-  async function confirmDelete(forget: boolean) {
+  async function confirmDelete() {
     if (!pendingDelete || deleting) return;
     const sessionId = pendingDelete.sessionId;
     const deletingSelected = sessionId === selectedSessionId;
     setDeleting(true);
     setLoadError('');
     try {
-      const state = await deleteSession(sessionId, forget);
+      const state = await deleteSession(sessionId);
       setSessions(state.sessions);
       setPendingDelete(undefined);
       if (deletingSelected) {
@@ -769,7 +768,7 @@ export default function App() {
         session={pendingDelete}
         deleting={deleting}
         onCancel={() => !deleting && setPendingDelete(undefined)}
-        onConfirm={(forget) => void confirmDelete(forget)}
+        onConfirm={() => void confirmDelete()}
       />
       <NewProjectDialog
         open={newProjectOpen}
@@ -1115,11 +1114,9 @@ function DeleteProjectDialog({session, deleting, onCancel, onConfirm}: {
   session?: SessionSummary;
   deleting: boolean;
   onCancel: () => void;
-  onConfirm: (forget: boolean) => void;
+  onConfirm: () => void;
 }) {
   const {t} = useI18n();
-  const [forget, setForget] = useState(false);
-  useEffect(() => setForget(false), [session]);
   useEffect(() => {
     if (!session) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1137,11 +1134,10 @@ function DeleteProjectDialog({session, deleting, onCancel, onConfirm}: {
         <div className="dialog-copy">
           <h2 id="delete-project-title">{t('dialog.delete.title')}</h2>
           <p>{withName(t('dialog.delete.body'), <strong>{sessionTitle(session, t)}</strong>)}</p>
-          {!!currentAccount() && <label><input type="checkbox" checked={forget} disabled={deleting} onChange={(event) => setForget(event.target.checked)} /> {t('dialog.delete.forget')}</label>}
         </div>
         <div className="dialog-actions">
           <button onClick={onCancel} disabled={deleting} autoFocus>{t('common.cancel')}</button>
-          <button className="danger" onClick={() => onConfirm(forget)} disabled={deleting}>{t(deleting ? 'common.deleting' : 'common.delete')}</button>
+          <button className="danger" onClick={() => onConfirm()} disabled={deleting}>{t(deleting ? 'common.deleting' : 'common.delete')}</button>
         </div>
       </section>
     </div>

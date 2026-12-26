@@ -80,7 +80,8 @@ export function ruleGenres(rule){
  const tags=[...String(rule??'').matchAll(/\[genre:([a-z-]+)\]/gi)].map(m=>m[1].toLowerCase());
  return tags.includes('all')?[]:tags.length?[...new Set(tags)]:detect(rule??'');
 }
-export const inGenre=(l,modes)=>{const scope=l.genres??ruleGenres(l.rule);return !scope.length||scope.some(k=>modes.includes(k))};
+/** Kinds of video only. A tone orders what is offered and never leaves anything out. */
+export const inGenre=(l,modes)=>{const scope=(l.genres??ruleGenres(l.rule)).filter(g=>g!=='tension');return !scope.length||scope.some(k=>modes.includes(k))};
 /** job: genres already known for this project, so a short follow-up keeps them. */
 export function relevantLessons(lessons,plan,job=[]){
  return lessons.filter(l=>inGenre(l,[...plan.modes,...job]));

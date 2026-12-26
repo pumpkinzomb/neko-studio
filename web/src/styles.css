@@ -729,6 +729,12 @@ html[data-theme='dark'] .creation-mode {
   margin: 0 0 12px;
 }
 
+/* Korean words stay whole, as on the public pages. A long word or link still breaks. */
+html[lang='ko'] :is(.message-body, .activity-row) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .message-body p:last-child {
   margin-bottom: 0;
 }

@@ -149,12 +149,13 @@ database('forms memory from retested fixes without a sign-off or an approval',as
   expect(before.map(l=>[l.state,l.rule]).sort()).toEqual([['formed',held],['formed',slower]].sort());
   // What the reviewer wrote stays in the review record.
   expect(JSON.stringify(before)).not.toMatch(/early cut|reaction|private line/);
-  expect((await m.recall('p1','컷 속도를 느리게'))[0]).toMatchObject({rule:slower,from:['render_proof'],strength:'strong'});
-  // Signing off is one more signal, for the same items.
+  expect((await m.recall('p1','컷 속도를 느리게'))[0]).toMatchObject({rule:slower,from:['render_proof'],seen:{for:0,against:0,note:expect.any(String)}});
+  // Signing off is what the creator does. Until then it is a record of what an agent fixed.
   await m.change('p1',{type:'sync',revision:2,book:JSON.parse(JSON.stringify(advance(both,{type:'finish',note:'ok'})))});
   const after=await formed();
   expect(after.map(l=>l.id).sort()).toEqual(before.map(l=>l.id).sort());
-  expect(after[0].strength).toBeGreaterThan(before[0].strength);
+  expect(before.map(l=>l.strength)).toEqual([0,0]);
+  expect(after.map(l=>l.strength)).toEqual([expect.closeTo(1/7,2),expect.closeTo(1/7,2)]); // One sign-off, two things: a third each.
 });
 database('lets render checks decide how strong a fix is, never whether it may be saved',async(pg,stores)=>{
   const m=stores.pdMemory(),checks=await evidenceFor(stores,'p1',4);
@@ -176,11 +177,9 @@ database('lets render checks decide how strong a fix is, never whether it may be
   }
   await checks(b,c);
   expect(await proof()).toBe(true);
-  // Proof can be lost again, and the item gets weaker with it.
-  const strong=(await m.read('p1')).lessons[0].strength;
+  // Proof can be lost again.
   await checks(b,c,{...c,verdict:'fail'});
   expect(await proof()).toBe(false);
-  expect((await m.read('p1')).lessons[0].strength).toBeLessThan(strong);
   // A client-made digest, a revision that was never stored or an invented baseline proves nothing.
   const forge=async(project,change)=>{
    const forged=structuredClone(adopted);change(forged);
@@ -233,9 +232,10 @@ it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections a
   const change=async a=>r=await m.change('p1',{...a,revision:r.revision});
   expect(r.lessons[0].evidence).toMatchObject({oldAt:1,at:2,before:3,after:5});
   expect(await m.recall('p1','captions on screen')).toHaveLength(1);
-  expect(await m.recall('p2','captions on screen')).toEqual([]);
+  // What formed by itself can be seen from other projects, with what is behind it. A limit the creator sets holds.
+  expect(await m.recall('p2','captions on screen')).toMatchObject([{source:'p1',seen:{for:1,against:0}}]);
   expect((await change({type:'sync',book})).revision).toBe(1);
-  await expect(m.change('p1',{revision:0,type:'forget'})).rejects.toMatchObject({statusCode:409});
+  await expect(m.change('p1',{revision:0,type:'settings',channel:'',paused:false})).rejects.toMatchObject({statusCode:409});
   const approve=scope=>change({type:'approve',rule:'자막 강조 '+scope,scope,id:r.lessons.find(x=>!x.valid_to).id});
   await approve('project');
   expect(await m.recall('p1','자막')).toHaveLength(1);
@@ -289,8 +289,6 @@ it.skipIf(!testDatabaseUrl)('isolates accounts and projects, takes corrections a
   expect((await pg.db.query('SELECT * FROM pd_vectors')).rows).toEqual([]);
   await change({type:'settings',channel:'show',paused:true});
   expect(await recall()).toEqual([]);
-  await change({type:'forget'});
-  expect(await m.read('p1')).toMatchObject({book:null,lessons:[],paused:true});
   await m.clear('p1');
   expect((await m.read('p1')).revision).toBe(0);
  }finally{await pg.drop()}

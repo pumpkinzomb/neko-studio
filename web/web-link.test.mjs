@@ -84,13 +84,14 @@ pg('goes from a saved cut to a proven memory without any MCP client or approval'
   expect(weak).toMatchObject({state:'formed',rule:closer,sources:[{kind:'pair',proof:false}]});
   s.state.verdict='unverified';
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
-  expect((await formed())[0].strength).toBe(weak.strength);
+  expect((await formed())[0].sources[0].proof).toBe(false);
   s.state.verdict='matched';
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
   expect((await readLinks('p1')).renders.at(-1)).toMatchObject({verdict:'pass',identity:'attached_print',revision:2});
   const [strong]=await formed();
   expect(strong).toMatchObject({id:weak.id,evidence:{proof:'render_check'}});
-  expect(strong.strength).toBeGreaterThan(weak.strength+.2);
+  // A check says how sure the before and after is. Whether the creator wants it is a matter of what they do.
+  expect([weak.strength,strong.strength]).toEqual([0,0]);
  }finally{await s.done()}
 },20000);
 
@@ -164,7 +165,7 @@ pg('keeps findings of an unlinked render open and learns only from an edit made 
   expect(await checkRender('p1','cut-two.mp4',2)).toBe('');
   await s.sync(act(book,{type:'finish',note:'ok'}));
   await s.stores.pdMemory().consolidate('p1');
-  expect((await s.memory()).lessons).toMatchObject([{rule:closer,strength:expect.closeTo(.636,2)}]);
+  expect((await s.memory()).lessons).toMatchObject([{rule:closer,strength:expect.closeTo(1/5,2)}]); // one fix behind the sign-off, and a share for what nobody measured
  }finally{await s.done()}
 },20000);
 

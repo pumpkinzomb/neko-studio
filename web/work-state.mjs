@@ -111,7 +111,7 @@ function invert(holes=[],end=0){
  * Everything is optional input; a stage whose records could not be read is 'unknown', never a fault.
  * cut_id: set when this describes a kept alternative rather than the current cut.
  */
-export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,messages,rejected,observations,linked,cover,looks=[],exports:files,jobs,media=x=>x}){
+export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,messages,rejected,observations,linked,cover,looks=[],exports:files,jobs,before={},media=x=>x}){
  const stages=[],offers={},base={project_id,...(cut_id?{cut_id}:{})},add=(stage,state,detail)=>stages.push({stage,state,detail});
  const clips=revision?data?.clips??[]:[];
  // ---- footage
@@ -166,6 +166,8 @@ export function workState({project_id,cut_id,revision=0,data,book,doc,production
    if(stale)offers.thumbnail={why:'shows whether the moment on the cover is still in the cut',tool:'thumbnail_read',arguments:{project_id},then:'thumbnail_save with timeline_revision '+revision+' records that it still fits'};
   }
  }
+ // Where something is still open, whether it was the same at the end of the video before. An addition, never a task.
+ for(const s of stages)if(before[s.stage]&&(s.state!=='done'||s.stage==='cut'))s.before=before[s.stage];
  // Planning and looking are the two ends that help most; between them, words a viewer reads.
  const order=clips.length?['captions','caption_review','intent','screening','thumbnail','source_analysis']:['source_analysis','intent'];
  const first=order.find(k=>offers[k]),next=first?{stage:first,...offers[first]}:null;

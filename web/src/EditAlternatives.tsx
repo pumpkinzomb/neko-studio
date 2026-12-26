@@ -47,7 +47,7 @@ function RenderResult({check,clips,ko,pick}:{check:RenderCheck;clips:Clip[];ko:b
 }
 
 /** Whole cuts kept beside the open one. They are there before anything is on the timeline, too. */
-export function KeptCuts({cuts,kept,ko,busy,open,send}:{cuts:KeptCut[];kept?:{id:string;numbers?:CutComparison};ko:boolean;busy:boolean;open:(c:KeptCut)=>void;send:(action:'cut_switch'|'cut_remove',id:string)=>void}){
+export function KeptCuts({cuts,kept,ko,busy,open,send}:{cuts:KeptCut[];kept?:{id:string;numbers?:CutComparison;also_open?:[string,string]};ko:boolean;busy:boolean;open:(c:KeptCut)=>void;send:(action:'cut_switch'|'cut_remove',id:string)=>void}){
  const t=(a:string,b:string)=>ko?a:b,length=(ms:number)=>formatTimecode(Math.round(ms/1000));
  // The same count as in the editor and the status: a note means it was listened to again.
  const unsure=(x:CutComparison['a'])=>x.captions.needs_check-(x.captions.noted??0);
@@ -63,6 +63,7 @@ export function KeptCuts({cuts,kept,ko,busy,open,send}:{cuts:KeptCut[];kept?:{id
    {chosen&&<>
     {rows&&<dl>{rows.map(([name,now,then,show=String])=><div key={name}><dt>{name}</dt><dd>{show(now)} → {show(then)}</dd></div>)}</dl>}
     {shared&&<small>{shared}</small>}
+    {chosen&&kept.also_open&&<small>{t('지난 영상을 마칠 때도 열려 있던 점','Also open at the end of your last video')}: {kept.also_open[ko?0:1]}</small>}
     {n&&n.b.beats.length>0&&<small>{t('장면 흐름','Beats')}: {n.b.beats.map(b=>b.label).filter(Boolean).slice(0,8).join(' → ')}</small>}
     <footer>{!c.current&&<button type="button" disabled={busy} onClick={()=>send('cut_switch',c.id)}>{t('이 편집본 열기','Open this cut')}</button>}
      <button type="button" disabled={busy} onClick={()=>send('cut_remove',c.id)}>{t('목록에서 빼기','Remove')}</button></footer>
@@ -76,7 +77,7 @@ export function EditAlternatives({owner,clips,index,files,ko,pick,onKept,said,on
  const t=(a:string,b:string)=>ko?a:b,k=ko?0:1;
  const url='/api/edit-review?session='+encodeURIComponent(owner);
  const [view,show]=useState<Comparison>(),[shared,share]=useState(true),[message,say]=useState(''),[busy,wait]=useState('');
- const [kept,look]=useState<{id:string;numbers?:CutComparison}>(),[copy,setCopy]=useState('');
+ const [kept,look]=useState<{id:string;numbers?:CutComparison;also_open?:[string,string]}>(),[copy,setCopy]=useState('');
  const [chosen,choose]=useState<string>(),[detail,open]=useState<Detail>();
  const [op,setOp]=useState<'clip_trim'|'zoom'|'speed'>('clip_trim'),[value,setValue]=useState(''),[name,setName]=useState(''),[file,setFile]=useState('');
  const request=useRef(0);
@@ -131,7 +132,7 @@ export function EditAlternatives({owner,clips,index,files,ko,pick,onKept,said,on
   look({id:c.id});
   // With nothing on the timeline there is nothing to compare it with; opening it still works.
   if(c.current||!view?.revision)return;
-  try{const res=await fetch(url+'&cuts=current,'+c.id,{cache:'no-store'});if(!res.ok)throw Error();const {comparison}=await res.json();look(now=>now?.id===c.id?{id:c.id,numbers:comparison}:now)}
+  try{const res=await fetch(url+'&cuts=current,'+c.id,{cache:'no-store'});if(!res.ok)throw Error();const {comparison,also_open}=await res.json();look(now=>now?.id===c.id?{id:c.id,numbers:comparison,also_open}:now)}
   catch{say(t('두 편집본을 비교하지 못했어요.','Could not compare the two cuts.'))}
  }
  async function keptAction(action:'cut_switch'|'cut_remove',cut_id:string){
@@ -173,6 +174,7 @@ export function EditAlternatives({owner,clips,index,files,ko,pick,onKept,said,on
     {v.before&&v.after&&<small>{(v.before.duration_ms/1000).toFixed(2)}s → {(v.after.duration_ms/1000).toFixed(2)}s ({delta>0?'+':''}{(delta/1000).toFixed(2)}s) · {t('정적 주의','Static flags')} {issueCount(v.before)} → {issueCount(v.after)}</small>}
     {v.evidence&&<small>{t('렌더','Render')}: <span data-state={v.evidence.render}>{verdicts[v.evidence.render][k]}</span> · {t('시청자','Viewer')}: <span data-state={v.evidence.viewer}>{verdicts[v.evidence.viewer][k]}</span></small>}
     {chosen===v.id&&<>
+     {v.also_open&&<small>{t('지난 영상을 마칠 때도 열려 있던 점','Also open at the end of your last video')}: {v.also_open[k]}</small>}
      {v.differences?.map(d=><button key={d.clip} type="button" disabled={!clips.some(c=>c.id===d.clip)} onClick={()=>pick(clips.findIndex(c=>c.id===d.clip))}>{label(d.clip)} · {d.fields.map(f=>(fieldNames[f]??fieldNames.other)[k]).join(', ')}</button>)}
      {v.state==='stale'&&<small role="alert">{v.conflicts?.length?t('같은 장면이 그 사이 바뀌었어요: ','The same scenes changed since: ')+v.conflicts.map(label).join(', '):t('다른 장면만 바뀌었어요. 현재 편집본에서 같은 편집안을 새로 저장하세요.','Only other scenes changed. Save the same alternative again on the current cut.')}</small>}
      {v.reason&&<small>{v.reason}</small>}

@@ -14,6 +14,7 @@ it('bilingual pages respect a link language without changing the saved Studio lo
   }
 });
 import {readFile} from 'node:fs/promises';
+import {videos} from './google-entry.mjs';
 import {SITE_ORIGIN,siteOrigin,withSiteOrigin,sitePages,landingFile,canonicalRedirect,isIndexable,noindex,robotsTxt,sitemapXml,homeHead,crawlerFile,indexNowKey} from './site-pages.mjs';
 
 // The home pages have no file; google-entry.mjs renders them around homeHead() (its own test covers the body).
@@ -277,14 +278,22 @@ it('MCP copy matches the shipped tool scope',async()=>{
   expect(llms).toContain('build or replace a whole edit in one call');
 });
 
-it('says where standards come from, that nothing needs approval, and never promises to get smarter',async()=>{
-  for(const [file,parts] of Object.entries({
-    'ai-video-editor.html':['id="feedback"','실제 제안은 달라질 수 있습니다','이 프로젝트에서','<b>제작 스타일 및 스킬</b>','내 계정 전체','작업 결과에서 쌓입니다','따로 승인할 것은 없습니다','언제든 고치거나 지우거나 끌 수 있습니다','모든 대화를 영구히 기억하지는 않습니다'],
-    'en/ai-video-editor.html':['id="feedback"','actual suggestions vary','in this project','<b>Production style &amp; skills</b>','My account','comes from how the work turned out','There is nothing to approve','correct, remove or turn off','not every conversation is remembered forever']})){
+// The PD may know somebody. It may not be guaranteed, measured or called a trained model.
+const PROMISES=/같은 실수|(똑똑|좋아)해져요|gets? (smarter|better) (every|with)|never (makes?|repeats?|forgets?)|절대 잊|바이럴|viral|(trains|trained on) (an|the|its|your)|모델을 학습/i;
+it('says how a PD gets to know its creator, with the practical limits, and never as a guarantee',async()=>{
+  for(const [file,lang,parts] of [
+    ['ai-video-editor.html','ko',['id="feedback">만들수록, 나를 더 잘 아는 PD</h2>','손에 익은 내 방식도 Studio에 남아 있습니다','지금 하는 요청이 먼저입니다','하나씩 고쳐 쓰거나 지우고','모든 대화를 영구히 기억하지는 않습니다','<b>제작 스타일 및 스킬</b>','내 계정 전체']],
+    ['en/ai-video-editor.html','en',['id="feedback">With every video, your PD knows you better</h2>','the way you like to work, stay in Studio','Your current request comes first','rewrite or remove it, one memory at a time','not every conversation is remembered forever','<b>Production style &amp; skills</b>','My account']]]){
     const html=await read(file);
-    for(const part of parts)expect(html,file).toContain(part);
+    for(const part of [...parts,videos(lang,true)])expect(html,file).toContain(part);
   }
-  for(const page of sitePages)expect(await pageHtml(page),page.path).not.toMatch(/쓸수록 (더 )?(똑똑|좋아)|gets (smarter|better) (every|with)/i);
+  for(const page of sitePages){
+    const html=await pageHtml(page);
+    expect(html,page.path).not.toMatch(PROMISES);
+    if(/^(\/|\/en\/|(\/en)?\/ai-video-editor)$/.test(page.path))expect(html,page.path).not.toMatch(/\d+ ?(%|퍼센트|percent)/);
+    // Choosing or adopting what carries over is how it used to work.
+    expect(html,page.path).not.toMatch(/수정을 채택|저장한 편집 기준|기준 역시 직접 고릅니다|adopt a fix|standards you save/);
+  }
 });
 
 it('states the footage, frame sharing and export conditions in both languages',async()=>{
@@ -412,8 +421,8 @@ it('getting-started copy names the real buttons, for footage and for an idea alo
   const review=await readFile(new URL('./src/ProductionReviewPanel.tsx',import.meta.url),'utf8'),memory=await readFile(new URL('./src/PdMemory.tsx',import.meta.url),'utf8');
   expect(review).toContain("t('제작 검토','Production review')");
   expect(memory).toContain("t('PD 기억','PD memory')");
-  for(const part of ['<b>제작 검토</b>','<b>PD 기억</b>','같은 채널'])expect(page.ko).toContain(part);
-  for(const part of ['<b>Production review</b>','<b>PD memory</b>','the same channel'])expect(page.en).toContain(part);
+  for(const part of ['<b>제작 검토</b>','<b>PD 기억</b>'])expect(page.ko).toContain(part);
+  for(const part of ['<b>Production review</b>','<b>PD memory</b>'])expect(page.en).toContain(part);
 });
 it('links to a section of a page land on a section that exists',async()=>{
   const files=new Map(sitePages.filter(p=>p.file).map(p=>[p.path,p.file]));

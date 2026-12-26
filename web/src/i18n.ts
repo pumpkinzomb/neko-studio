@@ -118,7 +118,6 @@ const en = {
 
   'dialog.delete.title': 'Delete project?',
   'dialog.delete.body': '{name} and its generated files will be permanently removed.',
-  'dialog.delete.forget': 'Also forget what was learned from this project',
   'dialog.new.title': 'Create a new project',
   'dialog.new.body': 'Name the workspace before creating it.',
   'dialog.new.name': 'Project name',
@@ -693,7 +692,6 @@ const ko: Dictionary = {
 
   'dialog.delete.title': '프로젝트를 삭제할까요?',
   'dialog.delete.body': '{name} 프로젝트와 생성된 파일이 영구적으로 삭제됩니다.',
-  'dialog.delete.forget': '이 프로젝트에서 배운 것도 함께 잊기',
   'dialog.new.title': '새 프로젝트 만들기',
   'dialog.new.body': '만들기 전에 작업 공간 이름을 정해 주세요.',
   'dialog.new.name': '프로젝트 이름',

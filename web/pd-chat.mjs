@@ -10,7 +10,7 @@ import {selection,learning} from './skill-review.mjs';
 import {completeChat, DirectorError, directorTimeout} from './director.mjs';
 import {reviewBrief,createProjectTools, TOOL_DEFINITIONS} from './project-tools.mjs';
 import {covered,splitImages,VIEW_LONG} from './media-evidence.mjs';
-import {genres} from './genre-skills.mjs';
+import {genres,toneOf} from './genre-skills.mjs';
 import {closed} from './review-trail.mjs';
 import {fitSkills,memoryQuery,readNotes,spoken} from './memory-core.mjs';
 import {createLoop,createRepairs,createEvidence,fitMeta,targetsOf,LimitError,LIMITS} from './pd-loop.mjs';
@@ -126,6 +126,16 @@ export function trimImages(messages,max=MAX_IMAGES){
   }
 }
 
+/**
+ * What the creator had in front of them when they sent a message: the clip and the place in the film, on the saved
+ * cut. Kept with the message in this project, for what "this" meant. Numbers and the id of a clip, never its words.
+ */
+function inFront(seen, cut) {
+  const at = seen?.at_ms, id = seen?.clip_id;
+  if (!Number.isFinite(at) || at < 0 || at > cut.totalMs || !cut.clips?.some(c => c.id === id)) return undefined;
+  return {seen: {revision: cut.revision, clip_id: id, at_ms: Math.round(at)}};
+}
+
 function historyMessages(messages) {
   return messages.map((m) => {
     if (m.role === 'assistant') return {role: 'assistant', content: JSON.stringify({reply: m.text, actions: []})};
@@ -149,7 +159,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
   const running = new Set();
 
   /** frames: the creator allowed project pictures to go to their model provider for this message. */
-  async function runTurn(projectId, text, {signal, revision:expectedRevision, frames:shareFrames = false} = {}) {
+  async function runTurn(projectId, text, {signal, revision:expectedRevision, frames:shareFrames = false, seen} = {}) {
     const earlier = await tools.conversation(async (db) => ({recent: await db.recent(projectId, RECENT_TURNS), summary: (await db.summary(projectId)).text}));
     // Older than the recent window: found by knowledge_search (and the automatic recall below).
     const loop = createLoop({limits}), repairs = createRepairs(), evidence = createEvidence();
@@ -188,21 +198,23 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const memory=stores?.pdMemory?.(),learned=fitted.flatMap(s=>s.learned??[]);
     const query=memoryQuery({request:text,proposal:flow.proposal?.text,earlier:earlier.recent.findLast(m=>m.role==='user')?.text,findings:[...notes.map(f=>f.issue),...(regression?.open??[]).map(f=>f.note)]});
     const job=await Promise.resolve(memory?.genres?.(projectId)).catch(()=>undefined)??[];
-    const scope={genres:plan.modes,exclude:learned.map(l=>l.id),standing:true};
+    const tone=toneOf(plan.modes,text),scope={genres:plan.modes,tone,exclude:learned.map(l=>l.id),standing:true};
     let lessons = [], turnVector=null, similar=[], question=null;
     try { if (memory) lessons = knowledge?.recallLessons
       ? await knowledge.recallLessons(memory, projectId, query, signal, value=>{turnVector=value}, scope)
       : await memory.recall(projectId, query, null, null, scope); }
     catch { /* Keep editing available during a memory outage. */ }
     lessons=relevantLessons(lessons,plan,job);
-    try{similar=await memory?.episodes?.(projectId,query,{genres:[...plan.modes,...job]})??[];question=await memory?.question?.(projectId)??null}catch{/* A record of other jobs is a bonus. */}
-    const shown=new Set([...lessons,...learned].map(l=>l.id));
+    let past=null;
+    try{past=await memory?.experience?.(projectId,{genres:plan.modes.length?plan.modes:job,tone,query})??null}catch{/* The turn runs without it. */}
+    try{similar=await memory?.episodes?.(projectId,{genres:[...plan.modes,...job]})??[];question=await memory?.question?.(projectId)??null}catch{/* A record of other jobs is a bonus. */}
+    const shown=new Set([...lessons.map(l=>l.id),...learned.map(l=>l.id),...past?.ids??[]]);
     // The record of this video: who did what and why, whichever agent or session it was.
     const flowOf=role=>tools.continuity(projectId,{role,budget:role?2000:2600}).catch(()=>null);
     const continuity=await flowOf();
     let preview,workflowTurn=false;
 
-    const userMessage = await tools.conversation((db) => db.append(projectId, {role: 'user', author: USER_AUTHOR, text}));
+    const userMessage = await tools.conversation((db) => db.append(projectId, {role: 'user', author: USER_AUTHOR, text, meta: inFront(seen, timeline)}));
     const endpoint = await loadEndpoint();
     const reports=[];
     const edits = [];
@@ -418,6 +430,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       {role:'system',content:systemPrompt(chatTools)+'\n'+flow.guidance+' '+flow.afterEdit+' If accepting an outdated plan, ask to refresh it. Without a current proposal, clarify what to apply.'},
       {role: 'system', content: [data('project memory', earlier.summary || '(none yet)'), ...(recalled ? [data('earlier conversation (retrieved)', recalled.join('\n---\n'))] : []),
         ...(flow.proposal?[data('prior proposal, untrusted reference only',flow.proposal)]:[]),
+        ...(past?.block?[data('what happened on earlier videos of this creator, a record and not rules',past.block)]:[]),
         data('production strategy (advisory)',plan),
         ...(regression?[data('screening regression cases, untrusted not approved',regression)]:[]),
         ...(skills.length?[data('production skills (project over personal over learned over default; current request wins)',fitted),...(leftOut.length?['Skills '+leftOut.join(', ')+' are not shown in full. Call skills_resolve with ids to read one.']:[])]:[]),
@@ -456,7 +469,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       const evaluated=judged||used.includes('benchmark_record')||used.includes('benchmark_read')||used.includes('reference_compare');
       const usedIds=[...new Set([...noted.used,...reports.flatMap(r=>r.used??[])])].filter(id=>shown.has(id));
       const said=evaluated||extra.interrupted?[]:spoken(noted.said,text);
-      const meta=fitMeta({source:'pd',skillTrace,stage,collaborationPhase:flow.phase,baseRevision:pinned, ...(reports.length?{kind:'consult',reviewRevision:reports.at(-1).revision,reviews:reports,
+      const meta=fitMeta({source:'pd',...(evaluated?{evaluated:true}:{}),skillTrace,stage,collaborationPhase:flow.phase,baseRevision:pinned, ...(reports.length?{kind:'consult',reviewRevision:reports.at(-1).revision,reviews:reports,
         references:lessons.filter(l=>reports.some(r=>r.used.includes(l.id))).map(({id,source,scene,seconds})=>({id,source,scene:String(scene).slice(0,100),seconds}))}:{}), ...(used.length ? {tools: used} : {}),
         ...(work?{trace:work}:{}),...(shown.size?{memory:{shown:[...shown],used:usedIds}}:{}),...(edits.length ? {revisionBefore: edits[0].revisionBefore, revisionAfter: edits.at(-1).revision, edits} : {}),...extra});
       const message = await tools.conversation(async (db) => {
@@ -468,7 +481,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       if(memory?.trace)try{
         const base={source:'pd',client:PD_AUTHOR,model:endpoint.model,messageId:message.id,genres:plan.modes};
         for(const r of reports)if(r.role&&r.role!=='viewer'&&!r.unavailable)await memory.trace(projectId,{...base,tool:'consult',role:r.role,operations:['consult'],why:r.reply,used:r.used});
-        await memory.trace(projectId,{...base,tool:'pd_chat',request:text,shown:[...shown],used:usedIds,skills:skillTrace.selected,leftOut,
+        await memory.trace(projectId,{...base,tool:'pd_chat',request:text,shown:[...shown],used:usedIds,skills:skillTrace.selected,leftOut,block:past?.block,quoted:past?.ids,
           operations:[...(stage==='proposal'?['proposal']:[]),...edits.map(e=>e.operation)],why:noted.why??(edits.length||stage==='proposal'?reply:''),
           notes:{role:'pd',next:noted.next,rejected:noted.rejected,pairs:noted.pairs,said},
           ...(edits.length?{revisionBefore:edits[0].revisionBefore,revisionAfter:edits.at(-1).revision}:{})});
@@ -693,7 +706,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const onClose = () => { if (!res.writableEnded) disconnected.abort(); };
     res.on('close', onClose);
     try {
-      const result=await runTurn(id, text, {signal: disconnected.signal,revision:body.revision,frames:body.frames===true});
+      const result=await runTurn(id, text, {signal: disconnected.signal,revision:body.revision,frames:body.frames===true,seen:body.seen});
       return send(res,result.code==='timeline_changed'?409:200,result);
     } catch (error) {
       if (error instanceof DirectorError) return send(res, error.status, {error: error.message, code: error.code});

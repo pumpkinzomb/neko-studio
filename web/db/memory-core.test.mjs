@@ -1,27 +1,9 @@
 import {expect,it} from 'vitest';
-import {fitSkills,foreign,memoryQuery,outcomeOf,readNotes,sameAdvice,sameHidden,spoken,strengthOf,tidyRule} from '../memory-core.mjs';
+import {fitSkills,foreign,memoryQuery,outcomeOf,readNotes,sameAdvice,sameHidden,spoken,tidyRule} from '../memory-core.mjs';
 import {catalog} from '../production-skills.mjs';
 import {composeSkills,honour,strategy} from '../production-director.mjs';
 import {continuityBrief} from '../continuity.mjs';
 
-const s=(kind,project='p1',more={})=>({key:kind+project+JSON.stringify(more),kind,project,...more});
-it('grows with proof, use and other projects, and falls when edits are taken back',()=>{
- const of=(sources,stats)=>strengthOf({sources,stats}).strength;
- const one=[s('finding','p1',{basis:'timeline_static',isolation:'separate_context'})];
- expect(of(one)).toBeLessThan(of([s('statement')]));
- expect(of([s('pair','p1',{proof:false})])).toBeLessThan(of([s('pair','p1',{proof:true})]));
- expect(of(one)).toBeLessThan(of(one,{kept:1}));
- expect(of(one,{kept:1})).toBeLessThan(of(one,{kept:3}));
- expect(of([s('statement')])).toBeLessThan(of([s('statement'),s('statement','p2')]));
- expect(of([s('pair','p1',{proof:true})],{reversed:1})).toBeLessThan(of([s('pair','p1',{proof:true})]));
- // Being shown again and again without being used counts a little against it.
- expect(of(one,{shown:30})).toBeLessThan(of(one,{shown:3}));
- // A weak idea that was tried and taken back turns into a caution. A taught one never does.
- expect(strengthOf({sources:one,stats:{reversed:1}}).turned).toBe(true);
- expect(strengthOf({sources:[s('taught')],stats:{reversed:5}})).toMatchObject({turned:false});
- expect(of([s('taught')],{reversed:5})).toBeGreaterThan(.3);
- expect(of([{...s('statement'),void:true}])).toBe(0);
-});
 it('calls wording the same only when it says the same',()=>{
  expect(sameAdvice('리액션 표정이 풀릴 때까지 컷을 유지한다','리액션 표정이 다 풀릴 때까지 컷을 유지한다')).toBe(true);
  expect(sameAdvice('자막을 크게 넣는다','자막을 크게 넣지 말 것')).toBe(false);

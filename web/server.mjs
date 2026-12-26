@@ -18,6 +18,7 @@ import {createWorkerStores} from './worker-stores.mjs';
 import {createDirectorRoute} from './director.mjs';
 import {catalog,core} from './production-skills.mjs';
 import {createPdChat} from './pd-chat.mjs';
+import {createCompactor} from './compactor.mjs';
 import {createEmptyProject, createProductionProjectsRoute} from './production-projects.mjs';
 import {createProductionStoryboardRoute, runStoryboard, storyboardEnv} from './production-storyboard.mjs';
 import {
@@ -35,6 +36,7 @@ import {
 import {serveBuiltAsset} from './static-assets.mjs';
 
 import {createMotion} from './motion.mjs';
+import {renderedRevision} from './render-origin.mjs';
 import {validateCut, renderCut, localAllowed, localRecorder, createLocalRenderer} from './cut-route.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -80,6 +82,14 @@ const searchReleases = createReleaseSearch();
 const notifyTimeline=(id,revision)=>broadcast({type:'timeline_changed',revision},id);
 const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot,notifyTimeline);
 const pdUsage=stores.usage();
+// What happened in a stretch of work is put into a few lines by the creator's own model, behind work that reached
+// this worker anyway (compactor.mjs). Nothing waits for it; without a key it does nothing.
+if(stores.pdMemory){
+  const plain=stores.pdMemory,compactor=createCompactor({stores:{pdMemory:plain},loadEndpoint:()=>readLlmEndpoint(repoRoot),checkFunding:()=>fundingPlan('llm','byok'),usageStore:pdUsage,
+    listProjects:()=>readSessionIds(repoRoot)});
+  const then=run=>run&&(async(id,...rest)=>{try{return await run(id,...rest)}finally{void compactor.run(id)}});
+  stores.pdMemory=()=>{const memory=plain();return {...memory,consolidate:then(memory.consolidate),rendered:then(memory.rendered)}};
+}
 // Project knowledge (account mode): chunks in PostgreSQL via IPC; embedding and reranking with this account's own keys.
 const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
   embedder: async () => createEmbedder((await readKnowledgeEndpoints(repoRoot)).embedding),
@@ -196,7 +206,7 @@ const server = createServer(async (request, response) => {
       try { fundingPlan('llm',source); }
       catch { return sendJson(response,409,{error:'Explicit BYOK required; Studio credits are not enabled.'}); }
     }
-    if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits'||url.pathname === '/api/studio-timeline') {
+    if (url.pathname === '/api/export-review'||url.pathname === '/api/studio-edits'||url.pathname === '/api/studio-timeline'||url.pathname === '/api/studio-views') {
       const {createStudioTools}=await import('./studio-tools.mjs');
       studioTools??=createStudioTools({root:repoRoot,appRoot,stores,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
         readBody:readBinaryBody,send:sendJson,exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)});
@@ -231,9 +241,12 @@ const server = createServer(async (request, response) => {
             broadcast({type:'render_stage',stage},body.sessionId);
           };
           notify('start');
+          // Read before rendering, while the saved draft is the one being rendered.
+          const revision = body.preview ? null : await Promise.resolve(stores.edits('timeline').read(body.sessionId)).then(saved=>renderedRevision(body,body.origin,saved)).catch(()=>null);
           const record = local && await localRecorder(repoRoot,body,id=>stores.edits('timeline').read(id),url.origin);
           const result = await (local?renderLocal:renderCut)(repoRoot,body,pythonCommand(),storyboardEnv(process.env,pythonPath),i=>notify(i?'shot':'encode',i));
           if (record) await record(result.name).catch(() => {});
+          if (revision) await stores.pdMemory().rendered(body.sessionId,revision).catch(() => {});
           broadcast({type:'render_stage',stage:null},body.sessionId);
           return sendJson(response,200,result);
         } catch {
@@ -307,8 +320,8 @@ const server = createServer(async (request, response) => {
       if (motion.active() || opening || pending || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before deleting a project'});
       if (sessionId === activeSessionId) stopAgent('delete');
       const state = await deleteSession(repoRoot, sessionId);
-      // What was learned for the account stays unless the creator asked to forget it as well.
-      await stores.pdMemory?.().clear(sessionId,{forget:url.searchParams.get('forget')==='1'});
+      // The media and the project go. What was recorded and learned stays with the account.
+      await stores.pdMemory?.().clear(sessionId);
       await stores.skills?.().clear(sessionId);
       broadcast({type: 'sessions_changed', ...state, deletedSessionId: sessionId});
       return sendJson(response, 200, state);
@@ -834,11 +847,17 @@ async function handlePdMemory(request,response,url) {
   const id=url.searchParams.get('session');
   if(!stores.pdMemory || !id || !(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id))
     return sendJson(response,404,{error:'Project memory unavailable'});
+  // What the page shows: the points with the reactions behind them, and the names of the videos they come from.
+  // `lessons` stays for tabs that were open before this version.
+  const shown=async memory=>{
+    const learned=await stores.pdMemory().learned(id),names=new Map((await readSessionState(repoRoot)).sessions.map(s=>[s.sessionId,s.projectName]));
+    return {...memory,learned:{...learned,weighed:learned.weighed.map(l=>({...l,reactions:l.reactions.map(({project,...r})=>({...r,video:names.get(project)??null}))}))}};
+  };
   if(request.method==='GET'){
     const memory=await stores.pdMemory().read(id);
     if(url.searchParams.get('view')==='plan')return sendJson(response,200,{book:!memory.paused&&memory.book?.plan?{plan:memory.book.plan}:null});
     const endpoint=await readKnowledgeEndpoints(repoRoot).catch(()=>null);
-    return sendJson(response,200,{...memory,embeddingConfigured:Boolean(endpoint?.embedding)});
+    return sendJson(response,200,{...await shown(memory),embeddingConfigured:Boolean(endpoint?.embedding)});
   }
   if(request.method!=='POST')return sendJson(response,405,{error:'Method'});
   if(request.headers.origin!==url.origin)return sendJson(response,403,{error:'Origin'});
@@ -846,7 +865,7 @@ async function handlePdMemory(request,response,url) {
     const change=JSON.parse((await readBinaryBody(request,900000)).toString());
     const saved=await stores.pdMemory().change(id,change);
     if(change.type==='sync')void stores.pdMemory().consolidate(id).catch(()=>{});
-    return sendJson(response,200,saved);
+    return sendJson(response,200,saved.ack?saved:await shown(saved));
   }catch(e){
     const status=e instanceof SyntaxError?400:[400,409,413].includes(e.statusCode)?e.statusCode:500;
     return sendJson(response,status,{error:status===409?'Review changed':'Could not save review'});

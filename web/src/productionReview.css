@@ -2,8 +2,42 @@
 .nle .pd-review fieldset{display:block;min-width:0;margin:14px 0;padding:10px;border:1px solid var(--line);border-radius:8px}
 .nle .pd-memory{border-block:1px solid var(--line);padding:10px 0}
 .nle .pd-memory fieldset{border:0;min-width:0;margin:0;padding:0}
-.nle .pd-memory article{margin-block:14px;padding:0 10px 10px;border:1px solid var(--line);border-radius:10px}
+/* PD 기억: what was understood is the line that is read; the rest is beside it. Dividers, no boxes inside boxes.
+   --pd-soft is the secondary text of this section: the ink thinned on the canvas, readable at AA in both themes. */
+.nle .pd-memory{--pd-soft:color-mix(in srgb,var(--ink) 70%,var(--canvas))}
+/* .pd-review colours every small further down; this has to outrank it. */
+.nle .pd-review .pd-memory small{opacity:1;color:var(--pd-soft)}
+.nle .pd-memory details[data-settings]{margin-top:12px}
+.nle .pd-memory details[data-settings]>summary{font-size:12px;font-weight:600;color:var(--pd-soft);min-height:28px}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character],article){margin:0;padding:12px 0;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character])>summary{display:grid;grid-template-columns:1fr auto;column-gap:8px;align-items:start;min-height:28px;margin:0;font-weight:400;list-style:none}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character])>summary::-webkit-details-marker{display:none}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character])>summary::after{content:'›';grid-area:1/2;color:var(--pd-soft);line-height:1.5;transition:transform .15s}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character])[open]>summary::after{transform:rotate(90deg)}
+.nle .pd-memory summary>span{grid-column:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;font-weight:600;color:var(--ink)}
+.nle .pd-memory [open]>summary>span{display:block}
+.nle .pd-memory summary>small{grid-column:1;margin:2px 0 0}
+.nle .pd-memory :is([data-memory],[data-happened],[data-character],section) p{margin:8px 0 0;color:var(--ink)}
+.nle .pd-memory [data-character] p small{display:inline;margin:0 8px 0 0}
+.nle .pd-memory strong[data-group]{margin-top:16px;font-size:12px;font-weight:600;color:var(--pd-soft)}
+.nle .pd-memory details[data-group]{margin-top:12px}
+.nle .pd-memory details[data-group]>summary{font-size:12px;color:var(--pd-soft);min-height:28px}
+.nle .pd-memory [data-exceptions]{margin-top:12px;padding-left:10px;border-left:2px solid var(--line)}
+.nle .pd-memory [data-exceptions] strong{margin:0;font-size:12px}
+.nle .pd-memory [data-exceptions] [data-memory]{padding:0;border:0}
+.nle .pd-memory div[data-character]{padding:12px 0;border-bottom:1px solid var(--line)}
+/* Korean words stay whole, as in the chat (styles.css). A long word or link still breaks. */
+html[lang='ko'] .pd-review{word-break:keep-all;overflow-wrap:anywhere}
 .nle .pd-memory footer{display:flex;flex-wrap:wrap;gap:8px}
+.nle .pd-memory article:not(:has(details[open]))>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.nle .pd-memory [role=status]:empty{margin:0}
+.nle .pd-memory .point-actions{display:flex;gap:16px;margin:8px 0 0}
+/* The words stay small and quiet; the place to press is as tall as a pointer or a finger needs. */
+.nle .pd-memory .point-actions button{min-height:28px;margin:0;padding:0;color:var(--pd-soft);font-size:12px;background:transparent;border:0;cursor:pointer}
+@media (max-width:620px){.nle .pd-memory .point-actions button,.nle .pd-memory :is([data-memory],[data-happened],[data-character])>summary,.nle .pd-memory details[data-group]>summary,.nle .pd-memory details[data-settings]>summary{min-height:44px}
+ .nle .pd-memory :is([data-memory],[data-happened],[data-character])>summary{align-content:center}}
+.nle .pd-memory .point-actions button:hover:not(:disabled){text-decoration:underline}
+.nle .pd-memory .point-actions button:disabled{color:var(--faint);opacity:1;cursor:default}
 .nle .pd-review summary{font-weight:600;cursor:pointer}
 .nle .pd-review :is(small,strong,label,video,textarea,input,select,button,details){display:block;margin:10px 0 0;max-width:100%;box-sizing:border-box}
 .nle .pd-review :is(video,textarea,input,select){width:100%}

@@ -48,6 +48,8 @@ export function usePdChat(projectId: string) {
   // The saved cut now, so a review of an earlier one can say so.
   const [revision, setRevision] = useState<number>();
   const request = useRef<AbortController | null>(null);
+  // The clip and the place in the film the editor shows right now. Sent with a message, so "this" can be placed later.
+  const front = useRef<{clip_id: string; at_ms: number} | null>(null);
   useEffect(()=>{
     function changed(e:Event){
       const d=(e as CustomEvent).detail;
@@ -76,12 +78,12 @@ export function usePdChat(projectId: string) {
   async function send(text: string) {
     if (!text || busy || !projectId) return false;
     setBusy(true); setError(''); setPendingText(text);
-    const abort = request.current = new AbortController();
+    const abort = request.current = new AbortController(), seen = front.current;
     try {
       const revision=await baseRevision();
       if(revision===null){setError(mismatch);return false}
       const r = await fetch('/api/pd-chat', {method: 'POST', signal: abort.signal, headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
-        body: JSON.stringify({session: projectId, text, revision, ...(frames ? {frames: true} : {})})});
+        body: JSON.stringify({session: projectId, text, revision, ...(frames ? {frames: true} : {}), ...(seen ? {seen} : {})})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         if(data.code==='timeline_changed'){setError(mismatch);return false}
@@ -120,7 +122,7 @@ export function usePdChat(projectId: string) {
     } catch { setError(t('pdChat.restore.failed')); }
     finally { setBusy(false); }
   }
-  return {projectId, messages, revision, busy, stop: () => request.current?.abort(), pendingText, reviewing, frames, setFrames, error, clearError: () => setError(''), send, restore,
+  return {projectId, front, messages, revision, busy, stop: () => request.current?.abort(), pendingText, reviewing, frames, setFrames, error, clearError: () => setError(''), send, restore,
     hasConversation: messages.length > 0 || !!pendingText};
 }
 export type PdChat = ReturnType<typeof usePdChat>;

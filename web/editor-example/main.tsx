@@ -11,10 +11,10 @@ import {applyTheme} from '../src/theme';
 import {applyLocale} from '../src/i18n';
 import type {Artifact} from '../src/types';
 import '../src/styles.css';
-import {CUTS, draft, messages, PLAYHEAD, PROJECT, REVISION, title, videoPath, type Lang, type Shot} from './example';
+import {CUTS, draft, messages, PLAYHEAD, PROJECT, REVISION, title, videoMessages, videoPath, type Lang, type Shot} from './example';
 
 const query = new URLSearchParams(location.search);
-const lang = (query.get('lang') === 'en' ? 'en' : 'ko') as Lang, theme = query.get('theme') === 'dark' ? 'dark' : 'light';
+const lang = (query.get('lang') === 'en' ? 'en' : 'ko') as Lang, theme = query.get('theme') === 'dark' ? 'dark' : 'light', video = Number(query.get('video'));
 /** Longer than its clip, as footage usually is. */
 const FOOTAGE_MS = 6000;
 
@@ -82,7 +82,7 @@ async function start() {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (!url.pathname.startsWith('/api/')) return real(input, init);
     if (url.pathname === '/api/studio-timeline') return json({revision: REVISION, data: timeline});
-    if (url.pathname === '/api/pd-chat') return json({messages: messages(lang), revision: REVISION});
+    if (url.pathname === '/api/pd-chat') return json({messages: video ? videoMessages(lang, video) : messages(lang), revision: REVISION});
     if (url.pathname === '/api/artifacts') return json({artifacts: files, ratioLocked: false});
     if (url.pathname === '/api/knowledge') return json({files: []});
     return json({}, 404);

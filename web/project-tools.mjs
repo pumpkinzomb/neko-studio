@@ -14,7 +14,7 @@ import {discover,subjects,details,mediums,eras} from './visual-research.mjs';
 import {addFindings,addResearch,applyChecks,closed,findingView,publicLink} from './review-trail.mjs';
 import {sourceTools,readSource,recordSource,unusedRanges} from './source-intelligence.mjs';
 import {situationBoard} from './situation-board.mjs';
-import {genresIn} from './genre-skills.mjs';
+import {genresIn,toneOf} from './genre-skills.mjs';
 import {designTools,readDesign,saveDesign,startingPoint} from './scene-design.mjs';
 import {benchmarkFields,benchmarkTools,createRun,judge,runView} from './benchmark.mjs';
 import {compareUse,referenceTools,shotIssue} from './reference-compare.mjs';
@@ -50,6 +50,8 @@ import {captionFacts,CHECK_REASONS,flaggedCues,shortCues} from './caption-state.
 import {compareCuts,cutLabel,cutsOf,cutSummary,freeLabel,MAX_CUTS} from './cut-alternatives.mjs';
 import {cutData as dataOf,putAside,putAway,switched,turned} from './open-version.mjs';
 import {looksOf,workState} from './work-state.mjs';
+import {alsoOpen,leftOpen,SHORT_CHARS} from './experience.mjs';
+import {mediaIdFor} from './media-id.mjs';
 import {BLIND_TOOLS,blindIssue,blindMedia,blindReply,blindState,blindStore} from './blind-mode.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
@@ -195,11 +197,12 @@ const DEFINITIONS = [
     description: 'List the Studio projects this connection may access, with saved timeline revisions.',
     inputSchema: schema()},
   {name: 'project_create', title: 'Create project', hints: WRITE, needs: 'createProject',
-    description: 'Create a new empty project, like New project in Studio. Returns its id for the other tools. Every call makes another project, so check projects_list before repeating one. Needs a connection to all projects.',
+    description: 'Create a new empty project, like New project in Studio. Returns its id for the other tools and, when there are earlier videos, a short experience: what happened on earlier videos like it and what the last job left open. Every call makes another project, so check projects_list before repeating one. Needs a connection to all projects.',
     inputSchema: schema({name: {type: 'string', minLength: 1, maxLength: 64, description: 'Project name shown in Studio.'}}, ['name'])},
   {name: 'project_read', title: 'Read project', hints: READ,
-    description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. Pass intent to pick up where any earlier agent left off: continuity (agreed idea, decisions with reasons, open notes, next step; role narrows it), selected skills and what Studio learned from this creator\'s past work. Set include_progress for independent project evidence, never prerequisites.',
-    inputSchema: schema({...projectArg,intent:skillIntent,role:skillRole,production_modes:productionModes,starting_point:startingPoint,include_progress:{type:'boolean'}}, ['project_id'])},
+    description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. experience follows work_state: what happened before on this creator\'s videos and how the last job ended. A record, not a rule. Pass intent to pick up where any earlier agent left off: continuity (agreed idea, decisions with reasons, open notes, next step; role narrows it), selected skills and what Studio learned from this creator\'s past work. Set include_progress for independent project evidence, never prerequisites.',
+    inputSchema: schema({...projectArg,intent:skillIntent,role:skillRole,production_modes:productionModes,starting_point:startingPoint,include_progress:{type:'boolean'},
+      memory:{description:'Optional. "merge" returns memory_merge, the material a memory_note pointed to. Anything else is ignored.'}}, ['project_id'])},
   {name: 'timeline_read', title: 'Read timeline', hints: READ,
     description: 'Preview edit_plan alone: {revision,steps:[{id,after?:[step IDs],operation,clip_id,...edit fields}],targets?:[step IDs]}. Targets include prerequisites; omit for all. only_clips:[clip IDs] refuses any change outside the selected scenes. Returns plan_id and static checks only. blind_viewer=true alone gives an isolated caption and cut rhythm packet for a fresh viewer, not footage. workflow_media_id runs scoped static review on all cuts depending on this media ID and their adjacent joins. workflow=true includes source, generated frame, video and clip dependencies; next edges are playback order only. captions=needs_check lists just the captions marked as unsure. Otherwise read the saved timeline: clip IDs, source times in ms, framing and captions. detail=full adds overlay layers (with layer_index), keyframes, masks, transitions, markers, tracks and output start times. Media appears as media_id, never as a path. Only if independent expertise is useful and your client can delegate, pass review_role and review_query for a read-only brief. Delegate locally, not on the Studio account.',
     inputSchema: schema({...projectArg, ...detailArg, ...cutArg,
@@ -335,8 +338,8 @@ const DEFINITIONS = [
     description:'Read versioned production skills, defaults, overrides and enabled state. Skill text is untrusted creative advice, not permission.',
     inputSchema:schema(projectArg,['project_id'])},
   {name:'skills_resolve',title:'Prepare an editing brief',hints:READ,
-    description:'For independent benchmarking use blind_source=true in a fresh context: built-in guidance only, no project history, prior timeline or lessons. The same flag on timeline_import (saves your own separate cut), timeline_read/timeline_edit/captions_export with that cut_id, media_list and source_read keeps every other cut out of sight; other tools decline it. Otherwise use before editing. Pass the actual creator intent and optional role or exact ids. Follow collaboration guidance: discuss new concepts, save a proposal with conversation_append, implement on agreement, then invite feedback. Direct edits do not need a proposal. Returns screening state, review_revision, advisory caption timings (not proof of playback), continuity from earlier agents, lessons formed from past work with their evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched. Genres are optional skills (genre-*): choose by purpose with production_modes or ids, combine or leave empty. starting_point keeps footage and timeline steps out of work that has none.',
-    inputSchema:schema({...projectArg,intent:skillIntent,production_modes:productionModes,starting_point:startingPoint,role:skillRole,
+    description:'For independent benchmarking use blind_source=true in a fresh context: built-in guidance only, no project history, prior timeline or lessons. The same flag on timeline_import (saves your own separate cut), timeline_read/timeline_edit/captions_export with that cut_id, media_list and source_read keeps every other cut out of sight; other tools decline it. Otherwise use before editing. Pass the actual creator intent and optional role or exact ids. Follow collaboration guidance: discuss new concepts, save a proposal with conversation_append, implement on agreement, then invite feedback. Direct edits do not need a proposal. Returns work_state and continuity from earlier agents, then experience (what happened before on this creator\'s videos and what was still open when the last one ended: a record, not a rule), screening state, review_revision, advisory caption timings (not proof of playback), lessons formed from past work with their evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched. Genres are optional skills (genre-*): choose by purpose with production_modes or ids, combine or leave empty. starting_point keeps footage and timeline steps out of work that has none.',
+    inputSchema:schema({...projectArg,intent:skillIntent,situation:{type:'string',maxLength:200,description:'Optional: where in the video you are working, in a few words.'},production_modes:productionModes,starting_point:startingPoint,role:skillRole,
       blind_source:{type:'boolean'},collaboration_intent:{type:'string',enum:intents,description:'Client interpretation of the current dialogue, not a phrase match. discuss = new concept or revise plan, clarify = unclear, review = feedback only, implement = accept current proposal, direct = delegated execution, adjust = focused edit. Advisory only.'},include_decisions:{type:'boolean'},clip_ids:{type:'array',minItems:1,maxItems:8,items:{type:'string',minLength:1,maxLength:150}},ids:{type:'array',items:skillKey,minItems:1,maxItems:6}},['project_id','intent'])},
   {name:'skills_history',title:'Review skill versions',hints:READ,
     description:'Last 30 changes for one scope. Restore the state before a change with its revision as target.',
@@ -371,6 +374,10 @@ function keepValidated(entry){
   return token;
 }
 for(const tool of DEFINITIONS)if(BLIND_TOOLS.has(tool.name))tool.inputSchema={...tool.inputSchema,properties:{...tool.inputSchema.properties,...blindArg}};
+// Looking at picture or sound on the server. What was watched on the creator's own computer arrives as screening_record.
+const VIEWED=new Set(['media_evidence','viewer_packet']);
+/** When each connection last left such a line. A tool layer is made per call, so this outlives it. */
+const looks=new Map();
 const RECORDED=new Set(['timeline_edit','timeline_import','timeline_restore','edit_review','screening_record','conversation_append','design_save','source_record','production_save']);
 for(const tool of DEFINITIONS)if(['timeline_edit','timeline_import','edit_review','screening_record','conversation_append','design_save'].includes(tool.name))tool.inputSchema={...tool.inputSchema,properties:{...tool.inputSchema.properties,work:workNotes}};
 
@@ -384,6 +391,8 @@ function typeOf(value) {
 }
 
 function checkValue(rule, value, key) {
+  // A value nobody is held to (work.memory): a wrong shape there never refuses the call it rides on.
+  if (rule.type === undefined) return null;
   const types = Array.isArray(rule.type) ? rule.type : [rule.type];
   const actual = typeOf(value);
   if (!types.includes(actual) && !(actual === 'integer' && types.includes('number'))) {
@@ -433,9 +442,7 @@ export function availableTools(services) {
   return TOOL_DEFINITIONS.filter((tool) => !tool.needs || typeof services[tool.needs] === 'function');
 }
 
-/** Opaque, stable ID for one project file. Paths never leave the tool layer. */
-export const mediaIdFor = (projectId, relativePath) =>
-  'm_' + createHash('sha256').update('media-v1\n' + projectId + '\n' + relativePath).digest('hex').slice(0, 24);
+export {mediaIdFor};
 
 const DEVICE_ID = new RegExp(SOURCE.contentId.pattern);
 /** A deep copy with every `path` replaced by its media_id. */
@@ -553,29 +560,37 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const plan=honour(strategy(args.intent,modesOf(args),args.context,clips,start),layers);
     const chosen=composeSkills(layers,{...args,role,starting_point:start},plan);
     const {skills,leftOut}=fitSkills(chosen,ctx.source==='pd'?8000:16_000);
-    const found=await remember(id,ctx,{request:args.intent,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
-    return {strategy:plan,skills,...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
+    const {experience,...found}=await remember(id,ctx,{request:args.intent,situation:args.situation,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
+    return {...(experience?{experience}:{}),strategy:plan,skills,...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).filter(([k])=>k!=='learned').map(([k,v])=>[k,v.revision]))};
   }
   /**
-   * The slice of Studio's own memory for this work: a few items, one or two similar jobs and at most
-   * one question. The same for every client; no provider is called here. A failing store only means
+   * The slice of Studio's own memory for this work: a few items, one or two similar jobs and, once a
+   * sitting, a note prepared earlier that an agent may answer or leave. Nothing is worked out for the note here. The same for every client; no provider is called here. A failing store only means
    * working without it.
    */
-  async function remember(id,ctx,{request,recent=[],findings=[],plan,role='pd',skills=[],leftOut=[],tool}){
+  async function remember(id,ctx,{request,situation,recent=[],findings=[],plan,role='pd',skills=[],leftOut=[],tool}){
     const memory=stores.pdMemory?.();
     if(!memory?.recall||!request)return {lessons:[]};
     try{
       const flow=collaboration(recent,undefined),said=[...recent].reverse().find(m=>m.role==='user')?.text;
       const query=memoryQuery({request,proposal:flow.proposal?.text,earlier:said,findings}),learned=skills.flatMap(s=>s.learned??[]).map(l=>l.id);
-      const job=await memory.genres?.(id)??[],only=role==='pd'?null:role;
-      const lessons=relevantLessons(specialistRows(role,await memory.recall(id,query,null,only,{genres:plan.modes,exclude:learned,standing:true})),plan,job);
+      const job=await memory.genres?.(id)??[],only=role==='pd'?null:role,tone=toneOf(plan.modes,request);
+      const lessons=relevantLessons(specialistRows(role,await memory.recall(id,query,null,only,{genres:plan.modes,tone,exclude:learned,standing:true})),plan,job);
       // The chat keeps its own record of the turn and already holds the rest.
       if(ctx.source!=='mcp')return {lessons};
-      const similar=await memory.episodes?.(id,{genres:plan.modes.length?plan.modes:job})??[],ask=await memory.question?.(id);
-      await memory.trace?.(id,{source:'mcp',client:ctx.author,tool,request,role,genres:plan.modes,shown:[...lessons.map(l=>l.id),...learned],skills:selection(skills).selected,leftOut});
-      return {lessons,...(similar.length?{similar_jobs:similar}:{}),...(ask?{memory_question:{...ask,ask:'Do a and b give the same advice? If you happen to know, put it in work.pairs of your next call. Otherwise ignore this.'}}:{})};
+      // First of all what happened before on videos of this creator, whichever agent worked on them.
+      const note=await Promise.resolve(memory.offerNote?.(id,ctx.grant)).catch(()=>null);
+      const past=await Promise.resolve(memory.experience?.(id,{genres:plan.modes.length?plan.modes:job,tone,query,situation,role,...(note?{limit:SHORT_CHARS}:{})})).catch(()=>null);
+      const similar=await memory.episodes?.(id,{genres:plan.modes.length?plan.modes:job})??[];
+      await memory.trace?.(id,{source:'mcp',client:ctx.author,grant:ctx.grant,tool,request,role,genres:plan.modes,shown:[...new Set([...lessons.map(l=>l.id),...learned,...past?.ids??[]])],skills:selection(skills).selected,leftOut,block:past?.block,quoted:past?.ids});
+      return {...(past?.block?{experience:past.block}:{}),lessons,...(similar.length?{similar_jobs:similar}:{}),...(note?{memory_note:note}:{})};
     }catch{return {lessons:[]}}
+  }
+  /** The short form, for a call that asked for nothing yet. */
+  async function pastOf(id){
+    const past=await Promise.resolve().then(()=>stores.pdMemory?.().experience?.(id,{limit:SHORT_CHARS})).catch(()=>null);
+    return past?.block?{experience:past.block}:{};
   }
   const specialistRows=(role,rows)=>role==='pd'?rows:specialistBrief(role,rows).lessons;
   /** Everything a cold agent needs to go on, read from the records as they are now (continuity.mjs). */
@@ -695,7 +710,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
    * list of cuts are written together at the revisions read here, so whatever somebody saved meanwhile, to
    * either of them, stops the switch instead of being lost.
    */
-  async function switchCut(db,id,doc,args,{revision,data,stamp,review_revision}){
+  async function switchCut(db,id,doc,args,{revision,data,stamp,review_revision,hand}){
     const target=cutsOf(doc).find(c=>c.id===args.cut_id);
     if(!target)return {status:'not_found',reason:'cut_id'};
     if(doc.active?.id===target.id)return {status:'unchanged',revision,id:target.id,reason:'This cut is already the current one'};
@@ -703,7 +718,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const wanted=await cutData(db,id,doc,target);
     if(!wanted)return {status:'not_found',reason:'cut_id'};
     const {rest,kept}=await putAside(stores,id,doc,{revision,data},stamp.author);
-    const next={...switched(rest,revision+1,kept),active:{id:target.id,since:revision+1}};
+    const next={...switched(rest,revision+1,kept,hand),active:{id:target.id,since:revision+1}};
     const {revisionBefore,...reply}=await save(db,id,revision,checkTimeline(wanted.data),{action:'cut_switch',cut_id:target.id,cut_label:target.label,...(kept?{kept:{id:kept.id,label:kept.label}}:{})},
       undefined,(data)=>db.saveWith(id,revision,data,{scope:'review',revision:review_revision,data:next}));
     return reply.status==='saved'?{...reply,previous_revision:revisionBefore,review_revision:review_revision+1}:reply;
@@ -720,10 +735,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if(kept?.blind)return {work_state:blindState(workState({project_id:id,cut_id:kept.id,...cut,media}).state)};
       cut??=await timeline(db=>db.read(id));
       const memory=stores.pdMemory?.();
-      const [review,book,production,design,messages,ledger,notes,linked,cover,found]=await Promise.all([known.review??quiet(()=>readReview(id)),known.book!==undefined?known.book:quiet(()=>memoryBook(id)),
+      const [review,book,production,design,messages,ledger,notes,linked,cover,found,past]=await Promise.all([known.review??quiet(()=>readReview(id)),known.book!==undefined?known.book:quiet(()=>memoryBook(id)),
         known.production!==undefined?known.production:quiet(async()=>(await readSavedProduction(home,id))?.production),known.design!==undefined?known.design:quiet(async()=>{const {data}=await stores.edits('design').read(id);return data?.design??data}),
         known.messages??quiet(()=>stores.conversations&&conversation(db=>db.recent(id,60))),known.ledger??quiet(()=>memory?.ledger?.(id,{limit:80})),
-        quiet(()=>stores.edits('source').read(id)),quiet(()=>stores.sources?.list(id)),quiet(()=>thumbnail(home,id)),jobs??quiet(()=>services.listRenders?.(id,10))]);
+        quiet(()=>stores.edits('source').read(id)),quiet(()=>stores.sources?.list(id)),quiet(()=>thumbnail(home,id)),jobs??quiet(()=>services.listRenders?.(id,10)),kept?undefined:quiet(()=>memory?.experience?.(id,{stages:true}))]);
       const files=cut.revision&&!kept?await quiet(()=>exportLinks(id,cut.data)):undefined;
       // Two looks are enough to know what still holds: the last time somebody watched, the last samples.
       const all=kept?[]:looksOf(review?.doc,book??undefined),looks=[];
@@ -732,7 +747,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         for(const l of last?all.filter(x=>x.how===how&&x.revision===last.revision):[])looks.push({...l,data:l.revision===cut.revision?cut.data:(await quiet(()=>timeline(db=>db.readRevision(id,l.revision))))?.data});
       }
       const result=workState({project_id:id,...(kept?{cut_id:kept.id}:{}),...cut,book,doc:review?.doc,production,design,messages,rejected:(ledger??[]).flatMap(t=>t.rejected??[]),
-        observations:notes?.data?notes.data.items??[]:undefined,linked,cover:kept?undefined:cover,looks:looks.sort((a,b)=>b.revision-a.revision),exports:files,jobs:found,media});
+        observations:notes?.data?notes.data.items??[]:undefined,linked,cover:kept?undefined:cover,looks:looks.sort((a,b)=>b.revision-a.revision),exports:files,jobs:found,before:past?.before,media});
       return {work_state:{...result.state,...(offers?{offers:result.offers}:{})}};
     }catch{return {}}
   }
@@ -882,6 +897,9 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const {revision,data:current}=await db.read(id);
         const {review_revision,doc}=await readReview(id);
         const cuts=cutsOf(doc).map(c=>cutView(c,doc,revision));
+        // A cut with the same thing open as the last video ended with. A bonus, never a reason to fail.
+        const last=await Promise.resolve().then(()=>stores.pdMemory?.().lastOpen?.(id)).catch(()=>null);
+        const again=data=>{const line=last&&data?.clips?.length?alsoOpen(last,leftOpen({captions:captionFacts(data.clips),short:shortCues(data.clips).length,watched:true})):null;return line?{also_open:line}:{}};
         // An empty project has nothing to compare, which is an answer and not a failure.
         if(!revision&&(args.viewer_id||args.cuts?.includes('current')))return {status:'invalid',reason:'No timeline is saved yet, so there is no current cut to compare'};
         if(!revision&&!args.cuts)return {status:'ok',note:DATA_NOTE,revision:0,review_revision,cuts,variants:[],pairs:[],renders:[],viewers:[],intent:null,exports:[],available:{render_check:false,print_attach:false}};
@@ -892,7 +910,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           if(!x?.data||!y?.data)return {status:'not_found',reason:'cuts: '+(x?.data?b:a)};
           const files=await exportLinks(id,current,doc);
           return {status:'ok',note:DATA_NOTE+' Results are for comparison only, not approval.',revision,review_revision,cuts:[a,b].map(k=>cuts.find(c=>c.id===k)??{id:'current',revision}),
-            comparison:compareCuts(x.data,y.data,mediaOf(id)),exports:files.filter(f=>[a,b].includes(f.cut_id)||f.linkable&&[a,b].includes('current')).map(({name,cut_id,captions})=>({name,cut_id:cut_id??'current',...(captions?{captions}:{})}))};
+            comparison:compareCuts(x.data,y.data,mediaOf(id)),...again(y.data),exports:files.filter(f=>[a,b].includes(f.cut_id)||f.linkable&&[a,b].includes('current')).map(({name,cut_id,captions})=>({name,cut_id:cut_id??'current',...(captions?{captions}:{})}))};
         }
         const base={status:'ok',note:DATA_NOTE+' Results are for comparison only, not approval.',revision,review_revision};
         const intent=await readIntent(id);
@@ -913,7 +931,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           variants.push({...info,...state,edit_plan:plan,...(only_clips?{only_clips}:{}),affected_clips,
             operations:changes.map(({operation,clip_id})=>({operation,clip_id})),
             differences:clipDifferences(built.base,built.next),before,after:result,
-            evidence:{render:seen?.verdict??'unverified',viewer:viewer?.comparison?.status??'unverified'},use:'comparison_only'});
+            evidence:{render:seen?.verdict??'unverified',viewer:viewer?.comparison?.status??'unverified'},...again(built.next),use:'comparison_only'});
         }
         const pairs=[];
         const ready=doc.variants.filter(v=>drafts.has(v.id));
@@ -963,7 +981,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const {revision,data}=await db.read(id);
         if(!revision&&!['cut_switch','cut_rename','cut_remove'].includes(action))return {status:'not_shared',revision:0};
         if(['cut_save','cut_rename','cut_remove','revision_name'].includes(action))return keepCut(db,id,doc,args,{revision,stamp});
-        if(action==='cut_switch')return switchCut(db,id,doc,args,{revision,data,stamp,review_revision});
+        if(action==='cut_switch')return switchCut(db,id,doc,args,{revision,data,stamp,review_revision,hand:ctx.source==='studio'});
         if(action==='finding_save'||action==='finding_check'){
           const checking=action==='finding_check';
           // The AI PD made the edit, so its own word neither opens nor closes a note.
@@ -1104,7 +1122,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         context.decisions=recent.filter(m=>m.role==='note'&&m.meta?.kind==='decision').slice(-3).map(messageView);
       }
       const {work_state,...record}=await continuity(id,{role:args.role,cut:{revision,data},recent});
-      return {status:'ok',note:DATA_NOTE,revision,work_state,continuity:record,...context,checks:editChecks(data,revision),...await brief({...args,recent,revision,regression:context.screening.learning,context:creatorContext(recent,context.screening.plan?.goal||data?.heading||projectName)},ctx,id,data?.clips)};
+      const {experience,...advice}=await brief({...args,recent,revision,regression:context.screening.learning,context:creatorContext(recent,context.screening.plan?.goal||data?.heading||projectName)},ctx,id,data?.clips);
+      return {status:'ok',note:DATA_NOTE,revision,work_state,continuity:record,...(experience?{experience}:{}),...context,checks:editChecks(data,revision),...advice};
     },
     async skills_history(args,ctx,{sessionId:id}){
       if(!stores.skills)return {status:'unavailable'};
@@ -1128,7 +1147,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async project_create({name}) {
       const label = name.trim();
-      return {status: 'saved', id: await services.createProject(label), name: label, revision: 0};
+      const id = await services.createProject(label);
+      return {status: 'saved', id, name: label, revision: 0, ...await pastOf(id)};
     },
     async project_read(args, ctx, found) {
       if(args.blind_source){
@@ -1138,8 +1158,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const edit = await timeline(db=>db.read(found.sessionId));
       const {revision}=edit;
       const progress=args.include_progress?await readProgress(home,found.sessionId,stores,undefined,edit):undefined;
-      return {status: 'ok', note: DATA_NOTE, id: found.sessionId, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio,
-        updatedAt: found.updatedAt, revision,...await stateOf(found.sessionId,{offers:args.include_progress,cut:edit}),...(progress?{progress}:{}),...(args.intent?{continuity:await onlyRecord(continuity(found.sessionId,{role:args.role,cut:edit})),brief:await brief({...args,recent:stores.conversations?await conversation(db=>db.recent(found.sessionId,12)):[],revision,context:found.projectName,tool:'project_read'},ctx,found.sessionId,edit.data?.clips)}:{})};
+      // The record first: the brief leaves a line in it.
+      const record=args.intent?await onlyRecord(continuity(found.sessionId,{role:args.role,cut:edit})):undefined;
+      const told=args.intent?await brief({...args,recent:stores.conversations?await conversation(db=>db.recent(found.sessionId,12)):[],revision,context:found.projectName,tool:'project_read'},ctx,found.sessionId,edit.data?.clips):undefined;
+      const {experience,...rest}=told??await pastOf(found.sessionId);
+      // The material of a merge this connection was pointed to, when it asks for it. A read that fails is left out.
+      const merge=args.memory==='merge'&&ctx?.source==='mcp'&&ctx.grant?await Promise.resolve().then(()=>stores.pdMemory?.().readMerge?.(ctx.grant,found.sessionId)).catch(()=>null):null;
+      return {status: 'ok', note: DATA_NOTE, id: found.sessionId, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio,...(merge?{memory_merge:merge}:{}),
+        updatedAt: found.updatedAt, revision,...await stateOf(found.sessionId,{offers:args.include_progress,cut:edit}),...(args.intent?{continuity:record}:{}),...(experience?{experience}:{}),...(progress?{progress}:{}),...(args.intent?{brief:rest}:{})};
     },
     async timeline_read(args, ctx, {sessionId: id,projectName}) {
       return onCut(id,args,async (db,cut) => {
@@ -1195,8 +1221,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           const recent=stores.conversations?await conversation(db=>db.recent(id,12)):[];
           const plan=strategy(args.review_query,undefined,creatorContext(recent,data.heading||projectName),data.clips);
           const {skills,leftOut}=fitSkills(composeSkills(await skillLayers(id),{role:args.review_role,intent:args.review_query},plan),16_000);
-          const {lessons}=await remember(id,ctx,{request:args.review_query,recent,plan,role:args.review_role,skills,leftOut,tool:'timeline_read'});
-          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
+          const {lessons,experience}=await remember(id,ctx,{request:args.review_query,recent,plan,role:args.review_role,skills,leftOut,tool:'timeline_read'});
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...(experience?{experience}:{}),captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
         }
         return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });
@@ -1692,23 +1718,37 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const {work, ...asked} = args;
     const result = await handlers[name](asked, ctx, found);
     if (RECORDED.has(name) && result?.status === 'saved') await record(found.sessionId, name, asked, work, ctx, result);
+    else if (VIEWED.has(name) && !blind && result?.status === 'ok') looked(found.sessionId, name, ctx);
     return shown(result);
   }
   /**
    * The work ledger. Written from the call and its result, so a client that never heard of roles or
    * memory still leaves a usable record. The chat writes one line per turn itself.
    */
+  /** That this connection looked at picture or sound, at most one line in ten minutes. Nobody waits for it. */
+  function looked(id, name, ctx) {
+    const memory = stores.pdMemory?.(), key = [id, ctx?.grant, name].join('\n');
+    if (!memory?.trace || ctx?.source !== 'mcp' || !ctx.grant || Date.now() - (looks.get(key) ?? 0) < 600_000) return;
+    if (looks.size > 500) looks.clear();
+    looks.set(key, Date.now());
+    void Promise.resolve().then(() => memory.trace(id, {source: 'mcp', client: ctx.author, grant: ctx.grant, tool: name, operations: [name]})).catch(() => {});
+  }
   async function record(id, name, args, work, ctx, result) {
     const memory = stores.pdMemory?.();
     if (!memory?.trace || String(ctx?.source).startsWith('pd')) return;
     try {
       const edit = result.revisionBefore !== undefined && result.revision !== undefined;
       const text = {conversation_append: ['proposal', 'decision'].includes(args.kind) ? args.text : '', screening_record: args.note, edit_review: args.note, design_save: args.design?.promise ?? args.design?.purpose}[name];
-      await memory.trace(id, {source: ctx?.source ?? 'mcp', client: ctx?.author, tool: name, notes: work, why: text,
+      await memory.trace(id, {source: ctx?.source ?? 'mcp', client: ctx?.author, grant: ctx?.grant, tool: name, notes: work, why: text, blind: !!args.blind_source,
+        ...(name === 'timeline_restore' ? {restoredTo: args.revision} : {}),
         operations: [args.operation ?? args.kind ?? args.action ?? {timeline_import: 'import', timeline_restore: 'restore'}[name] ?? name],
         ...(name === 'edit_review' && args.role && ROLES.includes(args.role) ? {role: args.role} : {}), ...(name === 'conversation_append' ? {messageId: result.id} : {}),
         ...(edit ? {revisionBefore: result.revisionBefore, revisionAfter: result.revision} : {})});
-      void memory.consolidate?.(id).catch(() => {});
+      // What an agent answers to a note it was offered, and the next note, are worked out behind the reply.
+      if (ctx?.source === 'mcp' && ctx.grant && !args.blind_source) {
+        if (work?.memory !== undefined) void Promise.resolve().then(() => memory.answerNote?.(ctx.grant, work.memory, ctx.author)).catch(() => {});
+        void Promise.resolve().then(() => memory.consolidate?.(id)).catch(() => {}).then(() => memory.prepareNote?.(id, ctx.grant)).catch(() => {});
+      } else void memory.consolidate?.(id).catch(() => {});
     } catch { /* The work is saved. A record that failed is not worth failing it for. */ }
   }
 

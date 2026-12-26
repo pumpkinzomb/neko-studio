@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, it} from 'vitest';
 import {EventEmitter} from 'node:events';
 import {migrate, migrationFiles, migrationStatus} from './database.mjs';
-import {freshDatabase, testDatabaseUrl} from '../test/pg.mjs';
+import {dropOutdated, freshDatabase, testDatabaseUrl} from '../test/pg.mjs';
+import pg from 'pg';
 import {createWorkerStores, serveWorkerStores} from '../worker-stores.mjs';
 
 const cleanup = [];
@@ -21,12 +22,29 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     expect((await migrationStatus(db)).pending).toEqual([]);
   });
 
+  it('clears test databases that ran a migration as it read before, and no others', async () => {
+    const current = await database(), name = 'neko_test_sweep' + process.pid, other = 'neko_sweep' + process.pid;
+    const c = new pg.Client({connectionString: testDatabaseUrl});
+    await c.connect();
+    try {
+      for (const x of [name, other]) await c.query('CREATE DATABASE ' + x);
+      const there = async (x) => (await c.query('SELECT 1 FROM pg_database WHERE datname=$1', [x])).rowCount;
+      expect(await dropOutdated({like: name})).toEqual([]); // younger than an hour: another checkout may be about to use it
+      expect(await dropOutdated({like: name, minutes: 0})).toEqual([name]);
+      expect(await dropOutdated({like: other, minutes: 0})).toEqual([]);
+      expect([await there(name), await there(other)]).toEqual([0, 1]);
+      expect(await dropOutdated({like: new URL(current.url).pathname.slice(1), minutes: 0})).toEqual([]);
+    } finally {
+      for (const x of [name, other]) await c.query('DROP DATABASE IF EXISTS ' + x);
+      await c.end();
+    }
+  });
   it('lets the previous server start again after a migration that only added something', async () => {
     const {db} = await database();
     const versions = async (table) => (await db.query(`SELECT version FROM ${table} ORDER BY version`)).rows.map((r) => r.version);
     // An older server compares schema_migrations with its own newest file, 012, and knows no other table.
     expect(Math.max(...await versions('schema_migrations'))).toBe(12);
-    expect(await versions('schema_additions')).toEqual([13]);
+    expect(await versions('schema_additions')).toEqual([13,14,15,16,17,18,19]);
     expect((await migrationStatus(db)).applied.map((r) => r.version)).toEqual(migrationFiles().map((f) => f.version));
     // Back and forward again changes nothing, also where 013 was recorded the old way.
     expect(await migrate(db)).toEqual([]);

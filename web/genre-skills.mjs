@@ -41,6 +41,24 @@ export const genres={
   'Watch once without sound and once without picture. Name the beat where the story is lost. Do not repair it with captions before trying action, framing or sound.')
 };
 export const genreIds=Object.keys(genres);
+/** The one genre a video is filed under when reactions are compared. Tension is how a video feels, so it is a tone there. */
+export const mainGenre=list=>(list??[]).find(g=>g!=='tension')??'';
+const TONES={
+ tension:genres.tension.match,
+ comedy:/코미디|코믹|개그|웃긴|웃기|웃음|유머|\bcomed(?:y|ic)\b|\bfunny\b|\bhumou?r(?:ous)?\b|\bhilarious\b/iu,
+ emotion:/감동|감성|뭉클|눈물|슬픈|슬프|애틋|잔잔|\bemotional\b|\bheartfelt\b|\btouching\b|\bmoving story\b|\bsad\b/iu,
+ action:/(?<!리)액션|격투|추격|박진감|\baction[- ]packed\b|\baction (?:scene|sequence|film|movie|video|montage)s?\b|\bfight scenes?\b/iu,
+ information:/정보\s*(?:전달|영상|위주)|설명\s*(?:영상|위주)|해설|리뷰\s*영상|튜토리얼|강의|\binformative\b|\btutorial\b|\bexplainer\b|\bhow-to\b/iu
+};
+/**
+ * How the video is meant to feel, from the genres of the job and the words of the request, or '' when they name
+ * none or several. It only orders what happened before; nothing is left out because of it.
+ */
+export function toneOf(list,text=''){
+ if(list?.includes('tension'))return 'tension';
+ const found=Object.keys(TONES).filter(k=>TONES[k].test(String(text??'')));
+ return found.length===1?found[0]:'';
+}
 export const genreKey=id=>'genre-'+id;
 /** genre-* ids chosen by an agent, as modes. */
 export const genresIn=(ids=[])=>ids.filter(k=>k.startsWith('genre-')).map(k=>k.slice(6)).filter(k=>Object.hasOwn(genres,k));

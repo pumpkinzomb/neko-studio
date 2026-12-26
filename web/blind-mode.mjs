@@ -53,9 +53,9 @@ export function blindIssue(name,args){
  return more?.length?name+' does not take '+more.join(', ')+' while you work blind: it would show more than your own cut.'+LEAVE:'';
 }
 const OWN=['cut','captions','caption_review'];
-/** The work state of a cut without what the project intended or how other cuts were judged. */
+/** The work state of a cut without what the project intended, how other cuts were judged or what earlier videos had. */
 export function blindState({revision,cut_id,stages=[],next}){
- return {revision,...(cut_id?{cut_id}:{}),stages:stages.filter(s=>OWN.includes(s.stage)),
+ return {revision,...(cut_id?{cut_id}:{}),stages:stages.filter(s=>OWN.includes(s.stage)).map(({before,...s})=>s),
   next:next&&OWN.includes(next.stage)?{...next,arguments:{...next.arguments,...(cut_id?{cut_id}:{}),blind_source:true}}:null};
 }
 /** What of a reply a blind caller gets. */

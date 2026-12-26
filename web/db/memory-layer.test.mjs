@@ -1,48 +1,19 @@
 // Studio's own memory layer, end to end on PostgreSQL: what ordinary tool calls of any client leave
 // behind, how it becomes memory, and how a cold agent carries a video on.
 import {expect,it} from 'vitest';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import path from 'node:path';
 import {freshDatabase,testDatabaseUrl} from '../test/pg.mjs';
 import {migrate,migrationFiles} from './database.mjs';
-import {createProjectTools} from '../project-tools.mjs';
-import {createPdChat} from '../pd-chat.mjs';
+import {clip,draft,studioTest as db} from '../test/memory-studio.mjs';
 import {createKeywordKnowledge} from '../knowledge.mjs';
 import {memoryQuery} from '../memory-core.mjs';
 import {factLine} from '../edit-facts.mjs';
 import {rules,turns} from '../test/memory-fixture.mjs';
 
-const clip=(id,n,more={})=>({id,path:'uploads/raw.mp4',name:id,startMs:n*10_000,durationMs:4000,fit:true,focusX:.5,cues:[{text:'오늘도 채팅창이 시끄럽네요 여러분 안녕하세요',startMs:0,endMs:1500}],...more});
-const draft=(...clips)=>({version:1,heading:'Night stream',clips:clips.length?clips:[clip('c1',0),clip('c2',1),clip('c3',2)]});
-const db=(name,work,projects=['p1','p2','p3','p4','q4','q5','q23','u1'])=>it.skipIf(!testDatabaseUrl)(name,async()=>{
- const pg=await freshDatabase(),home=await mkdtemp(path.join(tmpdir(),'memory-layer-'));
- try{
-  await pg.stores.accounts.ensure('alice');
-  const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
-  const readProjects=async()=>({sessions:projects.map(sessionId=>({sessionId,projectName:'Untitled'}))});
-  // A new tool layer per call, as the MCP endpoint makes one: nothing survives in the client or here.
-  const as=(author,project='p1')=>(tool,args={})=>createProjectTools({home,stores,readProjects}).call(tool,{project_id:project,...args},{source:'mcp',author});
-  const start=async(...list)=>{for(const p of list)await stores.edits('timeline').save(p,0,draft())};
-  const revision=p=>stores.edits('timeline').version(p);
-  const settle=async(p='p1')=>{await m.consolidate(p);return (await m.read(p)).lessons.filter(l=>!l.valid_to)};
-  /** Rows straight into the store, for sets that would take a dozen jobs to grow. */
-  const teach=async(list,project='old',more={})=>{
-   await pg.db.query("INSERT INTO pd_reviews(account_id,project_id) VALUES('alice',$1) ON CONFLICT DO NOTHING",[project]);
-   const ids={};
-   for(const [name,role,genre,rule] of list)ids[name]=(await pg.db.query(`INSERT INTO pd_lessons(account_id,project_id,rule,scope,state,evidence,genres,strength,sources,origin) VALUES('alice',$1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-    [project,rule,more.scope??'creator',more.state??'approved',{role,scene:'s1',at:1},genre?[genre]:[],more.strength??.6,JSON.stringify(more.sources??[{key:'taught:'+name,kind:'taught',project}]),more.origin??'review'])).rows[0].id;
-   return ids;
-  };
-  const chat=(answers,seen=[])=>createPdChat({home,stores,readProjects,knowledge:null,usageStore:{record:async()=>{}},loadEndpoint:async()=>({baseUrl:'https://llm.example/v1',apiKey:'k',model:'studio-model'}),
-   fetchImpl:async(_,init)=>{const body=JSON.parse(init.body);seen.push(body);const a=answers.shift();return Response.json({choices:[{message:{content:typeof a==='string'?a:JSON.stringify(a)}}]})}});
-  await work({pg,stores,m,as,start,revision,settle,teach,chat,home});
- }finally{await rm(home,{recursive:true,force:true});await pg.drop()}
-},60_000);
 const zoom=(revision,id='c1',value=1.4,work)=>({operation:'zoom',clip_id:id,zoom:value,revision,...(work?{work}:{})});
 
 db('finds the right item for each turn of the fixture',async({m,teach})=>{
- const ids=await teach(rules),missed=[];
+ // Notes of reviewers: near copies of those take one place. Sentences of the creator do not (own-words.test.mjs).
+ const ids=await teach(rules,'p1',{scope:'project',state:'formed',sources:[{key:'checked',kind:'pair',proof:true,project:'p1'}]}),missed=[];
  for(const t of turns){
   const found=await m.recall('p1',memoryQuery(t),null,null,{genres:[t.genre]});
   expect(found.length).toBeLessThanOrEqual(6);
@@ -89,7 +60,7 @@ db('learns from a generic client that never mentions memory: kept, taken back, c
  expect(JSON.stringify(last)).not.toMatch(/제목|표정|숨이/);expect(last).toHaveLength(2);
  expect(last.find(l=>l.id===learned.id)).toMatchObject({strength:0});
 });
-db('feeds the next job back into the very items it used',async({as,start,settle,m,teach,revision})=>{
+db('records what became of an edit and what it used, and lets neither speak for an item',async({as,start,settle,m,teach,revision})=>{
  await start('p1','p2');
  const {hold}=await teach([['hold','cut','','리액션 표정이 풀릴 때까지 컷을 유지한다']],'old',{state:'formed',origin:'creator',strength:.43,sources:[{key:'a',kind:'statement',project:'old'}]});
  const strength=async()=>(await m.recall('p1','리액션 컷 유지')).find(l=>l.id===hold);
@@ -101,19 +72,20 @@ db('feeds the next job back into the very items it used',async({as,start,settle,
  const [line]=await m.ledger('p1');
  expect(line).toMatchObject({client:'Claude Code',model:'opus',used:[hold],shown:[hold],revision_before:1,revision_after:2,request:'리액션 컷 정리'});
  await settle();
- expect((await strength()).seen.kept).toBeUndefined(); // nothing happened since, and silence is not approval
- await a('timeline_edit',zoom(2,'c3',1.1));await settle();
- expect((await strength()).seen).toMatchObject({kept:1});
- const read=async()=>Number((await m.read('p1')).lessons.length)||0;
- expect((await strength()).strength).toBe('moderate');
+ const read=async()=>Number((await m.read('p1')).lessons.length)||0,said={for:1,against:0},all=async()=>(await m.read('old')).lessons.find(l=>l.id===hold);
+ const weight=(await all()).strength;
+ // Six edits of one agent that names the item each time: kept, by nobody but itself.
+ for(let r=2;r<8;r++){await a('timeline_edit',zoom(r,'c3',1+r/10,{used:[hold]}));await settle()}
+ expect((await strength()).seen).toMatchObject(said);
+ expect((await all()).strength).toBe(weight);
  await a('timeline_restore',{revision:1});await settle();
- expect((await strength()).seen).toEqual({projects:1,reversed:1}); // the same edit, judged again
- expect((await strength()).strength).toBe('light');
+ expect((await strength()).seen).toMatchObject(said);
+ expect((await all()).strength).toBe(weight);
  // The edit opens to the memory and the skill versions behind it.
  const open=await a('work_trace',{trace_ids:['t'+line.id]});
  expect(open.entries[0]).toMatchObject({outcome:'reversed',state:'taken_back',memory:{used:[hold]}});
  expect((await m.ledger('p1',{limit:10})).find(t=>t.tool==='skills_resolve').skills[0]).toMatchObject({id:expect.any(String),hash:expect.any(String)});
- expect(await revision('p1')).toBe(4);expect(await read()).toBe(0); // no reason was given, so the job record is all there is
+ expect(await revision('p1')).toBe(9);expect(await read()).toBe(0); // no reason was given, so the job record is all there is
 });
 db('never takes another whole cut, or a switch between kept cuts, for a creator taking an edit back',async({as,start,settle,m,stores})=>{
  const request='스트리머 공포 게임 긴장감 위주로 하이라이트 편집',work={why:'비명 직전의 정적을 길게 남긴다'};
@@ -148,7 +120,7 @@ db('never takes another whole cut, or a switch between kept cuts, for a creator 
  const {rows}=await stores.pdMemory().read('u1').then(r=>({rows:r.lessons}));
  for(const l of rows)expect(l.rule).not.toContain(request);
 });
-db('grows across projects into one account item, then into a skill, and leaves with it',async({as,start,settle,m,stores})=>{
+db('grows across projects into one account item, then into a skill, and leaves with it',async({as,start,settle,m,stores,byHand,pg})=>{
  await start('p1','p2','p3');
  const words=['리액션 표정이 풀릴 때까지 컷을 유지한다','리액션 표정이 다 풀릴 때까지 컷을 유지한다','리액션 표정이 완전히 풀릴 때까지 컷을 유지한다'];
  const fix=async(p,issue)=>{
@@ -161,33 +133,41 @@ db('grows across projects into one account item, then into a skill, and leaves w
  };
  const [own]=await fix('p1',words[0]);
  expect(own.shared).toBeUndefined();
- expect(await m.recall('p2','리액션 컷 유지')).toEqual([]); // one job says nothing about others
+ // An agent fixed it, so other jobs can see that it happened, and that the creator has not said anything about it.
+ expect(await m.recall('p2','컷 속도를 느리게')).toMatchObject([{id:own.id,seen:{for:0,against:0,note:expect.stringContaining('no reaction')}}]);
  const [both]=(await fix('p2',words[1])).filter(l=>l.shared);
  expect(both).toMatchObject({scope:'creator',genres:['streamer'],sources:[{project:'p1'},{project:'p2'}]});
- expect(both.strength).toBeGreaterThan(own.strength);
+ expect([own.strength,both.strength]).toEqual([0,0]); // agents agreeing with agents
  expect((await m.read('p1')).lessons.find(l=>l.id===own.id)).toMatchObject({state:'superseded',invalid_reason:'merged',superseded_by:both.id});
  // A third job of another kind: no longer a matter of genre.
  const [third]=(await fix('p3',words[2])).filter(l=>l.shared);
  expect(third).toMatchObject({id:both.id,genres:[]});
  expect(third.sources.map(s=>s.project)).toEqual(['p1','p2','p3']);
- expect(await m.recall('p4','리액션 컷 유지',null,null,{genres:['vlog']})).toMatchObject([{id:both.id,seen:{projects:3}}]);
- // Three projects are enough for the skill to carry it, as one line that points at the item.
- for(const p of ['p1','p2','p3']){const a=as('Codex',p);await a('timeline_edit',zoom(2,'c2',1.2,{used:[both.id]}));await a('timeline_edit',zoom(3,'c3',1.2));await settle(p)}
- const brief=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['cuts']});
+ expect(await m.recall('p4','리액션 컷 유지',null,null,{genres:['vlog']})).toMatchObject([{id:both.id,seen:{for:0,against:0}}]);
+ // The creator does the same by hand. One kind of video is not enough for a skill; two kinds of streams are.
+ const slower=(id,rate)=>d=>{Object.assign(d.clips.find(c=>c.id===id),{rate,durationMs:4000/rate});return d},carried=async()=>(await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']})).skills[0].learned;
+ await byHand('p1',slower('c2',.8));await settle('p1');expect(await carried()).toBeUndefined();
+ for(let i=0;i<6;i++){
+  const p='s'+i;
+  await start(p);await pg.db.query("INSERT INTO pd_reviews(account_id,project_id,genres,tone) VALUES('alice',$1,'{streamer}',$2)",[p,i<3?'tension':'comedy']);
+  await as('Codex',p)('timeline_edit',zoom(1));await byHand(p,slower('c2',.8));await settle(p);
+  if(i===2)expect(await carried()).toBeUndefined();
+ }
+ const brief=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']});
  expect(brief.skills[0].learned).toEqual([{id:both.id,text:both.rule}]);
  expect(brief.lessons.map(l=>l.id)).not.toContain(both.id); // shown once, not twice
  const hash=brief.skills[0].hash;
  const at=(await m.read('p1')).revision;
  await m.change('p1',{type:'remove',revision:at,id:both.id});
- const next=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['cuts']});
+ const next=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']});
  expect(next.skills[0].learned).toBeUndefined();
  expect(next.skills[0].hash).not.toBe(hash);
  expect((await stores.skills().read('p4')).personal.rules).toEqual({}); // no copy was left behind
  // Removed is remembered: the same finding does not bring it back.
  await start('p4');await fix('p4',words[0]);
  expect(await m.recall('p4','리액션 컷 유지')).toEqual([]);
-});
-db('keeps words a client relayed in their project, and counts them once an edit that followed stays',async({as,start,settle,m})=>{
+},['p1','p2','p3','p4','s0','s1','s2','s3','s4','s5']);
+db('keeps words a client relayed in their project, and says that they were relayed',async({as,start,settle,m})=>{
  await start('p1');
  const a=as('Claude Code');
  // A note is the agent's own text. Only what it quotes from the creator is evidence.
@@ -196,10 +176,8 @@ db('keeps words a client relayed in their project, and counts them once an edit 
  await a('conversation_append',{kind:'note',text:'기록',work:{said:[{quote:'대사 없는 구간에는 배경 음악을 넣지 않는다'}]}});
  const [note]=await settle();
  expect(note).toMatchObject({origin:'reported',sources:[{kind:'reported',by:'Claude Code'}]});
- expect(await m.recall('p1','배경 음악 대사 없는 구간')).toEqual([]);
- await a('timeline_edit',zoom(1));await a('timeline_edit',zoom(2,'c2'));
- await settle();
- expect(await m.recall('p1','배경 음악 대사 없는 구간')).toMatchObject([{id:note.id,from:['reported']}]);
+ expect(await m.recall('p1','배경 음악 대사 없는 구간')).toMatchObject([{id:note.id,from:['reported'],seen:{for:0,against:0}}]);
+ expect(await m.recall('p2','배경 음악 대사 없는 구간')).toEqual([]);
 });
 db('never turns captions, uploaded files or research into memory',async({as,start,settle,stores})=>{
  await start('p1');
@@ -212,38 +190,32 @@ db('never turns captions, uploaded files or research into memory',async({as,star
  await a('edit_review',{action:'finding_check',review_revision:1,revision:2,basis:'timeline_static',checks:[{id:f.ids[0],result:'resolved'}]});
  expect((await settle()).map(l=>l.rule)).toEqual([factLine('framing.zoom:+')]);
 });
-db('settles same or different from answers that ride on ordinary calls',async({as,start,settle,m,teach,chat})=>{
- await start('p1','p2');
- const mark=(p,k)=>({state:'formed',scope:'project',origin:'creator',strength:.33,sources:[{key:k,kind:'statement',project:p}]});
- await teach([['a','cut','','반응 샷은 표정이 가라앉은 다음 넘긴다']],'p1',mark('p1','a'));
- // The second wording arrives through work, which is when a question can form.
- const a=as('Gemini CLI','p2');
- const words='반응 샷에서 표정이 남아 있으면 자르지 말고 기다린다';
- await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p2',words);
- await settle('p2');
+db('settles same or different from answers that ride on ordinary calls, between notes that are nobody\'s words',async({as,start,settle,m})=>{
+ await start('p2');
+ // Two agents pass on two wordings. Whether the creator's own sentences are the same is never asked: own-words.test.mjs.
+ const a=as('Gemini CLI','p2'),pass=(quote,n)=>a('timeline_edit',zoom(n,'c3',1+n/10,{said:[{quote,role:'cut'}]}));
+ await pass('반응 샷은 표정이 가라앉은 다음 넘긴다',1);await settle('p2');await pass('반응 샷에서 표정이 남아 있으면 자르지 말고 기다린다',2);expect(await settle('p2')).toHaveLength(2);
  const brief=await a('skills_resolve',{intent:'반응 샷 정리'});
- expect(brief.memory_question).toMatchObject({a:{rule:expect.any(String)},b:{rule:expect.any(String)}});
- const {a:x,b:y}=brief.memory_question;
- // Ignoring it is fine: nothing is asked again right away and work goes on.
- expect((await a('skills_resolve',{intent:'반응 샷 정리'})).memory_question).toBeUndefined();
- await a('timeline_edit',zoom(1,'c1',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'},{a:x.id,b:x.id,answer:'same'}]}));
- await as('Claude Code','p2')('timeline_edit',zoom(2,'c2',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'}]}));
- const all=await settle('p2');
- // Either wording may be the one that stays when both are equally strong, so the order of sources is open.
- expect(all.filter(l=>l.shared).map(l=>l.sources.map(x=>x.project).sort())).toEqual([['p1','p2']]);
- expect(await m.recall('p3','반응 샷 표정')).toHaveLength(1);
+ // No agent is asked about it. Whoever happens to know may still say, on a call they make anyway.
+ expect(brief.memory_question).toBeUndefined();
+ const {a:x,b:y}=await m.question('p2');
+ expect([x,y]).toMatchObject([{rule:expect.any(String)},{rule:expect.any(String)}]);
+ await a('timeline_edit',zoom(3,'c1',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'},{a:x.id,b:x.id,answer:'same'}]}));
+ await as('Claude Code','p2')('timeline_edit',zoom(4,'c2',1.2,{pairs:[{a:x.id,b:y.id,answer:'same'}]}));
+ expect((await settle('p2')).map(l=>[l.strength,l.sources.map(s=>s.kind)])).toEqual([[0,['reported','reported']]]);
 });
-db('lets newer words of the creator win and keeps both on record',async({chat,start,settle,m,teach})=>{
+db('keeps older and newer words of the creator side by side, whatever an agent makes of them',async({chat,start,settle,m,teach})=>{
  await start('p1');
- const {old}=await teach([['old','text','','자막은 화면 가운데 크게 넣는다']],'p1',{state:'formed',scope:'project',strength:.43,sources:[{key:'x',kind:'statement',project:'p1'}]});
+ const {old}=await teach([['old','text','','자막은 화면 가운데 크게 넣는다']],'p1',{state:'formed',scope:'project',strength:.43,sources:[{key:'x',kind:'statement',project:'p1',at:new Date().toISOString()}]});
  const seen=[],text='앞으로 자막은 아래쪽에 작게 넣어줘. 가운데는 이제 싫어';
  await chat([{collaboration_intent:'discuss',reply:'알겠어요.',actions:[],memory:'자막은 아래',work:{used:[old],said:[
   {quote:'앞으로 자막은 아래쪽에 작게 넣어줘',role:'text',against:old},{quote:'로고를 항상 먼저 보여줘',role:'direction'}]}}],seen).runTurn('p1',text);
  const live=await settle();
  // Only what was really typed counts; the invented sentence is gone.
- expect(live.map(l=>l.rule)).toEqual(['앞으로 자막은 아래쪽에 작게 넣어줘']);
- expect(live[0]).toMatchObject({origin:'creator',sources:[{kind:'statement',by:'AI PD',model:'studio-model',message:expect.any(Number)}]});
- expect((await m.read('p1')).lessons.find(l=>l.id===old)).toMatchObject({state:'superseded',invalid_reason:'contradicted',superseded_by:live[0].id,valid_to:expect.any(String)});
+ expect(live.map(l=>l.rule).sort()).toEqual(['앞으로 자막은 아래쪽에 작게 넣어줘','자막은 화면 가운데 크게 넣는다']);
+ expect(live.find(l=>l.id!==old)).toMatchObject({origin:'creator',sources:[{kind:'statement',by:'AI PD',model:'studio-model',message:expect.any(Number)}]});
+ // That the one overrules the other is what the model thinks. It is kept as a link; the sentences weigh what they weigh.
+ expect(live.find(l=>l.id===old)).toMatchObject({strength:expect.closeTo(1/3,2),sources:[{kind:'statement'},{kind:'contradicted',for:0,seen:'chat'}]});
  expect(seen).toHaveLength(1); // one call for the turn, none for memory
  expect(JSON.stringify(seen[0])).toContain('editing memory');
 });
@@ -261,7 +233,7 @@ db('keeps blind briefs free of memory, records and questions, and leaves no trac
  const a=as('Judge');
  const blind=await a('skills_resolve',{intent:'리액션 컷 유지',blind_source:true});
  expect(blind).toMatchObject({mode:'blind_source',lessons:[]});
- for(const k of ['continuity','similar_jobs','memory_question'])expect(blind).not.toHaveProperty(k);
+ for(const k of ['continuity','similar_jobs','memory_question','memory_note'])expect(blind).not.toHaveProperty(k);
  expect(JSON.stringify(blind)).not.toContain('표정이 풀릴');
  const cold=await a('timeline_read',{blind_viewer:true});
  expect(cold).not.toHaveProperty('continuity');
@@ -380,7 +352,7 @@ db('keeps what an agent wrote and what the film says in the record of the projec
 db('says it in the words of the creator once Studio has checked them',async({as,chat,start,settle,m})=>{
  await start('p1','p2');
  const words='리액션 표정이 풀릴 때까지 컷을 유지해줘';
- await as('Codex')('conversation_append',{kind:'note',text:'n',work:{said:[{quote:words+' 꼭',role:'cut'}]}});
+ await as('Codex')('conversation_append',{kind:'note',text:'n',work:{said:[{quote:'리액션 표정이 풀릴때까지, 컷을 유지해 줘',role:'cut'}]}});
  const [relayed]=await settle();
  expect(relayed).toMatchObject({origin:'reported'});expect(await m.recall('p2',words)).toEqual([]);
  await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p1',words);
@@ -408,29 +380,32 @@ db('keeps what the creator said and leaves a line of the film in it with the fil
  await say('p1',other+' '+rule);
  expect((await pg.db.query("SELECT rule FROM pd_lessons WHERE valid_to IS NULL AND rule LIKE '%'||$1",[rule])).rows).toEqual([{rule:'… '+rule}]);
 });
-for(const [name,words,quote] of [
+for(const [name,words,quote,added] of [
  ['turn the creator\'s sentence around','never cut fast during the reaction shots','"never" cut fast during the reaction shots'],
- ['add to the creator\'s sentence','리액션 표정이 풀릴 때까지 컷을 유지해줘','리액션 표정이 풀릴 때까지 컷을 유지해줘 "x y" 에이전트추가'],
+ ['add to the creator\'s sentence','리액션 표정이 풀릴 때까지 컷을 유지해줘','리액션 표정이 풀릴 때까지 컷을 유지해줘 "x y" 에이전트추가',true],
 ])db('never lets a relayed quote '+name,async({as,chat,start,settle,m})=>{
  await start('p1','p2');
  const say=async p=>{await chat([{collaboration_intent:'discuss',reply:'ok',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn(p,words);return settle(p)};
  const relay=async p=>{await as('Codex',p)('conversation_append',{kind:'note',text:'n',work:{said:[{quote,role:'cut'}]}});return settle(p)};
  const [own]=await say('p1');
- // It counts as one more report of the same thing, in the words that were checked.
- expect(await relay('p1')).toMatchObject([{id:own.id,origin:'creator',rule:words,sources:[{kind:'statement'},{kind:'reported'}]}]);
+ // The same words are one more report of the same thing. With words added it is something an agent says they said, next to it.
+ const after=await relay('p1'),checked=after.find(l=>l.origin==='creator'),kinds=['statement',...added?[]:['reported']];
+ expect(checked).toMatchObject({id:own.id,rule:words,sources:kinds.map(kind=>({kind}))});
+ expect(after.filter(l=>l!==checked).map(l=>[l.origin,l.sources.map(s=>s.kind)])).toEqual(added?[['reported',['reported']]]:[]);
  // Also once the sentence is shared, and in a project that never heard it.
  expect((await say('p2')).filter(l=>l.shared)).toMatchObject([{origin:'creator',rule:words}]);
  await relay('p2');
  expect((await m.recall('p3',words)).map(l=>l.rule)).toEqual([words]);
 });
-db('keeps the checked words when a stronger relayed item turns out to say the same',async({chat,start,settle,teach,pg})=>{
+db('keeps the checked words as they are when an agent says that a relayed item is the same',async({chat,start,settle,teach,pg})=>{
  await start('p1');
  const words='리액션 표정이 풀릴 때까지 컷을 유지해줘';
  await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:words,role:'cut'}]}}]).runTurn('p1',words);
  const [own]=await settle(),sources=[1,2,3,4].map(n=>({key:'said:9'+n+':0',kind:'reported',backed:true,project:'p1',at:new Date().toISOString()}));
  const {relayed}=await teach([['relayed','cut','','표정이 풀릴 때 바로 넘긴다']],'p1',{scope:'project',state:'formed',origin:'reported',strength:.95,sources});
  await pg.db.query("INSERT INTO pd_pairs(account_id,a,b,likeness,same) VALUES('alice',least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),.3,1)",[own.id,relayed]);
- expect(await settle()).toMatchObject([{id:own.id,origin:'creator',rule:words}]);
+ const after=await settle();
+ expect(after.map(l=>l.id).sort()).toEqual([own.id,relayed].sort());expect(after.find(l=>l.id===own.id)).toEqual(own);
 });
 db('lets the checked words of the creator refine a relayed sentence',async({as,chat,start,settle,m})=>{
  await start('p1');
@@ -466,32 +441,29 @@ db('looks up similar jobs as records',async({as,start,settle})=>{
  expect(similar_jobs).toMatchObject([{project:'p1',genres:['streamer','tension'],edits:2,kept:1,reversed:0}]);
  expect((await as('Codex','p2')('skills_resolve',{intent:'광고 가격표 정리'})).similar_jobs).toBeUndefined();
 });
-db('keeps account experience when a project goes, and forgets it when asked',async({m,teach,pg})=>{
+db('keeps account experience when a project goes',async({m,teach,pg})=>{
  const {wide}=await teach([['wide','cut','','리액션 표정이 풀릴 때까지 컷을 유지한다']],'p1');
  await teach([['own','cut','','이 영상만 컷을 빠르게 넘긴다']],'p1',{scope:'project'});
  await teach([['shared','sound','','말이 나오면 배경 음악을 낮춘다']],'',{state:'formed',sources:[{key:'1',kind:'pair',proof:true,project:'p1'},{key:'2',kind:'pair',proof:true,project:'p2'}]});
  await m.clear('p1');
  expect((await m.recall('p3','리액션 컷 유지')).map(l=>l.id)).toEqual([wide]);
  expect(await m.recall('p3','영상만 컷 빠르게 넘긴다').then(r=>r.map(l=>l.rule))).not.toContain('이 영상만 컷을 빠르게 넘긴다');
- await m.clear('p2',{forget:true});
- expect((await pg.db.query("SELECT sources FROM pd_lessons WHERE rule LIKE '말이%'")).rows[0].sources.map(s=>s.project)).toEqual(['p1']);
- await m.clear('p1',{forget:true});
- expect(await m.recall('p3','배경 음악 말')).toEqual([]);
+ // "This video only" was the creator's decision about where it is read, not about how long it is kept: deleting the
+ // video deletes no point. It stays with the account and is read in no other video.
+ expect((await pg.db.query("SELECT project_id,scope,state,rule<>'' AS worded FROM pd_lessons WHERE rule LIKE '이 영상만%'")).rows).toEqual([{project_id:'',scope:'project',state:'approved',worded:true}]);
+ // Deleting the other video too takes nothing from what both showed.
+ await m.clear('p2');
+ expect((await pg.db.query("SELECT sources FROM pd_lessons WHERE rule LIKE '말이%'")).rows[0].sources.map(s=>s.project)).toEqual(['p1','p2']);
 });
-db('does not form again what was forgotten, and learns nothing while paused',async({as,start,settle,m})=>{
- await start('p1');
+db('learns nothing while paused',async({as,start,settle,m})=>{
+ await start('p1');await m.change('p1',{type:'settings',revision:0,channel:'',paused:true});
  const a=as('Codex');
  const f=await a('edit_review',{action:'finding_save',review_revision:0,revision:1,role:'editor',basis:'timeline_static',findings:[{issue:'말끝이 잘린다',change:'끝을 늘린다',clip_id:'c1'}]});
  await a('timeline_edit',zoom(1));
  await a('edit_review',{action:'finding_check',review_revision:1,revision:2,basis:'timeline_static',checks:[{id:f.ids[0],result:'resolved'}]});
- expect(await settle()).toHaveLength(1);
- let at=await m.read('p1');
- at=await m.change('p1',{type:'forget',revision:at.revision});
- expect(await settle()).toEqual([]);
- await m.change('p1',{type:'settings',revision:at.revision,channel:'',paused:false});
  expect(await settle()).toEqual([]);
 });
-it.skipIf(!testDatabaseUrl)('carries approved lessons over as strong memory',async()=>{
+it.skipIf(!testDatabaseUrl)('carries approved lessons over with their text, and weighs them by what is behind them',async()=>{
  const pg=await freshDatabase({migrated:false});
  try{
   // The schema as it was before this change, with what a creator had taught in it.
@@ -506,10 +478,10 @@ it.skipIf(!testDatabaseUrl)('carries approved lessons over as strong memory',asy
   await add('늦은 컷 → 맞는 컷','candidate','project',{...e,scene:'s2',proof:'render_check'});
   await pg.db.query("INSERT INTO pd_vectors VALUES('alice','p1',$1,'m','[1,0,0,0,0,0,0,0]')",[kept]);
   await pg.db.query("INSERT INTO pd_skill_sets(account_id,project_id,revision,rules) VALUES('alice','',1,$1)",[{cuts:{guidance:'내가 쓴 지침'}}]);
-  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql','013_alternative_cuts.sql']);
+  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql','013_alternative_cuts.sql','014_reactions.sql','015_engine_records.sql','016_edit_log.sql','017_experiences.sql','018_memories.sql','019_memory_lead.sql']);
   const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
   const check=async()=>{
-   expect(await m.recall('p9','리액션 컷',null,null,{genres:['streamer']})).toMatchObject([{id:kept,strength:'strong',from:expect.arrayContaining(['taught'])}]);
+   expect(await m.recall('p9','리액션 컷',null,null,{genres:['streamer']})).toMatchObject([{id:kept,seen:{for:1,against:0},from:expect.arrayContaining(['taught'])}]);
    expect(await m.recall('p9','리액션 컷',null,null,{genres:['commercial']})).toEqual([]);
    expect((await m.recall('p1','맞는 컷')).map(l=>l.rule)).toContain('늦은 컷 → 맞는 컷');
   };
@@ -526,3 +498,21 @@ it.skipIf(!testDatabaseUrl)('carries approved lessons over as strong memory',asy
   expect((await pg.db.query('SELECT project_id FROM pd_vectors')).rows).toEqual([{project_id:''}]);
  }finally{await pg.drop()}
 },60_000);
+db('keeps a point known from one video when that video is deleted',async({m,start,as,byHand,chat,settle,pg,known})=>{
+ await known('p1','framing.zoom:+');
+ const learned=async()=>(await pg.db.query("SELECT rule,evidence ? 'subject' AS measured FROM pd_lessons WHERE valid_to IS NULL ORDER BY rule")).rows;
+ for(const p of ['p1']){
+  await start(p);await as('A',p)('timeline_edit',zoom(1));await byHand(p,d=>{d.clips[0].zoom=1.8;return d});
+  await chat([{collaboration_intent:'discuss',reply:'네',actions:[],work:{said:[{quote:'마지막 장면은 조용하게 끝내줘'}]}}]).runTurn(p,'마지막 장면은 조용하게 끝내줘');
+  await as('A',p)('conversation_append',{kind:'note',text:'n',work:{said:[{quote:'자막은 노란색으로 통일해 주세요'}]}});await settle(p);
+  const known=(await m.learned('p3')).weighed;expect(known).toHaveLength(2);
+  await m.clear(p);
+  if(p==='p1'){
+   expect((await m.learned('p3')).weighed.map(x=>x.line)).toEqual(known.map(x=>x.line));
+   expect((await m.recall('p3','마지막 장면')).map(l=>l.rule)).toContain('마지막 장면은 조용하게 끝내줘');
+   // What only an agent passed on never left its video. It is not deleted with it, and is still read nowhere else.
+   expect((await learned()).map(r=>r.rule).join()).toContain('노란색');
+   expect(JSON.stringify([await m.learned('p3'),await m.recall('p3','자막 노란색 통일')])).not.toContain('노란색');
+  }
+ }
+});

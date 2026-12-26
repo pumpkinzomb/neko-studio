@@ -526,7 +526,10 @@ it('measures what an edit changed and in which direction, without a word of it',
  expect(lessonFacts(base,{...both,fadeOutMs:500})).toEqual([]);expect(lessonFacts(null,both)).toEqual([]);
  expect(opposite('clips.length:+')).toBe('clips.length:-');expect(factLine('clips.length:-')).toMatch(/짧게.*tighter/);
  expect(jobFacts(base)).toEqual({clips:2,captions:2,seconds:10});
- const long=n=>({clips:[{id:'a',startMs:0,durationMs:1,cues:Array.from({length:20_000},(_,i)=>q('x'+n,i*100,i*100+90+n))}]}),from=performance.now();
- expect(editFacts(long(0),long(90))).toMatchObject([{subject:'captions.on_screen:+',count:20_000}]);
- expect(performance.now()-from).toBeLessThan(500);
+ // 20,000 captions, on one clip and over many. The best of three: a busy machine is slow at times, a slow function always.
+ const cues=(count,n)=>Array.from({length:count},(_,i)=>q('x'+i,i*300,i*300+90+n));
+ for(const film of [n=>({clips:[{id:'a',startMs:0,durationMs:6_000_000,cues:cues(20_000,n)}]}),n=>({clips:Array.from({length:1000},(_,k)=>({id:'c'+k,startMs:k*9000,durationMs:8000,cues:cues(20,n)}))})]){
+  const [a,b]=[film(0),film(90)],took=[1,2,3].map(()=>{const from=performance.now();expect(editFacts(a,b)).toMatchObject([{subject:'captions.on_screen:+',count:20_000}]);return performance.now()-from});
+  expect(Math.min(...took)).toBeLessThan(500);
+ }
 });

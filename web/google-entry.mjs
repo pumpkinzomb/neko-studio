@@ -162,7 +162,7 @@ export function googleEntry(where,env,keys=createRemoteJWKSet(new URL('https://w
 
 // The signed-out home in one language per URL: / (Korean) and /en/ (English), each with its hreflang twin.
 const HOME_TEXT={
-  ko:{tagline:'찍어 둔 영상,<br>이제 같이 편집해요',lead:'첫 장면부터 내 담당 AI PD와 함께 골라요.<br>다음 영상에선 내가 저장한 편집 기준을 참고해요.',
+  ko:{tagline:'찍어 둔 영상,<br>이제 같이 편집해요',lead:'첫 장면부터 내 담당 AI PD와 함께 골라요.<br>다음 영상은 한 걸음 앞에서 시작해요.',
     invite:'아직 초대받지 않았나요? <a href="/site/contact.html#invite">초대 신청</a>',
     start:'Google 계정만 있으면 바로 시작할 수 있어요.',
     first:'찍어 둔 영상은 <b>새 프로젝트 › 영상 편집 › 가져오기</b>로 불러오세요. 아이디어만 있다면 <b>작품 전체 기획</b>에 한 줄부터 적어 보세요.<br>스튜디오 내 AI PD 채팅에는 본인의 API 키가 필요해요.',
@@ -179,7 +179,7 @@ const HOME_TEXT={
     explore:['기능 둘러보기',[['/ai-video-editor','AI 영상 편집'],['/shorts-editor','쇼츠·릴스 세로 편집'],['/mcp-video-editing','MCP로 AI 에이전트와 편집'],['/guides','가이드']]],
     noscript:'Google 로그인에는 JavaScript가 필요합니다.',
     footer:[['/site/index.html','소개'],['/site/privacy.html','개인정보처리방침'],['/site/terms.html','이용약관'],['/site/contact.html','문의']]},
-  en:{tagline:'Let’s edit what<br>you’ve filmed.',lead:'Pick your opening shot with your own AI PD.<br>It uses your saved preferences on the next edit.',
+  en:{tagline:'Let’s edit what<br>you’ve filmed.',lead:'Pick your opening with your own AI PD, a producer-director at your side.<br>The next video starts a step ahead.',
     invite:'Not invited yet? <a href="/site/contact.html#invite">Request an invite</a>',
     start:'All you need is a Google account.',
     first:'Already filmed? <b>New project › Edit video › Import</b>. Only have an idea? Start in <b>Plan a full production</b>.<br>Studio’s built-in AI PD chat requires your own API key.',
@@ -211,7 +211,7 @@ function explore(lang,[title,[ai,shorts,mcp,guides]]){
 // player, timeline, waveforms and AI PD chat. Phones get the editor's phone layout, then the conversation.
 // It is a picture, not a demo: no controls, and one text alternative for the whole thing.
 const DESK={
-  ko:{alt:'Neko Studio 편집 화면. 어디서 시작할지 모르겠다며 고양이가 나타나는 순간을 살리고 싶다고 하자, AI PD가 ‘봉투 뒤에 숨기’ 컷을 맨 앞에 놓고 바로 다음에 ‘얼굴 빼꼼’을 이었다고 답합니다. 타임라인도 그 순서이고, 모니터에는 창가 바닥의 종이봉투 옆으로 얼굴을 내민 아기 고양이가 보입니다.',
+  ko:{alt:'Neko Studio 편집 화면. 어디서 시작할지 모르겠다며 고양이가 나타나는 순간을 살리고 싶다고 하자, AI PD가 ‘봉투 뒤에 숨기’ 컷을 맨 앞에 놓고 바로 다음에 ‘얼굴 빼꼼’ 컷을 이었다고 답합니다. 타임라인도 그 순서이고, 모니터에는 창가 바닥의 종이봉투 옆으로 얼굴을 내민 아기 고양이가 보입니다.',
     note:'실제 편집기에 예시 프로젝트를 연 화면이에요. 영상과 대화, 파형은 예시로 만들었어요.'},
   en:{alt:'The Neko Studio editor. Someone says they don’t know where to start and want to make the most of the moment the kitten shows up. The AI PD answers that it put “Hiding” first and “Peekaboo” right after it. The timeline is in that order, and the monitor shows a kitten peeking around a paper bag on the floor by a window.',
     note:'The real editor with an example project open. The footage, conversation and waveforms are made up.'},
@@ -226,20 +226,50 @@ function desk(lang){
   }).join('');
   return `<figure class="desk"><div class="desk-ui" role="img" aria-label="${d.alt}">${tones}</div><figcaption>${d.note}</figcaption></figure>`;
 }
-// How one video leads to the next. Only what the creator saves or adopts carries over: no automatic learning.
-const GROW={
-  ko:{title:'함께 편집하고,<br>내 기준은 다음 작업으로',rows:[
-    ['첫 컷부터 같이, 마무리는 내 손으로','“어디서 시작할지 모르겠어”라고 말하면 AI PD가 첫 장면과 순서를 제안하고, 마음에 들면 초벌 컷을 놓아요. “여기는 조금 더 천천히”처럼 말로 고치고, 직접 손보거나 이전 버전으로 되돌릴 수도 있어요.'],
-    ['남길 기준은 내가 골라요','“자막은 두 줄까지만”, “대답 뒤에는 표정을 한 호흡 남기기”처럼 계속 쓰고 싶은 기준을 저장해요. 출력한 영상에서 효과를 확인한 수정을 채택할 수도 있어요.'],
-    ['다음 작업은 그 기준에서','2편을 시작하면 AI PD가 저장해 둔 기준을 참고해 편집을 제안해요. 같은 설명을 처음부터 다시 하지 않아도 되고, 이번 편만 다르게 가도 돼요.']],
-    go:'시작하기'},
-  en:{title:'Edit together,<br>keep your standards',rows:[
-    ['Start together, finish by hand','Say “I don’t know where to begin” and the AI PD suggests an opening and an order, then lays out a rough cut when you like it. Ask for changes such as “a little slower here”, adjust it yourself or go back to an earlier version.'],
-    ['You choose what to keep','Save the standards you want to keep, such as “two caption lines at most” or “leave a beat on the face after an answer”. You can also adopt a fix you saw work in an export.'],
-    ['The next video starts from there','When you begin episode two, the AI PD draws on the standards you saved. You don’t explain everything from scratch again, and you can still do this one differently.']],
-    go:'Get started'},
+// A PD of one's own, in three moments. The pictures are the editor's own AI PD chat (editor-example/), each under a cut of
+// its video. They hold with what Studio remembers across videos (experience.mjs); db/landing-story.test.mjs checks it.
+// Used here and in ai-video-editor.html.
+const VIDEOS={
+  ko:{steps:[
+    ['peek','어, 찾았다!','첫 영상','어떤 순간이 좋은지 이야기해요.'],
+    ['blanket','잡았다!','다음 영상','다시 말하지 않아도 떠올려 줘요.'],
+    ['sill','노을 예쁘다','그리고 몇 편 뒤','다른 AI와 만들다 와도, 금방 알아봐요.']],
+    note:'실제 편집기의 대화 화면이에요. 영상과 대화는 예시이고, 실제 제안은 달라질 수 있어요.',
+    // ai-video-editor.html speaks in 합니다.
+    formal:{lines:['어떤 순간이 좋은지 이야기합니다.','다시 말하지 않아도 떠올립니다.','다른 AI와 만들다 와도, 금방 알아봅니다.'],note:'실제 편집기의 대화 화면입니다. 영상과 대화는 예시이며, 실제 제안은 달라질 수 있습니다.'},
+    alt:['나: “이 표정이 좋아. 조금 더 머물러 줘.” AI PD: “네, 1초 더 두었어요. 이제 눈이 마주칠 시간이 있네요.”',
+      '나: “새 영상이야. 어디서 시작하면 좋을까?” AI PD: “앞발이 쑥 나오는 컷으로 열어 볼까요? 지난번에 표정에 머무는 호흡, 좋아하셨죠. 이번에도 남겨 둘게요.”',
+      'Claude의 메모: “창가 장면까지 이어 뒀어요. 머무는 호흡도 그대로요.” 나: “Claude랑 여기까지 만들어 왔어.” AI PD: “창가까지 이어졌네요. 좋아하시던 표정도 그대로예요. 이번엔 처음부터 끝까지 같이 볼까요?”']},
+  en:{steps:[
+    ['peek','Oh, there you are!','The first video','You say what you love about a moment.'],
+    ['blanket','Got it!','The next one','It remembers, so you don’t start over.'],
+    ['sill','Look at that sky','A few videos later','Back from another AI, and it still gets you.']],
+    note:'The editor’s own chat. The footage and conversations are made up, and actual suggestions vary.',
+    alt:['You: “Love that look. Stay on it a little longer.” AI PD: “Held it a second longer. Now the look can land.”',
+      'You: “New video. Where should we start?” AI PD: “How about the paw reaching out? You liked lingering on the face last time, so I’ll leave room for that here too.”',
+      'A note from Claude: “Carried the edit on to the window, and kept that pause on the face.” You: “I got this far with Claude.” AI PD: “All the way to the window, with that look you love. Shall we watch it through together?”']},
 };
-const grow=lang=>`<section class="grow"><h2>${GROW[lang].title}</h2><div><dl>${GROW[lang].rows.map(([name,body])=>`<div><dt>${name}</dt><dd>${body}</dd></div>`).join('')}</dl><a class="cta" href="#start">${GROW[lang].go}</a></div></section>`;
+export function videos(lang,formal=false){
+  const {steps,alt,...v}=VIDEOS[lang],{lines,note}=formal&&v.formal||{note:v.note};
+  return `<figure class="videos"><ol>${steps.map(([shot,line,name,text],i)=>`<li><div class="scene" role="img" aria-label="${alt[i]}">${cut(shot,cap(line))}${
+    ['light','dark'].map(tone=>`<div data-tone="${tone}">${deskImage(`editor-${lang}-${tone}-video${i+1}`,[390,lang==='ko'?214:252])}</div>`).join('')}</div><p><b>${name}</b>${lines?.[i]??text}</p></li>`).join('')}</ol><figcaption>${note}</figcaption></figure>`;
+}
+const GROW={
+  ko:{title:'만들수록,<br>나를 더 잘 아는 PD',lead:'머물고 싶은 표정, 아껴 둔 첫 장면. 함께 고른 순간을 AI PD가 기억했다가 다음 영상에서 떠올려요. 한 편씩 만들다 보면, 어느새 손발이 맞아 가요.',rows:[
+    ['첫 고민부터 마지막 장면까지','어디서 시작할지 막막한 날엔 첫 장면부터 같이 골라요. 다 만든 뒤엔 처음 보는 사람의 눈으로 한 번 더 살펴보고, 지난번에 못다 한 것도 슬쩍 꺼내 줘요.'],
+    ['어떤 AI와 만들어도, 나만의 PD','오늘은 Studio에서, 내일은 Claude나 Codex와. 같이 만든 기억도, 손에 익은 내 방식도 Studio에 남아 있어요.'],
+    ['오늘은 다르게 가고 싶다면','“이번엔 빠르게 가자.” 그렇게 말하면, 오늘은 그렇게 가요.']],
+    quiet:'PD가 무엇을 기억하는지, 어떤 순간에서 왔는지는 편집기에서 보고 고치거나 지울 수 있어요.',go:'시작하기'},
+  en:{title:'With every video, your<br>PD knows you better',lead:'The look you wanted to linger on, the shot you saved for the opening. Your AI PD remembers what you chose together and brings it to the next video. One video at a time, you find your rhythm.',rows:[
+    ['From the first idea to the final shot','When you don’t know where to begin, you pick the opening together. Once the cut is done, you go over it again with fresh eyes, along with anything you didn’t get to last time.'],
+    ['Any AI, a PD all your own','Studio today, Claude or Codex tomorrow. What you’ve made together, and the way you like to work, stay in Studio.'],
+    ['When today feels different','“Let’s keep this one fast.” Say so, and that’s how today goes.']],
+    quiet:'In the editor, you can see what your PD remembers and where it came from, and change or remove any of it.',go:'Get started'},
+};
+const grow=lang=>{
+  const g=GROW[lang];
+  return `<section class="grow"><h2>${g.title}</h2><p>${g.lead}</p>${videos(lang)}<div><dl>${g.rows.map(([name,body])=>`<div><dt>${name}</dt><dd>${body}</dd></div>`).join('')}</dl><a class="cta" href="#start">${g.go}</a><p class="quiet">${g.quiet}</p></div></section>`;
+};
 function facts(lang){
   const ko=lang==='ko';
   const base=ko?'':'/en';
@@ -248,7 +278,7 @@ function facts(lang){
     ['없는 장면','찍지 못한 장면은 샷 편집에서 짧은 영상으로 생성할 수 있어요. 외부 제공자의 전용 API 키가 필요하고, 한 건씩 확인해 승인하면 제공자가 요금을 청구해요. <a href="/ai-video-editor#generate">샷 영상 만드는 순서</a>'],
     ['자막','Mac에서 로컬 MCP 브리지와 Whisper를 설정하면, 에이전트가 받아쓴 대사를 확인하고 자막으로 넣을 수 있어요. 웹에서는 직접 쓰거나 SRT·VTT 파일을 불러오세요. <a href="/guides/ai-subtitle-editing#speech">Mac에서 대사 받아쓰는 순서</a>'],
     ['AI','직접 편집은 AI 없이도 할 수 있어요. Studio의 AI PD와 AI 감독을 쓰려면 본인의 API 키가 필요하고, 사용료는 제공자가 청구할 수 있어요. MCP로 연결한 Neko Agent, Claude, Codex는 Studio에 키가 없어도 되고, 이용 조건은 그 에이전트를 따라요.'],
-    ['피드백','대화에서 정한 내용은 그 프로젝트에서 참고해요. 다음 프로젝트에도 쓸 기준은 설정의 제작 스타일 및 스킬에 저장하거나, 출력본에서 확인한 수정 중에 직접 골라요.'],
+    ['기억','함께 나눈 이야기와 직접 고친 것은 다음 영상을 만들 때도 떠올려요. 처음부터 꼭 지킬 기준이 있다면 설정의 제작 스타일 및 스킬에 적어 두세요. 쌓인 내용은 편집기의 제작 검토 › PD 기억에서 보고, 고치거나 지우거나 잠시 멈출 수 있어요.'],
     ['원본','PC에서 연결한 원본은 업로드되지 않아요. 이때 AI PD는 컷 정보와 자막만 읽고 화면은 보지 못해요.'],
     ['출력','로컬 렌더러를 따로 설치하면 원본을 올리지 않고 내 PC에서 영상을 내보낼 수 있어요. 서버에서 출력할 때는 원본을 업로드해 주세요.'],
     ['개발 방향','<strong>지금은</strong> 원본 연결부터 편집, 출력까지 내 PC에서 더 편하게 작업할 수 있도록 다듬고 있어요.<br><strong>다음은</strong> 서버에서 영상을 출력하는 과정도 단계적으로 개선할 계획이에요.']
@@ -257,7 +287,7 @@ function facts(lang){
     ['Missing shots','Generate a short video for a shot you never filmed in the shot editor. It needs an outside provider’s API key, you approve each one, and the provider bills you. <a href="/en/ai-video-editor#generate">How shot generation works</a>'],
     ['Captions','On a Mac with the local MCP bridge and Whisper set up, your agent can transcribe dialogue and add it as captions once you’ve checked it. On the web, type them or import an SRT or VTT file. <a href="/en/guides/ai-subtitle-editing#speech">How to transcribe dialogue on a Mac</a>'],
     ['AI','You can edit by hand without AI. Studio’s AI PD and AI director need your own API key, and your provider may charge for usage. Neko Agent, Claude and Codex connect over MCP without a key in Studio; your agent’s own terms apply.'],
-    ['Feedback','Decisions from your conversation are used within that project. For your next project, save standards in Production style &amp; skills in Settings, or choose from fixes you checked in an export.'],
+    ['Memory','What you talk through and fix by hand comes to mind on your next videos too. For a standard to follow from day one, write it in Production style &amp; skills in Settings. See what has built up under Production review › PD memory in the editor. You can correct it, remove it or pause it there.'],
     ['Footage','Footage linked from your PC is not uploaded. The AI PD then reads cut details and captions, but cannot see the picture.'],
     ['Export','Install the local renderer to export on your computer without uploading your footage. For a server export, upload the originals first.'],
     ['Roadmap','<strong>Now:</strong> We’re making it easier to link footage, edit and export on your own computer.<br><strong>Next:</strong> We plan to improve server exports in stages.']

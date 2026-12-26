@@ -585,6 +585,10 @@ describe.skipIf(!testDatabaseUrl)('MCP parity wiring', () => {
     expect(seen.content.filter((c) => c.type === 'image').map((c) => [c.mimeType, c.data.slice(0, 3)])).toEqual([['image/jpeg', '/9j'], ['image/jpeg', '/9j']]);
     expect(seen.structuredContent.images).toEqual([0, 1].map((index) => ({index, at_ms: expect.any(Number), mime: 'image/jpeg'})));
     expect(JSON.stringify([seen.structuredContent, seen.content[0]])).not.toContain('private-name');
+    // That a connection looked is on the record of the work, one line however often it looks, for when it later says what it saw.
+    const again = await device();
+    await look(again); await look(again);
+    await expect.poll(async () => (await pg.db.query("SELECT tool, mcp_grant <> '' AS known FROM pd_traces WHERE project_id = 'p1'")).rows).toEqual([{tool: 'media_evidence', known: true}, {tool: 'media_evidence', known: true}]);
   }, 60_000);
 
   it('lists capability tools only when the host provides them, signs media and rate-limits export review', async () => {

@@ -393,3 +393,22 @@ it('consults one requested specialist once and never dispatches their actions',a
   expect(model.requests).toHaveLength(4);
   expect(turn.revision).toBe(1);
 });
+it('keeps with a message what the creator had in front of them, and nothing else about it',async()=>{
+  const home=await project(),model=scriptedModel(Array(9).fill({reply:'ok',actions:[]}));
+  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,timeoutMs:5000});
+  const server=createServer((req,res)=>void chat.handle(req,res,new URL(req.url,'http://alice.localhost')));
+  server.listen(0,'127.0.0.1');await once(server,'listening');cleanup.push(()=>server.close());
+  const base='http://127.0.0.1:'+server.address().port+'/api/pd-chat';
+  const say=async seen=>{
+    const r=await fetch(base,{method:'POST',body:JSON.stringify({session:'p1',text:'여기 더 짧게',revision:1,...(seen===undefined?{}:{seen})}),headers:{'content-type':'application/json',origin:'http://alice.localhost'}});
+    expect(r.status).toBe(200);
+    const said=(await (await fetch(base+'?session=p1')).json()).messages.findLast(m=>m.role==='user');
+    expect(said.text).toBe('여기 더 짧게');
+    return said.meta;
+  };
+  expect(await say({clip_id:'c1',at_ms:1234.6,text:'hello'})).toEqual({seen:{revision:1,clip_id:'c1',at_ms:1235}});
+  // An older page sends nothing. What does not belong to this cut is left out, and the message is kept.
+  for(const bad of [undefined,null,'c1',{},{clip_id:'hello',at_ms:0},{clip_id:'c1',at_ms:-1},{clip_id:'c1',at_ms:'5'},{clip_id:'c1',at_ms:4001}])expect(await say(bad)).toBeUndefined();
+  // The model is not told by itself, and it is not part of what tools hand out.
+  expect(JSON.stringify(model.requests.map(r=>r.body))).not.toMatch(/at_ms\\*":1235|"seen"/);
+});

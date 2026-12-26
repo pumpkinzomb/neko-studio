@@ -1,7 +1,8 @@
 import {it,expect} from 'vitest';
 import {generateKeyPair,SignJWT} from 'jose';
 import {Readable} from 'node:stream';
-import {googleEntry,safeReturnPath} from './google-entry.mjs';
+import {videoMessages} from './editor-example/example.ts';
+import {googleEntry,safeReturnPath,videos} from './google-entry.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {homeHead,sitePages} from './site-pages.mjs';
@@ -320,7 +321,7 @@ it('NEKO_LOGIN_ACCESS is the one explicit switch; other hosts and local runs sta
 it('home editor picture: a capture of the real editor per language and theme, marked as an example, with one text alternative',async()=>{
  for(const [route,lang,note,first,second] of [['/','ko','예시 프로젝트','봉투 뒤에 숨기','얼굴 빼꼼'],['/en/','en','example project','Hiding','Peekaboo']]){
   const {html}=await harness(googleEntry(official,cfg,keys.publicKey,{apple:true}),'https://'+official)(route);
-  const desk=html.match(/<figure class="desk">[\s\S]*<\/figure>/)[0];
+  const desk=html.match(/<figure class="desk">[\s\S]*?<\/figure>/)[0];
   const files=[...desk.matchAll(/(?:src|srcset)="\/site\/([^"]+)"/g)].map(m=>m[1]);
   expect(files.sort()).toEqual(['light','dark'].flatMap(tone=>['wide','phone','chat'].map(size=>`editor-${lang}-${tone}-${size}.webp`)).sort());
   for(const file of files){
@@ -339,6 +340,21 @@ it('home editor picture: a capture of the real editor per language and theme, ma
   expect(desk).not.toMatch(/<(button|a|input|textarea|select|form|video|script)\b|\son\w+="|@/);
  }
 });
+it('home: three moments in order, each the photographed chat with all of its words as text',()=>{
+ for(const lang of ['ko','en']){
+  const figure=videos(lang),scenes=figure.split('<li>').slice(1);
+  expect(scenes).toHaveLength(3);
+  scenes.forEach((scene,i)=>{
+   const alt=scene.match(/role="img" aria-label="([^"]+)"/)[1];
+   expect([...alt.matchAll(/“([^”]+)”/g)].map(m=>m[1])).toEqual(videoMessages(lang,i+1).map(m=>m.text));
+   for(const tone of ['light','dark']){
+    const file=`editor-${lang}-${tone}-video${i+1}.webp`,bytes=readFileSync(new URL('./public/site/'+file,import.meta.url)),[,width,height]=scene.match(new RegExp(file.replace('.','\\.')+'" width="(\\d+)" height="(\\d+)"'));
+    expect((bytes.readUIntLE(24,3)+1)/(bytes.readUIntLE(27,3)+1),file).toBeCloseTo(width/height,2);
+   }
+  });
+  expect(figure).not.toMatch(/<(button|a|input|textarea|select|form|video|script)\b|\son\w+="|@/);
+ }
+});
 it('home: easy start and the AI PD first, the brand mark once, with the first step and conditions still on the page',async()=>{
  for(const [route,parts] of [['/',['내 담당 AI\u00a0PD','작품 전체 기획','설정 › MCP 연결','href="/mcp-video-editing"','프로젝트 접근을 승인','본인의 API 키','시작하기 전에','사용료는 제공자가','로컬 렌더러를 따로 설치','원본을 업로드해 주세요','개발 방향','단계적으로 개선할 계획','제작 스타일 및 스킬','한 건씩 확인해 승인','href="/ai-video-editor#generate"','Whisper']],
   ['/en/',['your own AI\u00a0PD','Plan a full production','Settings › MCP connections','href="/en/mcp-video-editing"','approve project access','your own API key','Before you start','may charge for usage','Install the local renderer','upload the originals first','Roadmap','improve server exports in stages','Production style &amp; skills','you approve each one','href="/en/ai-video-editor#generate"','Whisper']]]){
@@ -351,7 +367,10 @@ it('home: easy start and the AI PD first, the brand mark once, with the first st
   expect(mcpHelp).not.toMatch(/지시문 복사|결과 붙여넣기|Copy brief|Paste result/);
   expect(html.indexOf('class="mark"')).toBeLessThan(html.indexOf('</header>'));
   expect(html).not.toMatch(/aria-pressed|class="(story|idea|mood)|어떤 이야기부터|다음 제안|Next suggestion/);
-  expect(html).not.toMatch(/자동으로 (학습|배)|쓸수록|learns? (from|your) .*automatically/i);
+  expect(html).not.toMatch(/자동으로 (학습|배)|learns? (from|your) .*automatically/i);
+  // The home and its PD are introduced once each: the section carries the line, the lead and the metadata do not repeat it.
+  expect(html.match(/나를 더 잘 아는 PD<\/h2>|PD knows you better<\/h2>/g)).toHaveLength(1);
+  expect(html.match(/<p class="lead">([\s\S]*?)<\/p>/)[1]).not.toMatch(/만들수록|knows you/);
  }
 });
 it('home sign-in: official Google options, labels in the page language and Apple as an equal pair',async()=>{
@@ -374,10 +393,10 @@ it('home: the first step differs for footage and for an idea, and an existing ag
   const step=html.match(/<p class="first-step">([\s\S]*?)<\/p>/)[1],help=html.match(/<details class="no-key">([\s\S]*?)<\/details>/)[1];
   for(const part of steps)expect(step).toContain(part);
   for(const part of [...agent,noKey])expect(help).toContain(part);
-  // The lead stays two short lines: the first cut together, then the standards the creator chose.
+  // The lead stays two short lines: the first cut together, then the next video.
   const lead=html.match(/<p class="lead">([\s\S]*?)<\/p>/)[1].split('<br>');
   expect(lead.length).toBe(2);
-  for(const line of lead)expect(line.length).toBeLessThanOrEqual(route==='/'?34:60);
+  for(const line of lead)expect(line.length).toBeLessThanOrEqual(route==='/'?34:75);
  }
 });
 
@@ -390,5 +409,5 @@ it('the home content and its sitemap date change together',async()=>{
  }
  // Failing here? The words, links or metadata of the home changed. After a significant change set `lastmod` of the home in
  // site-pages.mjs to the release date; for a cosmetic one keep it. Then copy the new values here.
- expect(seen).toEqual([['2026-12-25','57efcacbb638'],['2026-12-25','66c008c8d04f']]);
+ expect(seen).toEqual([['2026-12-25','b4c6a358fdb1'],['2026-12-25','239d3368e661']]);
 });

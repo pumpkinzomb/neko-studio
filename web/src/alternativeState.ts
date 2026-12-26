@@ -3,7 +3,7 @@ export type RenderState='pass'|'fail'|'unverified';
 export type Alternative={id:string;label:string;note?:string;revision:number;plan_id?:string;edit_plan?:unknown;state:'ready'|'applied'|'stale'|'broken';reason?:string;applied_revision?:number;
  only_clips?:string[];affected_clips?:string[];conflicts?:string[];differences?:{clip:string;fields:string[]}[];
  before?:{duration_ms:number;rows:{captionIssues:number}[];joins:{flags:string[]}[]};after?:{duration_ms:number;rows:{captionIssues:number}[];joins:{flags:string[]}[]};
- evidence?:{render:RenderState;viewer:'matched'|'differs'|'unverified'}};
+ evidence?:{render:RenderState;viewer:'matched'|'differs'|'unverified'};also_open?:[string,string]};
 type Channel={status:string;reason?:string;checked?:number;total?:number;matched?:number;measuredMs?:number;expectedMs?:number;
  attention?:{clip?:string;before?:string;after?:string;at:number;status:string;reason?:string}[]};
 export type RenderCheck={id:string;hash?:string;name:string;revision?:number;variant_id?:string;verdict:RenderState;identity:string;current:boolean;createdAt:string;

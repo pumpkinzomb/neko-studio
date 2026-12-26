@@ -17,7 +17,7 @@ export const PLAYHEAD = 6300;
 
 const TEXT = {
   ko: {title: '봉투 뒤의 고양이', clips: ['봉투 뒤에 숨기', '얼굴 빼꼼', '앞발 쭉', '창가에 앉기'], captions: ['어디 갔지?', '어, 찾았다!', '', '이제 나왔네'],
-    ask: '어디서 시작할지 모르겠어. 고양이가 나타나는 순간을 살리고 싶어.', reply: '‘봉투 뒤에 숨기’ 컷을 맨 앞에 놓고, 바로 다음에 ‘얼굴 빼꼼’을 이었어요. 잠깐 찾다 보면 얼굴이 나타나요.'},
+    ask: '어디서 시작할지 모르겠어. 고양이가 나타나는 순간을 살리고 싶어.', reply: '‘봉투 뒤에 숨기’ 컷을 맨 앞에 놓고, 바로 다음에 ‘얼굴 빼꼼’ 컷을 이었어요. 잠깐 찾다 보면 얼굴이 나타나요.'},
   en: {title: 'Behind the bag', clips: ['Hiding', 'Peekaboo', 'Paw out', 'By the window'], captions: ['Where did you go?', 'Oh, there you are!', '', 'Out at last'],
     ask: 'I don’t know where to start. I want to make the most of the moment the kitten shows up.', reply: 'I put “Hiding” first and “Peekaboo” right after it, so we look around for a while before the face appears.'},
 };
@@ -36,10 +36,35 @@ export const draft = (lang: Lang): Draft => ({
 });
 /** One edit: revision 1 is the clips as they were added, revision 2 is this order. */
 export const REVISION = 2;
-export const messages = (lang: Lang): PdMessage[] => [
-  {id: 1, role: 'user', author: '', text: TEXT[lang].ask, createdAt: '2026-01-01T12:00:00.000Z'},
-  {id: 2, role: 'assistant', author: 'AI PD', text: TEXT[lang].reply, createdAt: '2026-01-01T12:00:20.000Z', meta: {stage: 'review', revisionBefore: 1, revisionAfter: REVISION}},
+const exchange = (ask: string, reply: string, after: number): PdMessage[] => [
+  {id: 1, role: 'user', author: '', text: ask, createdAt: '2026-01-01T12:00:00.000Z'},
+  {id: 2, role: 'assistant', author: 'AI PD', text: reply, createdAt: '2026-01-01T12:00:20.000Z', meta: {stage: 'review', revisionBefore: after - 1, revisionAfter: after}},
 ];
+export const messages = (lang: Lang): PdMessage[] => exchange(TEXT[lang].ask, TEXT[lang].reply, REVISION);
+
+/**
+ * Three moments with one PD, for the home: something said on the first video, the next video, and a day that began with
+ * another AI (its note is signed with its name, as conversation_append leaves it). db/landing-story.test.mjs sends these
+ * sentences through Studio and checks that whoever answers has in front of it what it brings up.
+ */
+const STORY: Record<Lang, {love: [string, string]; next: [string, string]; note: string; back: [string, string]}> = {
+  ko: {love: ['이 표정이 좋아. 조금 더 머물러 줘.', '네, 1초 더 두었어요. 이제 눈이 마주칠 시간이 있네요.'],
+    next: ['새 영상이야. 어디서 시작하면 좋을까?', '앞발이 쑥 나오는 컷으로 열어 볼까요? 지난번에 표정에 머무는 호흡, 좋아하셨죠. 이번에도 남겨 둘게요.'],
+    note: '창가 장면까지 이어 뒀어요. 머무는 호흡도 그대로요.',
+    back: ['Claude랑 여기까지 만들어 왔어.', '창가까지 이어졌네요. 좋아하시던 표정도 그대로예요. 이번엔 처음부터 끝까지 같이 볼까요?']},
+  en: {love: ['Love that look. Stay on it a little longer.', 'Held it a second longer. Now the look can land.'],
+    next: ['New video. Where should we start?', 'How about the paw reaching out? You liked lingering on the face last time, so I’ll leave room for that here too.'],
+    note: 'Carried the edit on to the window, and kept that pause on the face.',
+    back: ['I got this far with Claude.', 'All the way to the window, with that look you love. Shall we watch it through together?']},
+};
+const said = (id: number, role: PdMessage['role'], text: string, meta?: PdMessage['meta'], author = role === 'assistant' ? 'AI PD' : ''): PdMessage =>
+  ({id, role, author, text, createdAt: `2026-01-01T12:00:${id}0.000Z`, ...(meta ? {meta} : {})});
+export const videoMessages = (lang: Lang, video: number): PdMessage[] => {
+  const {love, next, note, back} = STORY[lang];
+  if (video === 1) return exchange(...love, 3);
+  if (video === 2) return [said(1, 'user', next[0]), said(2, 'assistant', next[1], {stage: 'proposal'})];
+  return [said(1, 'note', note, {source: 'mcp'}, 'Claude'), said(2, 'user', back[0]), said(3, 'assistant', back[1], {stage: 'answer'})];
+};
 
 /**
  * Syllables per phrase as [start ms, length ms, loudness], written by hand for each clip: uneven lengths, a held

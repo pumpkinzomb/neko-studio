@@ -3,11 +3,13 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {googleEntry} from '../google-entry.mjs';
 import {landingFile,withSiteOrigin} from '../site-pages.mjs';
+// 4186 belongs to one checkout at a time; another worktree can take its own port.
+const port=Number(process.env.NEKO_LANDING_PORT||4186);
 const app=googleEntry('nekostudio.app',{NEKO_GOOGLE_CLIENT_ID:'preview.apps.googleusercontent.com',NEKO_LOGIN_MASTER:'ab'.repeat(32)},undefined,{apple:true});
 createServer(async(req,res)=>{
   const path=req.url.split('?')[0];
   const fail=()=>res.writeHead(404).end();
-  if(req.method!=='GET'||req.headers.host!=='127.0.0.1:4186')return fail();
+  if(req.method!=='GET'||req.headers.host!=='127.0.0.1:'+port)return fail();
   res.setHeader('Cache-Control','no-store');
   try{
     const board = new Map([['/wordmark/', ['index.html','text/html; charset=utf-8']],['/wordmark/board.css',['board.css','text/css']],['/wordmark/space-grotesk.woff2',['space-grotesk.woff2','font/woff2']]]).get(path);
@@ -30,4 +32,4 @@ createServer(async(req,res)=>{
     res.setHeader('Content-Type',({js:'text/javascript',css:'text/css',woff2:'font/woff2',svg:'image/svg+xml',png:'image/png',webp:'image/webp',html:'text/html; charset=utf-8'})[path.split('.').pop()]);
     res.end(data);
   }catch{fail()}
-}).listen(4186,'127.0.0.1');
+}).listen(port,'127.0.0.1');

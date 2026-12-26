@@ -7,11 +7,11 @@ import {randomBytes} from 'node:crypto';
 import {cutsOf,freeLabel} from './cut-alternatives.mjs';
 
 const TURNS=100;
-/** From revision `at` the timeline holds something else. `from` is the kept cut it held until then. */
-export const turned=(doc,at,from)=>({...doc,
-  turns:[...(doc.turns??[]),{at,...(from?{from:from.id,rev:from.rev}:{})}].slice(-TURNS)});
+/** From revision `at` the timeline holds something else. `from` is the kept cut it held until then. hand: the creator did it. */
+export const turned=(doc,at,from,hand)=>({...doc,
+  turns:[...(doc.turns??[]),{at,...(from?{from:from.id,rev:from.rev}:{}),...(hand?{hand:true}:{})}].slice(-TURNS)});
 /** The same when another kept cut was opened: the cut before it was put aside, not edited back or replaced. */
-export const switched=(doc,at,from)=>({...turned(doc,at,from),switches:[...(doc.switches??[]),at].slice(-TURNS)});
+export const switched=(doc,at,from,hand)=>({...turned(doc,at,from,hand),switches:[...(doc.switches??[]),at].slice(-TURNS)});
 export const openedAt=doc=>doc?.turns?.at(-1)?.at;
 
 /** The document once the kept cut that is open has been put away as it is at `revision`, and that cut. */
@@ -62,12 +62,12 @@ export async function saveOpen(stores,id,revision,data,base){
   for(let tries=0;;tries++){
     const review=await stores.edits('review').read(id),doc=review.data??{};
     const owner=ownerOf(doc,base),active=cutsOf(doc).find(c=>c.id===doc.active?.id);
-    if(owner?.id===active?.id)return {...await timeline.save(id,revision,data),opened_at:openedAt(doc)};
+    if(owner?.id===active?.id)return {...await timeline.save(id,revision,data,{hand:true,base}),opened_at:openedAt(doc)};
     // A timeline without a name that is about to give way to a kept cut is read at the revision this save replaces.
     const now=active?{revision}:await timeline.readRevision(id,revision);
-    if(!now)return {...await timeline.save(id,revision,data),opened_at:openedAt(doc)};
+    if(!now)return {...await timeline.save(id,revision,data,{hand:true,base}),opened_at:openedAt(doc)};
     const {rest,kept}=await putAside(stores,id,doc,now);
-    const next={...switched(rest,revision+1,kept),...(owner?{active:{id:owner.id,since:0}}:{})};
+    const next={...switched(rest,revision+1,kept,true),...(owner?{active:{id:owner.id,since:0}}:{})};
     try{return {...await timeline.saveWith(id,revision,data,{scope:'review',revision:review.revision,data:next}),opened_at:revision+1}}
     catch(error){if(error?.code!=='EDIT_COMPANION_CONFLICT'||tries>4)throw error}
   }

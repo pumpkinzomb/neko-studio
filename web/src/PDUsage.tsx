@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 type Row={kind:string;provider:string;model:string;basis:string;calls:number;input:number|null;output:number|null;incomplete:number;failed:number;usd:number|null};
-const names:Record<string,string>={shot:'샷',production:'기획',edit:'편집',release:'게시 문안'};
+const names:Record<string,string>={shot:'샷',production:'기획',edit:'편집',release:'게시 문안',memory:'기억 정리'};
 export function PDUsage({projectId,ko,busy}:{projectId:string;ko:boolean;busy:boolean}){
  const [open,setOpen]=useState(false);
  const [rows,setRows]=useState<Row[]|null>();

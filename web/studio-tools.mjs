@@ -24,10 +24,28 @@ export function validSnapshot(data){
 }
 export function createStudioTools({root,appRoot,python,env,readBody,send,exists,stores}){
   const reviewer=createExportReviewer({appRoot,python,env});
+  /** A hand edit is read once the creator pauses, never while a save waits. */
+  const waiting=new Map();
+  function readLater(id){
+    if(!stores.pdMemory)return;
+    clearTimeout(waiting.get(id));
+    waiting.set(id,setTimeout(()=>{waiting.delete(id);void Promise.resolve(stores.pdMemory().consolidate?.(id)).catch(()=>{})},10_000).unref());
+  }
   return async (req,res,url)=>{
     const timeline=url.pathname==='/api/studio-timeline';
     const review=url.pathname==='/api/export-review';
     const fail=(status,error)=>send(res,status,{error});
+    // What the creator played. Their own page is the only source: no tool of an agent leads here.
+    if(url.pathname==='/api/studio-views'){
+      if(req.method!=='PUT'||req.headers.origin!==url.origin||req.headers['content-type']?.split(';')[0]!=='application/json')return fail(403,'origin');
+      const id=url.searchParams.get('session');
+      if(!id||!/^[A-Za-z0-9][\w-]{0,95}$/.test(id)||!stores.pdMemory||!await exists(id))return fail(404,'project');
+      try{
+        const {spans}=JSON.parse((await readBody(req,8192)).toString());
+        await stores.pdMemory().viewed(id,spans);
+        return send(res,200,{status:'saved'});
+      }catch(e){return e instanceof SyntaxError||[400,413].includes(e.statusCode)?fail(400,'spans'):fail(500,'storage')}
+    }
     const get=!review&&req.method==='GET';
     if(!get&&(req.method!==(review?'POST':'PUT')||req.headers.origin!==url.origin||req.headers['content-type']?.split(';')[0]!=='application/json'))return fail(403,'origin');
     let body;
@@ -42,7 +60,7 @@ export function createStudioTools({root,appRoot,python,env,readBody,send,exists,
           const timelineDb=stores.edits('timeline');
           res.setHeader?.('Cache-Control','no-store');
           if(get&&url.searchParams.has('versionOnly')&&timelineDb.version)return send(res,200,{revision:await timelineDb.version(id)});
-          if(!get)return send(res,200,await saveOpen(stores,id,body.revision,body.data,body.base));
+          if(!get){const saved=await saveOpen(stores,id,body.revision,body.data,body.base);readLater(id);return send(res,200,saved)}
           const entry=await timelineDb.read(id);
           if(url.searchParams.has('versionOnly'))return send(res,200,{revision:entry.revision});
           // Since when the timeline holds this cut, so a browser knows whether its draft is from before that.

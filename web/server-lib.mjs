@@ -64,6 +64,16 @@ export async function readSessionState(repoRoot) {
   }
 }
 
+/**
+ * The ids of the projects there are, for whoever acts on a project being gone. It fails when the file cannot be read
+ * or is not what it should be: an unreadable list says nothing about which projects exist.
+ */
+export async function readSessionIds(repoRoot) {
+  const payload = JSON.parse(await readFile(path.join(repoRoot, '.vimax', 'sessions.json'), 'utf8'));
+  if (!payload || typeof payload !== 'object' || !payload.sessions || typeof payload.sessions !== 'object' || Array.isArray(payload.sessions)) throw new Error('Unreadable project list');
+  return Object.entries(payload.sessions).map(([key, record]) => String(record?.session_id ?? key)).filter(Boolean);
+}
+
 export async function deleteSession(repoRoot, sessionId) {
   assertSessionId(sessionId);
   const statePath = path.join(repoRoot, '.vimax', 'sessions.json');

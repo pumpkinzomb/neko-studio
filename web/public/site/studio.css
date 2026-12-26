@@ -211,19 +211,31 @@ article table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:15px
 .desk{margin:44px 0 0}
 .desk-ui{border-radius:18px;overflow:hidden;background:var(--surface);box-shadow:0 0 0 1px var(--line),var(--shade)}
 .desk img{display:block;width:100%;height:auto}
-.desk picture+img,.desk [data-tone]{display:none}
+.desk picture+img,:is(.desk,.videos) [data-tone]{display:none}
 /* Nothing shows, and so nothing downloads, until site.js has settled the theme. */
-:root[data-theme=light] .desk [data-tone=light],:root[data-theme=dark] .desk [data-tone=dark]{display:block}
-@media(scripting:none){.desk [data-tone=light]{display:block}}
+:root[data-theme=light] :is(.desk,.videos) [data-tone=light],:root[data-theme=dark] :is(.desk,.videos) [data-tone=dark]{display:block}
+@media(scripting:none){:is(.desk,.videos) [data-tone=light]{display:block}}
 .desk figcaption{margin-top:18px;color:var(--muted);font-size:14px}
 .landing h2{margin:0;font-size:34px;line-height:1.34;letter-spacing:-.038em;font-weight:680}
 .landing dl{margin:0}.landing dd{margin:0;color:var(--muted);text-wrap:pretty}
 .grow,.facts,.explore{margin-top:clamp(104px,11vw,152px)}
 .grow,.facts{display:grid;grid-template-columns:minmax(330px,var(--side)) minmax(0,1fr);column-gap:var(--gap)}
+.grow>p{max-width:680px;margin:4px 0 0;color:var(--muted);font-size:19px;line-height:1.7;letter-spacing:-.015em;text-wrap:pretty}
+.grow>.videos{grid-column:1/-1;margin:52px 0 72px}.grow>.videos~div{grid-column:2}
 .grow dl{display:grid;gap:40px;max-width:680px}
 .grow dt{font-size:21px;font-weight:640;line-height:1.5;letter-spacing:-.025em}
 .grow dd{margin-top:6px;font-size:17px;line-height:1.75;letter-spacing:-.01em}
 .grow .cta{margin-top:40px}
+.quiet{margin:24px 0 0;color:var(--muted);font-size:14px}
+/* Three videos, one after the other: a cut of each over the chat that was photographed with it. */
+.videos ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px 24px;margin:0!important;padding:0!important;list-style:none}
+.videos li{margin:0;padding:0}
+.scene{overflow:hidden;border-radius:14px;background:var(--canvas);box-shadow:0 0 0 1px var(--line)}
+.scene .shot{border-radius:0}.scene img{display:block;width:100%;height:auto}.scene .shot img{height:100%;object-fit:cover}
+.videos li p{margin:16px 0 0;color:var(--muted);font-size:16px;line-height:1.6;letter-spacing:-.01em;text-wrap:pretty}
+.videos li b{display:block;color:var(--ink);font-size:18px;font-weight:620;letter-spacing:-.02em}
+article>.videos{grid-column:1/-1;width:100%;max-width:none;margin:28px 0 40px}
+.videos figcaption{margin-top:24px;color:var(--muted);font-size:14px}
 /* Each feature is its own picture. The three share one height; the middle one is as wide as 16:9 beside 9:16. */
 .explore nav{display:grid;grid-template-columns:minmax(0,1.32fr) auto minmax(0,1fr);gap:28px 24px;margin-top:36px}
 .explore nav a{color:var(--ink);font-size:18px;font-weight:620;letter-spacing:-.02em;line-height:1.5}
@@ -249,6 +261,8 @@ article table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:15px
   .login:has(.landing) #field{mask-image:radial-gradient(ellipse 21% 62% at 52% 0,#000 25%,transparent)}
 }
 @media(max-width:1099px){:root{--gap:32px}.landing .tagline{font-size:54px}.landing .lead{font-size:18px}.landing h2{font-size:28px}.grow,.facts{grid-template-columns:minmax(270px,var(--side)) minmax(0,1fr)}.facts dl{gap:32px}}
+/* Too narrow for three: each video takes a row, its cut beside its chat. */
+@media(max-width:1099px){.videos ol{grid-template-columns:minmax(0,1fr)}.videos .scene{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.videos .scene .shot{aspect-ratio:auto}}
 @media(max-width:859px){
   /* Text runs the full width here, so the dots stay up beside the wordmark and headline. */
   #field,.chat-dot-field{height:300px}#field{mask-image:radial-gradient(ellipse 58% 100% at 100% 0,#000 20%,transparent)}
@@ -263,6 +277,7 @@ article table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:15px
   .desk picture+img{display:block;border-top:1px solid var(--line)}
   .grow,.facts{grid-template-columns:minmax(0,1fr);row-gap:28px}
   .grow,.facts,.explore{margin-top:88px}
+  .grow{row-gap:0}.grow>p{margin-top:16px;font-size:17px}.grow>.videos{margin:36px 0 52px}.grow>.videos~div{grid-column:1}
   .grow dl{gap:32px}.grow dt{font-size:20px}.grow dd{font-size:16px}
   .explore nav{grid-template-columns:minmax(0,1fr);gap:36px;margin-top:28px}.explore .pic{height:auto;aspect-ratio:16/9;margin-bottom:12px}
   .explore .pic.ratio{aspect-ratio:auto}.explore .pic.ratio .shot{height:auto;flex:1.7778 1 0}.explore .pic.ratio .shot.tall{flex:.5625 1 0}
@@ -270,6 +285,7 @@ article table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:15px
   .guide-list li{grid-template-columns:minmax(0,1fr);padding:16px 0}
 }
 @media(max-width:700px){
+  .videos .scene{grid-template-columns:minmax(0,1fr)}.videos .scene .shot{aspect-ratio:16/9}
   .timescale{display:none}
   .begin{display:none}
   .talk{grid-template-columns:minmax(0,1fr)}.talk .shot{order:-1}

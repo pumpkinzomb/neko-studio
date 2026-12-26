@@ -1,13 +1,12 @@
-// Studio's editing memory, the parts without a database: how evidence adds up, when two items say
-// the same, what an edit turned into, and how much of it fits a prompt. No model is called here and
+// Studio's editing memory, the parts without a database: when two items say the same, what an edit turned
+// into, and how much of it fits a prompt. How reactions add up is in memory-engine.mjs. No model is called here and
 // nothing depends on which client did the work.
+import {createHash} from 'node:crypto';
 import {shownClip} from './caption-state.mjs';
 import {specialists} from './pd-specialists.mjs';
 import {genreIds} from './genre-skills.mjs';
 
 export const RECALL_LIMIT=6;
-/** Below this an item is kept but not recalled. */
-export const FADED=.15;
 export const KINDS=['direction','cut','text','sound'];
 const ROLE_KIND={editor:'cut',designer:'text',sound:'sound'};
 export const kindOf=role=>KINDS.includes(role)?role:ROLE_KIND[role]??'direction';
@@ -28,10 +27,25 @@ export function likeness(a,b){
  return both/((x.size+y.size-both)||1);
 }
 const NO=/하지\s*(?:마|말|않)|지\s*(?:마|말|않)|말고|말\s*것|금지|없이|없애|빼(?:고|줘|라)?(?=\s|$)|(?:^|\s)안\s|\b(?:not|never|no|don'?t|avoid|without|remove|stop)\b/iu;
+/** Whether a sentence says not to. */
+export const negates=s=>NO.test(String(s??''));
 const numbers=s=>(String(s).match(/\d+(?:\.\d+)?/g)??[]).join();
 export const SAME=.55;
+/** Near enough for one of several sentences of a message to be the one something else is about. */
+export const NEAR=.25;
 /** Close wording is not enough: a negation or another number says something else. */
 export const sameAdvice=(a,b,min=SAME)=>numbers(a)===numbers(b)&&NO.test(a)===NO.test(b)&&likeness(a,b)>=min;
+
+const PRINT=48;
+/**
+ * Enough of a sentence to know it again in about the same words, and not enough to read it: 48 small numbers, how
+ * many of which are shared follows likeness() (MinHash over the same three-letter pieces). For what was removed.
+ */
+export function wordPrint(text,salt=''){
+ const seeds=[...grams(text)].map(g=>{const h=createHash('sha256').update(salt+'\0'+g).digest();return [h.readUInt32LE(0),h.readUInt32LE(4)|1]});
+ return seeds.length?Array.from({length:PRINT},(_,k)=>seeds.reduce((m,[a,b])=>Math.min(m,(a+Math.imul(k,b))>>>0),2**32)&255):[];
+}
+export const samePrint=(a,b)=>a.length===PRINT&&b.length===PRINT&&a.filter((x,k)=>x===b[k]).length>=PRINT*.5;
 
 /**
  * One line fit to be remembered, or ''. Words quoted from the footage are cut out, and links,
@@ -70,6 +84,10 @@ export function withoutCaptions(text,lines){
  return out;
 }
 const compact=s=>flat(s).replaceAll(' ','');
+/** The very same words, however they are spaced and punctuated. Nothing less makes two sentences of a person one. */
+export const sameWords=(a,b)=>!!compact(a)&&compact(a)===compact(b);
+/** Knows a sentence again of which only a part was kept (`…`), by its words as they were said. */
+export const wholePrint=(text,salt='')=>createHash('sha256').update(salt+'\0'+compact(text)).digest('hex').slice(0,32);
 /** Is one of these the other with captions left out ('…')? Everything around the gap has to be the same and say something by itself. */
 export function sameHidden(a,b){
  if(a.includes('…')===b.includes('…'))return false;
@@ -84,49 +102,6 @@ export function strings(value,out=[]){
  else if(value&&typeof value==='object')for(const v of Object.values(value))strings(v,out);
  return out;
 }
-
-// ---------------------------------------------------------------- strength
-
-/** What one piece of evidence is worth. Who wrote it does not count, how it was checked does. */
-export function weigh(s){
- if(s.kind==='taught')return 3;
- if(s.kind==='pair')return (s.proof?3:1)+(s.signed?.5:0);
- if(s.kind==='statement')return 1.5;
- // Reported by a client and not checkable here. It counts once an edit that followed it stayed.
- if(s.kind==='reported')return s.backed?1:.25;
- if(s.kind==='finding')return ({sampled_media:1,watched:1}[s.basis]??.5)*(s.isolation==='separate_context'?1:.7);
- if(s.kind==='choice')return .5;
- return {reversal:.7,dismissed:.8}[s.kind]??0;
-}
-const round=x=>Math.round(x*1000)/1000;
-const n=(stats,k)=>Number(stats?.[k])||0;
-/** {strength 0..1, turned}. Points in, so more agreeing evidence always helps and never explodes. */
-export function strengthOf({sources=[],stats={},stance='use'}){
- const live=sources.filter(s=>!s.void),proof=live.filter(s=>s.kind!=='contradicted');
- const taught=proof.some(s=>s.kind==='taught'),against=live.length-proof.length;
- const weights=proof.map(weigh).sort((a,b)=>b-a),best=weights.shift()??0;
- const projects=new Set(proof.map(s=>s.project)).size;
- const kept=n(stats,'kept'),reversed=n(stats,'reversed');
- let points=best+Math.min(1.5,.4*weights.reduce((a,b)=>a+b,0))+Math.min(2.4,.8*Math.max(0,projects-1))
-  +.6*Math.min(5,kept)-.4*n(stats,'redone')-.8*reversed-1.2*against
-  -Math.min(.8,.05*Math.max(0,n(stats,'shown')-n(stats,'used')-5));
- // The idea was tried and taken back. That is worth remembering, the other way round.
- if(!taught&&stance==='use'&&proof.length&&reversed-kept>=1&&points<=.1){
-  const p=.8*(reversed-kept);
-  return {strength:round(p/(p+2)),turned:true};
- }
- // Something the creator taught is never lost to a quiet spell or one bad edit.
- if(taught)points=Math.max(points,against?.5:1);
- points=Math.max(0,points);
- return {strength:round(points/(points+2)),turned:false};
-}
-const DAY=86_400_000;
-/** Old observations rank lower and are never deleted. Taught ones do not age. */
-export function ageFactor(at,taught,now=Date.now()){
- const days=(now-Date.parse(at??0))/DAY;
- return taught||!(days>90)?1:days>365?.6:.8;
-}
-export const strengthWord=x=>x>=.55?'strong':x>=.33?'moderate':'light';
 
 // ---------------------------------------------------------------- what to look for
 
@@ -166,7 +141,7 @@ function pieces(draft){
 }
 /** The same piece of footage under the same id. Imported cuts may number their clips alike. */
 const end=c=>c.startMs+c.durationMs*(c.rate??1);
-const stands=(c,list)=>list.some(x=>x.id===c.id&&(x.path===undefined||c.path===undefined||x.path===c.path&&(x.startMs===undefined||x.startMs<end(c)&&end(x)>c.startMs)));
+export const stands=(c,list)=>list.some(x=>x.id===c.id&&(x.path===undefined||c.path===undefined||x.path===c.path&&(x.startMs===undefined||x.startMs<end(c)&&end(x)>c.startMs)));
 /** Another cut stands where this one was. That says nothing about the edit: neither kept nor taken back. */
 function replaced(before,after,now){
  const [b,a,c]=[before,after,now].map(d=>d?.clips??[]);
@@ -206,17 +181,20 @@ export const ROLES=['pd',...specialists];
  * and how it turned out is read from the calls themselves.
  */
 export const workNotes={type:'object',additionalProperties:false,
- description:'Optional, no extra call needed. For whoever continues this video: role you act as, why, rejected options, next intention. used: memory ids that shaped this. said: lasting preferences the creator stated, in their words. pairs: answers to memory_question. model: your model name.',
+ description:'Optional, no extra call needed. For whoever continues this video: role you act as, why, rejected options, next intention. used: memory ids that shaped this. said: lasting preferences the creator stated, in their words. pairs: same, different or conflict for two memory ids, if you happen to know. memory: optional answer to memory_note. model: your model name.',
  properties:{role:{type:'string',enum:ROLES},why:{type:'string',maxLength:400},next:{type:'string',maxLength:300},
   rejected:{type:'array',maxItems:3,items:{type:'object',additionalProperties:false,properties:{option:{type:'string',minLength:1,maxLength:200},why:{type:'string',maxLength:200}},required:['option']}},
   used:{type:'array',maxItems:12,items:id},
   said:{type:'array',maxItems:3,items:{type:'object',additionalProperties:false,properties:{quote:{type:'string',minLength:4,maxLength:300},
    role:{type:'string',enum:KINDS},stance:{type:'string',enum:['use','avoid']},against:id},required:['quote']}},
   pairs:{type:'array',maxItems:3,items:{type:'object',additionalProperties:false,properties:{a:id,b:id,answer:{type:'string',enum:['same','different','conflict']}},required:['a','b','answer']}},
-  model:{type:'string',maxLength:60}}};
+  model:{type:'string',maxLength:60},
+  memory:{description:'Optional answer to memory_note: {note, units:[{from, situation, off, told?, brought?, once?}]}, or to its merge: {merge, links, texts, pairs}'}}};
 /** The same shape from a model's JSON answer. Bad entries are dropped, not repaired. */
 export function readNotes(v){
  if(!v||typeof v!=='object'||Array.isArray(v))return {used:[],said:[],pairs:[],rejected:[]};
+ // A NUL cannot be stored: left in, the line of this call would be refused and the save would be nobody's.
+ try{v=JSON.parse(JSON.stringify(v).replaceAll('\\u0000',''))}catch{return {used:[],said:[],pairs:[],rejected:[]}}
  const list=(x,max)=>Array.isArray(x)?x.slice(0,max):[],ok=x=>typeof x==='string'&&x.length>0&&x.length<=36;
  const used=list(v.used,12).filter(ok);
  const said=list(v.said,3).filter(s=>typeof s?.quote==='string'&&s.quote.trim().length>=4&&s.quote.length<=300)

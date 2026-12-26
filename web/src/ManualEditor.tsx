@@ -14,7 +14,9 @@ import {regionAt,rangeText,type Region} from './RenderRange';
 import {LayerPanel} from './LayerPanel';
 import {useEffects} from './EffectClipboard';
 import {rippleEdit} from './rippleEdit';
-import {readOrigin,writeDraft,writeOrigin,type Origin} from './draftSync';
+import {readOrigin,readSynced,writeDraft,writeOrigin,type Origin} from './draftSync';
+import {stable} from './editCompare';
+import {useViewLog} from './viewLog';
 import {EditHistory,historyShortcut} from './editHistory';
 import {Undo2,Redo2} from 'lucide-react';
 import {connectFile,localPaths} from './localMedia';
@@ -497,6 +499,14 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const before=starts[index]||0;
  const layer=layerView.clips[0],absolute=before+time;
  const tail=absolute>=mainEnd&&total>mainEnd;
+ // The saved revision that is playing, if what plays is one.
+ const playing=useMemo(()=>{
+   if(!playAll||!active||!clips.length)return;
+   if(reviewOnly)return choice?.showServer===false?undefined:reviewRev.current||undefined;
+   const synced=readSynced(id);
+   try{return synced&&stable(synced.data)===stable(checkTimeline(draft))?synced.revision:undefined}catch{return}
+ },[playAll,active,reviewOnly,choice,id,draft]);
+ useViewLog(id,playing,absolute);
  const followEnabled=reviewOnly&&active&&ready&&!playAll&&choice?.showServer!==false;
  const followAllowed=useRef(false);followAllowed.current=followEnabled;
  const updatePreview=useRef<(d:Draft,r:number)=>void>(()=>{});
@@ -785,7 +795,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const cue=story&&rawCue?storyCue(rawCue,!!comic):rawCue;
  // ——— Full-screen editor presentation (layout, panels, export dialog). Data paths are the ones above. ———
  const pdChat=useContext(PdChatContext);
- const chat=pdChat&&pdChat.projectId===id?pdChat:null;
+ const chat=pdChat&&pdChat.projectId===id?pdChat:null,front=chat?.front;
+ useEffect(()=>{if(front&&active)front.current=c?{clip_id:c.id,at_ms:Math.round(absolute)}:null},[front,active,c?.id,absolute]);
+ useEffect(()=>()=>{if(front)front.current=null},[front]);
  const [aiOpen,setAiOpen]=useState(false);
  const [seed,setSeed]=useState<{text:string;n:number}>();
  const [exportOpen,setExportOpen]=useState(false);

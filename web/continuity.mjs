@@ -82,7 +82,7 @@ export function continuityBrief({cut,ledger=[],messages=[],summary='',doc={},boo
  const seen=Object.values(checked).some(c=>c.revision===cut.revision);
  const last=Math.max(0,...edits.map(t=>t.revision_after));
  const reactions=messages.filter(m=>m.role==='user').slice(-3).reverse().map(m=>({message_id:m.id,at:m.createdAt,text:clip(m.text,200)}));
- const said=ledger.flatMap(t=>(t.notes?.said??[]).map(s=>({id:'t'+t.id,text:clip(s.quote,200),reported_by:t.source==='pd'?undefined:by(t)})));
+ const said=ledger.flatMap(t=>(t.notes?.said??[]).filter(s=>s.quote).map(s=>({id:'t'+t.id,text:clip(s.quote,200),reported_by:t.source==='pd'?undefined:by(t)})));
  const out={role:role??'all',idea,
   now:{revision:cut.revision,clips:cut.data?.clips?.length??0,this_cut:!cut.revision?'no_cut':seen?'checked':'planned_only_not_played',checked,...(edits.length&&cut.revision>last?{changed_outside_record:{from:last+1,to:cut.revision,note:'Usually the creator by hand. Keep it.'}}:{})},
   ...(role?{}:{summary:clip(summary,400)}),

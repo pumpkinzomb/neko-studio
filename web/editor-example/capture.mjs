@@ -16,6 +16,8 @@ const SIZES={
   wide:{width:1340,height:860,scale:2,timeline:{ko:322,en:350}},
   phone:{width:390,height:571,scale:2.5,mobile:true,from:'.m-monitor'},
   chat:{width:390,height:452,scale:2.5,mobile:true,chat:true},
+  // Three moments of the chat (example.ts), without the panel around them. Korean says the same in fewer lines.
+  ...Object.fromEntries([1,2,3].map(video=>['video'+video,{width:390,height:{ko:214,en:252},scale:2.5,mobile:true,chat:true,video}])),
 };
 const SHARE='og.png',QUALITY=88;
 const JOBS=['ko','en'].flatMap(lang=>['light','dark'].flatMap(theme=>Object.keys(SIZES).map(size=>({lang,theme,size,name:`editor-${lang}-${theme}-${size}.webp`}))));
@@ -58,13 +60,13 @@ export async function capture(folder,only=''){
   let browser;
   const check=page=>{if(page.errors.length||site.missing.length)throw Error([...page.errors,...site.missing.map(f=>'Not in the built page: '+f)].join('\n'))};
   async function editor({lang,theme,size,name}){
-    const {width,height,scale,mobile,timeline,chat,from}=SIZES[size];
-    const page=await browser.page({url:`${site.origin}/index.html?lang=${lang}&theme=${theme}`,width,height:from?height+169:height,scale,mobile,theme,
+    const {width,scale,mobile,timeline,chat,from,video}=SIZES[size],height=SIZES[size].height[lang]??SIZES[size].height;
+    const page=await browser.page({url:`${site.origin}/index.html?lang=${lang}&theme=${theme}${video?'&video='+video:''}`,width:video?width+1:width,height:from?height+169:video?844:height,scale,mobile,theme,
       script:`localStorage.setItem('neko.manual.v1.editor-example.template','none');${mobile?'':`localStorage.setItem('neko.editor.layout.v1.hidden','{"media":true,"inspector":true}');`}localStorage.setItem('neko.editor.layout.v1','{"timeline":${timeline?.[lang]??320}}');`});
     await page.until(`document.querySelectorAll('.main-lane .clip-poster').length===4&&document.querySelectorAll('.main-lane .clip-wave path').length>4`,60000);
     // The bars above the monitor are left out. Whatever height they have here, the picture keeps its own.
     const above=()=>from?page.evaluate(`Math.floor(document.querySelector('${from}').getBoundingClientRect().top)`):0;
-    let top=await above();
+    let top=await above(),left=0;
     if(from){await page.size(width,top+height);top=await above()}
     // From here on only what a person would do: move the playhead, open the AI PD, read the latest message.
     await page.evaluate(`(()=>{const add=document.head.appendChild(document.createElement('style'));add.textContent=${JSON.stringify(STYLE)};
@@ -75,7 +77,12 @@ export async function capture(folder,only=''){
     await new Promise(r=>setTimeout(r,900));
     check(page);
     if(await above()!==top)throw Error(name+': the layout was still moving');
-    shots.set(name,await page.shot({format:'webp',quality:QUALITY,clip:{x:0,y:top,width,height,scale:1}}));
+    if(video){
+      const [first,last]=await page.evaluate(`(r=>[r[0].top,Math.max(...r.map(x=>x.bottom))])([...document.querySelectorAll('.nle-ai :is(.message-row,.activity-row)')].map(e=>e.getBoundingClientRect()))`);
+      top=Math.floor(first)-16;left=1; // Past the line between the panel and the editor.
+      if(last>top+height-12)throw Error(name+': the answer does not fit the picture, '+Math.ceil(last-top)+' of '+height);
+    }
+    shots.set(name,await page.shot({format:'webp',quality:QUALITY,clip:{x:left,y:top,width,height,scale:1}}));
     await page.close();
     console.log(name,width+'x'+height);
   }
