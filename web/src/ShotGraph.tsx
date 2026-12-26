@@ -10,6 +10,7 @@ import {Background, Controls, MarkerType, Position, ReactFlow, useReactFlow, use
 import dagre from '@dagrejs/dagre';
 import {Film, GitFork, Image as ImageIcon, Pencil, Play, X} from 'lucide-react';
 import '@xyflow/react/dist/style.css';
+import './graphAttribution.css';
 import './shotGraphMedia.css';
 import {dependencyReasonLabel, shotDependencies} from './shotDependencies';
 import {cutOccurrences, shotMediaIndex, shotThumbnail} from './shotGraphMedia';

@@ -1,0 +1,21 @@
+:is(.graph-canvas, .wf-canvas) .react-flow__attribution {
+  --xy-attribution-background-color: transparent;
+  margin: 4px;
+  padding: 0;
+}
+:is(.graph-canvas, .wf-canvas) .react-flow__attribution a {
+  display: block;
+  padding: 2px 3px;
+  border-radius: 3px;
+  color: color-mix(in srgb, var(--muted) 65%, var(--ink));
+  font-size: 11px;
+  line-height: 1.35;
+}
+:is(.graph-canvas, .wf-canvas) .react-flow__attribution a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+:is(.graph-canvas, .wf-canvas) .react-flow__attribution a:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
