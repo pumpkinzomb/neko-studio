@@ -129,7 +129,7 @@ export function changedClips(a,b){
  for(const k of new Set([...x.keys(),...y.keys()]))if(!same(x.get(k),y.get(k)))ids.push(k);
  return ids;
 }
-const LABELS={startMs:'trim',durationMs:'trim',cues:'captions',zoom:'framing',focusX:'framing',pan:'framing',grade:'grade',muted:'sound',gain:'sound',rate:'speed',left:'order'};
+const LABELS={startMs:'trim',durationMs:'trim',cues:'captions',zoom:'framing',camera:'framing',focusX:'framing',pan:'framing',grade:'grade',muted:'sound',gain:'sound',rate:'speed',left:'order'};
 export function clipDifferences(a,b){
  const x=byId(a),y=byId(b);
  return changedClips(a,b).map(clip=>{
@@ -157,7 +157,7 @@ export function observationIssue(rows,totalMs){
  if(rows.some(r=>r.end_ms<=r.start_ms||r.start_ms>=totalMs))return 'Observations need output times inside this cut';
  return '';
 }
-export function intentOf(book,production){
+export function intentOf(book,production,sheet){
  const plan=book?.plan;
  if(plan?.scenes?.length){
   let at=0;
@@ -165,6 +165,10 @@ export function intentOf(book,production){
  }
  if(production?.scenes?.length)return {source:'production_plan',goal:production.idea||production.synopsis||production.title,
   scenes:production.scenes.map(s=>({scene:s.id,intent:[s.title,s.summary].filter(Boolean).join(' · ')}))};
+ const design=sheet?.data;
+ const rows=design?.beats?.filter(b=>b.reaction?.what!=='drop');
+ if(rows?.length)return {source:'design',revision:design._trial?.design_revision??sheet.revision,goal:design.promise||design.purpose||'',
+  scenes:rows.map(b=>({scene:b.id,intent:[b.viewer||b.situation,design._trial?.beat===b.id?design._trial.test:''].filter(Boolean).join(' · ')}))};
  return null;
 }
 export const intentDigest=intent=>createHash('sha256').update(JSON.stringify(intent)).digest('hex').slice(0,16);

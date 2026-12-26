@@ -62,6 +62,16 @@ export async function openBrowser(){
           for(const end=Date.now()+ms;Date.now()<end;await new Promise(r=>setTimeout(r,100)))if(await evaluate(expression).catch(()=>false))return;
           throw Error('Timed out: '+expression+'\n'+errors.join('\n'));
         },
+        /** One real key press on whatever has the focus, as a keyboard sends it. */
+        async key(key){
+          const code={Tab:9,Enter:13,' ':32,End:35,Home:36,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Escape:27}[key];
+          if(!code)throw Error('No such key: '+key);
+          const text=key==='Enter'?'\r':key===' '?' ':undefined;
+          await call('Input.dispatchKeyEvent',{type:text?'keyDown':'rawKeyDown',key,code:key===' '?'Space':key,windowsVirtualKeyCode:code,...(text?{text}:{})});
+          await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:key===' '?'Space':key,windowsVirtualKeyCode:code});
+        },
+        /** One real mouse event at a point; `held` keeps the left button down while moving. */
+        mouse:(type,x,y,held=false)=>call('Input.dispatchMouseEvent',{type,x,y,button:type==='mouseMoved'&&!held?'none':'left',buttons:type==='mouseReleased'||type==='mouseMoved'&&!held?0:1,clickCount:type==='mouseMoved'?0:1}),
         shot:async(options={})=>Buffer.from((await call('Page.captureScreenshot',{format:'png',...options})).data,'base64'),
         close:()=>send('Target.disposeBrowserContext',{browserContextId})};
     },

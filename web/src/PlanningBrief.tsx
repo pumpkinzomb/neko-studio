@@ -2,7 +2,9 @@ import {useEffect,useState} from 'react';
 import type {Brief} from './productionReview';
 import {useI18n} from './LocaleContext';
 import type {LibraryTab} from './ArtifactViews';
-import {IdeaSheet,type Sheet} from './IdeaSheet';
+import {IdeaSheet,SheetSequence,type Sheet} from './IdeaSheet';
+import {CutBoard,type Board} from './CutBoard';
+import type {Artifact} from './types';
 import {ArrowDown,Download} from 'lucide-react';
 
 export function usePlanningBrief(id:string, panelOpen:boolean, busy:boolean){
@@ -27,9 +29,12 @@ export function usePlanningBrief(id:string, panelOpen:boolean, busy:boolean){
  return record?.id===id?record.plan:undefined;
 }
 
-export function PlanningBrief({plan,sheet,projectId='',tab}:{plan?:Brief;sheet?:Sheet;projectId?:string;tab:LibraryTab}){
+export function PlanningBrief({plan,sheet,projectId='',tab,files}:{plan?:Brief;sheet?:Sheet;projectId?:string;tab:LibraryTab;files?:Artifact[]}){
  const ko=useI18n().locale==='ko';
  const graph=tab==='graph';
+ // Storyboard is the cut as it is edited; changing the plan stays on Story. Before a cut there is only the planned order.
+ if(tab==='storyboard'&&sheet?.board?.segments.length)return <CutBoard id={projectId} sheet={sheet as Sheet&{board:Board}} files={files}/>;
+ if(tab==='storyboard'&&sheet&&(!plan||sheet.design.beats.length))return <SheetSequence id={projectId} sheet={sheet}/>;
  return <>{sheet&&<IdeaSheet id={projectId} sheet={sheet}/>}{plan&&<section className="planning-brief">
   <small>{graph?(ko?'기획 순서 · 편집 전':'Planned sequence · before editing'):(ko?'제작 기획':'Production plan')} · {plan.scenes.length}{ko?'장면':' scenes'}</small>
   <strong>{plan.title}</strong>

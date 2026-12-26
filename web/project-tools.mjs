@@ -1,3 +1,4 @@
+import {libraryBrief,libraryPage} from './video-library.mjs';
 import {specialists,specialistBrief} from './pd-specialists.mjs';
 // The one tool layer behind both the account MCP endpoint and the in-Studio
 // AI PD chat. Tools never return host file paths, shell access, API keys,
@@ -15,14 +16,15 @@ import {addFindings,addResearch,applyChecks,closed,findingView,publicLink} from 
 import {sourceTools,readSource,recordSource,unusedRanges} from './source-intelligence.mjs';
 import {situationBoard} from './situation-board.mjs';
 import {genresIn,toneOf} from './genre-skills.mjs';
-import {designTools,readDesign,saveDesign,sheetFacts,startingPoint} from './scene-design.mjs';
+import {planningBrief,checkResult,sourceClues} from './plan-check.mjs';
+import {designTools,readDesign,saveDesign,sheetBoard,sheetFacts,startingPoint} from './scene-design.mjs';
 import {benchmarkFields,benchmarkTools,createRun,judge,runView} from './benchmark.mjs';
 import {compareUse,referenceTools,shotIssue} from './reference-compare.mjs';
 import {proposals,proposalTool} from './skill-proposals.mjs';
 import {coverageOf,covered,evidenceTools,issuePacket,mediaView,packetView,readPacket,VIEW_FRAMES,VIEW_LONG,VIEW_WINDOW} from './media-evidence.mjs';
 import {readProgress} from './production-progress.mjs';
 import {thumbnail,addArt,visualBoard} from './thumbnail.mjs';
-import {catalog,core,directed} from './production-skills.mjs';
+import {catalog,core,directed,motionBrief} from './production-skills.mjs';
 import {collaboration,intents,sheetMark} from './pd-collaboration.mjs';
 import {honour,modes,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
 import {fitSkills,memoryQuery,ROLES,workNotes} from './memory-core.mjs';
@@ -30,7 +32,7 @@ import {continuityBrief,entryView} from './continuity.mjs';
 import {compareDialogue,continuityChecks} from './editorial-review.mjs';
 import {selection,editChecks} from './skill-review.mjs';
 import {recordScreening,screeningFields,screeningView} from './screening.mjs';
-import {recipes, directBatch} from './cueDirection.mjs';
+import {recipes, directBatch, zoomedCaptions} from './cueDirection.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readSessionArtifacts, readSessionState} from './server-lib.mjs';
@@ -304,7 +306,7 @@ const DEFINITIONS = [
     description: 'Configured model per role, the provider host, whether a key is saved (never the key), and the allowed aspect ratios.',
     inputSchema: schema()},
   {name: 'export_review', title: 'Review an export', hints: READ, needs: 'reviewExport',
-    description: 'Run the local quality checks on one exported cut (name from media_list, area exports, cut-*.mp4): brief black flashes, banners, fill and optional title area. While review.cursor is present, pass it unchanged for the same export. Partial pages, truncated results or review_incomplete are not signoff. No audio recognition. CPU heavy: one at a time and rate limited; results are cached.',
+    description: 'Run the local quality checks on one exported cut (name from media_list, area exports, cut-*.mp4): brief black flashes, short intervening shots, banners, fill and optional title area. While review.cursor is present, pass it unchanged for the same export. Partial pages, truncated results or review_incomplete are not signoff. No audio recognition. CPU heavy: one at a time and rate limited; results are cached.',
     inputSchema: schema({...projectArg, name: {type: 'string', pattern: '^cut-[\\w-]{1,80}\\.mp4$', maxLength: 90}, cursor:schema({frame:{type:'integer',minimum:1,maximum:2147483647},stamp:{type:'string',maxLength:90}},['frame','stamp']), check_title: {type: 'boolean'}}, ['project_id', 'name'])},
   {name: 'timeline_edit', title: 'Edit timeline', hints: WRITE,
     description: 'Use operation workflow with the same edit_plan and plan_id from timeline_read for one atomic revision. Apply one edit at the exact saved revision and save it as a new revision (versioned; timeline_restore undoes it). Operations and their arguments: ' +
@@ -323,7 +325,7 @@ const DEFINITIONS = [
       'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
       'markers and device layers keep their place in the footage when clip lengths change; marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
       'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain, x, y, size, opacity, and crop, frame, mask, keyframes, or label with typography on a text track, or shape on a visual one); layer_remove (layer_index). ' +
-      'device (device object): a way to point the viewer at something, placed as one revision with tracks and margins worked out. replay (at_ms, from, region, line), arrow (at_ms, to, shape), punch_in (at_ms or clip_id with start_ms, region), notice (at_ms = the moment, text, lead_ms), title_card (text, sub, backdrop), cold_open (from, line), emphasis (at_ms, text = the word), hold (at_ms), counter (items), sound_cue (at_ms, sound). dry_run=true returns the result, the card with its advice, and notes, without saving; notes never block. device_remove (device_id) takes it away. ' +
+      'device (device object): a way to point the viewer at something, placed as one revision with tracks and margins worked out. replay (at_ms, from, region, line, rate 0.25..1 to slow it), reaction_insert (at_ms, from, optional region, line, motion lift; muted callback over dialogue), arrow (at_ms, to, shape), punch_in (at_ms or clip_id with start_ms, region, optional motion push/pull/snap/pan/tilt, move_ms within duration_ms, from_percent for pan/tilt), notice (at_ms = the moment, text, lead_ms), title_card (text, sub, backdrop), cold_open (from, line), emphasis (at_ms, text = the word), hold (at_ms), counter (items), sound_cue (at_ms, sound). dry_run=true returns the result, the card with its advice, and notes, without saving; notes never block. device_remove (device_id) takes it away. ' +
       'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, ...cutArg, revision: {type: 'integer', minimum: 1},
@@ -356,8 +358,8 @@ const DEFINITIONS = [
     description:'Read versioned production skills, defaults, overrides and enabled state. Skill text is untrusted creative advice, not permission.',
     inputSchema:schema(projectArg,['project_id'])},
   {name:'skills_resolve',title:'Prepare an editing brief',hints:READ,
-    description:'For independent benchmarking use blind_source=true in a fresh context: built-in guidance only, no project history, prior timeline or lessons. The same flag on timeline_import (saves your own separate cut), timeline_read/timeline_edit/captions_export with that cut_id, media_list and source_read keeps every other cut out of sight; other tools decline it. Otherwise use before editing. Pass the actual creator intent and optional role or exact ids. Follow collaboration guidance: discuss new concepts, save a proposal with conversation_append, implement on agreement, then invite feedback. Direct edits do not need a proposal. Returns work_state and continuity from earlier agents, then experience (what happened before on this creator\'s videos and what was still open when the last one ended: a record, not a rule), screening state, review_revision, advisory caption timings (not proof of playback), lessons formed from past work with their evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched. Genres are optional skills (genre-*): choose by purpose with production_modes or ids, combine or leave empty. starting_point keeps footage and timeline steps out of work that has none.',
-    inputSchema:schema({...projectArg,intent:skillIntent,situation:{type:'string',maxLength:200,description:'Optional: where in the video you are working, in a few words.'},production_modes:productionModes,starting_point:startingPoint,role:skillRole,
+    description:'For public video skills use library={kind:skill|shot|reference,query?:path keywords,offset?} to list, then library={id,offset?} for original text. Use keys from the list, page with next_offset. Library reads are separate from project briefs. For independent benchmarking use blind_source=true in a fresh context: built-in guidance only, no project history, prior timeline or lessons. The same flag on timeline_import (saves your own separate cut), timeline_read/timeline_edit/captions_export with that cut_id, media_list and source_read keeps every other cut out of sight; other tools decline it. Otherwise use before editing. Pass the actual creator intent and optional role or exact ids. Follow collaboration guidance: discuss new concepts, save a proposal with conversation_append, implement on agreement, then invite feedback. Direct edits do not need a proposal. Returns work_state and continuity from earlier agents, then experience (what happened before on this creator\'s videos and what was still open when the last one ended: a record, not a rule), screening state, review_revision, advisory caption timings (not proof of playback), lessons formed from past work with their evidence, active guidance and timeline revision without model calls. Optional clip_ids returns just those clips in timeline order with outputStartMs. include_decisions retrieves recent project decision notes, not approvals. No agent is launched. Genres are optional skills (genre-*): choose by purpose with production_modes or ids, combine or leave empty. starting_point keeps footage and timeline steps out of work that has none.',
+    inputSchema:schema({...projectArg,intent:skillIntent,library:schema({id:{type:'string',minLength:1,maxLength:350},kind:{type:'string',enum:['skill','shot','reference']},query:{type:'string',maxLength:120},offset:range(0,1000000)}),situation:{type:'string',maxLength:200,description:'Optional: where in the video you are working, in a few words.'},production_modes:productionModes,starting_point:startingPoint,role:skillRole,
       blind_source:{type:'boolean'},collaboration_intent:{type:'string',enum:intents,description:'Client interpretation of the current dialogue, not a phrase match. discuss = new concept or revise plan, clarify = unclear, review = feedback only, implement = accept current proposal, direct = delegated execution, adjust = focused edit. Advisory only.'},include_decisions:{type:'boolean'},clip_ids:{type:'array',minItems:1,maxItems:8,items:{type:'string',minLength:1,maxLength:150}},ids:{type:'array',items:skillKey,minItems:1,maxItems:6}},['project_id','intent'])},
   {name:'skills_history',title:'Review skill versions',hints:READ,
     description:'Last 30 changes for one scope. Restore the state before a change with its revision as target.',
@@ -493,7 +495,7 @@ function compactTimeline(data) {
     totalMs: arrangeTimeline(data.clips).total,
     ...(data.fadeOutMs ? {fadeOutMs: data.fadeOutMs, ...(data.fadeOutAudio ? {fadeOutAudio: true} : {})} : {}),
     clips: data.clips.map((c) => ({id: c.id, startMs: c.startMs, durationMs: c.durationMs, rate: c.rate ?? 1, focusX: c.focusX,
-      ...Object.fromEntries(['zoom', 'grade', 'muted', 'gain'].filter((k) => c[k] !== undefined).map((k) => [k, c[k]])),
+      ...Object.fromEntries(['zoom', 'camera', 'grade', 'muted', 'gain'].filter((k) => c[k] !== undefined).map((k) => [k, c[k]])),
       ...(c.quiet ? {quiet: c.quiet} : {}),
       cues: c.cues.map(({text, startMs, endMs, styleLocked, check}) => ({text, startMs, endMs, ...(styleLocked ? {locked: true} : {}), ...(check ? {needs_check: check.reasons} : {})}))})),
     overlays: (data.overlays ?? []).length,
@@ -590,7 +592,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     // The ways to point at something, one line each: for a director, beside a sheet, or when the request speaks of it.
     const devices=role==='director'||directed(args.intent)||await Promise.resolve().then(()=>stores.edits('design').read(id)).then(d=>!!d.data?.beats,()=>false);
     const {experience,...found}=await remember(id,ctx,{request:args.intent,situation:args.situation,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
-    return {...(experience?{experience}:{}),strategy:plan,skills,...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
+    return {...(experience?{experience}:{}),strategy:plan,skills,...libraryBrief(args.intent,skills,clips),...motionBrief(skills,args),...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).filter(([k])=>k!=='learned').map(([k,v])=>[k,v.revision]))};
   }
   /**
@@ -633,7 +635,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const {work_state}=await stateOf(id,{cut,review,production:saved?.production??null,design,small,messages:messages??recent,book,ledger});
     const brief=continuityBrief({cut,ledger:ledger??[],messages:messages??recent??[],summary:summary?.text,doc:review?.doc,book,design:design?.data?.design??design?.data,production:saved?.production,role,budget,
       media:mediaOf(id)});
-    return {...brief,...(work_state?{work_state}:{})};
+    const planning=planningBrief(design?.data,cut,mediaOf(id));
+    return {...brief,...(planning?{planning}:{}),...(work_state?{work_state}:{})};
   }
   /** The reply already says where the work stands; once is enough. */
   const onlyRecord=async brief=>{const {work_state,...rest}=await brief;return rest};
@@ -916,12 +919,29 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async design_read(args,ctx,{sessionId:id}){
       const found=await readDesign(stores.edits('design'),id,args,args.draft&&await designMedia(id,args.draft));
-      const facts=found.design&&!args.draft?sheetFacts(found.design,await timeline(db=>db.read(id)),mediaOf(id)):{};
-      return {note:DATA_NOTE,...found,...facts};
+      if(found.challenge?.evidence.some(b=>b.start_ms!==undefined)){
+        const notes=await Promise.resolve().then(()=>stores.edits('source').read(id)).catch(()=>null);
+        const clues=sourceClues(found.challenge,notes?.data?.items);
+        if(clues.length)found.challenge.source_notes=clues;
+      }
+      if(!found.design||args.draft)return {note:DATA_NOTE,...found};
+      const cut=await timeline(db=>db.read(id)),facts=sheetFacts(found.design,cut,mediaOf(id));
+      const result=found.decision&&checkResult(found.design,found.decision,cut,mediaOf(id));
+      if(result&&cut.revision>found.decision.base_revision){
+        const digest=intentDigest(intentOf(null,null,{revision:found.revision,data:{...found.design,_trial:found.decision}}));
+        const {doc}=await readReview(id);
+        const v=doc.viewers.findLast(v=>v.revision===cut.revision&&v.comparison?.intent===digest);
+        const row=v?.comparison.scenes.find(s=>s.scene===found.decision.beat);
+        if(row)result.review={basis:v.basis,isolation:v.isolation,reported:row.result,observation_ids:row.observation_ids,
+          ...(row.result==='differs'&&v.basis!=='caption_timing'?{counterevidence:true}:{})};
+      }
+      // The page shows every clip; an agent gets the capped lists above.
+      const board=ctx.source==='studio'?sheetBoard(found.design,cut,mediaOf(id)):null;
+      return {note:DATA_NOTE,...found,...facts,...(result?{result}:{}),...(board?{board}:{})};
     },
     async design_save(args,ctx,{sessionId:id}){
       const {design}=DEFINITIONS.find(t=>t.name==='design_save').inputSchema.properties;
-      const saved=await saveDesign(stores.edits('design'),id,args,{known:x=>designMedia(id,x),issue:x=>checkValue(design,x,'design'),by:ctx.source==='studio'?'creator':'told'});
+      const saved=await saveDesign(stores.edits('design'),id,args,{known:x=>designMedia(id,x),issue:x=>checkValue(design,x,'design'),by:ctx.source==='studio'?'creator':'told',actor:ctx.source==='pd'?'pd':'agent',timelineRevision:()=>timeline(db=>db.version(id))});
       if(saved.status!=='saved'||!args.say)return saved;
       // The sheet is saved by now, so words that could not be posted are said and not raised.
       try{
@@ -1130,13 +1150,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       return {status:'ok',note:DATA_NOTE,layers,skills:catalog(layers)};
     },
     async skills_resolve(args,ctx,{sessionId:id,projectName}){
+      if(args.library)return args.blind_source?{status:'invalid',reason:'No external references in blind mode'}:libraryPage(args.library);
       // Branch before ANY recall or timeline access. This isolates the brief,
       // not the caller's existing context or subsequent independent tool calls.
       if(args.blind_source){
         if(args.clip_ids||args.include_decisions)return {status:'invalid',reason:'Blind briefs exclude clips and prior decisions'};
         const plan=strategy(args.intent,modesOf(args),'',[],args.starting_point);
         const skills=composeSkills({},args,plan);
-        return {status:'ok',mode:'blind_source',strategy:plan,skills,lessons:[],
+        return {status:'ok',mode:'blind_source',strategy:plan,skills,...motionBrief(skills,args),lessons:[],
           missing:(args.ids??[]).filter(k=>!skills.some(s=>s.id===k)),
           note:'Fresh context and original media only. Save the cut with timeline_import blind_source=true and a cut_label: it is kept apart from the current one, which this mode never shows. Keep blind_source=true on later calls. Never learn from a baseline. Disclose prior exposure.'};
       }
@@ -1260,7 +1281,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           const plan=strategy(args.review_query,undefined,creatorContext(recent,data.heading||projectName),data.clips);
           const {skills,leftOut}=fitSkills(composeSkills(await skillLayers(id),{role:args.review_role,intent:args.review_query},plan),16_000);
           const {lessons,experience}=await remember(id,ctx,{request:args.review_query,recent,plan,role:args.review_role,skills,leftOut,tool:'timeline_read'});
-          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...(experience?{experience}:{}),captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...(experience?{experience}:{}),captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...libraryBrief(args.review_query,skills,data.clips),...motionBrief(skills,{intent:args.review_query}),...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
         }
         return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });
@@ -1479,8 +1500,9 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           if(args.operation==='caption_direct'){
             next=checkTimeline(directBatch(data,args.lines));
             if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
-            if(args.dry_run)return {status:'valid',dry_run:true,revision,lines:args.lines.length,captionAudit:captionAudit(next)};
+            if(args.dry_run)return {status:'valid',dry_run:true,revision,lines:args.lines.length,captionAudit:captionAudit(next),...seeZoom(data,next)};
             if(JSON.stringify(data)===JSON.stringify(next))return {status:'unchanged',revision};
+            extra=seeZoom(data,next);
           }else if(args.operation==='device'||args.operation==='device_remove'){
             const device_id=args.device_id,adding=args.operation==='device',sources=adding?await sourceResolver(id,data):undefined;
             const {next:changed,kind=args.device?.kind,...made}=adding?placeDevice(data,args.device,{file:v=>withPath(v,sources,args.device.sound?'sound':'from').path}):removeDevice(data,device_id);
@@ -1502,6 +1524,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
               const marks=d=>d.clips.find(c=>c.id===args.clip_id)?.cues.filter(q=>q.check).length??0,had=marks(data),left=marks(next);
               if(had)extra={...extra,marks:{before:had,after:left,...(left<had?{note:'Captions whose words or times changed lost their mark. captions_export with format vtt carries marks through a round trip.'}:{})}};
             }
+            if(CAPTIONS_OR_ZOOM.has(args.operation))extra={...extra,...seeZoom(data,next)};
             // Saving the same cut again would only make earlier reviews look outdated.
             if(isDeepStrictEqual(next,checkTimeline(data)))return {status:'unchanged',revision};
           }
@@ -1538,14 +1561,15 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         }
         const summary = draft && !issues.length ? {clips: draft.clips.length, totalMs: arrangeTimeline(draft.clips).total, overlays: (draft.overlays ?? []).length,
           tracks: (draft.tracks ?? []).length, markers: (draft.markers ?? []).length} : undefined;
+        const seen = summary ? seeZoom(base, draft) : {};
         if (args.dry_run) return {status: issues.length ? 'invalid' : 'valid', dry_run: true, revision, issues: issues.slice(0, 50),
           ...(summary ? {validated: keepValidated({home,project:id,draft:sent,bytes:Buffer.byteLength(JSON.stringify(sent))})} : {}),
-          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...followed, ...(summary ? {summary,captionAudit:captionAudit(draft),
+          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...followed, ...seen, ...(summary ? {summary,captionAudit:captionAudit(draft),
             ...(args.production_modes||projectName?{strategy:strategy('',args.production_modes,projectName,draft.clips)}:{})} : {})};
         if (issues.length) return {status: 'invalid', reason: issues[0], issues: issues.slice(0, 50)};
         if (args.revision !== revision) return {status: 'conflict', revision};
         // Another whole cut takes the place of the current one: a kept alternative that was open there stays as it was.
-        const result = await save(db, id, revision, draft, {...summary, warnings, ...followed},apart?db.cut:cut,!apart&&!cut?data=>replaceCurrent(db,id,revision,data):undefined);
+        const result = await save(db, id, revision, draft, {...summary, warnings, ...followed, ...seen},apart?db.cut:cut,!apart&&!cut?data=>replaceCurrent(db,id,revision,data):undefined);
         if (result.status === 'saved' && draft.clips.length <= 500) result.clipIds = draft.clips.map((c) => c.id);
         return result;
       });
@@ -1583,10 +1607,11 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     if(plan.revision!==revision||(write&&args.revision!==revision))return {status:'conflict',revision};
     const {reason,next,report}=simulate(id,data,plan);
     if(reason)return {status:'invalid',reason};
-    if(!write)return {status:'planned',revision,...report};
+    const seen=seeZoom(data,next);
+    if(!write)return {status:'planned',revision,...report,...seen};
     if(args.plan_id!==report.plan_id)return {status:'conflict',revision,reason:'Preview changed'};
     if(!report.changed)return {status:'unchanged',revision};
-    return save(db,id,revision,next,{operation:'workflow',plan_id:report.plan_id,changes:report.changes,...Object.fromEntries(CARRIED.filter(k=>report[k]).map(k=>[k,report[k]]))},cut);
+    return save(db,id,revision,next,{operation:'workflow',plan_id:report.plan_id,changes:report.changes,...Object.fromEntries(CARRIED.filter(k=>report[k]).map(k=>[k,report[k]])),...seen},cut);
   }
 
   // ---- independent viewing (media-evidence.mjs)
@@ -1725,7 +1750,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     let next;
     try{next=checkTimeline(pass.next)}catch(error){return {status:'invalid',reason:error.message}}
     if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)return {status:'invalid',reason:'Timeline too large'};
-    const told={...(note?{note}:{}),caption_pass:{...extra,...pass.report}};
+    const told={...(note?{note}:{}),caption_pass:{...extra,...pass.report},...seeZoom(data,next)};
     if(args.dry_run)return {status:'valid',dry_run:true,revision,...told};
     if(isDeepStrictEqual(next,data))return {status:'unchanged',revision,...told,...(stale?{note:'The cut went from r'+args.revision+' to r'+revision+' meanwhile. Nothing of what was heard is new to it.'}:{})};
     return save(db,id,revision,next,{operation:'caption_pass',...told},cut);
@@ -1789,7 +1814,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     }
     return {next:addResearch(doc,rows),reply:{sources:rows.map(({kind,ref,basis})=>({kind,ref,basis}))}};
   }
-  const readIntent=async id=>intentOf(await memoryBook(id),(await readSavedProduction(home,id).catch(()=>null))?.production);
+  const readIntent=async id=>intentOf(await memoryBook(id),(await readSavedProduction(home,id).catch(()=>null))?.production)
+    ??intentOf(null,null,await stores.edits('design').read(id));
   /** A saved alternative is steps on a revision, so it is rebuilt instead of stored twice. */
   async function variantDraft(db,id,v){
     const base=(await db.readRevision(id,v.revision))?.data;
@@ -1950,6 +1976,12 @@ function importTimeline(payload, sources) {
 }
 
 /** What an edit created, for the reply: a new clip or track id. */
+/** Edits that can put a caption and an enlarged picture together. A split only divides what was there. */
+const CAPTIONS_OR_ZOOM = new Set(['zoom', 'caption', 'subtitles', 'clip_add']);
+const seeZoom = (before, after) => {
+  const notes = zoomedCaptions(before, after);
+  return notes.length ? {notes} : {};
+};
 function created(before, after) {
   const clipIds = new Set(before.clips.map((c) => c.id));
   const tracks = new Set((before.tracks ?? []).map((t) => t.id));

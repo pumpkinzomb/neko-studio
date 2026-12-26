@@ -146,7 +146,7 @@ export function experience({last,limit=EXPERIENCE_CHARS,here:found=[],page=[]}){
  const open=(last?.left_open??[]).map(r=>sayLeft(r)).filter(Boolean),when=last&&[nameKind(last),day(last.at)].filter(Boolean).join(', ');
  // One of each in turn until it is full, so a long history never pushes out how the last job ended.
  const block={here:[],role_page:[],last_job:{when,still_open:[]},note:NOTE};
- const lists=[[found.map(h=>h.line),block.here],[open,block.last_job.still_open],[page.map(p=>p.line),block.role_page]];
+ const lists=[[found.map(h=>h.retest&&limit>=EXPERIENCE_CHARS?h.line+' · '+h.retest:h.line),block.here],[open,block.last_job.still_open],[page.map(p=>p.line),block.role_page]];
  for(let i=0;i<8;i++)for(const [from,to] of lists)if(from[i]!==undefined&&to.length===i){to.push(from[i]);if(size(block)>limit)to.pop()}
  const filled=lists.some(([,to])=>to.length);
  for(const k of ['here','role_page'])if(!block[k].length)delete block[k];

@@ -30,8 +30,8 @@ function partLine(p){
  return (side(p.before,'앞')&&side(p.before,'앞')+'→ ')+`[${p.clip} ${[speech(p.is??p.was),values(p)||'바뀜'].filter(Boolean).join(' ')}]`+(p.after?' → '+side(p.after,'뒤').trim():'');
 }
 const clock=ms=>{const s=Math.max(0,Math.round(ms/100)/10),h=Math.floor(s/3600),m=Math.floor(s/60)%60,rest=Math.round((s%60)*10)/10,two=n=>(n<10?'0':'')+n;return (h?h+':'+two(m):m)+':'+two(rest)};
-const DEVICES={ko:{replay:'다시보기',arrow:'화살표',punch_in:'확대',notice:'예고',title_card:'제목 카드',cold_open:'콜드 오픈',emphasis:'강조 자막',hold:'여백',counter:'횟수 표시',sound_cue:'효과음'},
- en:{replay:'replay',arrow:'arrow',punch_in:'punch-in',notice:'notice',title_card:'title card',cold_open:'cold open',emphasis:'emphasis',hold:'hold',counter:'counter',sound_cue:'sound cue'}};
+const DEVICES={ko:{replay:'다시보기',arrow:'화살표',punch_in:'확대',notice:'예고',title_card:'제목 카드',cold_open:'콜드 오픈',emphasis:'강조 자막',hold:'여백',counter:'횟수 표시',reaction_insert:'상황 짤',sound_cue:'효과음'},
+ en:{replay:'replay',arrow:'arrow',punch_in:'punch-in',notice:'notice',title_card:'title card',cold_open:'cold open',emphasis:'emphasis',hold:'hold',counter:'counter',reaction_insert:'reaction insert',sound_cue:'sound cue'}};
 const DID={ko:{add:'넣음',remove:'뺌',change:'바꿈'},en:{add:'added',remove:'taken out',change:'changed'}},OPS=['add','remove','change'];
 export const deviceName=(kind,lang='ko')=>DEVICES[lang==='en'?'en':'ko'][kind]??kind;
 const placeOf=(v,lang='ko')=>clock(v.at_ms)+(v.source?(lang==='en'?' ← source ':' ← 원본 ')+clock(v.source.start_ms)+(v.source.end_ms>v.source.start_ms?'–'+clock(v.source.end_ms):''):'');

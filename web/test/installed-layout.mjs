@@ -1,5 +1,5 @@
 // Mirror the runtime modules selected by .dockerignore. Never copy local state.
-import {copyFile, mkdir, readdir, symlink} from 'node:fs/promises';
+import {cp,copyFile, mkdir, readdir, symlink} from 'node:fs/promises';
 import path from 'node:path';
 
 export async function installRuntime(source, client) {
@@ -13,5 +13,6 @@ export async function installRuntime(source, client) {
       await copyFile(path.join(source,dir,file.name), path.join(destination,file.name));
     }
   }
+  await cp(path.join(source,'video-library'),path.join(client,'video-library'),{recursive:true});
   await symlink(path.join(source,'node_modules'),path.join(client,'node_modules'),'junction');
 }

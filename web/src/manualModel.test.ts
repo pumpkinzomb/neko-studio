@@ -40,7 +40,7 @@ it('keeps source time through splits and follows reordered scenes, omitting hidd
 
 // ---- clip look and the shared structure edits (timeline.mjs), same for the editor and MCP
 import {applyTimeline,checkTimeline,timelineIssues,MAX_CLIPS,TEXT_MIN} from '../timeline.mjs';
-import {mediaLook,fadeCover} from './clipLook';
+import {cameraFrame,mediaLook,fadeCover} from './clipLook';
 const device=(n:number)=>'local/'+String(n%10).repeat(64)+'.mp4';
 const short=(i:number):Clip=>({id:'s'+i,name:String(i),path:device(i),startMs:i*100,durationMs:500,fit:false,focusX:.5,cues:[]});
 it('makes device jobs past the old 40-scene limit up to the timeline cap',()=>{
@@ -153,4 +153,16 @@ describe('layer look fields',()=>{
   expect(applyTimeline(saved,{type:'keyframes',index:0,keys:[{...key,size:TEXT_MIN}]}).overlays![0].keyframes).toHaveLength(1);
   expect(()=>applyTimeline(saved,{type:'keyframes',index:0,keys:[{...key,size:TEXT_MIN-1}]})).toThrow('size 18');
  });
+});
+
+it('eases in source time and keeps the same frame after splitting at 2x',()=>{
+ const c:Clip={...clip,fit:false,zoom:2,rate:2,pan:{x:1,y:0},camera:{kind:'push',sourceMs:clip.startMs,spanMs:2000}};
+ expect([0,500,1000,1200].map(ms=>cameraFrame(c,ms).zoom)).toEqual([1,1.5,2,2]);
+ const [,right]=splitClip(c,500);
+ expect(cameraFrame(right,0)).toEqual(cameraFrame(c,500));
+ const at=(kind:'pull'|'snap'|'pan'|'tilt')=>cameraFrame({...c,camera:{...c.camera!,kind,from:kind==='tilt'?1:0}},500);
+ expect(at('snap').zoom).toBe(1.875);
+ expect(at('pull').zoom).toBe(1.5);
+ expect(at('pan').pan).toEqual({x:.5,y:0});
+ expect(at('tilt').pan).toEqual({x:1,y:.5});
 });

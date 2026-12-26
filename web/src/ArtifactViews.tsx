@@ -14,7 +14,8 @@ import {ResizablePanel} from './ResizablePanel';
 import {RegenerateButton, ShotEditor} from './ShotControls';
 import {narrativeLabel, narrativeSections} from './narrative';
 import {PlanningBrief} from './PlanningBrief';
-import {useSheet} from './IdeaSheet';
+import {useSheet, type Sheet} from './IdeaSheet';
+import {CutBoard, type Board} from './CutBoard';
 import {BookOpen} from 'lucide-react';
 import {extractStoryboardPreviews, formatStructuredValue, friendlyArtifactTitle, friendlyFieldLabel,
   isArtifactPathField, isJsonArtifact, isJsonObject, isJsonPrimitive, isStoryboardArtifact,
@@ -69,7 +70,8 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
     (tab==='files'&&!allFiles.length)||
     (tab==='storyboard'&&!boards.length&&!cast.length)||
     (tab==='graph'&&!boards.length));
-  const saved=useSheet(open&&bare&&(tab==='story'||tab==='storyboard')&&projectId||'');
+  // Generated storyboards stay as they are; the cut in edit order goes above them when there is one.
+  const saved=useSheet(open&&(tab==='storyboard'||bare&&tab==='story')&&projectId||'');
   const useBrief=bare&&(brief||saved);
   const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'assets' || tab === 'visual' || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
     ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
@@ -128,12 +130,13 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
       </div>
       {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
-      {tab === 'assets' || tab === 'visual' || tab === 'thumbnail' ? null : useBrief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} sheet={saved} projectId={projectId} tab={tab}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
+      {tab === 'assets' || tab === 'visual' || tab === 'thumbnail' ? null : useBrief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} sheet={saved} projectId={projectId} tab={tab} files={allFiles}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
         <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
           files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
           planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>
       </Suspense> : <div className="library-scroll" key={tab}>
         {tab === 'story' ? <StoryLibrary files={files} experimental={experimental}/> : tab === 'storyboard' ? <>
+          {saved?.board?.segments.length ? <CutBoard id={projectId || ''} sheet={saved as Sheet & {board: Board}} files={allFiles}/> : null}
           {scenes.some(s => s.shots.length) && <nav className="contact-sheet" aria-label={t('storyboard.overview')}>
             <h2>{t('storyboard.overview')}</h2><div className="contact-tiles">
               {scenes.flatMap(({board, shots}) => shots.map(shot => {

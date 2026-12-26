@@ -2,6 +2,7 @@
 // character of each video. This file reads the records of a project after its cursor, hands a due stretch to a
 // writer under a claim, stores what is accepted of the answer, and reads it back for an agent or the creator.
 // Nothing in a reply waits for any of it: stretches are prepared and stored in the background.
+import {checkResult,retest} from '../plan-check.mjs';
 import {createGone} from './gone.mjs';
 import {randomUUID} from 'node:crypto';
 import {acceptUnits,labelOf,ACCOUNT_DAILY,ASK,BACKOFF,CHARACTER_CHARS,characterText,CLAIM,codeUnits,COMPACT_AT,craftOf,DAILY,dueStretch,firstLine,GAP,hereLine,NOTE_CHARS,SITTING,STRETCH,WORKER_FRESH} from '../compaction.mjs';
@@ -52,7 +53,7 @@ export function createExperiences(db,account,{hold,unsend}){
  async function rowOf(q,id,m,captions){
   const {beat,what,revision}=m.meta.sheet,{rows:[row]}=Number.isSafeInteger(revision)?await q.query("SELECT data::text AS data FROM edit_revisions WHERE account_id=$1 AND scope='design' AND project_id=$2 AND revision=$3",[account,id,revision]):{rows:[]};
   const b=row&&JSON.parse(row.data).beats?.find(x=>x.id===beat),said=withoutCaptions(sheetSaid(m),captions);
-  return {beat,what,...(said?{said}:{}),...(b?.situation?{situation:b.situation}:{}),...(b?.source?.end_ms!==undefined?{source:{start_ms:b.source.start_ms,end_ms:b.source.end_ms}}:{})};
+  return {beat,what,revision,...(said?{said}:{}),...(b?.situation?{situation:b.situation}:{}),...(b?.source?.end_ms!==undefined?{source:{start_ms:b.source.start_ms,end_ms:b.source.end_ms}}:{})};
  }
  /**
   * The records of a project after `from` (and up to `upto`), oldest first: changes by agents and tools (t), what the
@@ -436,8 +437,26 @@ export function createExperiences(db,account,{hold,unsend}){
    const mine=e=>e.craft===craft.id||craft.kin.includes(e.craft);
    // What the creator did or said comes before what an agent passed on about the same moment, however new that is.
    const own=e=>e.backing!=='told';
-   return scored.sort((a,b)=>mine(b.e)-mine(a.e)||own(b.e)-own(a.e)||b.score-a.score||b.e.at-a.e.at).slice(0,most)
-    .map(({e})=>({id:e.id,line:hereLine(e,{here:e.video===id,elsewhere:!mine(e)}),hand:e.records.filter(r=>r.first).map(r=>'hand:'+e.video+':r'+(r.first-1))}));
+   const selected=scored.sort((a,b)=>mine(b.e)-mine(a.e)||own(b.e)-own(a.e)||b.score-a.score||b.e.at-a.e.at).slice(0,most);
+   // Only an already eligible, cited creator response can carry a question. No separate memory index.
+   return Promise.all(selected.map(async({e})=>{
+    const item={id:e.id,line:hereLine(e,{here:e.video===id,elsewhere:!mine(e)}),hand:e.records.filter(r=>r.first).map(r=>'hand:'+e.video+':r'+(r.first-1))};
+    if(!mine(e)||e.video===id||e.project_id!==e.video||!['words','hand'].includes(e.backing))return item;
+    const hand=e.records.findLast(r=>!r.context&&r.first&&r.last);
+    if(!hand&&!e.records.some(r=>r.sheet))return item;
+    const {revision,data}=await latest(db,e.video,'design'),trial=data?._trial;
+    if(!trial)return item;
+    const marked=trial.feedback&&e.records.some(r=>r.sheet?.revision===revision&&r.sheet.beat===trial.beat);
+    if(!marked&&(!hand||hand.first-1<=trial.base_revision))return item;
+    const cut=await latest(db,e.video,'timeline'),media=path=>mediaIdFor(e.video,path);
+    const was=hand?.last===cut.revision&&hand.first-1>trial.base_revision?await cutAt(db,e.video,hand.first-1):null;
+    if(!marked&&!was)return item;
+    const before=was&&checkResult(data,trial,{revision:hand.first-1,data:was},media);
+    const result=checkResult(data,trial,cut,media);
+    if(!marked)delete result.creator;
+    const question=retest(trial,result,before);
+    return question?{...item,retest:question}:item;
+   }));
   },
   /** For the creator's page: the character of this video, and what happened, newest first. */
   async page(id){

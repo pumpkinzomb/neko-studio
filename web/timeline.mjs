@@ -307,7 +307,13 @@ export const MAX_ZOOM=4,MAX_GAIN=200,MAX_FADE_MS=10000;
 const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const bool=v=>v===undefined||typeof v==='boolean';
 /** Why a clip's zoom, grade or audio settings are invalid, or '' when they are fine. */
+export const cameraKinds=['push','pull','snap','pan','tilt'];
+export function validCamera(m){
+ return m===undefined||!!m&&cameraKinds.includes(m.kind)&&int(m.sourceMs)&&m.sourceMs<=604800000&&
+  int(m.spanMs)&&m.spanMs>0&&m.spanMs<=7200000&&(['pan','tilt'].includes(m.kind)?unit(m.from):m.from===undefined);
+}
 export function clipLookIssue(c){
+  if(!validCamera(c.camera))return 'invalid camera move or source interval';
   if(c.zoom!==undefined&&(!Number.isFinite(c.zoom)||c.zoom<1||c.zoom>MAX_ZOOM))return 'zoom must be 1..'+MAX_ZOOM;
   if(c.grade!==undefined&&!GRADES.includes(c.grade))return 'grade must be one of '+GRADES.join(', ');
   if(!bool(c.muted))return 'muted must be true or false';

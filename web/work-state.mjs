@@ -1,3 +1,4 @@
+import {exposureWindows} from './editorial-review.mjs';
 // Where the work on a cut stands and what would help next. One shape for every stage and every client,
 // read from what the work already left behind: nothing is ticked off, nothing is asked for, and no tool
 // looks at this before it runs. An agent that goes its own way gets the same facts in the same words again.
@@ -191,6 +192,15 @@ export function workState({project_id,cut_id,revision=0,data,book,doc,production
    const [from,to]=join(last?seen.changed:seen.unseen_spans)[0],length=Math.min(300_000,to-from),why=last?'the part that changed since the last look':'the opening decides who stays, and nobody has looked at the picture yet';
    offers.screening=file&&!cut_id?{why,tool:'viewer_packet',arguments:{project_id,name:file.name,start_ms:from,duration_ms:Math.max(1000,length)},then:'edit_review viewer_record or finding_save keeps what was seen'}
     :{why,tool:'local_screening',arguments:{...base,revision,mode:'frames',times_ms:[...new Set(Array.from({length:6},(_,i)=>Math.round(from+length*(i+.5)/6)))]},then:'needs a render of r'+revision+' on this Mac, which the creator exports; edit_review finding_save keeps what was seen'};
+   const gap=exposureWindows(data).find(g=>seen.unseen_spans.some(([a,b])=>a<g.endMs&&b>g.startMs));
+   if(gap&&!cut_id){
+    const offer=offers.screening;
+    offer.why='Possible '+gap.exposedMs+' ms base shot at '+gap.startMs+' ms. Check the composite against nearby dialogue before signoff.';
+    if(offer.tool==='viewer_packet'){
+     offer.arguments.start_ms=Math.max(0,gap.startMs-500);
+     offer.arguments.duration_ms=1500;
+    }else offer.arguments.times_ms=gap.times_ms;
+   }
    if(cut_id)delete offers.screening.arguments.cut_id;
   }
   if(!cut_id&&cover){

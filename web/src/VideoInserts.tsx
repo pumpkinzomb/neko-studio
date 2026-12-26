@@ -19,13 +19,27 @@ import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
 import {canPlace,isSound,isStill,layerName,type Track} from './tracks';
 
-function TimedMedia({src,at,playing,audio,linked=false,gain,mask,look,measure,level,rate=1}:{look?:CSSProperties;measure?:(ratio:number)=>void;linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
+function TimedMedia({src,at,playing,onLate,audio,linked=false,gain,mask,look,measure,level,rate=1}:{look?:CSSProperties;measure?:(ratio:number)=>void;linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;onLate?:()=>void;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
+ const late=useRef(onLate);
+ late.current=onLate;
+ const monitor=!!onLate;
+ useEffect(()=>{
+   const v=ref.current;
+   if(!v||!monitor)return;
+   let reported=false;
+   const inspect=()=>{
+     if(!reported&&(v.error||v.readyState<2||v.seeking)){reported=true;late.current?.()}
+   };
+   const timer=setTimeout(inspect,180);
+   v.addEventListener('error',inspect);
+   return ()=>{clearTimeout(timer);v.removeEventListener('error',inspect)};
+ },[src,monitor]);
  useEffect(()=>{
    const v=ref.current;if(!v)return;
    v.preservesPitch=true;v.playbackRate=rate;
    v.volume=audio||linked?Math.min(1,level*gain/100):0;
-   if(!playing||Math.abs(v.currentTime-at)>.16)v.currentTime=at;
+   if(Math.abs(v.currentTime-at)>(playing ? .16 : .0005))v.currentTime=at;
    if(!playing)v.pause();
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
  },[at,playing,src,gain,audio,linked,rate,level]);
@@ -33,15 +47,28 @@ function TimedMedia({src,at,playing,audio,linked=false,gain,mask,look,measure,le
    onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight){const ratio=v.videoWidth/v.videoHeight;v.style.setProperty('--media-ratio',String(ratio));measure?.(ratio)}}}
    style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...(look??maskStyle(mask))}}/>;
 }
-export function InsertPreview({item:base,src,time,playing,track,pause,put,level=.5,cropping=false}:{level?:number;cropping?:boolean;
+// Half-open intervals at internal joins. At the end hold the last visible
+// composition, without extending the soundtrack beyond its actual interval.
+export function InsertPreview({item:base,src,time:cursor,total,playing,track,pause,put,onLate,level=.5,cropping=false}:{level?:number;cropping?:boolean;total:number;onLate?:(at:number)=>void;
  item:Insert;src?:string;time:number;playing:boolean;track:Track;pause:()=>void;put:(item:Insert)=>void;
 }){
- const ms=Math.round(time-base.at);
+ const visual=track.type==='visual';
+ const time=visual&&cursor>=total?Math.max(0,total-1):cursor;
+ const warm=time<base.at;
+ const video=visual&&!base.shape&&!isStill(base.path);
+ const cover=video&&base.size===100&&base.opacity===100&&!base.mask&&!base.keyframes?.length;
+ const ms=Math.max(0,Math.round(time-base.at));
  const v={...base,...poseAt(base,ms)};
  const [ratio,measure]=useState<number>();
+ const visible=!warm&&time<base.at+base.duration;
+ useEffect(()=>{
+   if(visible&&cover&&!src)onLate?.(base.at);
+ },[visible,cover,src,base.at]);
+ // Pre-seek without starting audio or making the item selectable.
+ if(!visible&&!(warm&&cover&&src&&base.at-time<=1500))return null;
  const picture=track.type==='visual'&&(cropping||!!v.crop||!!v.frame);
  const look=picture?cropStyle(cropping?undefined:v.crop):undefined;
- const media=src&&<TimedMedia level={level} mask={v.mask} look={look} measure={measure} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
+ const media=src&&<TimedMedia key={src} onLate={visible&&cover?()=>onLate?.(base.at):undefined} level={level} mask={v.mask} look={look} measure={measure} src={src} rate={v.rate} at={((Math.max(0,time-v.at))*(v.rate??1)+v.sourceMs)/1000} playing={playing&&visible&&cursor<total} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
@@ -50,7 +77,7 @@ export function InsertPreview({item:base,src,time,playing,track,pause,put,level=
  const pos=(n:number)=>free?Math.max(0,Math.min(100,Math.round((n*100-v.size/2)*100/free))):50;
  const shown=isStill(v.path)?<img crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight){const ratio=img.naturalWidth/img.naturalHeight;img.style.setProperty('--media-ratio',String(ratio));measure(ratio)}}} style={{objectFit:'contain',pointerEvents:'none',...(look??maskStyle(v.mask))}} alt=""/>:media;
  return <StageItem edgeless={!!v.shape} typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked||((base.keyframes?.length??0)>=maxKeys&&!base.keyframes?.some(k=>k.ms===ms))}
-   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask||picture||v.shape?'size':undefined})}}
+   style={{zIndex:1,opacity:v.opacity/100,...(warm?{display:'none'}:{}),...(cover?{backgroundColor:'#101113'}:{}),...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask||picture||v.shape?'size':undefined})}}
    save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:centred?Math.round(p.x*100):pos(p.x),y:centred?Math.round(p.y*100):pos(p.y)}))}
    text={v.label} limit={100} min={TEXT_MIN} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
    {text?v.label:v.shape?<ShapePicture shape={v.shape}/>:picture?<LayerPicture crop={v.crop} frame={v.frame} mask={v.mask} ratio={ratio} edit={cropping?crop=>put({...base,crop:crop.w===100&&crop.h===100?undefined:crop}):undefined}>{shown}</LayerPicture>:shown}

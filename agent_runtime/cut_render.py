@@ -82,6 +82,7 @@ class ShotPlan:
     start_frame: int  # absolute frame where this shot begins in the output
     cues: tuple[Cue, ...]
     rate: float = 1.0
+    camera: tuple[str, int, int, float] | None = None
     zoom: float = 1.0
     grade: str | None = None
     gain: int = 100  # percent of the shot's own audio; 0 = muted
@@ -249,7 +250,21 @@ def shot_look(index: int, shot: dict) -> dict:
     muted, gain = shot.get("muted", False), shot.get("gain", 100)
     if type(muted) is not bool or not _is_int(gain) or not 0 <= gain <= MAX_GAIN:
         raise ValueError(f"Shot {index}: invalid audio settings")
-    return {"zoom": float(zoom), "grade": grade, "gain": 0 if muted else gain}
+    camera = None
+    if "camera" in shot:
+        move = shot["camera"]
+        if not isinstance(move, dict):
+            raise ValueError(f"Shot {index}: invalid camera")
+        kind, origin, span = (move.get(key) for key in ("kind", "sourceMs", "spanMs"))
+        travel = kind in ("pan", "tilt")
+        start = move.get("from", 0)
+        if (kind not in ("push", "pull", "snap", "pan", "tilt") or
+                not _is_int(origin) or not 0 <= origin <= 604800000 or
+                not _is_int(span) or not 0 < span <= 7200000 or
+                travel != ("from" in move) or type(start) not in (float, int) or not 0 <= start <= 1):
+            raise ValueError(f"Shot {index}: invalid camera")
+        camera = (kind, origin, span, float(start))
+    return {"camera": camera, "zoom": float(zoom), "grade": grade, "gain": 0 if muted else gain}
 
 
 def fade_out(look) -> tuple[int, bool]:
@@ -272,6 +287,33 @@ def _fade_filters(plan, fade) -> tuple[str, str]:
     start = total - length
     video = f",fade=t=out:st={start:.6f}:d={length:.6f}:color=black"
     return video, (f",afade=t=out:st={start:.6f}:d={length:.6f}" if audio else "")
+
+
+def _moving_frame(shot: ShotPlan, w: int, h: int, x: float, y: float, fps: int) -> str:
+    """One output frame per decoded frame. Match cameraFrame in web/src/clipLook.ts."""
+    kind, origin, span, start = shot.camera
+
+    def progress(frame):
+        u = f"clip(({shot.start_ms-origin}+{frame}*{1000*shot.rate/fps:.9f})/{span},0,1)"
+        return f"(1-pow(1-{u},3))" if kind == "snap" else f"({u}*{u}*(3-2*{u}))"
+
+    def anchor(axis, end, frame):
+        if kind != axis:
+            return f"{end:.8f}"
+        return f"({start:.8f}+({end-start:.8f})*{progress(frame)})"
+
+    mix = progress("on")
+    if kind == "pull":
+        mix = f"(1-{mix})"
+    z = f"{shot.zoom:.8f}" if kind in ("pan", "tilt") else f"1+{shot.zoom-1:.8f}*{mix}"
+    # First cover the output aspect, then animate within it. Oversample small
+    # outputs and use 4:4:4 so the crop origin does not jump by chroma pairs.
+    scale = 2 if max(w, h) <= 1920 else 1
+    a, b = w*scale, h*scale
+    return (f"scale={a}:{b}:force_original_aspect_ratio=increase:flags=lanczos,format=yuv444p,"
+            f"crop={a}:{b}:x='(iw-ow)*{anchor('pan', x, 'n')}':y='(ih-oh)*{anchor('tilt', y, 'n')}',"
+            f"zoompan=z='{z}':x='(iw-iw/zoom)*{anchor('pan', x, 'on')}':"
+            f"y='(ih-ih/zoom)*{anchor('tilt', y, 'on')}':d=1:s={w}x{h}:fps={fps}" + _grade(shot))
 
 
 def _framing(shot: ShotPlan, w: int, h: int, x: float, y: float) -> str:
@@ -718,11 +760,15 @@ def _shot_pieces(ffmpeg: str, plan: CutPlan, shot: ShotPlan, media: dict, work: 
                f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
                f"pad={w}:{h}:trunc((ow-iw)*{x:.6f}/2)*2:trunc((oh-ih)*{y:.6f}/2)*2:color=0x101017{_grade(shot)}" if shot.fit else
                _framing(shot, w, h, x, y))
+    if shot.camera and not shot.fit:
+        framing = _moving_frame(shot, w, w if story else h, x, y, plan.fps)
     if story:
         comic=story.get("comic") is True
         top=round(h*.2/2)*2 if comic else (h-w)//4*2
         bg='0xe6f1f6' if comic else 'black'
-        framing=f"{_framing(shot, w, w, x, y)},pad={w}:{h}:0:{top}:color={bg}"
+        if not shot.camera or shot.fit:
+            framing = _framing(shot, w, w, x, y)
+        framing=f"{framing},pad={w}:{h}:0:{top}:color={bg}"
     rate = 1 if media["still"] else shot.rate
     video = (f"[0:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{rate},fps={plan.fps},{framing},setsar=1,format=yuv420p,"
              f"tpad=stop_mode=clone:stop_duration={seconds},trim=end_frame={frames},setpts=PTS-STARTPTS")

@@ -129,7 +129,7 @@ export function acceptUnits(units,stretch,{writer,client='',grant='',objected=ne
   const stage=stageOf(cited),name=craft.name??'';
   out.push({situation,fact:factOf(cited,{lang}),gist:gistOf(cited,{lang}),lang,acts,off_text:off,told,brought,reading,looked,once:u.once===true,tally,backing,stage,
    generic:[...situation].length<12||likeness(situation,name+' '+stage)>=.8,craft:craft.id,craft_name:name,writer,client,state:unchecked?'unchecked':'live',at:Math.max(...cited.map(r=>r.at)),
-   records:cited.map(r=>({id:r.id,...(r.revision?{revision:r.revision}:{}),...(r.first?{first:r.first,last:r.last}:{}),...(r.trace?{trace:r.trace}:{}),...(r.message?{message:r.message}:{}),...(r.context?{context:true}:{})}))});
+   records:cited.map(r=>({id:r.id,...(r.revision?{revision:r.revision}:{}),...(r.first?{first:r.first,last:r.last}:{}),...(r.trace?{trace:r.trace}:{}),...(r.message?{message:r.message}:{}),...(r.sheet?.said&&r.sheet.revision?{sheet:{revision:r.sheet.revision,beat:r.sheet.beat}}:{}),...(r.context?{context:true}:{})}))});
  }
  return out;
 }

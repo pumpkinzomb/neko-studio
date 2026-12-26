@@ -50,6 +50,7 @@ AI PD와 원격 MCP는 같은 도구 계층([`createProjectTools`](../web/projec
 - 5~300초, 씬 12개, 샷 40개까지([`PRODUCTION_LIMITS`](../web/production-core.mjs)). 이 범위를 넘는 편집은 타임라인 마커로 관리한다.
 - 전송: 아이디어, 유형, 길이, 언어만 LLM 제공자로 간다. 주제 검색은 검색어와 기간을 Google 뉴스로 보낸다([`createTrendSearch`](../web/trends.mjs)).
 - 스토리보드는 저장된 기획을 바꾼 텍스트 콘티다. 모델 호출도 그림 생성도 없다([`runStoryboard`](../web/production-storyboard.mjs)).
+- 편집본이 있으면 Storyboard 탭 맨 위에 편집 순서가 온다([`CutBoard`](../web/src/CutBoard.tsx)). 타임라인은 스크롤해도 위에 남고, 이전·다음은 켜 둔 필터의 컷만 오간다. 기획 수정은 Story에 남는다. 화면은 모든 클립을 받고([`sheetBoard`](../web/scene-design.mjs)), 에이전트는 `design_read`의 `flow`로 같은 집계를 20개 제한 목록과 함께 받는다. 클립 길이는 전환 겹침을 뺀 진행 길이라 합이 전체 길이와 같다. `out_ms`는 편집 위치, `source`는 원본 시간이다. 장면 구분(`role`)과 화면 확인 여부는 시트에 적힌 것만 센다. 자막이나 소리로 추정하지 않고, `asr` 근거는 화면 확인으로 세지 않는다. 썸네일은 프로젝트 파일이나 이 프로젝트에 등록된 기기 원본에서만 만든다([`useBoardThumbs`](../web/src/boardThumbs.ts)). 헤드리스 점검은 `node web/scripts/cut-board-shots.mjs`.
 - 샷 영상·시안 생성은 샷 편집 화면에 있다([`createMotion`](../web/motion.mjs)). 전용 키와 건별 승인이 필요하고, 샷 설명과 연결 이미지가 제공자로 간다. 원본 ViMax의 샷 재생성과는 별도 경로라서 계정 서버에서도 막혀 있지 않다. 진입점은 작업 공간의 **샷 기획**(기획 프로젝트는 샷의 **기획 수정**) › **샷 편집** › **샷 영상 생성**이고 열린 프로젝트가 필요하다. 공개 페이지는 외부 제공자 키, 건별 승인, 금액 미표시, 채팅과 별도라는 조건을 붙여 소개한다. 운영 서버에서의 유료 호출은 **[미검증]**이다.
 - 문서: [기획과 ViMax 경계](studio-pipeline.ko.md), [세로 연출 포인트](short-edit.ko.md)
 - 테스트: [production](../web/production.test.mjs), [director](../web/director.test.mjs), [storyboard](../web/production-storyboard.test.mjs), [motion](../web/motion.test.mjs)

@@ -5,7 +5,7 @@ import {lstat, mkdir, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {resolveArtifactPath} from './server-lib.mjs';
 import {renderedRevision,saveOrigin} from './render-origin.mjs';
-import {GRADES, MAX_CLIPS, MAX_CUES, MIN_RATE, MAX_RATE} from './timeline.mjs';
+import {validCamera, GRADES, MAX_CLIPS, MAX_CUES, MIN_RATE, MAX_RATE} from './timeline.mjs';
 
 import {captionFacts} from './caption-state.mjs';
 import {generatedAsset} from './asset-paths.mjs';
@@ -22,7 +22,7 @@ function lookValid(shots, look) {
   if (look?.fadeOutMs !== undefined && (!Number.isInteger(look.fadeOutMs) || look.fadeOutMs < 100 || look.fadeOutMs > 10000)) return false;
   if (look?.peakNormalize !== undefined && typeof look.peakNormalize !== 'boolean') return false;
   if (look?.fadeOutAudio !== undefined && typeof look.fadeOutAudio !== 'boolean') return false;
-  return shots.every((s) => (s.zoom === undefined || Number.isFinite(s.zoom) && s.zoom >= 1 && s.zoom <= 4) &&
+  return shots.every((s) => validCamera(s.camera) && (s.zoom === undefined || Number.isFinite(s.zoom) && s.zoom >= 1 && s.zoom <= 4) &&
     (s.grade === undefined || GRADE_NAMES.has(s.grade)) && (s.muted === undefined || typeof s.muted === 'boolean') &&
     (s.gain === undefined || Number.isInteger(s.gain) && s.gain >= 0 && s.gain <= 200));
 }
@@ -76,10 +76,10 @@ export async function renderCut(root, data, python, env, progress=()=>{}) {
   const {sessionId,portrait,preview,transitions} = data;
   const base = path.join(await realpath(root), '.working_dir', sessionId);
   if (await realpath(base) !== base) throw Error('Unexpected project location');
-  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX,rate,zoom,grade,muted,gain}) => {
+  const shots = await Promise.all(data.shots.map(async ({path:rel,startMs,durationMs,cues,fit,focusX,rate,zoom,camera,grade,muted,gain}) => {
     const file = resolveArtifactPath(root, sessionId, rel);
     if (await realpath(file) !== path.join(base,rel) || !(await lstat(file)).isFile()) throw Error('Invalid source');
-    return {path:file,startMs,durationMs,rate,cues,fit:fit===true,focusX:focusX??0.5,zoom,grade,muted,gain};
+    return {path:file,startMs,durationMs,rate,cues,fit:fit===true,focusX:focusX??0.5,zoom,camera,grade,muted,gain};
   }));
   let music;
   if (data.music) {

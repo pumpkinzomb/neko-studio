@@ -88,3 +88,13 @@ it('the next request carries the mark to the PD, and a sheet it posts comes back
  expect(JSON.stringify(model.requests[0].messages)).toContain('장면을 뺌');
  expect(messages.map(m=>[m.role,m.meta?.sheet])).toEqual([['user',undefined],['note',3],['assistant',undefined]]);
 });
+
+it('sends the page every clip of the cut in edit order',async()=>{
+ const s=await setup();await s.call('design_save',{revision:0,design});
+ expect((await s.ask('GET')).data).not.toHaveProperty('board');
+ await s.call('timeline_import',{revision:0,timeline:{heading:'',clips:[{id:'c1',contentId:A,startMs:50_000,durationMs:2000,cues:[]},{id:'c2',contentId:A,startMs:90_000,durationMs:3000,cues:[]}]}});
+ const {data}=await s.ask('GET');
+ expect(data.board).toMatchObject({total_ms:5000,totals:{clips:2,unlinked:{clips:1,ms:3000}},segments:[{clip_id:'c1',out_ms:0,state:'linked',source:{path:A,start_ms:50_000,end_ms:52_000},beats:[{beat:'b2'}]},{clip_id:'c2',out_ms:2000,state:'unlinked'}]});
+ // A mark comes back with it, so the page never shows an older cut.
+ expect((await s.mark(1,{beat:'b3',what:'drop'})).data.board.segments).toHaveLength(2);
+});

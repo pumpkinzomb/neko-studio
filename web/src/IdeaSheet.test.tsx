@@ -48,8 +48,8 @@ it('leads with the promise, says the choices in one line and keeps their reasons
 });
 it('a row says what happens first, then the need and the device, and never an id',()=>{
  const html=card(sheet()),words=seen(html);
- expect(words).toContain('|문 앞에 선다|12:04|문이 이미 열려 있었다| → |다시 보기 “아까 그 문”|');expect(words).toContain('|제목 카드|새로 만들 장면|');
- expect(html).toContain('title="12:04–12:20"');expect(html).toContain('시청자에게 필요한 것: </span>문이 이미 열려 있었다');
+ expect(words).toContain('|문 앞에 선다|문이 이미 열려 있었다| → |다시 보기 “아까 그 문”|');expect(words).toContain('|새로 만들 장면|제목 카드|');
+ expect(words).toContain('원본 12:04–12:20');expect(html).toContain('시청자에게 필요한 것: </span>문이 이미 열려 있었다');
  expect(words).not.toMatch(/b[123]/);expect(html.match(/aria-label="[^"]*b[123][^"]*"/)).toBeNull();
  expect(html).toContain('aria-label="빼기: 문 앞에 선다"');
 });
@@ -105,6 +105,9 @@ it('takes an answer by tap or in words, then shows it with where it was said, an
 });
 it('once there is a cut, a row leads to its place and one that is not in it says so',()=>{
  const cut=sheet({link:[{beat:'b1',in_cut:[{clip_id:'c1',out_ms:0}]},{beat:'b2',in_cut:[]}],not_in_cut:['b2'],captions:{cues:189}}),html=card(cut);
+ expect(html).toContain('aria-label="편집본에서 보기 0:00 · 문 앞에 선다"');
+ expect(html).not.toContain('title="편집본에서');
+ expect(html).toContain('class="sheet-actions" hidden');
  expect(html.match(/<button type="button" class="sheet-beat"/g)).toHaveLength(1);
  expect(html).toContain('<li data-beat="b2" data-missing="true">');expect(html.match(/편집본에 없음/g)).toHaveLength(1);
  const r=row(beats[0],{linked:true});r.now().find(e=>e.props.className==='sheet-beat')!.props.onClick();expect(r.state.sought).toEqual(['b1']);
@@ -124,4 +127,22 @@ it('is part of the plan in the library when there is one',()=>{
  const plan={title:'기획',goal:'목표',scenes:[{id:'s',intent:'첫 장면',seconds:3}]} as unknown as Parameters<typeof PlanningBrief>[0]['plan'];
  expect(ko(<PlanningBrief plan={plan} tab="story"/>)).not.toContain('idea-sheet');
  expect(ko(<PlanningBrief sheet={sheet()} projectId="p1" tab="story"/>)).toContain('class="idea-sheet"');
+});
+
+it('shows a seekable cut sequence on Storyboard, keeping plan edits on Story',()=>{
+ const s=sheet({link:[{beat:'b2',in_cut:[{clip_id:'first',out_ms:0}]},{beat:'b1',in_cut:[{clip_id:'second',out_ms:13000}]}]});
+ const html=ko(<PlanningBrief sheet={s} projectId="p1" tab="storyboard"/>);
+ expect(html).toContain('편집본 장면 순서');
+ expect(html.indexOf('의자가 움직인다')).toBeLessThan(html.indexOf('문 앞에 선다'));
+ expect(html).toContain('0:13');
+ expect(html).toContain('아직 연결되지 않은 장면');
+ expect(html).not.toContain('sheet-more');
+ expect(html).not.toContain('문 뒤에 뭐가 있나');
+});
+
+it('links an ending that reuses a shot to its last appearance in both views',()=>{
+ const s=sheet({link:[{beat:'b2',in_cut:[{clip_id:'open',out_ms:1000},{clip_id:'end',out_ms:595560}]}]},{ending:{beat:'b2',note:'첫 장면을 다시 본다'}});
+ for(const tab of ['story','storyboard'] as const){
+  expect(ko(<PlanningBrief sheet={s} projectId="p1" tab={tab}/>)).toContain('9:56');
+ }
 });

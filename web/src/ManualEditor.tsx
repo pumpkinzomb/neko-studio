@@ -22,7 +22,7 @@ import {Undo2,Redo2} from 'lucide-react';
 import {connectFile,localPaths} from './localMedia';
 import {TimelineSync} from './TimelineSync';
 import {applyTimeline,GRADES,MAX_GAIN,MAX_ZOOM,MAX_FADE_MS,type Grade,type TimelineEdit} from '../timeline.mjs';
-import {mediaLook,fadeCover,gradeName} from './clipLook';
+import {cameraFrame,mediaLook,fadeCover,gradeName} from './clipLook';
 import {comicTitle,storyCue,storyTitle,endingAt} from './storyStyle';
 import {EditPD} from './EditPD';
 import {reviewOutput} from './pdEdit';
@@ -72,6 +72,7 @@ import {reviewSource,warnOnUnload,watchTimeline} from './timelinePull';
 import {checkTimeline as checkedPreview} from '../timeline.mjs';
 import {PreviewLevel,usePreviewLevel} from './PreviewLevel';
 import {safeInsets} from './safeArea/safeModel';
+import {cuePlayer} from './cueAudio';
 import {AudioPeaks} from './AudioPeaks';
 import {splitClip,makeJob,platforms,SERVER_CLIPS,type Clip,type Draft,type Target} from './manualModel';
 import {ShortcutHelp} from './ShortcutHelp';
@@ -302,6 +303,8 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const nextUrl=nextAsset&&nextAsset.path===current?.path?playback.url:nextAsset?.url;
  const control=usePreviewLevel(active);
  const [choice,offer]=useState<{local:Draft;server:Draft;revision:number;showServer:boolean}>();
+ const [lateLayer,markLate]=useState<number>();
+ useEffect(()=>markLate(undefined),[id,draft]);
  const [reviewStatus,reportReview]=useState('');
  const reviewRev=useRef(0);
  function acceptReview(incoming:Draft,revision:number,local:Draft|null){
@@ -695,6 +698,11 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    if(!r){fail(t('이 위치로는 자를 수 없어요. 원본 범위와 최소 길이를 확인하세요.','Cannot trim to this point. Check the source range and minimum length.'));return}
    pauseStage();timelineCommit(r.draft,r.ms);
  }
+ const hasCues=useMemo(()=>clips.some(clip=>clip.fx?.some(f=>f.kind==='bell'||f.kind==='pop')),[clips]);
+ const cueContext=useRef<AudioContext|null>(null);
+ useEffect(()=>()=>{void cueContext.current?.close();cueContext.current=null},[]);
+ const cueMonitor=useRef({level:control.level,speed:shuttleRate});
+ cueMonitor.current={level:control.level,speed:shuttleRate};
  const helpActions:ActionType[]=['playPause','step','boundary','start','shuttle','markIn','split','delete','moveClip','undo','zoom','help'];
  useEffect(()=>{
    const v=video.current;
@@ -705,9 +713,15 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      const timer=setInterval(()=>{const now=performance.now()-origin;seek(Math.min(total,now)-before);if(now>=total)run(false)},40);
      return()=>clearInterval(timer);
    }
+   let player:ReturnType<typeof cuePlayer>|undefined;
+   if(hasCues&&typeof AudioContext!=='undefined')try{
+     const ctx=cueContext.current??=new AudioContext();
+     if(ctx.state==='suspended')void ctx.resume().catch(()=>{});
+     if(c.fx?.length)player=cuePlayer(c.fx,ctx);
+   }catch{/* Audio device unavailable. Keep the picture and source audio playing. */}
    if(v){
      v.play().catch(e=>{if(e.name!=='AbortError')run(false)});
-     const animated=draft.overlays?.some(x=>x.keyframes?.length)||c.cues.some(q=>q.typography?.intro==='pop'||q.typography?.intro==='rise'||q.typography?.exit)||(draft.fadeOutMs&&index===clips.length-1);
+     const animated=c.camera||draft.overlays?.some(x=>x.keyframes?.length)||c.cues.some(q=>q.typography?.intro==='pop'||q.typography?.intro==='rise'||q.typography?.exit)||(draft.fadeOutMs&&index===clips.length-1);
      const cut=c.durationMs-(transitions[index]?.durationMs||0);
      // timeupdate may arrive a quarter second late. Check the media clock
      // every paint but only rerender animated tracks and cue boundaries.
@@ -718,18 +732,19 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        if(!v.paused&&!v.seeking){
          const ms=Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1));
          if(ms>=cut){v.pause();tickTime(cut);advance();return}
+         player?.tick(ms,cueMonitor.current.level,cueMonitor.current.speed);
          if(animated||edges.some(t=>last<t&&ms>=t))tickTime(ms);
          last=ms;
        }
        id=requestAnimationFrame(tick);
      };
      id=requestAnimationFrame(tick);
-     return ()=>cancelAnimationFrame(id);
+     return ()=>{cancelAnimationFrame(id);player?.stop()};
    }
    const origin=performance.now()-time;
-   const timer=setInterval(()=>{const elapsed=performance.now()-origin;if(elapsed>=c.durationMs-(transitions[index]?.durationMs||0))advance();else tickTime(elapsed)},50);
-   return()=>clearInterval(timer);
- },[active,playAll,c?.id,c?.rate,current?.url,playback.url,tail,total,c?.startMs,c?.durationMs,c?.cues,transitions[index]?.durationMs]);
+   const timer=setInterval(()=>{const elapsed=performance.now()-origin;if(elapsed>=c.durationMs-(transitions[index]?.durationMs||0))advance();else{player?.tick(elapsed,cueMonitor.current.level,1);tickTime(elapsed)}},50);
+   return()=>{clearInterval(timer);player?.stop()};
+ },[active,playAll,hasCues,c?.fx,c?.camera,c?.id,c?.rate,current?.url,playback.url,tail,total,c?.startMs,c?.durationMs,c?.cues,transitions[index]?.durationMs]);
  useEffect(()=>{if(active)pool(files)},[active,files]);
  const [checks,review]=useState<string[]>([]);
  const [proof,proofUrl]=useState('');
@@ -1041,23 +1056,25 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const clipTabs:[ClipTab,string][]=[['basic',t('기본','Basic')],['look',t('화면','Visual')],['audio',t('오디오','Audio')],['captions',t('자막','Captions')],['overlays',t('레이어','Layers')]];
  const showClip=focus==='clip'&&!!c;
  const style={'--nle-media':sizes.media+'px','--nle-inspector':sizes.inspector+'px','--nle-timeline':sizes.timeline+'px'} as CSSProperties;
+ const frame=c?.camera&&!c.fit?cameraFrame(c,time):undefined;
+ const stageLook=c?mediaLook(frame?{...c,zoom:frame.zoom}:c):{};
  const stage=clips.length?( <div className={comic?"m-frame story-frame comic-frame":story?"m-frame story-frame":"m-frame"} style={{height:'calc(var(--frame-width,180px) / '+aspect+')',aspectRatio:String(aspect)}}>
  <GridSnap enabled={snapGrid}>
  {headline&&<StageItem key={closing?"ending":"opening"} typography={headStyle} label={t('제목','Title')} limit={70} pause={pauseStage} point={draft.headingPoint??(story?{x:.5,y:comic?.143:.162}:undefined)}
  style={{top:safe.top*100+'%',left:'50%',transform:'translateX(-50%)',color:comic?'#ffffff':story?'#76e3d1':'#ffdb70',fontSize:'calc(var(--frame-width)*.07)',...typeStyle(headStyle)}}
  save={headingPoint=>change({...draft,headingPoint})} text={headline}
  edit={(heading,headingStyle=draft.headingStyle)=>change({...draft,headingStyle,[closing?"endingTitle":"heading"]:heading.split('\n').slice(0,2).join('\n')})}/>}
- {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
- {current?.kind==='video'?[<video data-cover-source={reviewOnly?id:undefined} key={index%2} ref={video} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={playback.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={e=>{if(e.currentTarget===video.current)advance()}} onTimeUpdate={e=>{const v=e.currentTarget;if(v!==video.current||v.seeking)return;tickTime(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>,
+ {!tail&&<StagePan fit={story?false:c?.fit??true} pause={pauseStage} point={frame?.pan??c?.pan??{x:c?.fit?.5:c?.focusX??.5,y:!story&&c?.fit&&view!=='none'?.41:.5}} save={pan=>update({pan})}>
+ {current?.kind==='video'?[<video data-cover-source={reviewOnly?id:undefined} key={index%2} ref={video} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={playback.url} onError={playback.error} playsInline onLoadStart={e=>{e.currentTarget.volume=loudness}} onEnded={e=>{if(e.currentTarget===video.current)advance()}} onTimeUpdate={e=>{const v=e.currentTarget;if(v!==video.current||v.seeking)return;tickTime(Math.min(c.durationMs,Math.max(0,(v.currentTime*1000-c.startMs)/(c.rate??1))));if(!v.paused&&(v.currentTime*1000-c.startMs)/(c.rate??1)>=c.durationMs-(transitions[index]?.durationMs||0)){v.pause();advance()}}} muted={!!c.muted||c.gain===0} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...stageLook}}/>,
  nextUrl&&<video key={1-index%2} ref={standby} aria-hidden="true" tabIndex={-1} muted playsInline preload="auto"
    crossOrigin={nextUrl.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={nextUrl}
-   style={{position:'absolute',opacity:0,pointerEvents:'none',width:'100%',height:'100%',top:0,left:0}}/>]:current?<img data-cover-source={reviewOnly?id:undefined} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...mediaLook(c)}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
+   style={{position:'absolute',opacity:0,pointerEvents:'none',width:'100%',height:'100%',top:0,left:0}}/>]:current?<img data-cover-source={reviewOnly?id:undefined} crossOrigin={current.url.startsWith('http://127.0.0.1:')?'anonymous':undefined} src={current.url} style={{objectFit:c.fit?'contain':'cover',objectPosition:c.fit?'50% 41%':c.focusX*100+'% 50%',...stageLook}}/>:<small role="status" className="nle-missing">{c?.path.startsWith('local/')?linkLabel(issues[c.path],ko):t('이 클립의 파일을 다시 연결하세요','Relink this clip\'s file')}</small>}
  </StagePan>}
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
-   return absolute>=v.at&&absolute<v.at+v.duration?<InsertPreview key={':'+i+':'+v.path} item={v} src={src} time={absolute}
+   return <InsertPreview total={total} onLate={markLate} key={':'+i+':'+v.path} item={v} src={src} time={absolute}
      level={control.level} cropping={cropping===i&&!playAll&&!track.locked&&showClip&&clipTab==='overlays'} track={track} playing={playAll&&active} pause={pauseStage}
-     put={next=>updateLayer({inserts:layer.inserts?.map((item,j)=>i===j?next:item)})}/>:null;
+     put={next=>updateLayer({inserts:layer.inserts?.map((item,j)=>i===j?next:item)})}/>;
  })}
  {c?.fx?.map((f,i)=>f.kind==='image'&&time>=f.at&&time<Math.min(c.durationMs,f.at+f.duration)?<img key={i} crossOrigin="anonymous" className="mx-sticker" src={assets.find(a=>a.path===f.path)?.url} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'center']}}/>:null)}
  {c?.fx?.map((f,i)=>f.kind==='badge'&&time>=f.at&&time<f.at+f.duration?<span className="mx-badge" key={i} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'bottom']}}>{f.label}</span>:null)}
@@ -1070,7 +1087,9 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  </GridSnap>
  {!!draft.fadeOutMs&&<div className="m-fade" aria-hidden style={{opacity:fadeCover(draft,absolute,total)}}/>}
  {guide&&view!=='none'&&<PlatformGuide platform={view} ko={ko}/>}</div>):null;
- const transport=<> {c&&<div className="m-transport">
+ const transport=<>
+ {lateLayer!==undefined&&<small role="status">{t('영상 레이어 준비 지연','Layer delayed')} · <button type="button" onClick={()=>{jump(Math.max(0,lateLayer-1000));markLate(undefined)}}>{clock(lateLayer)} {t('다시 확인','Recheck')}</button></small>}
+ {c&&<div className="m-transport">
  <button type="button" aria-label={t('이전 클립','Previous clip')} title={t('이전 클립','Previous clip')} onClick={()=>jump(starts[Math.max(0,index-1)])}><SkipBack size={15}/></button>
  <button type="button" className="m-play" aria-label={playAll?t('일시정지','Pause'):t('재생','Play')} title={(playAll?t('일시정지','Pause'):t('재생','Play'))+' (Space)'} disabled={!current} onClick={()=>{if(!playAll&&absolute>=total-10)jump(0,true);else run(!playAll)}}>{playAll?<Pause size={16}/>:<Play size={16}/>}</button>
  <button type="button" aria-label={t('다음 클립','Next clip')} title={t('다음 클립','Next clip')} disabled={index===clips.length-1} onClick={()=>jump(starts[index+1])}><SkipForward size={15}/></button>

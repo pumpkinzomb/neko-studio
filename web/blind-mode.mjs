@@ -7,7 +7,7 @@ const COMMON=['status','reason','note','revision','issues','moreIssues','retryAf
 const CUT=['cut_id','cut_label'];
 const TIMELINE=['heading','totalMs','fadeOutMs','fadeOutAudio','peakNormalize','clips','overlays','tracks','markers','transitions','version','storyLayout','endingTitle','headingStyle','nextTrack','headingPoint','lanes'];
 export const CARRIED=['moved','dropped','held'].flatMap(k=>[k,k+'_more']);
-const SAVED=[...CUT,'revisionBefore','work_state','checks','warnings','captions_too_short','clipIds','clip_id','track_id','operation','plan_id','changes','markers_moved',...CARRIED,'marks','caption_pass','dry_run','lines','captionAudit'];
+const SAVED=[...CUT,'revisionBefore','work_state','checks','warnings','captions_too_short','notes','clipIds','clip_id','track_id','operation','plan_id','changes','markers_moved',...CARRIED,'marks','caption_pass','dry_run','lines','captionAudit'];
 const EDITS=['project_id','cut_id','revision','work'];
 const TOOLS={
  projects_list:{args:[],reply:['projects']},

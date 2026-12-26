@@ -298,7 +298,7 @@ export function createMemories(db,account,{hold,unsend,xp,print}){
    for(const f of found){
     const m=rows.find(r=>r.experience_id===f.id);
     if(!m)out.push(f);
-    else if(!seen.has(m.id)){seen.add(m.id);const v=read.get(m.id);if(v)out.push({id:m.id,ids:[m.id,f.id],line:v.line,hand:f.hand,elsewhere:!!v.elsewhere,weight:v.weight})}
+    else if(!seen.has(m.id)){seen.add(m.id);const v=read.get(m.id);if(v)out.push({id:m.id,ids:[m.id,f.id],line:v.line,...(f.retest?{retest:f.retest}:{}),hand:f.hand,elsewhere:!!v.elsewhere,weight:v.weight})}
    }
    // Cut first: what has not come up in videos like this one, then what holds least here.
    return out.map((x,i)=>({x,i})).sort((a,b)=>!!a.x.elsewhere-!!b.x.elsewhere||(b.x.weight??0)-(a.x.weight??0)||a.i-b.i).map(o=>o.x);

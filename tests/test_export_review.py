@@ -233,6 +233,22 @@ class EndToEndTest(unittest.TestCase):
             if level == 190:
                 self.assertIsNone(actual[2])
 
+    def test_short_visible_shot_across_pages_and_clean_cut(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d, patch.object(er, "PAGE_SECONDS", 1):
+            a, b, c = [np.full((H, W), x, np.uint8) for x in (40, 190, 85)]
+            path = self.write(d, [a]*28+[b]*5+[c]*40)
+            _, first = self.run_main({"path": path})
+            _, page = self.run_main({"path": path, "startFrame": first["nextFrame"]})
+            self.assertFalse(any(i["code"] == "brief_shot" for i in first["issues"]))
+            hits = [i for i in page["issues"] if i["code"] == "brief_shot"]
+            self.assertEqual(len(hits), 1)
+            self.assertAlmostEqual(hits[0]["start"], 28/FPS, places=2)
+            self.assertAlmostEqual(hits[0]["end"], 33/FPS, places=2)
+            clean = self.write(d, [a]*28+[c]*45)
+            _, page = self.run_main({"path": clean, "startFrame": first["nextFrame"]})
+            self.assertFalse(any(i["code"] == "brief_shot" for i in page["issues"]))
+
     def test_flash_across_pages(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d, patch.object(er, "PAGE_SECONDS", 1):
@@ -254,7 +270,7 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(result["frames"], 60)
             self.assertEqual(result["issues"], [])
-            self.assertEqual(result["checks"], ["decode", "black_flash", "ending_transition", "transient_banner", "blurred_fill"])
+            self.assertEqual(result["checks"], ["decode", "black_flash", "brief_shot", "ending_transition", "transient_banner", "blurred_fill"])
         with tempfile.TemporaryDirectory() as d:
             code, result = self.run_main({"path": self.write(d, [portrait("blur")] * 60)})
             self.assertEqual([i["code"] for i in result["issues"]], ["blurred_fill"])

@@ -102,3 +102,11 @@ it('keeps preview sizes separate from export settings',()=>{
   for(const previewResolution of [null,0,480,'540',2160])
     expect(validateCut({...edit,preview:true,look:{previewResolution}})).toBe(false);
 });
+
+it('validates the camera source interval and travel axis before dispatch',()=>{
+ const move={kind:'pan',sourceMs:100,spanMs:700,from:.2};
+ const valid=camera=>validateCut({...edit,shots:[{...shot,zoom:1.5,camera},shot]});
+ expect(valid(move)).toBe(true);
+ for(const bad of [{kind:'crane'},{sourceMs:-1},{spanMs:0},{from:2},{from:'0.4'},{kind:'push'}])
+  expect(valid({...move,...bad})).toBe(false);
+});

@@ -31,3 +31,46 @@ export function compareDialogue(clips,lines){
      result:!words(heard)?'unresolved':words(q.text)===words(heard)?'text_match':'relisten'};
  });
 }
+
+// Output time, not source time. A short gap between two covers is also visible,
+// even when the layers are on different tracks. Never infer intent from timing.
+export function exposureWindows({clips=[],overlays,tracks=[]}={}){
+ const {starts,total,transitions}=arrangeTimeline(clips);
+ const rows=new Map(tracks.map(t=>[t.id,t]));
+ const covers=[],windows=[];
+ function add(v,offset,limit){
+  const track=rows.get(v.lane);
+  if(track?.hidden||track&&track.type!=='visual'||v.hidden||v.mask||v.shape||v.label||v.keyframes?.length||
+    v.size!==100||(v.opacity??100)!==100||!(/\.(mp4|mov|webm|m4v|png|jpe?g|webp)$/i.test(v.path??v.contentId??'')))return;
+  const from=offset+v.at,to=Math.min(limit,from+v.duration);
+  if(to>from)covers.push([from,to]);
+ }
+ if(overlays)overlays.forEach(v=>add(v,0,total));
+ else clips.forEach((c,i)=>c.inserts?.forEach(v=>add(v,starts[i],starts[i]+c.durationMs)));
+ if(!covers.length)return windows;
+ const spans=[];
+ for(const [a,b] of covers.sort((x,y)=>x[0]-y[0])){
+  const last=spans.at(-1);
+  if(last&&a<=last[1])last[1]=Math.max(last[1],b);
+  else spans.push([a,b]);
+ }
+ clips.forEach((c,i)=>{
+  // Leave dissolves to decoded-picture review.
+  const start=starts[i]+(transitions[i-1]?.durationMs??0),end=starts[i]+c.durationMs-(transitions[i]?.durationMs??0);
+  let cursor=start;
+  function gap(to,edge){
+   const ms=to-cursor;
+   if(ms<=0||ms>250)return;
+   windows.push({clip_id:c.id,edge,startMs:cursor,endMs:to,exposedMs:ms,
+    cueIndexes:(c.cues??[]).flatMap((q,k)=>starts[i]+q.startMs<to+500&&starts[i]+q.endMs>cursor-500?[k]:[]).slice(0,3),
+    times_ms:[...new Set([cursor-40,cursor+Math.floor(ms/2),to-1,to+40].filter(t=>t>=0&&t<total))]});
+  }
+  for(const [a,b] of spans){
+   if(b<=start||a>=end)continue;
+   if(cursor>start||!transitions[i-1]?.durationMs)gap(a,cursor===start?'entry':'between');
+   cursor=Math.max(cursor,b);
+  }
+  if(cursor>start&&!transitions[i]?.durationMs)gap(end,'exit');
+ });
+ return windows;
+}

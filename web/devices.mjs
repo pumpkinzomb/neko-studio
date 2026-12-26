@@ -3,18 +3,18 @@
 // Placing a device is the ordinary edits of timeline.mjs applied one after another and saved once. What it made
 // carries device {id, kind}, so it can be counted, found beside a beat and taken away again.
 import {isDeepStrictEqual} from 'node:util';
-import {applyTimeline,arrangeTimeline,MAX_ZOOM,sliceClip,TEXT_MIN} from './timeline.mjs';
+import {cameraKinds,applyTimeline,arrangeTimeline,MAX_ZOOM,MIN_RATE,sliceClip,TEXT_MIN} from './timeline.mjs';
 import {cueSize,directBatch} from './cueDirection.mjs';
 
 const card=(line,fits,pitfalls,cap,makes)=>({line,fits,pitfalls,cap,makes});
 const often=n=>'about '+n+' in a ten-minute video';
 export const CARDS={
  replay:card('Show again what the viewer could not have caught.','The performer walked past it, or the thing is small or brief.',
-  'Replaying what was obvious; covering the face during the reaction; sound doubled.',often(4),'A framed video inset, cropped to region, without its sound, and a small plated label under it.'),
- arrow:card('Put the eye on one spot.','The thing is on screen now but lost in clutter.','Pointing at what is already in the centre; staying after the eye has arrived.',often(6),
+  'Several seconds at full frame, where a thing seen for under a second is a dot: take only the stretch where it is visible, region where it passes, rate to slow it. Replaying what was obvious; covering the face during the reaction; sound doubled.',often(4),'A framed video inset, cropped to region, without its sound, and a small plated label under it. With rate it runs as long as the slowed footage.'),
+ arrow:card('Put the eye on one spot.','The thing is on screen now but lost in clutter.','Pointing at what is already in the centre, or at what the performer is about to go up to and fill the frame with; a swinging camera, which leaves it pointing beside the thing; staying after the eye has arrived.',often(6),
   'A drawn arrow, ring or box; 0.8 to 2.5 seconds is usually enough.'),
  punch_in:card('Bring a region close for a moment.','A reveal, a face turning, small text that matters.','Zooming through a punchline; enlarged chat colliding with the captions; a soft picture above 2x.',often(5),
-  'The clip is split at both ends and the middle zoomed and panned onto region.'),
+  'Isolate the moment. Use motion push for discovery, pull for context, snap for surprise. Pan or tilt from from_percent to the region. Leave time to read the landing.'),
  notice:card('Tell the viewer something is coming.','Scares, loud sound, spoilers.','Announcing every one, so that none lands; too early.','one rule for the video, then one per scare',
   'A plated text that ends at the moment, 3 seconds long unless lead_ms says otherwise.'),
  title_card:card('Say what this video is in the first seconds.','Any upload that stands alone.','Long; covering the hook.','1','A title, optionally a second line and a dimmed picture behind them.'),
@@ -23,7 +23,8 @@ export const CARDS={
  emphasis:card('Make one word land.','A punchline, or the one rule the viewer needs.','Decorating every line.',often(8),'The caption there is restyled, only the word in text when given; without a caption one is added.'),
  hold:card('Let a reaction finish in quiet.','The expression is the joke or the fear.','Reading as dead air when nothing changes.',often(4),'A stretch marked as meant to have no caption, and a marker.'),
  counter:card('Keep count for the viewer.','Repeated passes, attempts, deaths.','Counting what does not matter.','1 series','Small plated texts in the same corner, each until the next.'),
- sound_cue:card('Mark a beat for the ear.','A reveal with no sound of its own.','Covering the performer\'s voice; comedy sounds in a tense scene.',often(4),'A bell or pop on the clip, or an audio layer.'),
+ reaction_insert:card('Recall an earlier expression.','A past boast makes the reversal funnier. Use source_read board reaction_candidates, check the source and mark a flashback with line when needed.','Inventing a reaction, hiding the payoff, echoing a caption, or competing with a replay. Compare at 1× without the insert.', 'Only when it adds context.', 'Silent project picture or clip over continuing dialogue. Optional lift, crop and label.'),
+ sound_cue:card('Mark a silent reveal.','At the first visible clue, try bell for recognition or pop for a light turn. Compare against the original at 1×.','Covering the performer\'s voice; doubling game audio; breaking suspense or a reaction pause.',often(4),'A bell or pop on the clip, or an audio layer.'),
 };
 export const deviceKinds=Object.keys(CARDS);
 export const cardOf=kind=>({kind,...CARDS[kind]});
@@ -139,11 +140,31 @@ function isolate(d,id,a,b){
  if(a){d=applyTimeline(d,{type:'clipSplit',clipId:id,at:a});left=id;id=fresh(d)}
  return {d,id,left,right};
 }
-const NEEDS={replay:['at_ms','from'],arrow:['at_ms','to'],punch_in:['region'],notice:['at_ms','text'],title_card:['text'],cold_open:['from'],emphasis:['at_ms'],hold:['at_ms'],counter:['items'],sound_cue:['at_ms','sound']};
+const NEEDS={reaction_insert:['at_ms','from'],replay:['at_ms','from'],arrow:['at_ms','to'],punch_in:['region'],notice:['at_ms','text'],title_card:['text'],cold_open:['from'],emphasis:['at_ms'],hold:['at_ms'],counter:['items'],sound_cue:['at_ms','sound']};
 const PLACING={
- replay(d,a,ref,{footage}){
-  const {place,size,region,line}=a,{path,sourceMs,rate,duration}=footage(d,a.from);
-  const span={at:a.at_ms,duration:Math.min(a.duration_ms??duration,onScreen(d,a.at_ms).total-a.at_ms)};
+ reaction_insert(d,a,ref,{footage,notes}){
+  const {path,sourceMs,rate,duration}=footage(d,a.from);
+  const still=STILL.test(path);
+  if(!still&&!/\.(mp4|mov|m4v|webm)$/i.test(path))refuse('reaction_insert needs a picture or video');
+  if(a.rate!==undefined)refuse('rate belongs to replay; use layer_speed after placing a reaction');
+  const room=onScreen(d,a.at_ms).total-a.at_ms;
+  const span={at:a.at_ms,duration:Math.min(room,duration,a.duration_ms??duration)};
+  if(span.duration<Math.min(duration,a.duration_ms??duration))notes.push({code:'ends_with_cut',say:'The cut ends before this reaction finishes.'});
+  const {inset,label}=placeInset(a),{region,line}=a;
+  // Settle early and leave the expression still. Avoid motion on a very short flash.
+  const lift=a.motion==='lift'&&span.duration>=400&&inset.size<100&&inset.y<100;
+  const key={...inset,opacity:100};
+  const keyframes=lift?[{...key,ms:0,y:Math.min(100,inset.y+6),opacity:0,ease:'out'},{...key,ms:Math.min(150,Math.floor(span.duration/4))}]:undefined;
+  const shown=put(d,'visual',{path,...span,...key,sourceMs:still?0:sourceMs,...(still?{}:{sourceAudio:false,rate}),
+   ...(region?{crop:region}:{}),...(lift?{keyframes}:{}),device:ref});
+  return line?put(shown.d,'text',{...span,label:line,...label,typography:PLATE,device:ref},shown.lane).d:shown.d;
+ },
+ replay(d,a,ref,{footage,notes}){
+  const {place,size,region,line}=a,clipped=footage(d,a.from),{path,sourceMs}=clipped,slow=a.rate!==undefined&&!STILL.test(path);
+  // rate is that of the footage itself, so the same stretch of a sped-up clip still fills the inset.
+  const rate=slow?a.rate:clipped.rate,duration=slow?Math.round(clipped.duration*clipped.rate/rate):clipped.duration;
+  const room=onScreen(d,a.at_ms).total-a.at_ms,span={at:a.at_ms,duration:Math.min(a.duration_ms??duration,room)};
+  if(slow&&a.duration_ms===undefined&&duration>room)notes.push({code:'ends_with_cut',say:'The cut ends '+room+' ms into the replay, which needs '+duration+' ms at this rate; the last part is not shown.'});
   const {inset,label}=placeInset({place,size,region,line});
   const shown=put(d,'visual',{path,sourceMs,...span,...inset,opacity:100,...(rate!==1?{rate}:{}),...(STILL.test(path)?{}:{sourceAudio:false}),
    ...(region&&(region.w<100||region.h<100)?{crop:region}:{}),frame:{width:3,color:'#ffffff'},device:ref});
@@ -166,8 +187,18 @@ const PLACING={
   if(zoom===1)refuse('region covers the whole picture, so there is nothing to bring closer');
   if(at+length>clip.durationMs)notes.push({code:'ends_with_clip',say:'The clip ends '+(clip.durationMs-at)+' ms after the start; the punch-in ends there too.'});
   if(zoom>2)notes.push({code:'soft_picture',say:'Enlarged '+zoom+' times. Above 2 the picture may look soft.'});
+  const move=a.motion;
+  if(move&&!cameraKinds.includes(move))refuse('punch_in motion: '+cameraKinds.join(', '));
+  const travel=move==='pan'||move==='tilt';
+  if(travel&&a.from_percent===undefined)refuse('pan or tilt needs from_percent, the starting crop position');
+  if(travel&&Math.abs(a.from_percent/100-pan[move==='pan'?'x':'y'])<.001)refuse('the starting and ending crop positions coincide');
   const cut=isolate(d,clip.id,at,Math.min(clip.durationMs,at+length));
-  return patchClip(cut.d,cut.id,c=>({...c,zoom,pan,focusX:pan.x,fit:false,
+  const ms=Math.min(length,clip.durationMs-at);
+  const camera=move?{kind:move,sourceMs:clip.startMs+Math.round(at*(clip.rate??1)),
+   spanMs:Math.max(1,Math.round(Math.min(ms,a.move_ms??(move==='snap'?150:ms*.75))*(clip.rate??1))),
+   ...(travel?{from:a.from_percent/100}:{})}:undefined;
+  if(move&&a.move_ms>ms)notes.push({code:'short_camera_move',say:'The move was shortened to fit the shot. Check the landing at 1×.'});
+  return patchClip(cut.d,cut.id,c=>({...without(c,'camera'),...(camera?{camera}:{}),zoom,pan,focusX:pan.x,fit:false,
    device:{...ref,was:{look:Object.fromEntries(LOOK.filter(k=>c[k]!==undefined).map(k=>[k,c[k]])),...(cut.left?{left:cut.left}:{}),...(cut.right?{right:cut.right}:{})}}}));
  },
  notice(d,a,ref){
@@ -236,7 +267,7 @@ const PLACING={
   return patchClip(d,clip.id,c=>({...c,fx:[...c.fx??[],{kind:a.sound,at,duration:Math.max(1,Math.min(350,c.durationMs-at)),device:ref}]}));
  },
 };
-const LOOK=['zoom','pan','focusX','fit'],STYLE=['typography','direction','point'];
+const LOOK=['camera','zoom','pan','focusX','fit'],STYLE=['typography','direction','point'];
 /** Layers later or earlier by ms, on tracks that are not locked. */
 function shift(d,ms,which){
  const locked=new Set((d.tracks??[]).filter(t=>t.locked).map(t=>t.id));
@@ -249,6 +280,9 @@ function shift(d,ms,which){
  * file({mediaId|contentId}): the project path of a file. id: only tests choose it.
  */
 export function placeDevice(d,args,{file,id='d-'+globalThis.crypto.randomUUID().slice(0,8)}){
+ if(args.motion&&!(args.kind==='reaction_insert'&&args.motion==='lift'||args.kind==='punch_in'&&cameraKinds.includes(args.motion)))refuse('motion does not fit this device');
+ if(args.move_ms!==undefined&&(!args.motion||args.kind!=='punch_in'))refuse('move_ms needs punch_in motion');
+ if(args.from_percent!==undefined&&!['pan','tilt'].includes(args.motion))refuse('from_percent needs pan or tilt');
  const {kind,beat,note}=args,missing=NEEDS[kind].filter(k=>args[k]===undefined);
  if(missing.length)refuse(kind+' needs '+missing.join(', '));
  if(args.region&&(args.region.x+args.region.w>100||args.region.y+args.region.h>100))refuse('region: x+w and y+h are at most 100');
@@ -263,14 +297,14 @@ export function placeDevice(d,args,{file,id='d-'+globalThis.crypto.randomUUID().
   return {clip,at,path:clip.path,sourceMs:clip.startMs+Math.round(at*rate),rate,duration:from.duration_ms};
  };
  const next=PLACING[kind](d,args,ref,{footage,file,notes});
- return {next,device_id:id,...made(next,id),notes:[...notes,...observe(next,id)]};
+ return {next,device_id:id,...made(next,id),notes:[...notes,...observe(next,id,kind)]};
 }
 const typeOf=(d,v)=>d.tracks?.find(t=>t.id===v.lane)?.type??'visual';
 /** What carries the device, in words a caller can use in the next edit. */
 function made(d,id){
  const {starts}=arrangeTimeline(d.clips);
  const layers=(d.overlays??[]).flatMap((v,layer_index)=>v.device?.id===id?[{layer_index,...without(v,'path','device')}]:[]);
- const clips=d.clips.flatMap((c,i)=>c.device?.id===id?[{clip_id:c.id,out_ms:starts[i],ms:c.durationMs,...(c.zoom?{zoom:c.zoom,pan:c.pan}:{})}]:[]);
+ const clips=d.clips.flatMap((c,i)=>c.device?.id===id?[{clip_id:c.id,out_ms:starts[i],ms:c.durationMs,...(c.zoom?{zoom:c.zoom,pan:c.pan,...(c.camera?{camera:c.camera}:{})}:{})}]:[]);
  const captions=d.clips.flatMap(c=>c.cues.flatMap((q,cue_index)=>q.device?.id===id?[{clip_id:c.id,cue_index,text:q.text}]:[]));
  const sounds=d.clips.flatMap(c=>(c.fx??[]).flatMap(f=>f.device?.id===id?[{clip_id:c.id,at_ms:f.at,kind:f.kind}]:[]));
  const markers=(d.markers??[]).filter(m=>m.device?.id===id).map(m=>({marker_id:m.id,at_ms:m.at,ms:m.device.was?.ms}));
@@ -313,7 +347,7 @@ function described(d){
   if(v.path&&v.sourceMs!==undefined&&!STILL.test(v.path)&&rows.get(v.lane)!=='audio')e.source=sourceOf({path:v.path,startMs:v.sourceMs,durationMs:v.duration,rate:v.rate});
  }
  for(const c of clips){
-  if(c.device){const {e}=put(c.device,{startMs:c.startMs,durationMs:c.durationMs,zoom:c.zoom??1,pan:c.pan??null});e.source=sourceOf(c)}
+  if(c.device){const {e}=put(c.device,{startMs:c.startMs,durationMs:c.durationMs,zoom:c.zoom??1,pan:c.pan??null,camera:c.camera??null});e.source=sourceOf(c)}
   // Captions and sounds sit on their clip: their place is a place of the footage. Words of the film are not told.
   for(const q of c.cues??[])if(q.device){put(q.device,{text:q.text,typography:q.typography??null,direction:q.direction??null,point:q.point??null,from:Math.round(c.startMs+q.startMs*(c.rate??1))}).e.source=sourceOf(c,q.startMs,q.endMs-q.startMs)}
   for(const f of c.fx??[])if(f.device)put(f.device,{kind:f.kind,from:Math.round(c.startMs+f.at*(c.rate??1))}).e.source=sourceOf(c,f.at,f.duration);
@@ -360,17 +394,28 @@ export function layerCount(d){
 }
 const LISTED=8;
 /** What is worth a look after placing. Boxes of words are estimates; the frames decide. */
-function observe(d,id){
+function observe(d,id,kind){
  const notes=[],{starts}=arrangeTimeline(d.clips),box=v=>({at:v.at,duration:v.duration,...layerBox(v,typeOf(d,v)==='text')});
  const visible=(d.overlays??[]).filter(v=>typeOf(d,v)!=='audio'&&!v.hidden),own=visible.filter(v=>v.device?.id===id).map(box);
  const cues=d.clips.flatMap((c,i)=>c.cues.map((q,cue_index)=>({clip:c,cue_index,q,at:starts[i]+q.startMs,duration:q.endMs-q.startMs})));
  const lines=list=>({count:list.length,captions:list.slice(0,LISTED).map(({clip,cue_index,at,q})=>({clip_id:clip.id,cue_index,out_ms:at,text:q.text.slice(0,40)}))});
+ const sound=kind==='sound_cue'&&placedDevices(d).find(v=>v.device_id===id&&v.kind==='sound_cue');
+ if(sound){
+  // The pop occupies a 350 ms block but its rendered tail ends at 105 ms.
+  const pop=d.clips.some(c=>c.fx?.some(f=>f.device?.id===id&&f.kind==='pop'));
+  const shared=cues.filter(q=>during(q,{at:sound.out_ms,duration:pop?Math.min(105,sound.ms):sound.ms}));
+  if(shared.length)notes.push({code:'captions_at_sound',say:'A caption shares this cue. Listen at 1× with and without it for masked words or reactions. Caption timing alone cannot establish speech.',...lines(shared)});
+ }
  const under=cues.filter(q=>own.some(v=>during(v,q)&&meet(v,cueBox(q.q))));
  if(under.length)notes.push({code:'captions_under_device',say:'Captions share the place with this device.',...lines(under)});
  const inside=cues.filter(q=>q.clip.device?.id===id&&q.clip.device.kind==='punch_in');
- if(inside.length)notes.push({code:'captions_in_punch_in',say:'Captions run while the picture is enlarged. Text in the picture, such as chat, may come up behind them.',...lines(inside)});
+ if(inside.length)notes.push({code:'captions_in_punch_in',say:'Captions run while the picture is enlarged. Text in the picture, such as chat, is enlarged too and may come up behind them; worth a look on the real frame.',...lines(inside)});
  const hold=d.markers?.find(m=>m.device?.id===id),quiet=hold?cues.filter(q=>during(q,{at:hold.at,duration:hold.device.was.ms})):[];
  if(quiet.length)notes.push({code:'captions_in_hold',say:'Captions are still up during the quiet.',...lines(quiet)});
+ if(kind==='reaction_insert'){
+  const competing=placedDevices(d).filter(v=>['replay','hold','emphasis','reaction_insert'].includes(v.kind)&&v.device_id!==id&&own.some(o=>during(o,{at:v.out_ms,duration:v.ms})));
+  if(competing.length)notes.push({code:'competing_reaction',say:'Another beat needs attention here. Compare with the original before keeping this insert.',device_ids:competing.slice(0,LISTED).map(v=>v.device_id)});
+ }
  const others=[...new Set(visible.filter(v=>v.device&&v.device.id!==id&&own.some(o=>during(o,v)&&meet(o,box(v)))).map(v=>v.device.id))];
  if(others.length)notes.push({code:'overlaps_device',say:'Another device is on screen in the same place.',device_ids:others.slice(0,LISTED)});
  const n=layerCount(d);
@@ -538,10 +583,11 @@ export function carriedReply(list){
 export function deviceSchema({source,ms,percent}){
  const object=(properties,required=[],description)=>({type:'object',...(description?{description}:{}),properties,required,additionalProperties:false});
  const spot=object({x:percent,y:percent},['x','y']),part={type:'integer',minimum:5,maximum:100},words=maxLength=>({type:'string',minLength:1,maxLength}),length={type:'integer',minimum:100,maximum:3_600_000};
- return object({kind:{type:'string',enum:deviceKinds},at_ms:ms,duration_ms:length,beat:words(48),note:words(120),
+ return object({kind:{type:'string',enum:deviceKinds},motion:{type:'string',enum:['lift',...cameraKinds],description:'lift for reaction_insert. For punch_in use push, pull, snap, pan or tilt. Omit for an instant crop.'},move_ms:length,from_percent:{...percent,description:'Starting crop position in available space: left/top 0, right/bottom 100.'},at_ms:ms,duration_ms:length,beat:words(48),note:words(120),
   place:{anyOf:[{type:'string',enum:PLACES},spot],description:'Or the middle, in percent of the frame.'},size:{anyOf:[{type:'string',enum:['s','m','l']},{type:'integer',minimum:10,maximum:100}]},
   from:object({clip_id:words(150),start_ms:ms,...source,source_ms:ms,duration_ms:length},['duration_ms'],'Footage to show: a clip of the cut (start_ms clip-relative) or a file (source_ms).'),
   region:object({x:percent,y:percent,w:part,h:part},['x','y','w','h'],'Part of the picture, percent.'),line:words(40),
+  rate:{type:'number',minimum:MIN_RATE,maximum:1,description:'replay: speed of the footage; from.duration_ms fills the inset at it.'},
   to:spot,shape:{type:'string',enum:['arrow','ring','box']},angle:{type:'integer',minimum:-180,maximum:180},color:{type:'string',pattern:'#[0-9a-fA-F]{6}'},
   clip_id:words(150),start_ms:ms,text:words(80),sub:words(80),backdrop:{type:'string',enum:['none','dim']},lead_ms:{type:'integer',minimum:0,maximum:60_000},
   items:{type:'array',minItems:1,maxItems:40,items:object({at_ms:ms,text:words(40)},['at_ms','text'])},

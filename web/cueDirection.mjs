@@ -33,6 +33,21 @@ export function styleCue(q,k){
   return {...rest,direction:{...r.direction},typography:{...q.typography,...r.typography}};
 }
 
+/**
+ * One note when an edit brings captions and an enlarged picture together: a clip zoomed in further, or lines that are
+ * new in a zoomed one. A line with a point of its own was placed by somebody; one that is only reworded or retimed was
+ * there before. Where the face is nobody here knows, so nothing is moved.
+ */
+export function zoomedCaptions(before,after){
+  const was=new Map((before?.clips??[]).map(c=>[c.id,c])),zoom=c=>c.fit?1:c?.zoom??1,found=[];
+  for(const c of after.clips){
+    if(zoom(c)<=1)continue;
+    const old=was.get(c.id),closer=!old||zoom(c)>zoom(old);
+    c.cues.forEach((q,cue_index)=>{if(!q.point&&(closer||!old.cues.some(p=>p.text===q.text||p.startMs===q.startMs)))found.push({clip_id:c.id,cue_index})});
+  }
+  return found.length?[{code:'captions_in_zoom',say:'These captions run over an enlarged picture, where chat or text burned into the footage is larger too. Worth a look on the real frame; beside the face, at its height (point), is often free.',
+    count:found.length,captions:found.slice(0,8)}]:[];
+}
 export function directBatch(d,lines){
   if(d.tracks?.some(t=>t.locked&&(t.role==='main'||t.role==='captions'||t.id===1)))throw Error('Locked caption or main track');
   const clips=new Map(d.clips.map(c=>[c.id,c])), changed=new Map(), touched=new Set();

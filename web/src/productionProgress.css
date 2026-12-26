@@ -6,3 +6,9 @@
 .production-progress dd{margin:4px 0 0;color:var(--ink);font-weight:600}
 .production-progress dd:is([data-state=none],[data-state=unknown]){color:var(--muted);font-weight:400}
 .production-progress dd:is([data-state=revise],[data-state=recheck]){color:var(--blue)}
+.production-progress>button:first-child{border-color:var(--line);color:var(--ink);font-weight:600;min-height:34px}
+.production-progress button.progress-sheet{width:100%;justify-content:space-between;flex-wrap:wrap;min-height:40px;border-color:var(--line);background:var(--canvas);padding:8px 12px;text-align:left;line-height:1.5;overflow-wrap:anywhere}
+.production-progress .progress-sheet strong{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--blue)}
+.production-progress button.progress-sheet[aria-expanded=false] svg{transform:none}
+.production-progress button.progress-sheet[aria-expanded=true] svg{transform:rotate(180deg)}
+.production-progress button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}

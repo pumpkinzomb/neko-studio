@@ -7,7 +7,11 @@ AI PD 채팅과 MCP가 같은 도구를 쓴다. 장르, 순서, 원본, 타임�
 | 실제 화면과 소리 보기 | `media_evidence`, 기기 원본은 `local_source_scan` 의 `evidence` | 신호는 탐색용이다. 소리는 크기만 재며 들은 것이 아니다 |
 | 상황·감정·복선·연출 설계 | `design_read`, `design_save` | 관찰, 계획, 추론을 나눠 적는다. 점검 메모는 작업을 막지 않는다 |
 | 아이디어 시트 (선택) | 같은 `design_save` 의 `viewer`, `devices`, `captions`, `left_out`, `asks`. 한 행만 고칠 때 `patch`, 채팅에도 올릴 때 `say` | 시트를 조건으로 읽는 도구는 없다. 편집본에 들어간 행과 빠진 행은 `design_read` 가 원본 시각으로 그때그때 계산하며 저장하지 않는다. 반응의 `by` 는 서버가 적는다. Studio 화면은 같은 호출을 `/api/sheet` 로 쓰고, 행 반응은 제작자의 짧은 메시지(`meta.sheet`)로도 남는다. 이때 모델은 부르지 않는다. 질문(`asks`)은 카드와 에이전트의 대화 양쪽에서 묻고 답은 하나다. 열린 질문은 `design_save`·`design_read`·`work_state` 의 `ask_creator` 로, 카드에서 누른 답은 `answered` 로 연결마다 한 번 전해진다. 대화에서 들은 답은 `patch.top.answers` 로 적는다 |
-| 연출 장치 | `timeline_edit` 의 `device`(다시 보기, 화살표, 당겨 보기, 예고, 제목 카드 등 열 가지), `device_remove` | 카드와 배치는 `web/devices.mjs`. 클립을 옮기거나 다듬으면 장치 레이어가 기준 원본 시점을 따라가고, 그 시점이 사라지면 빠진다. 응답의 `moved`, `dropped`, `held`(잠긴 트랙)에 적힌다. 권장 횟수는 카드에 적힌 말일 뿐 막는 곳이 없고, `notes` 도 알려 주기만 한다. 장치 하나가 저장 한 번이다. 만든 레이어·클립·자막에 `device {id, kind}` 가 남아 있어서 되돌릴 수 있다. 위치는 16:9 화면을 기준으로 계산한다. 역할 `director`(연출)와 스킬 `direction`이 고르는 일을 돕는다. 열 가지의 한 줄 설명은 `skills_resolve`(역할이 연출이거나, 시트가 있거나, 요청이 연출을 말할 때)와 `design_read`의 `devices`에 오고, 편집본에 든 수는 `devices_in_cut`에 온다 |
+| 연출 장치 | `timeline_edit` 의 `device`(다시 보기, 화살표, 당겨 보기, 예고, 제목 카드 등 열한 가지), `device_remove` | 카드와 배치는 `web/devices.mjs`. 클립을 옮기거나 다듬으면 장치 레이어가 기준 원본 시점을 따라가고, 그 시점이 사라지면 빠진다. 응답의 `moved`, `dropped`, `held`(잠긴 트랙)에 적힌다. 권장 횟수는 카드에 적힌 말일 뿐 막는 곳이 없고, `notes` 도 알려 주기만 한다. 장치 하나가 저장 한 번이다. 다시 보기의 `rate`(0.25~1)는 원본 기준 속도다. `from.duration_ms` 만큼의 장면이 그 속도로 인셋을 채운다. 놓친 것이 보이는 짧은 구간만 `region` 으로 잘라 늦추는 데 쓰며, 이미 놓인 레이어의 속도는 `layer_speed` 로 바꾼다. 만든 레이어·클립·자막에 `device {id, kind}` 가 남아 있어서 되돌릴 수 있다. 위치는 16:9 화면을 기준으로 계산한다. 역할 `director`(연출)와 스킬 `direction`이 고르는 일을 돕는다. 열한 가지의 한 줄 설명은 `skills_resolve`(역할이 연출이거나, 시트가 있거나, 요청이 연출을 말할 때)와 `design_read`의 `devices`에 오고, 편집본에 든 수는 `devices_in_cut`에 온다 |
+| 카메라 무브 | `skills_resolve`, `timeline_edit`의 `punch_in` | [다섯 가지 움직임과 생략 기준](camera-moves.ko.md). 원본 시각을 기준으로 속도 변경과 분할을 따라간다 |
+| 상황 짤 | `source_read`의 `board`, `timeline_edit`의 `reaction_insert` | [후보 선정과 삽입](reaction-inserts.ko.md). 원래 대사는 이어지고 삽입 영상의 소리는 끈다 |
+| 효과음 | `timeline_edit`의 `sound_cue` | 원음과 반응만으로 충분하면 그대로 둔다. 단서가 보이는 순간에는 `bell`, 가벼운 반전에는 `pop`, 특정한 소리에는 프로젝트 음원을 써 본다. 내장음은 편집기에서도 재생된다. 효과음과 자막 시간이 겹치면 `captions_at_sound`로 알린다. 실제 대사가 가려지는지는 원음과 1배속으로 비교한다 |
+| 확대한 클립의 자막 | `timeline_edit` 의 `zoom`, `caption_direct`, `caption_pass` 등과 `timeline_import` | 확대하면 화면에 박힌 채팅과 글씨도 커져 아래쪽 자막과 겹친다. 확대한 클립에 자막이 새로 놓이거나 자막 있는 클립을 더 확대하면 응답 `notes` 에 `captions_in_zoom` 이 한 번 온다. Studio는 얼굴 위치를 모르므로 아무것도 옮기지 않는다. 얼굴 옆 빈 곳, 얼굴 높이에 두는 요령은 스킬 `typography` 에 있다. 위치(`point`)를 정한 자막, 말만 고친 자막, 화면 전체를 보여 주는(`fit`) 클립에는 오지 않는다. 당겨 보기 장치는 `captions_in_punch_in` 으로 알린다 |
 | 장르 판단 고르기 | `skills_resolve` 의 `production_modes`, `ids`(`genre-*`), `starting_point` | 단어로 고른 장르는 첫 제안일 뿐이다. `[]` 는 장르 없음 |
 | 독립 검수 | 채팅 `consult`(`blind_viewer`), MCP `viewer_packet` → `edit_review viewer_record` | 검수자는 렌더 표본만 받는다. 표본 밖 관찰은 저장되지 않는다 |
 | 레퍼런스와 비교 | `reference_compare`, 기기 파일은 `local_reference_match` | 같은 원본일 때만. 못 찾은 샷은 "모름"이다 |
@@ -86,3 +90,32 @@ AI PD 채팅과 MCP가 같은 도구를 쓴다. 장르, 순서, 원본, 타임�
 ## 필요한 것
 
 `media_evidence` 는 ffmpeg만 쓴다. `reference_match` 는 numpy, 대사 인식은 faster-whisper와 내려받아 둔 모델이 더 필요하다. 없으면 `unavailable` 이라고 답한다. 저장소 범위 `design`, `benchmark` 는 마이그레이션 011이 추가한다.
+
+### 공개 편집 자료를 역할자가 쓰는 방법
+
+채팅과 MCP의 `skills_resolve`는 현재 요청과 선택된 역할 스킬에 맞춰
+`video_references.refs`에 비교 기준을 최대 두 개 보낸다. 각 항목에는 출처
+경로(`id`, 필요하면 `related`), 적용할 판단(`decision`), 생략할 조건
+(`skip_when`), 확인 방법(`check`)이 있다. 출처 원문은
+`skills_resolve({library:{id}})`로 따로 조회한다. 자동 안내에는 원문 명령을
+넣지 않는다. 블라인드 검수에는 이 안내를 보내지 않는다.
+
+| 역할과 장면 | 참고 자료 | 스튜디오에서 판단할 점 |
+| --- | --- | --- |
+| 기획과 소스 관리 | HyperFrames media-use, story | 예고와 회수 장면을 원본 시각에 연결하고 재사용 범위를 확인한다. |
+| 반복 대사와 여백 | Chengfeng VideoCut, FireRed OpenStoryline, Herk Edit Kit | 다시 녹음한 말과 감정이 달라진 반복을 구분한다. 대사 뒤의 표정과 들숨을 듣고 본다. |
+| 연출과 리액션 | Ghost Editor, Video Shotcraft | 현재 표정부터 보여준다. 앞 장면을 보태거나 확대했을 때 관객이 새롭게 알게 되는 점을 설명한다. |
+| 전환과 움직임 | HyperFrames cut-the-curve, motion | 방향이 맞는 동작만 이어 붙이고, 움직임이 끝난 뒤 읽을 시간을 확보한다. |
+| 소리·자막·검수 | HyperFrames sound, captions, review | 원음과 자막을 함께 확인하고 정지 화면으로 판단할 수 없는 점을 표시한다. |
+
+`evidence`는 현재 컷의 검토 후보이며 자동 편집을 지시하지 않는다.
+자막은 클립 안에서 읽기 시간을 확보할 수 있는 경우와 어려운 경우를 하나씩
+보여준다. 시간은 클립 시작 기준 재생 밀리초다. 확대 컷은 최대 두 개를
+제시한다. 자막 개수로 발화나 무음을 판정하지 않는다. 비교본을 저장해도
+제작자의 선택이나 선호로 간주하지 않는다.
+
+### 컷 경계의 순간 노출 검수
+
+- 전체 타임라인 조회와 저장 응답의 `checks.possibleExposures`는 불투명한 전체 화면 레이어가 컷 시작·끝 또는 레이어 사이에서 250ms 이하로 비는 구간을 표시한다. 여러 트랙의 덮임을 합쳐 계산한다. 전환 효과, 마스크, 키프레임, 작은 삽입 화면은 이 검사로 판단하지 않는다.
+- `windows`에는 최대 8개 후보의 출력 시각, 인접 자막 번호, 직전·사이·직후의 `times_ms`가 있다. 해당 리비전의 합성 결과를 보고 대사가 가리키는 사건이나 표정이 보이는지 확인한다. 의도한 짧은 컷은 남길 수 있다.
+- 렌더 후 `export_review`의 `brief_shot`은 화면이 크게 바뀌었다가 250ms 안에 다시 바뀐 지점을 찾는다. 다음 페이지가 있으면 계속 검사한다. 검수 화면에서 해당 경고를 누르면 짧은 장면의 가운데로 이동한다. 비슷한 색의 장면이나 빠르게 움직이는 화면은 놓칠 수 있다. 검출 여부만으로 편집 의도와 대사 일치를 확정하지 않는다.

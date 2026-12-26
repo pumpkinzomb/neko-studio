@@ -148,8 +148,8 @@ export async function reviewOutput(session:string,name:string,ko:boolean){
  const res=await fetch('/api/export-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,name})});
  if(!res.ok)throw Error('Review unavailable');
  const data=await res.json();
- const issues:string[]=data.issues.map((i:{code:string;start:number})=>(ko&&i.code==='transient_banner'?'하단 배너 의심':i.code)+' @ '+Number(i.start).toFixed(2)+'s');
- for(const k of ['decode','ending_transition','blurred_fill','transient_banner'])if(!data.checks.includes(k))issues.push(k+' ?');
+ const issues:string[]=data.issues.map((i:{code:string;start:number})=>(ko&&i.code==='brief_shot'?'짧은 장면 끼어듦 의심':ko&&i.code==='transient_banner'?'하단 배너 의심':i.code)+' @ '+Number(i.start).toFixed(2)+'s');
+ for(const k of ['decode','black_flash','brief_shot','ending_transition','blurred_fill','transient_banner'])if(!data.checks.includes(k))issues.push(k+' ?');
  return issues.length?(ko?'검토 필요: ':'Check: ')+issues.slice(0,6).join(', '):
-  ko?'디코딩·엔딩·블러·하단 배너 검사 통과. 의도·싱크·음량은 직접 확인하세요.':'Decode, ending, blur and banner checks passed. Review story, sync and audio manually.';
+  ko?'디코딩·순간 노출·엔딩·블러·하단 배너 검사 통과. 의도·싱크·음량은 직접 확인하세요.':'Decode, flash, brief shot, ending, blur and banner checks passed. Review story, sync and audio manually.';
 }

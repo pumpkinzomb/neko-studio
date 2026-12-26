@@ -10,6 +10,19 @@ export const GRADE_PREVIEW:Record<Grade,string>={
 };
 export const gradeName=(g:Grade|undefined,ko:boolean)=>!g?(ko?'없음':'None'):g==='warm'?(ko?'따뜻하게':'Warm'):(ko?'밝게 띄우기':'Lift');
 
+export function cameraFrame(c:Clip,ms:number){
+ const m=c.camera,zoom=c.zoom??1,pan=c.pan??{x:c.focusX,y:.5};
+ if(!m||c.fit)return {zoom,pan};
+ // Source time keeps a cut through a move continuous. Match cut_render._moving_frame.
+ const u=Math.max(0,Math.min(1,(c.startMs+ms*(c.rate??1)-m.sourceMs)/m.spanMs));
+ const t=m.kind==='snap'?1-(1-u)**3:u*u*(3-2*u);
+ if(m.kind==='pan'||m.kind==='tilt'){
+  const axis=m.kind==='pan'?'x':'y';
+  return {zoom,pan:{...pan,[axis]:(m.from??0)*(1-t)+pan[axis]*t}};
+ }
+ return {zoom:1+(zoom-1)*(m.kind==='pull'?1-t:t),pan};
+}
+
 /**
  * Stage style for a clip's media. The renderer scales the filled frame by zoom and
  * crops at the pan point, which is a CSS scale around that same point.

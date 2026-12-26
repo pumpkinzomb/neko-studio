@@ -1,3 +1,4 @@
+import {exposureWindows} from './editorial-review.mjs';
 import {replay,effectivePhase} from './review-state.mjs';
 import {arrangeTimeline,captionAudit} from './timeline.mjs';
 
@@ -20,7 +21,9 @@ export function editChecks(data,revision){
     if(head<=120)flags.push('caption_at_entry');
     if(flags.length)edges.push({atMs:starts[i],before:a.id,after:b.id,flags});
   }
-  return {revision,scope:'timeline_only',playback:'not_checked',audio:'not_checked',
+  const gaps=exposureWindows(data??{});
+  return {revision,...(gaps.length?{possibleExposures:{count:gaps.length,windows:gaps.slice(0,8),
+    guidance:'Check before, inside and after each gap at the matching render revision. Compare nearby dialogue with the visible subject. An intentional glimpse is fine.'}}:{}),scope:'timeline_only',playback:'not_checked',audio:'not_checked',
     captionIssues:audit.issueCount,examples:audit.findings.slice(0,3),
     listenWindows:audit.longestUncaptioned.slice(0,3),edgeCount:edges.length,
     joins:edges.sort((a,b)=>b.flags.length-a.flags.length).slice(0,5),

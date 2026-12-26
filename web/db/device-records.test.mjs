@@ -3,6 +3,7 @@
 // page and the sheet of the Studio page. Nothing here asks anybody anything.
 import {expect,it} from 'vitest';
 import {clip,draft,studioTest as db} from '../test/memory-studio.mjs';
+import {deviceLines} from '../devices.mjs';
 import {createProjectTools} from '../project-tools.mjs';
 import {createSheetRoute} from '../sheet-route.mjs';
 import {createStudioTools} from '../studio-tools.mjs';
@@ -99,7 +100,7 @@ db('a director can leave a finding, and a sheet brings the one-liners along',asy
  expect((await agent('edit_review',{action:'finding_save',review_revision,revision:1,basis:'timeline_static',role:'director',findings:[{issue:'약속이 지켜졌는지 확인할 수 없음',at_ms:252_000}]})).status).toBe('saved');
  expect(JSON.stringify(await agent('work_trace'))).toContain('"role":"director"');
  await stores.edits('design').save('p1',0,design);
- for(const r of [await agent('skills_resolve',{intent:'컷 정리'}),await agent('design_read')])expect(r.devices).toHaveLength(10);
+ for(const r of [await agent('skills_resolve',{intent:'컷 정리'}),await agent('design_read')])expect(r.devices).toEqual(deviceLines());
  expect(await agent('skills_resolve',{intent:'연출',blind_source:true})).not.toHaveProperty('devices');
 });
 db('a paused video leaves no such record',async s=>{
@@ -108,4 +109,50 @@ db('a paused video leaves no such record',async s=>{
  await m.change('p1',{type:'settings',channel:'',paused:true,revision:(await m.read('p1')).revision});
  const {device_id}=await agent('timeline_edit',{operation:'device',revision:1,device:replay});await byPage(d=>without(d,device_id));
  await m.measure('p1',{open:true});expect((await records()).records).toEqual([]);
+});
+
+db('only a live experience citing the marked plan can ask the next crew to retest it',async s=>{
+ const {stores,as,pg,m}=s,{mark,xp}=kit(s),agent=as('PD');
+ await stores.edits('timeline').save('p1',0,film());
+ const planned={starting_point:'idea',beats:[{id:'face',role:'reaction',state:'planned',situation:'표정이 굳는다'}]};
+ const reflection={beat:'face',counter:'원인이 보이지 않는다',alternative:'사건을 먼저 보여준다',reason:'표정이 중심이다',test:'원인을 알아보나'};
+ expect(await agent('design_save',{revision:0,design:planned,initial:planned,reflection})).toMatchObject({status:'saved'});
+ await stores.edits('timeline').save('p1',1,{...film(),heading:'Second cut'});
+ const ask=()=>xp.here('p2',{query:[{text:'공포 게임'}],kind:{}});
+ expect(await ask()).toEqual([]);
+ expect((await mark(1,{beat:'face',what:'change',text:'공포 게임의 원인이 보이지 않아'})).status).toBe(200);
+ await pg.db.query("UPDATE conversation_messages SET created_at=(now()-interval '2 hours')::text WHERE project_id='p1'");
+ const claim=await xp.takeStretch('p1');
+ const from=claim.ids.filter(id=>id.startsWith('m'));
+ expect(from).toHaveLength(1);
+ await xp.storeUnits(claim.claim,{units:[{from,off:'공포 게임의 원인이 보이지 않는다'}],named:[0]});
+ const [unit]=await ask();
+ expect(unit.retest).toContain('Recheck');
+ await pg.stores.accounts.ensure('other');
+ expect(await createExperiences(pg.db,'other',{}).here('p2',{query:[{text:'공포 게임'}],kind:{}})).toEqual([]);
+ await stores.edits('timeline').save('p1',2,{...film(),heading:'Third cut'});
+ expect((await ask())[0].retest).toBeUndefined();
+ await m.change('p1',{type:'remove_experience',id:unit.id,revision:(await m.read('p1')).revision});
+ expect(await ask()).toEqual([]);
+});
+
+db('an unanswered replan stays on this account and project, outside shared learning',async({as,pg,home,m})=>{
+ const initial={starting_point:'idea',beats:[{id:'face',state:'planned',situation:'A pause'}]};
+ const revised={...initial,beats:[{id:'bell',state:'planned',role:'event',situation:'A bell rings'},{...initial.beats[0],role:'reaction',needs:['bell']}]};
+ const reflection={beat:'face',counter:'Missing trigger',alternative:'Lead with the bell',reason:'Establish the source',test:'local-bell-hypothesis'};
+ const agent=as('First');
+ expect(await agent('design_save',{revision:0,initial,design:revised,reflection})).toMatchObject({status:'saved'});
+ expect(await agent('design_save',{revision:1,patch:{top:{promise:'A different promise'}}})).toMatchObject({status:'saved'});
+ await m.consolidate('p1');
+ const args={intent:'Replan the bell scene',role:'writer'};
+ const next=await as('Second')('skills_resolve',args);
+ expect(next.continuity.planning.recheck).toMatchObject({status:'unverified',scope:'project',choice:'revise',test:reflection.test});
+ expect(JSON.stringify(await as('Second','p2')('skills_resolve',args))).not.toContain(reflection.test);
+ expect(JSON.stringify(await as('Second')('skills_resolve',{...args,blind_source:true}))).not.toContain(reflection.test);
+ await pg.stores.accounts.ensure('other');
+ const other=createProjectTools({home,stores:pg.stores.forAccount('other'),readProjects:async()=>({sessions:[{sessionId:'p1',projectName:'Other'}]})});
+ const view=await other.call('skills_resolve',{...args,project_id:'p1'},{source:'mcp',author:'Second'});
+ expect(view.status).toBe('ok');
+ expect(JSON.stringify(view)).not.toContain(reflection.test);
+ for(const table of ['pd_experiences','pd_lessons','pd_memories'])expect((await pg.db.query('SELECT 1 FROM '+table)).rowCount).toBe(0);
 });

@@ -43,6 +43,8 @@ web/**
 !web/vite.config.ts
 !web/index.html
 !web/*.mjs
+!web/video-library/
+!web/video-library/**
 !web/*.d.mts
 !web/publishing/
 web/publishing/**

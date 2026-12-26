@@ -11,7 +11,8 @@ import {MAX_CLIPS} from '../timeline.mjs';
 export const SERVER_CLIPS=500;
 export const platforms={none:'None',shorts:'YouTube Shorts',reels:'Instagram Reels',tiktok:'TikTok'};
 export type Target=keyof typeof platforms;
-export type Clip={heard?:{from:number;to:number;speech:[number,number][]};quiet?:{from:number;to:number;note?:string}[];zoom?:number;grade?:import('../timeline.mjs').Grade;muted?:boolean;gain?:number;rate?:number;credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
+export type CameraMove={kind:'push'|'pull'|'snap'|'pan'|'tilt';sourceMs:number;spanMs:number;from?:number};
+export type Clip={camera?:CameraMove;heard?:{from:number;to:number;speech:[number,number][]};quiet?:{from:number;to:number;note?:string}[];zoom?:number;grade?:import('../timeline.mjs').Grade;muted?:boolean;gain?:number;rate?:number;credit?:string;pan?:{x:number;y:number};inserts?:Insert[];fx?:Fx[];join?:Transition&{to:string};id:string;name:string;path:string;startMs:number;durationMs:number;fit:boolean;focusX:number;cues:Caption[]};
 export type Draft={peakNormalize?:boolean;fadeOutMs?:number;fadeOutAudio?:boolean;markers?:{id:string;at:number;label:string;color:number}[];storyLayout?:'mint'|'comic';endingTitle?:string;headingStyle?:Typography;overlays?:Insert[];tracks?:Track[];nextTrack?:number;headingPoint?:{x:number;y:number;size?:number};lanes?:number[];version:1;heading:string;clips:Clip[]};
 // Both trim and split cut the same scene-relative tracks. Negative start reveals earlier footage.
 export function sliceScene(x:Clip,a:number,b:number):Clip {

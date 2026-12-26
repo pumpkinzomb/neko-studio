@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useId,useEffect,useState} from 'react';
 import {ChevronDown,RefreshCw} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {IdeaSheet,sheetSentence,useSheet} from './IdeaSheet';
@@ -15,6 +15,7 @@ const labels={
 };
 type Progress=Record<typeof items[number][0],keyof typeof labels>&{revision:number;clips:number;scenes:number;captionCount:number;captionChecks:number};
 export function ProductionProgress({id}:{id:string}){
+ const cardId=useId();
  const ko=useI18n().locale==='ko';
  const [open,setOpen]=useState(false),[tick,refresh]=useState(0);
  const [data,show]=useState<Progress>();
@@ -48,11 +49,11 @@ export function ProductionProgress({id}:{id:string}){
     const state=data[key],n=key==='cut'?data.clips:key==='plan'?data.scenes:key==='captions'?data.captionCount:0;
     const captions=ko?n+'개'+(data.captionChecks?' · 살펴볼 '+data.captionChecks:''):n+(data.captionChecks?' · '+data.captionChecks+' unsure':'');
     if(key==='plan'&&sheet)return <div key={key}><dt>{ko?kr:en}</dt>
-     <dd><button type="button" className="progress-sheet" aria-expanded={card} onClick={()=>showCard(x=>!x)}>{sheetSentence(sheet,ko)}</button></dd></div>;
+     <dd><button type="button" className="progress-sheet" aria-controls={cardId} aria-expanded={card} onClick={()=>showCard(x=>!x)}><span>{sheetSentence(sheet,ko)}</span><strong>{card?(ko?'시트 접기':'Hide sheet'):(ko?'시트 보기':'View sheet')}<ChevronDown size={14} aria-hidden/></strong></button></dd></div>;
     return <div key={key}><dt>{ko?kr:en}</dt>
      <dd data-state={state}>{n>0?key==='captions'?captions:(key==='cut'?(ko?n+'클립':n+' clips'):(ko?n+'장면':n+' scenes')):(labels[state]??labels.unknown)[ko?0:1]}</dd>
     </div>;
    })}</dl>}
   </>}
- </section>{open&&sheet&&card&&<IdeaSheet id={id} sheet={sheet}/>}</>;
+ </section>{open&&sheet&&<div id={cardId} hidden={!card}>{card&&<IdeaSheet id={id} sheet={sheet}/>}</div>}</>;
 }

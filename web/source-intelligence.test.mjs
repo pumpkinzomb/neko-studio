@@ -82,3 +82,16 @@ it('rejects invalid references, unregistered media and empty ranges',async()=>{
  }
  expect(await call('source_read')).toMatchObject({revision:0,total:0});
 });
+
+it('suggests only distinct visual callbacks with matching subject and motif, without comparing clocks across files',async()=>{
+ const {call}=setup();
+ const beat={...response,subject:'Player',motif:'bravado',beat:'setup',start_ms:500,end_ms:1100};
+ const target={...beat,id:'payoff',beat:'turn',start_ms:4500,end_ms:5000};
+ const other={...beat,id:'other',source_id:'local/'+'b'.repeat(64)+'.mp4',start_ms:8000,end_ms:9000};
+ const beats=[beat,other,{...beat,id:'duplicate',end_ms:1000},{...beat,id:'unseen',evidence:'asr'},
+  {...beat,id:'different',subject:'Other'},{...beat,id:'later',start_ms:7000,end_ms:8000}];
+ const find=async b=>(await call('source_read',{board:{beats:[...beats,b]}})).reaction_candidates.map(v=>v.from);
+ expect(await find(target)).toEqual(['response']);
+ expect(await find({...target,needs:['other']})).toEqual(['other','response']);
+ expect(await find({...target,motif:'unrelated'})).toEqual([]);
+});

@@ -1,3 +1,7 @@
+import {exposureWindows} from './editorial-review.mjs';
+import {editChecks} from './skill-review.mjs';
+import {workState} from './work-state.mjs';
+
 import {expect,it} from 'vitest';
 import {createProjectTools} from './project-tools.mjs';
 import {resolve} from './production-skills.mjs';
@@ -37,4 +41,32 @@ it('flags missing context and changed words without rewriting dialogue',async()=
   captionComparison:[{result:'relisten',atMs:6930,sourceMs:50430}]});
  expect(clips[0].cues[0].text).toBe('썼어요');
  expect(await read({caption_check:{revision:4,lines}})).toMatchObject({status:'conflict'});
+});
+
+const base={id:'last',path:'local/game.mp4',durationMs:3970,startMs:3953970,cues:[{startMs:380,endMs:2220,text:'말만 해도'}]};
+const cover={at:75600,duration:3790,path:'local/game.mp4',sourceMs:364220,sourceAudio:false,lane:7,size:100,opacity:100};
+const cut={clips:[{...base,id:'first',durationMs:75420,cues:[]},base],overlays:[cover]};
+it('finds a five-frame leak, recommends the actual join and clears it after alignment',()=>{
+ const checks=editChecks(cut,5);
+ const gap=checks.possibleExposures.windows[0];
+ expect(gap).toMatchObject({clip_id:'last',edge:'entry',exposedMs:180,startMs:75420,endMs:75600,cueIndexes:[0]});
+ expect(gap.times_ms).toEqual([75380,75510,75599,75640]);
+ const options={project_id:'p',revision:5,data:cut,messages:[],observations:[],linked:[]};
+ expect(workState(options).offers.screening.arguments.times_ms).toEqual(gap.times_ms);
+ expect(workState({...options,exports:[{name:'exports/cut-x.mp4',linkable:true}]}).offers.screening.arguments.start_ms).toBe(74920);
+ expect(editChecks({...cut,overlays:[{...cover,at:75420,duration:3970}]},6)).not.toHaveProperty('possibleExposures');
+});
+it('unions visible layers across lanes, and checks exits and legacy clip inserts in output time',()=>{
+ const head={...cover,lane:8,at:75420,duration:180};
+ expect(exposureWindows({...cut,overlays:[cover,head]})).toEqual([]);
+ expect(exposureWindows({...cut,overlays:[cover,{...head,duration:80}]})).toMatchObject([{edge:'between',exposedMs:100}]);
+ expect(exposureWindows({...cut,overlays:[{...head,duration:3860}]})).toMatchObject([{edge:'exit',exposedMs:110}]);
+ expect(exposureWindows({clips:[cut.clips[0],{...base,rate:2,inserts:[{...cover,at:180}]}]})).toMatchObject([{startMs:75420,endMs:75600}]);
+});
+it('does not flag small insets, hidden or animated layers, long holds or dissolves',()=>{
+ for(const mod of [{size:45},{hidden:true},{opacity:50},{mask:{}},{keyframes:[{}]},{at:75700,duration:3690}])
+  expect(exposureWindows({...cut,overlays:[{...cover,...mod}]})).toEqual([]);
+ expect(exposureWindows({...cut,tracks:[{id:7,type:'visual',hidden:true}]})).toEqual([]);
+ const joined={...cut.clips[0],join:{to:base.id,type:'dissolve',durationMs:120}};
+ expect(exposureWindows({...cut,clips:[joined,base],overlays:[{...cover,at:75430,duration:4000}]})).toEqual([]);
 });

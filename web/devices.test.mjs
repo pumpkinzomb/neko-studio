@@ -22,13 +22,14 @@ const place=(d,args)=>{const r=placeDevice(d,args,{file,id:'d-1'});checkTimeline
 const clean=d=>{const {tracks,overlays,nextTrack,markers,...rest}=d;return {...rest,...(tracks?.length?{tracks}:{}),...(overlays?.length?{overlays}:{}),...(markers?.length?{markers}:{})}};
 
 const EVERY={
+ reaction_insert:{at_ms:11_000,from:{clip_id:'c1',start_ms:400,duration_ms:900},motion:'lift',line:'아까는…'},
  replay:{at_ms:12_000,from:{clip_id:'c1',start_ms:1200,duration_ms:4000},region:{x:52,y:18,w:30,h:34},line:'창문에 눈빛 보임'},
  arrow:{at_ms:2000,to:{x:70,y:30}},punch_in:{at_ms:2000,duration_ms:1500,region:{x:50,y:20,w:40,h:40}},notice:{at_ms:12_000,text:'큰 소리 주의'},
  title_card:{text:'문 뒤에 뭐가 있나',sub:'공포 게임',backdrop:'dim'},cold_open:{from:{clip_id:'c2',start_ms:3000,duration_ms:4000},line:'3분 뒤'},emphasis:{at_ms:1500,text:'창문'},
  hold:{at_ms:21_000,duration_ms:2000},counter:{items:[{at_ms:1000,text:'1번째'},{at_ms:5000,text:'2번째'}]},sound_cue:{at_ms:4000,sound:'bell'}};
 
-it('has a card for each of the ten kinds, with a cap in words',()=>{
- expect(deviceKinds).toEqual(['replay','arrow','punch_in','notice','title_card','cold_open','emphasis','hold','counter','sound_cue']);
+it('has a card for each kind, with a cap in words',()=>{
+ expect(deviceKinds).toEqual(['replay','arrow','punch_in','notice','title_card','cold_open','emphasis','hold','counter','reaction_insert','sound_cue']);
  for(const c of Object.values(CARDS)){expect(Object.keys(c)).toEqual(['line','fits','pitfalls','cap','makes']);for(const v of Object.values(c))expect(typeof v).toBe('string')}
  expect(JSON.stringify(CARDS)).not.toMatch(/must|required|mandatory|not allowed|maximum/i);
 });
@@ -98,6 +99,62 @@ it('places a replay in one revision, takes it away in one and restores',async()=
  expect(await edit(s,6,'device_remove',{device_id:r.device_id})).toMatchObject({status:'invalid',reason:expect.stringContaining('no devices')});
  expect(await s.call('timeline_restore',{revision:2})).toMatchObject({status:'saved',revision:7});
  expect((await saved(s)).data.overlays).toHaveLength(2);
+});
+it('replay rate: the stretch fills the inset at that speed in one revision; without it nothing is different',async()=>{
+ const s=await setup(),from={clip_id:'c1',start_ms:1200,duration_ms:600},device={kind:'replay',at_ms:12_000,from,region:EVERY.replay.region,line:'눈빛',rate:.25};
+ const dry=await edit(s,1,'device',{dry_run:true,device});
+ expect(dry,dry.reason).toMatchObject({status:'valid',dry_run:true,layers:[{at:12_000,duration:2400,rate:.25,sourceMs:1200},{label:'눈빛',duration:2400}],card:{pitfalls:expect.stringMatching(/a dot.*rate to slow it/)}});
+ expect(await edit(s,1,'device',{device})).toMatchObject({status:'saved',revision:2});
+ const {data}=await saved(s);
+ expect(data.overlays[0]).toMatchObject({duration:2400,rate:.25,sourceMs:1200,sourceAudio:false});
+ // The renderer and the player read the same field that layer_speed writes.
+ const job=makeJob('p1',data,'none');
+ expect(job.look.layers.find(v=>v.path===A)).toMatchObject({rate:.25,duration:2400});expect(renderLookProblem(job)).toBeNull();
+ // c2 runs at double speed: 600 ms of it are 1200 ms of footage, and a file is taken as it is.
+ const layer=more=>place(base(),{...device,...more}).next.overlays[0];
+ expect(layer({from:{...from,clip_id:'c2'},rate:.5})).toMatchObject({rate:.5,duration:2400,sourceMs:62_400});
+ expect(layer({from:{contentId:B,source_ms:5000,duration_ms:900},rate:.5})).toMatchObject({rate:.5,duration:1800,sourceMs:5000});
+ expect(layer({duration_ms:1000})).toMatchObject({rate:.25,duration:1000});
+ expect(layer({rate:1})).not.toHaveProperty('rate');
+ expect(layer({rate:undefined})).toEqual(expect.not.objectContaining({rate:expect.anything()}));expect(layer({rate:undefined}).duration).toBe(600);
+ expect(layer({from:{...from,clip_id:'c2'},rate:undefined})).toMatchObject({rate:2,duration:600});
+ expect(layer({from:{contentId:'uploads/a.png',duration_ms:900}})).toMatchObject({duration:900});
+ const late=place(base(),{...device,at_ms:24_000});
+ expect(late.next.overlays[0].duration).toBe(1000);expect(late.notes.map(n=>n.code)).toEqual(['ends_with_cut']);
+ for(const [rate,why] of [[.2,'too small'],[1.5,'too large']])expect((await edit(s,2,'device',{device:{...device,rate}})).reason).toContain(why);
+});
+it('says once that captions and an enlarged picture have come together, and saves all the same',async()=>{
+ const s=await setup(),note=r=>(r.notes??[]).filter(n=>n.code==='captions_in_zoom');
+ const r=await edit(s,1,'zoom',{clip_ids:['c1','c2','c3'],zoom:1.6});
+ expect(r).toMatchObject({status:'saved',revision:2,notes:[{code:'captions_in_zoom',count:2,captions:[{clip_id:'c1',cue_index:0},{clip_id:'c2',cue_index:0}]}]});
+ // Going on with the same captions says nothing more: grade, less zoom, other words, a place of its own.
+ expect(await edit(s,2,'grade',{clip_id:'c1',grade:'warm'})).not.toHaveProperty('notes');
+ expect(await edit(s,3,'zoom',{clip_id:'c1',zoom:1.4})).not.toHaveProperty('notes');
+ expect(await edit(s,4,'caption',{clip_id:'c1',cue_index:0,text:'여기가 창문이다'})).not.toHaveProperty('notes');
+ expect(await edit(s,5,'caption_direct',{lines:[{clip_id:'c1',cue_index:0,point:{x:.75,y:.4}}]})).not.toHaveProperty('notes');
+ const line={clip_id:'c3',text:'새 자막',start_ms:0,end_ms:1500};
+ expect(note(await edit(s,6,'caption_direct',{dry_run:true,lines:[line]}))).toHaveLength(1);
+ expect(await edit(s,6,'caption_direct',{lines:[{...line,point:{x:.2,y:.4}}]})).toMatchObject({status:'saved',revision:7});
+ const more=await edit(s,7,'caption_direct',{lines:[{...line,start_ms:2000,end_ms:3500,text:'또 하나'}]});
+ expect(more.status).toBe('saved');expect(note(more)).toMatchObject([{count:1,captions:[{clip_id:'c3',cue_index:1}]}]);
+ expect(note(await edit(s,8,'subtitles',{clip_id:'c1',subtitles:'1\n00:00:05,000 --> 00:00:07,000\n저기 봐\n'}))).toHaveLength(1);
+ // Nothing was moved, and a picture shown whole is not enlarged.
+ expect((await saved(s)).data.clips[1].cues).toEqual(base().clips[1].cues);
+ const whole=await setup(cut(clip('c1',0,5000,{fit:true,cues:[cue('안녕',0,1000)]})));
+ expect(await edit(whole,1,'zoom',{clip_id:'c1',zoom:2})).not.toHaveProperty('notes');
+});
+it('a caption pass, a plan and an import carry the same note',async()=>{
+ const s=await setup(cut(clip('c1',0,10_000,{zoom:1.5}),clip('c2',20_000,5000,{cues:[cue('뭐야',0,1500)]})));
+ const pass=await edit(s,1,'caption_pass',{heard:[{clip_id:'c1',from_ms:0,to_ms:10_000,words:[{start_ms:1000,end_ms:1600,text:' 저기',confidence:.95}],speech:[{start_ms:1000,end_ms:1600}]}]});
+ expect(pass,pass.reason).toMatchObject({status:'saved',notes:[{code:'captions_in_zoom',count:1}]});
+ const edit_plan={revision:2,steps:[{id:'a',operation:'zoom',clip_id:'c2',zoom:1.3}]};
+ const plan=await s.call('timeline_read',{edit_plan});
+ expect(plan,plan.reason).toMatchObject({status:'planned',notes:[{count:1,captions:[{clip_id:'c2',cue_index:0}]}]});
+ expect(await edit(s,2,'workflow',{edit_plan,plan_id:plan.plan_id})).toMatchObject({status:'saved',revision:3,notes:[{count:1}]});
+ const timeline=await s.call('timeline_read',{detail:'full'});
+ expect(await s.call('timeline_import',{revision:3,timeline})).not.toHaveProperty('notes');
+ timeline.clips[0].zoom=2;
+ expect(await s.call('timeline_import',{revision:4,timeline})).toMatchObject({status:'saved',notes:[{code:'captions_in_zoom',count:1}]});
 });
 it('saves every kind as one revision, and removing it gives the cut back',async()=>{
  for(const kind of deviceKinds){
@@ -331,4 +388,69 @@ it('a plan of several steps tells the way of a device once, and may be limited t
  expect(plan,plan.reason).toMatchObject({status:'planned',moved});
  expect(await edit(s,2,'workflow',{edit_plan,plan_id:plan.plan_id})).toMatchObject({status:'saved',moved});
  expect((await saved(s)).data.overlays[0].at).toBe(8000);
+});
+
+it('flags caption timing for review without assuming speech or extending the pop to the block end',()=>{
+ const sound=(at_ms,sound)=>place(base(),{kind:'sound_cue',at_ms,sound}).notes;
+ expect(sound(895,'pop')).toEqual([]);
+ expect(sound(896,'pop')).toMatchObject([{code:'captions_at_sound',captions:[{clip_id:'c1',cue_index:0}]}]);
+ expect(sound(800,'bell')).toMatchObject([{code:'captions_at_sound'}]);
+ expect(sound(3000,'bell')).toEqual([]);
+ expect(sound(13500,{contentId:S})).toMatchObject([{code:'captions_at_sound',captions:[{clip_id:'c2',out_ms:14000}]}]);
+});
+
+it('keeps a callback silent and within its source, with an optional lift and a competing beat note',()=>{
+ const d=placeDevice(base(),{kind:'replay',...EVERY.replay},{file,id:'earlier'}).next;
+ const r=place(d,{kind:'reaction_insert',at_ms:12000,from:{clip_id:'c2',start_ms:500,duration_ms:700},duration_ms:2000,motion:'lift'});
+ const v=r.next.overlays.find(v=>v.device.id==='d-1');
+ expect(v).toMatchObject({at:12000,sourceMs:61000,rate:2,duration:700,sourceAudio:false,keyframes:[{ms:0,opacity:0},{ms:150,opacity:100}]});
+ expect(r.notes).toContainEqual(expect.objectContaining({code:'competing_reaction',device_ids:['earlier']}));
+ expect(r.next.clips).toEqual(d.clips);
+ expect(renderLookProblem(makeJob('p1',r.next,'none'))).toBeNull();
+});
+it('places a still without audio or movement on a short beat and refuses sound files',()=>{
+ const args={kind:'reaction_insert',at_ms:24800,motion:'lift',from:{contentId:'local/'+'d'.repeat(64)+'.png',duration_ms:700}};
+ const r=place(base(),args);
+ expect(r.next.overlays[0].duration).toBe(200);
+ expect(r.next.overlays[0]).not.toHaveProperty('sourceAudio');
+ expect(r.next.overlays[0]).not.toHaveProperty('keyframes');
+ expect(r.notes[0].code).toBe('ends_with_cut');
+ expect(()=>place(base(),{...args,from:{...args.from,contentId:S}})).toThrow('picture or video');
+});
+
+it('anchors camera motion to source time, exposes a dry run and restores the cut',async()=>{
+ for(const motion of ['push','pull','snap','pan','tilt']){
+  const device={kind:'punch_in',motion,at_ms:11000,duration_ms:1500,move_ms:900,region:{x:25,y:20,w:60,h:60},
+    ...(['pan','tilt'].includes(motion)?{from_percent:10}:{})};
+  const s=await setup(),before=(await saved(s)).data;
+  const preview=await edit(s,1,'device',{device,dry_run:true});
+  expect(preview.clips[0].camera).toMatchObject({kind:motion,sourceMs:62000,spanMs:1800});
+  expect((await saved(s)).revision).toBe(1);
+  const r=await edit(s,1,'device',{device});
+  const job=makeJob('p1',(await saved(s)).data,'none');
+  expect(job.shots.find(c=>c.camera).camera).toEqual(preview.clips[0].camera);
+  await edit(s,2,'device_remove',{device_id:r.device_id});
+  expect(clean((await saved(s)).data)).toEqual(before);
+ }
+});
+it('keeps the default punch instant and declines ambiguous moves',()=>{
+ const a={kind:'punch_in',at_ms:1000,region:{x:10,y:10,w:80,h:80}};
+ expect(place(base(),a).clips[0]).not.toHaveProperty('camera');
+ expect(()=>place(base(),{...a,motion:'pan'})).toThrow('from_percent');
+ expect(()=>place(base(),{...a,motion:'pan',from_percent:50})).toThrow('coincide');
+ expect(()=>place(base(),{...a,motion:'lift'})).toThrow('motion');
+ expect(place(base(),{...a,motion:'snap'}).clips[0].camera.spanMs).toBe(150);
+});
+
+it('keeps the same source move through a retime, a split and a timeline round trip',async()=>{
+ const s=await setup();
+ const r=await edit(s,1,'device',{device:{kind:'punch_in',clip_id:'c2',duration_ms:1500,motion:'push',move_ms:800,region:{x:10,y:10,w:80,h:80}}});
+ const id=r.clips[0].clip_id;
+ const timeline=await s.call('timeline_read',{detail:'full'});
+ expect(await s.call('timeline_import',{revision:2,timeline})).toMatchObject({status:'saved'});
+ const d=(await saved(s)).data;
+ const slowed=applyTimeline(d,{type:'speed',clipId:id,rate:1});
+ const halves=applyTimeline(slowed,{type:'clipSplit',clipId:id,at:800}).clips.filter(c=>c.camera);
+ expect(halves.map(c=>c.startMs)).toEqual([60000,60800]);
+ expect(halves.map(c=>c.camera)).toEqual(Array(2).fill({kind:'push',sourceMs:60000,spanMs:1600}));
 });

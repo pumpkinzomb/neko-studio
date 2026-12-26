@@ -306,6 +306,37 @@ def analyze_frame(frame, size, keep):
     return dark, native[1] if native else banner_edge(gray), small
 
 
+class BriefShots:
+    """Two broad, abrupt changes around a short hold. A prompt to watch, not a verdict."""
+    def __init__(self, fps):
+        self.fps = fps
+        self.previous = self.entered = None
+
+    def step(self, index, image, black):
+        import cv2
+        if black:
+            self.previous = self.entered = None  # black_flash has its own detector
+            return
+        # Bound work on large frames and keep chroma for similar-luma scene changes.
+        h, w = image.shape[:2]
+        thumb = cv2.resize(image[::max(1, h//120), ::max(1, w//192)], (48, 27),
+                           interpolation=cv2.INTER_AREA)
+        prev, self.previous = self.previous, thumb
+        if prev is None:
+            return
+        delta = cv2.absdiff(thumb, prev)
+        magnitude = float(delta.mean())
+        if magnitude < 32 or np.count_nonzero(delta > 25) < delta.size * .45:
+            if magnitude > 14:
+                self.entered = None  # moving camera or continuous rapid motion
+            return
+        first, self.entered = self.entered, index
+        if first is not None and (index - first) / self.fps <= .25:
+            return _issue("brief_shot", first/self.fps, index/self.fps,
+                          f"{index-first} frames between two abrupt picture changes. "
+                          "Check for an exposed base shot or an intentional insert.")
+
+
 def decode(path, start=0):
     import cv2
 
@@ -333,6 +364,7 @@ def decode(path, start=0):
         if stop - start > 2 * margin:
             wanted = {int(v) for v in np.linspace(start + margin, stop - 1 - margin, FILL_SAMPLES)}
         count, dark, flashes, more = first, None, [], False
+        brief = BriefShots(fps)
         banner_hits = []
         samples, full_height, size = [], 0, None
         while True:
@@ -358,6 +390,9 @@ def decode(path, start=0):
                     flashes.append(_issue("black_flash", dark/fps, count/fps,
                                           "Brief black frames between visible images. Check this cut."))
                 dark = None
+            shot = brief.step(count, frame, black)
+            if shot and count >= start:  # report on the page containing the exit
+                flashes.append(shot)
             if edge is not None:
                 banner_hits.append((count,edge))
             if keep_tail:
@@ -377,7 +412,7 @@ def review(request):
     start = request.get("startFrame", 0)
     video = decode(request["path"], start)
     fps, frames = video["fps"], video["frames"]
-    issues, checks = video["flashes"], ["decode", "black_flash"]
+    issues, checks = video["flashes"], ["decode", "black_flash", "brief_shot"]
     if not video["more"] and video["reported"] and abs(video["reported"] - frames) > 2:  # container counts drift by a frame or two
         issues.append(_issue("review_incomplete", frames / fps, video["reported"] / fps,
                              f"Decoded {frames} of {video['reported']} reported frames."))

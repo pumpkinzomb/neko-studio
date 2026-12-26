@@ -2,7 +2,7 @@
 // decides nothing: no call here is refused, reordered or held up because of what a sheet says or lacks.
 import {afterEach,expect,it} from 'vitest';
 import {studio} from './test/core-fixture.mjs';
-import {beatsOutside,patchDesign,sheetFacts} from './scene-design.mjs';
+import {LONG_TALK_MS,beatsOutside,checkDesign,flowFacts,patchDesign,sheetBoard,sheetFacts} from './scene-design.mjs';
 import {deviceKinds} from './devices.mjs';
 import {draftSheet,intentState,workState} from './work-state.mjs';
 import {mediaIdFor} from './project-tools.mjs';
@@ -26,7 +26,7 @@ it('keeps every field of the sheet and asks for none of them',async()=>{
  expect(await s.call('design_save',{revision:0,design:sheet})).toMatchObject({status:'saved',revision:1,notes:[]});
  expect((await s.call('design_read')).design).toEqual(sheet);
  for(const kind of deviceKinds)expect((await s.call('design_read',{draft:{starting_point:'idea',beats:[{id:'a',state:'planned',situation:'x',devices:[{kind}]}]}})).status).toBe('ok');
- expect(deviceKinds).toHaveLength(10);
+ expect(deviceKinds).toHaveLength(11);
  const wrong=async change=>(await s.call('design_save',{revision:1,design:{...sheet,...change}})).reason;
  expect(await wrong({runtime_s:4})).toMatch(/runtime_s is too small/);
  expect(await wrong({captions:{policy:'some'}})).toMatch(/captions.policy must be one of/);
@@ -220,4 +220,97 @@ it('lets every edit go against the sheet without a word',async()=>{
   return all.map(({work_state,...reply})=>({reply,next:work_state.next?.stage}));
  };
  expect(await run({...sheet,captions:{policy:'none'}})).toEqual(await run());
+});
+
+// ---------------------------------------------------------------- the cut in edit order
+
+const cutOf=(...clips)=>({revision:7,data:{clips:clips.map(([id,startMs,durationMs,more={}])=>({id,path:A,startMs,durationMs,cues:[],...more}))}});
+const board=(beats,cut,more={})=>sheetBoard({starting_point:'footage',beats,...more},cut);
+it('lists every clip of the cut for the page while an agent still gets twenty',()=>{
+ // 41 clips; rows cover the odd ones, so 21 are unlinked: more than a capped list can say.
+ const clips=Array.from({length:41},(_,i)=>['c'+i,i*10_000,3000+i]),cut=cutOf(...clips);
+ const beats=clips.flatMap(([,at],i)=>i%2?[seen('b'+i,at,at+3000+i)]:[]),b=board(beats,cut);
+ expect(b.segments).toHaveLength(41);expect(b.segments.map(s=>s.clip_id)).toEqual(clips.map(c=>c[0]));
+ expect(b.totals).toMatchObject({clips:41,linked:{clips:20},unlinked:{clips:21}});
+ // Nothing is counted twice or left out: the parts are the whole.
+ expect(b.totals.linked.ms+b.totals.unlinked.ms+b.totals.partial.ms).toBe(b.total_ms);
+ expect(b.segments.reduce((n,s)=>n+s.ms,0)).toBe(b.total_ms);
+ expect(b.segments.at(-1).out_ms+b.segments.at(-1).ms).toBe(b.total_ms);
+ const u=b.segments.filter(s=>s.state==='unlinked');
+ expect(u).toHaveLength(21);expect(u.every(s=>s.beats.length===0&&Number.isInteger(s.out_ms))).toBe(true);
+ // The agent's lists keep their limit, with the same totals beside them.
+ const facts=sheetFacts({beats},cut);
+ expect(facts.cut_without_beat).toHaveLength(20);expect(facts.cut_without_beat_total).toBe(21);
+ expect(facts.flow).toMatchObject({clips:41,unlinked:{clips:21,ms:b.totals.unlinked.ms},total_ms:b.total_ms});
+ expect(JSON.stringify(facts.flow).length).toBeLessThan(1200);expect(facts).not.toHaveProperty('board');
+ expect(sheetBoard({beats},{revision:0})).toBeNull();expect(flowFacts(null)).toBeUndefined();
+});
+it('tells a row spread over clips from one only partly in, and footage shown again from both',()=>{
+ const b=board([seen('walk',10_000,40_000),seen('half',100_000,120_000),seen('first',200_000,210_000),seen('line',204_000,206_000)],
+  cutOf(['a',10_000,12_000],['b',22_000,18_000],['c',100_000,5000],['d',195_000,20_000],['x',500_000,4000],['e',204_000,2000]),{ending:{note:'again',beat:'line'}});
+ const row=id=>b.beats.find(x=>x.beat===id),clip=id=>b.segments.find(x=>x.clip_id===id);
+ // Two clips that follow each other in the footage: one row, in whole, not a repeat.
+ expect(row('walk')).toMatchObject({state:'in',parts:[{clip_id:'a',out_ms:0,ms:12_000},{clip_id:'b',out_ms:12_000,ms:18_000}],go:{clip_id:'a',out_ms:0},covered_ms:30_000});
+ expect(row('walk').reused).toBeUndefined();
+ expect(row('half')).toMatchObject({state:'partial',source_ms:20_000,covered_ms:5000});
+ // The clip shows five seconds before the row and five after it: partly linked, and the row starts inside it.
+ expect(clip('d')).toMatchObject({state:'partial',covered_ms:10_000,beats:[{beat:'first',out_ms:40_000,ms:10_000},{beat:'line',out_ms:44_000,ms:2000}],reused_at:[{clip_id:'e',out_ms:59_000}]});
+ // Two rows on the same seconds are that footage once.
+ expect(clip('e')).toMatchObject({state:'linked',out_ms:59_000,covered_ms:2000,reuse_of:[{clip_id:'d',out_ms:35_000}]});
+ expect(row('first')).toMatchObject({reused:true,go:{clip_id:'d',out_ms:40_000}});
+ // The ending is where its row is seen last; any other row is where it is seen first.
+ expect(row('line')).toMatchObject({reused:true,go:{clip_id:'e',out_ms:59_000}});
+ expect(b.totals).toMatchObject({linked:{clips:4,ms:37_000},partial:{clips:1,ms:20_000},unlinked:{clips:1,ms:4000},reused:{clips:1,ms:2000}});
+ expect(b.checks).toMatchObject({beats_partial:['half'],beats_out:[]});
+ expect(flowFacts(b)).toMatchObject({reused_at:[{clip_id:'e',out_ms:59_000,ms:2000,first_at_ms:35_000}],beats_partly_in_cut:['half']});
+});
+it('counts a join and a changed speed once, in the time of the cut',()=>{
+ // b runs at double speed and dissolves into c for a second.
+ const cut=cutOf(['a',0,4000],['b',10_000,6000,{rate:2,join:{to:'c',type:'dissolve',durationMs:1000}}],['c',40_000,5000]);
+ const b=board([seen('fast',14_000,22_000),seen('tail',40_000,45_000)],cut),[a,f,c]=b.segments;
+ expect(b.total_ms).toBe(14_000);expect([a.ms,f.ms,c.ms]).toEqual([4000,5000,5000]);expect(f).toMatchObject({shown_ms:6000,rate:2,source:{start_ms:10_000,end_ms:22_000}});
+ // Four seconds of footage at double speed are two seconds in; the row starts two seconds into the clip.
+ expect(f.beats).toEqual([{beat:'fast',out_ms:6000,ms:4000}]);
+ // What the join hides behind the next clip belongs to the next clip.
+ expect(f).toMatchObject({state:'partial',covered_ms:3000});expect(c).toMatchObject({out_ms:9000,state:'linked',covered_ms:5000});
+ expect(b.totals.linked.ms+b.totals.partial.ms+b.totals.unlinked.ms).toBe(14_000);
+ const e=b.checks.evidence;expect(e.watched_ms+e.not_watched_ms+e.no_row_ms).toBe(14_000);
+ expect(Object.values(b.checks.role_ms).reduce((n,x)=>n+x,0)).toBe(14_000);
+});
+it('says what a clip is only from what somebody wrote, and never calls a transcript a viewing',()=>{
+ const heard=(id,a,z,more)=>seen(id,a,z,{source:{source_id:A,start_ms:a,end_ms:z,evidence:'asr'},...more});
+ // Captions on a clip, or none, change nothing.
+ const cut=cutOf(['room',0,5000],['bang',10_000,3000,{cues:[{text:'쾅',startMs:0,endMs:900}]}],['face',20_000,2000],['chat',30_000,40_000,{cues:[{text:'말',startMs:0,endMs:900}]}],['more',70_000,30_000],['quiet',200_000,9000]);
+ const beats=[seen('room',0,5000,{role:'space'}),seen('bang',10_000,13_000,{role:'event'}),seen('face',20_000,22_000,{role:'reaction',needs:['bang']}),
+  heard('chat',30_000,70_000,{role:'talk'}),heard('more',70_000,100_000,{role:'talk'}),heard('late',300_000,301_000,{role:'reaction',needs:['gone']}),seen('gone',400_000,401_000,{role:'event'}),seen('lone',500_000,501_000,{role:'reaction'})];
+ const b=board(beats,cut),bare=board(beats.map(({role,...x})=>x),cut);
+ expect(b.checks.role_ms).toEqual({space:5000,event:3000,reaction:2000,talk:70_000,unlinked:9000});
+ expect(bare.checks.role_ms).toEqual({unknown:80_000,unlinked:9000});expect(bare.checks).toMatchObject({beats_without_role:8,talk_runs:[],reactions:[]});
+ expect(b.segments.map(s=>s.role)).toEqual(['space','event','reaction','talk','talk',undefined]);
+ // Seventy seconds were only read, and say so.
+ expect(b.checks.evidence).toEqual({watched_ms:10_000,not_watched_ms:70_000,no_row_ms:9000});
+ expect(b.checks.reactions).toEqual([{beat:'face',out_ms:8000,causes:[{beat:'bang',clip_id:'bang',out_ms:5000}],state:'ok'},
+  {beat:'late',causes:[{beat:'gone'}],state:'not_in_cut'},{beat:'lone',causes:[],state:'no_cause'}]);
+ // Talk from end to end over two clips is one run; its length is said, and nothing is made of it.
+ expect(LONG_TALK_MS).toBe(60_000);expect(b.checks).toMatchObject({talk_runs:[{clip_id:'chat',out_ms:10_000,ms:70_000,clips:2}],longest_talk_ms:70_000});
+ expect(flowFacts(b)).toMatchObject({long_talk:[{out_ms:10_000,ms:70_000}],reactions_to_check:[{beat:'late',state:'not_in_cut'},{beat:'lone',state:'no_cause'}]});
+ expect(JSON.stringify(flowFacts(b))).not.toMatch(/ratio|percent|must|should|too (long|much)/i);
+ // A reaction placed before the picture it answers is said by where both are.
+ const early=board([seen('bang',10_000,13_000,{role:'event'}),seen('face',20_000,22_000,{role:'reaction',needs:['bang']})],cutOf(['face',20_000,2000],['bang',10_000,3000]));
+ expect(early.checks.reactions[0]).toMatchObject({out_ms:0,causes:[{out_ms:2000}],state:'cause_after'});
+ // The sheet itself only notes it, and saves.
+ const notes=checkDesign({starting_point:'footage',beats}).notes.map(n=>[n.code,n.ref]);
+ expect(notes).toContainEqual(['reaction_no_cause','lone']);expect(notes).not.toContainEqual(['role_not_seen','chat']);
+ expect(checkDesign({starting_point:'footage',beats:[heard('x',0,1000,{role:'event'})]})).toMatchObject({status:'ok',notes:[{code:'role_not_seen',ref:'x'}]});
+});
+it('takes a role like any other optional field, and gives the whole board to the page only',async()=>{
+ const s=await setup(),beats=[seen('door',10_000,20_000,{role:'space'}),seen('scream',60_000,66_000,{role:'reaction',needs:['door']})];
+ expect(await s.call('design_save',{revision:0,design:{starting_point:'footage',beats}})).toMatchObject({status:'saved',notes:[]});
+ expect((await s.call('design_save',{revision:1,design:{starting_point:'footage',beats:[seen('door',0,1,{role:'vibe'})]}})).reason).toMatch(/role must be one of/);
+ await s.call('timeline_import',{revision:0,timeline:{heading:'',clips:[clip('one',10_000,6000),clip('two',300_000,2000),clip('three',60_000,6000)]}});
+ const agent=await s.call('design_read');
+ expect(agent).not.toHaveProperty('board');expect(agent.flow).toMatchObject({clips:3,unlinked:{clips:1,ms:2000},role_ms:{space:6000,reaction:6000,unlinked:2000}});
+ const page=await s.tools.call('design_read',{project_id:'p1'},{source:'studio',author:'Studio'});
+ expect(page.board.segments.map(x=>[x.clip_id,x.out_ms,x.state])).toEqual([['one',0,'linked'],['two',6000,'unlinked'],['three',8000,'linked']]);
+ expect(page.board.checks.reactions).toEqual([{beat:'scream',out_ms:8000,causes:[{beat:'door',clip_id:'one',out_ms:0}],state:'ok'}]);
 });

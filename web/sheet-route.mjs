@@ -20,7 +20,7 @@ export function sheetPatch({beat,what,ask,text}){
  if(typeof beat!=='string'||!WHATS.includes(what)||what==='change'&&!said)return null;
  return {beats:[{id:beat,reaction:{what,...(what==='change'?{text:said}:{})}}]};
 }
-const view=({revision,design,link=[],not_in_cut=[],captions})=>({revision,design,link,not_in_cut,...(captions?{captions}:{})});
+const view=({revision,design,link=[],not_in_cut=[],captions,board,notes})=>({revision,design,link,not_in_cut,...(captions?{captions}:{}),...(board?{board}:{}),...(notes?.length?{notes}:{})});
 const code=r=>({ok:200,saved:200,conflict:409,not_found:404,invalid:400})[r.status]??500;
 
 /** tools: createProjectTools(). readBody(request, limit) and send(response, status, data) as in server.mjs. */

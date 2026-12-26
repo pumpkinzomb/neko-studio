@@ -158,6 +158,14 @@ it('gives a director the direction skill last and one line per device, and nobod
  expect(plain).not.toHaveProperty('devices');expect(plain.skills.some(k=>k.id==='direction')).toBe(false);
  expect((await call('timeline_read',{review_role:'director',review_query:'화살표'})).review_brief.focus).toMatch(/first-time viewer.*at most three things, once.*promise was kept/s);
 });
+it('hands each role what a real edit taught: slow short replays, no arrow at the obvious, captions beside the face',async()=>{
+ const text=async(role,intent,id)=>{const k=(await call('skills_resolve',{role,intent})).skills.find(k=>k.id===id);return k.steps+' '+k.check};
+ const director=await text('director','게임 실황','direction');
+ expect(director).toMatch(/Replay only the stretch.*slowed \(rate\)/);expect(director).toMatch(/No arrow at.*camera swings/);expect(director).toMatch(/beside the face/);
+ expect(await text('designer','자막','typography')).toMatch(/zoomed clip enlarges.*beside the face at face height.*broken in two/);
+ expect(await text('editor','줌','camera')).toMatch(/Burned-in chat grows/);
+ expect(CARDS.arrow.pitfalls).toMatch(/about to go up to.*swinging camera/);
+});
 it('never costs another skill its place or its text, at every budget in use',()=>{
  const guide={personal:{revision:1,rules:Object.fromEntries(catalog({}).filter(NEVER_HERE).map(k=>[k.id,{guidance:('g-'+k.id+' ').repeat(60).slice(0,700)}]))}};
  let there=0;
@@ -168,4 +176,31 @@ it('never costs another skill its place or its text, at every budget in use',()=
   expect(fit.skills.filter(NEVER_HERE)).toEqual(fitSkills(off,budget).skills);expect(JSON.stringify(fit.skills).length).toBeLessThanOrEqual(budget);
  }
  expect(there).toBeGreaterThan(0);
+});
+
+it('gives sound and editing the same cue choices and directs restraint',async()=>{
+ for(const role of ['sound','editor']){
+  const result=await call('skills_resolve',{role,intent:'효과음'});
+  expect(result.skills.find(k=>k.id==='sound').steps).toMatch(/sound_cue.*bell.*pop.*project file.*Skip.*1×/);
+ }
+ expect((await call('skills_resolve',{role:'director',intent:'연출'})).skills.at(-1).check).toContain('reaction breathe');
+});
+
+it('routes a request for a reaction insert to both the director and editor',async()=>{
+ for(const role of ['director','editor']){
+  const r=await call('skills_resolve',{role,intent:'상황에 맞는 짤'});
+  expect(r.skills.find(s=>s.id==='reaction').steps).toMatch(/reaction_candidates.*reaction_insert/);
+  if(role==='director')expect(r.devices.some(v=>v.id==='reaction_insert')).toBe(true);
+ }
+});
+
+it('offers executable camera choices and pacing advice only on relevant briefs',async()=>{
+ expect((await call("timeline_read",{review_role:"director",review_query:"틸트"})).review_brief.motion_guide.punch_in.tilt).toContain("glance");
+ for(const role of ['director','editor']){
+  const r=await call('skills_resolve',{role,intent:'카메라 무브와 움직임'});
+  expect(Object.keys(r.motion_guide.punch_in)).toEqual(['push','pull','snap','pan','tilt','example']);
+ }
+ expect((await call('skills_resolve',{role:'editor',intent:'편집 호흡'})).motion_guide.rhythm).toMatch(/J cut.*L cut/);
+ expect(await call('skills_resolve',{role:'sound',intent:'카메라'})).not.toHaveProperty('motion_guide');
+ expect(await call('skills_resolve',{role:'director',intent:'게임 실황'})).not.toHaveProperty('motion_guide');
 });

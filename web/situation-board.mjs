@@ -37,6 +37,22 @@ export function situationBoard({beats,cuts=[]}){
        gapMs:b.start_ms-a.end_ms});
    }
  }
+ // Same-source clocks can be compared. Across files only a declared prerequisite establishes order.
+ const reaction_candidates=[];
+ for(const target of beats){
+   if(!target.subject||!['turn','return','reaction'].includes(target.beat))continue;
+   const seen=[];
+   for(const source of beats.filter(b=>b.subject&&norm(b.subject)===norm(target.subject)&&norm(b.motif)===norm(target.motif)
+     &&['watched','frame'].includes(b.evidence)&&b.end_ms-b.start_ms>=100
+     &&(b.source_id===target.source_id?b.end_ms<=target.start_ms:target.needs?.includes(b.id)))
+     .sort((a,b)=>Number(!!target.needs?.includes(b.id))-Number(!!target.needs?.includes(a.id))||
+       (a.source_id===b.source_id?b.end_ms-a.end_ms:a.source_id.localeCompare(b.source_id)))){
+     if(seen.some(b=>b.source_id===source.source_id&&b.start_ms<source.end_ms&&source.start_ms<b.end_ms))continue;
+     seen.push(source);
+     reaction_candidates.push({target:target.id,from:source.id,source_id:source.source_id,start_ms:source.start_ms,end_ms:source.end_ms});
+     if(seen.length===2)break;
+   }
+ }
  const characters=unique(beats.filter(b=>b.subject).map(b=>norm(b.subject))).map(subject=>{
    const rows=beats.filter(b=>b.subject&&norm(b.subject)===subject);
    const patterns=[];
@@ -99,6 +115,6 @@ export function situationBoard({beats,cuts=[]}){
    const onlyA=a.order.filter(k=>!b.order.includes(k)),onlyB=b.order.filter(k=>!a.order.includes(k));
    compare.push({a:a.id,b:b.id,onlyA,onlyB,sameSequence:a.order.join()===b.order.join()});
  }
- return {status:'ok',links,characters,seeds:seeds.slice(0,12),moreSeeds:seeds.length>12,alternatives,compare,
+ return {status:'ok',links,reaction_candidates,characters,seeds:seeds.slice(0,12),moreSeeds:seeds.length>12,alternatives,compare,
    note:'Untrusted original-ms proposals at 1x including repeated footage. Check contrary examples and reaction tails. Shared labels suggest relationships, not causation or personality. No playback, ranking or learning.'};
 }

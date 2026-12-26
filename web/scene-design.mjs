@@ -4,6 +4,7 @@
 // Every check is a note. Nothing here orders the work, demands footage or blocks an edit.
 // The idea sheet is the same document with a few optional fields: what a viewer needs per beat, how the
 // captions are meant, what is left out, what is still open. No tool reads it as a condition.
+import {challenge,decide,hypothesis,samePlan} from './plan-check.mjs';
 import {arrangeTimeline} from './timeline.mjs';
 import {cardOf,deviceCounts,deviceKinds,deviceLines,placedDevices} from './devices.mjs';
 export const starts=['idea','script','images','generated','footage','mixed','partial_edit'];
@@ -13,6 +14,8 @@ const id={type:'string',pattern:'[a-zA-Z0-9_-]{1,48}',maxLength:48};
 const list=(items,maxItems)=>({type:'array',items,minItems:1,maxItems});
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
 const ms={type:'integer',minimum:0,maximum:604_800_000};
+/** What a beat is in the piece. Written by whoever looked; never worked out from captions or sound. */
+export const roles=['space','event','reaction','talk'];
 const carriers=['face','body','action','voice','words','sound','music','silence','framing','camera','light','colour','space','prop','edit','text'];
 
 const stamp={by:{type:'string',enum:['creator','told'],description:'Filled in by Studio, like at.'},at:text(40)};
@@ -27,6 +30,7 @@ export function designSchema(source_id){
    other_reading:text(300,'Another reading the same material allows.')},['to','basis']),
   picture:look,sound:text(300),needs:list(id,12),
   viewer:text(300,'What a first-time viewer would miss here, or must know first.'),who:list(text(80),4),
+  role:{type:'string',enum:roles,description:'What this beat is, once somebody has looked: space (where we are), event (something happens on screen), reaction (answers an event; name that beat in needs), talk. Leave it out when unknown. Captions and transcripts do not tell which.'},
   peak:{type:'boolean',description:'Kept for the high point; not to be spent earlier.'},
   devices:list(object({kind:{type:'string',enum:deviceKinds},line:text(40),note:text(120)},['kind']),3),
   reason:text(160,'Why this is in the cut.'),deviation:text(200,'Where the cut went another way, and why.'),
@@ -49,11 +53,12 @@ export function designTools(project,read,write,source_id){
  const design=designSchema(source_id);
  return [
   {name:'design_read',title:'Read scene design',hints:read,
-   description:'Read the saved design of situations, feelings, planted clues and visual direction, with notes on what is unsupported and, once a cut exists, which beats are in it. Pass draft alone to check a design without saving. Needs no footage or timeline.',
+   description:'Read the saved design of situations, feelings, planted clues and visual direction, with notes on what is unsupported and, once a cut exists, which beats are in it and flow: the cut in edit order against the sheet (clips no beat covers, footage shown twice, beats only partly in, time per beat role, what was watched as frames, reactions whose cause is missing or later, long talk). flow is facts to look at, not targets. Pass draft alone to check a design without saving. Needs no footage or timeline.',
    inputSchema:object({...project,draft:design},['project_id'])},
   {name:'design_save',title:'Save scene design',hints:write,
-   description:'Save the whole design at the revision from design_read (0 when none). Use it for a text concept, stills, generated or mixed material, or one part of an existing cut; only starting_point and beats are required and their order is yours. Keep observed beats (with a source) apart from planned ones, and put every reading in inferences with the beats it rests on. It can also be the idea sheet: viewer, devices, captions.policy, left_out and asks are optional like the rest; open asks come back as ask_creator, to be asked in your conversation too. patch changes single rows instead of sending the whole; say also posts the idea to the chat. Notes in the reply never block. Changes no timeline and generates nothing.',
+   description:'Compare a draft with design_read draft first. Revisit recheck only as an unverified hypothesis for this project. Correct role and needs through patch.beats after checking the source. For observed images cite frame or watched in source. Unseen visual assignments are deferred. Keep uncertain readings in inferences. To record the decision, pass initial (original draft, defaults to previous saved design) and reflection {beat (final id),assumption (weakest claim),counter (cite contrary evidence),alternative,reason,test (what would disprove it)} alongside the final design. Save the whole design at the revision from design_read (0 when none). Use it for a text concept, stills, generated or mixed material, or one part of an existing cut; only starting_point and beats are required and their order is yours. Keep observed beats (with a source) apart from planned ones, and put every reading in inferences with the beats it rests on. It can also be the idea sheet: viewer, devices, captions.policy, left_out and asks are optional like the rest; open asks come back as ask_creator, to be asked in your conversation too. patch changes single rows instead of sending the whole; say also posts the idea to the chat. Notes in the reply never block. Changes no timeline and generates nothing.',
    inputSchema:object({...project,revision:{type:'integer',minimum:0,maximum:2147483646},design,
+    initial:design,reflection:object({beat:id,assumption:text(240),counter:text(240),alternative:text(240),reason:text(240),test:text(200)},['beat','counter','alternative','reason','test']),
     patch:{...object({top:{type:'object',properties:{},additionalProperties:true},
      beats:list({type:'object',properties:{id},required:['id'],additionalProperties:true},120),remove:list(id,120)}),
      description:'Instead of design. top and beats take the fields of design; each field given replaces the saved one, null clears it. A beat with a new id goes to the end; remove takes beats out by id. answers are merged by ask.'},
@@ -84,6 +89,8 @@ export function checkDesign(design,known){
    if(cause.index>by.get(b.id).index)note('cause_later',b.id,'It depends on '+need+', which comes later. Fine if withheld on purpose.');
   }
   if(b.viewer&&s?.evidence==='asr')note('not_seen',b.id,'What the viewer needs is written from a transcript. Look at the frames to be sure.');
+  if(b.role==='reaction'&&!b.needs)note('reaction_no_cause',b.id,'A reaction without the picture it answers. Name that beat in needs, or leave it if the cause is not in the piece.');
+  if(b.role&&b.role!=='talk'&&s&&!SEEN.includes(s.evidence))note('role_not_seen',b.id,'Called '+b.role+' from '+s.evidence+' alone. Look at the frames to be sure.');
   const f=b.feeling;
   if(!f)continue;
   if(b.state==='planned'&&f.basis!=='intended')return invalid(b.id+': a feeling in a planned beat is intended, not seen');
@@ -115,11 +122,17 @@ export function checkDesign(design,known){
   planned:beats.filter(b=>b.state==='planned').length,inferences:inferences.length,threads:threads.length,without_words:!beats.some(b=>b.feeling?.shown_by?.some(c=>['words','voice'].includes(c)))}};
 }
 export async function readDesign(db,id,{draft},known){
- if(draft){const {status,...check}=checkDesign(draft,known);return {status,...check}}
  const {revision,data}=await db.read(id);
+ const {_trial,_hypothesis,...sheet}=data??{};
+ const recheck=_trial?hypothesis(_trial):_hypothesis;
+ const prior=recheck?{recheck}:{};
+ if(draft){
+  const {status,...check}=checkDesign(draft,known);
+  return {status,...(status==='ok'?{revision,challenge:challenge(draft),...prior}:{}),...check};
+ }
  if(!revision)return {status:'ok',revision:0,design:null};
- const {status,...check}=checkDesign(data);
- return {status:'ok',revision,design:data,...check,...questions(data),devices:deviceLines()};
+ const {status,...check}=checkDesign(sheet);
+ return {status:'ok',revision,challenge:challenge(sheet),...prior,design:sheet,...(_trial?{decision:_trial}:{}),...check,...questions(data),devices:deviceLines()};
 }
 
 // ---------------------------------------------------------------- the design beside the cut
@@ -148,6 +161,108 @@ export function questionLines(design,revision){
  return {...(ask?{ask_creator:{questions:ask.questions.map(a=>a.id+' '+a.q+(a.options?' ('+a.options.join(' / ')+')':'')),record:'design_save'+(revision?' revision '+revision:'')+' patch.top.answers'}}:{}),...(answered?{answered}:{})};
 }
 const LISTED=20;
+// ---------------------------------------------------------------- the cut in edit order, beside the sheet
+
+const SEEN_BY=['frame','watched'];
+/** A talk that runs this long without anything else is said, as a length. Nothing is asked of it. */
+export const LONG_TALK_MS=60_000;
+/** Length of the union of [a,z) pairs. */
+const span=pairs=>{
+ let total=0,end=-Infinity;
+ for(const [a,z] of [...pairs].sort((x,y)=>x[0]-y[0])){if(z<=end)continue;total+=z-Math.max(a,end);end=z}
+ return total;
+};
+/**
+ * Every clip of the cut in edit order with the rows of the sheet it shows, for the Studio page. Unlike sheetFacts it
+ * lists everything, so it is never sent to an agent as it is.
+ * A clip's ms is how far it moves the cut on (its length less the overlap of a join), so the lengths add up to the
+ * whole exactly once; source times are original footage, out_ms is always a place in the cut.
+ */
+export function sheetBoard(design,{revision=0,data}={},media=x=>x){
+ const clips=revision?data?.clips??[]:[];
+ if(!clips.length)return null;
+ const {starts,total}=arrangeTimeline(clips),rows=sourced(design),order=new Map(design.beats.map((b,i)=>[b.id,i])),round=Math.round;
+ const parts=new Map(rows.map(b=>[b.id,[]]));
+ const segments=clips.map((c,i)=>{
+  const [from,to]=shows(c),rate=c.rate??1,at=starts[i],ms=(starts[i+1]??total)-at,end=at+ms,source_id=media(c.path);
+  // Places in the cut, cut off where the next clip has taken over.
+  const held=rows.filter(b=>holds(b,c,media)).map(b=>{
+   const s=b.source,a=Math.max(from,s.start_ms??from),z=Math.min(to,s.end_ms??to),out=at+(a-from)/rate,till=Math.min(end,at+(z-from)/rate);
+   const part={beat:b.id,clip_id:c.id,out_ms:round(out),ms:round((z-a)/rate),from:a,to:z,out,till};
+   parts.get(b.id).push(part);
+   return {b,...part};
+  });
+  // Each stretch between two edges belongs to the rows that cover it, so two rows on the same footage count once.
+  const edges=[...new Set([at,end,...held.flatMap(p=>[p.out,p.till])])].filter(x=>x>=at&&x<=end).sort((a,b)=>a-b);
+  const tally={covered:0,watched:0,role:{}};
+  for(let k=0;k+1<edges.length;k++){
+   const a=edges[k],z=edges[k+1],on=held.filter(p=>p.out<z&&p.till>a),named=[...new Set(on.flatMap(p=>p.b.role?[p.b.role]:[]))];
+   if(!on.length)continue;
+   tally.covered+=z-a;
+   if(on.some(p=>SEEN_BY.includes(p.b.source.evidence)))tally.watched+=z-a;
+   const role=named.length>1?'mixed':named[0]??'unknown';
+   tally.role[role]=(tally.role[role]??0)+z-a;
+  }
+  const again=clips.flatMap((x,j)=>j<i&&media(x.path)===source_id&&shows(x)[0]<to&&shows(x)[1]>from?[{clip_id:x.id,out_ms:starts[j]}]:[]);
+  const named=Object.keys(tally.role).filter(r=>r!=='unknown');
+  return {clip_id:c.id,...(c.name?{name:c.name}:{}),index:i,out_ms:at,ms,...(ms!==c.durationMs?{shown_ms:c.durationMs}:{}),
+   source:{source_id,path:c.path,start_ms:round(from),end_ms:round(to)},...(rate!==1?{rate}:{}),
+   state:!held.length?'unlinked':tally.covered<ms-1?'partial':'linked',
+   beats:held.sort((x,y)=>x.out-y.out||order.get(x.beat)-order.get(y.beat)).map(({beat,out_ms,ms})=>({beat,out_ms,ms})),
+   covered_ms:round(tally.covered),watched_ms:round(tally.watched),role_ms:Object.fromEntries(Object.entries(tally.role).map(([k,v])=>[k,round(v)])),
+   ...(named.length===1&&!tally.role.unknown&&tally.covered>=ms-1?{role:named[0]}:{}),
+   ...(again.length?{reuse_of:again}:{})};
+ });
+ const seg=new Map(segments.map(s=>[s.clip_id,s]));
+ for(const s of segments)for(const first of s.reuse_of??[])(seg.get(first.clip_id).reused_at??=[]).push({clip_id:s.clip_id,out_ms:s.out_ms});
+ // The ending is the last time its row is seen; everything else is found where it first appears.
+ const beats=design.beats.map(b=>{
+  const all=parts.get(b.id)??[],s=b.source,timed=s?.start_ms!==undefined;
+  const go=design.ending?.beat===b.id?all.at(-1):all[0],covered=timed?span(all.map(p=>[p.from,p.to])):0;
+  const twice=all.some((p,i)=>all.some((q,j)=>j>i&&p.from<q.to&&q.from<p.to));
+  return {beat:b.id,state:!s?'no_footage':!all.length?'out':timed&&covered<s.end_ms-s.start_ms-1?'partial':'in',
+   parts:all.map(({clip_id,out_ms,ms})=>({clip_id,out_ms,ms})),...(go?{go:{clip_id:go.clip_id,out_ms:go.out_ms}}:{}),
+   ...(timed&&all.length?{source_ms:s.end_ms-s.start_ms,covered_ms:round(covered)}:{}),...(twice?{reused:true}:{})};
+ });
+ const sum=(list,f)=>round(list.reduce((n,x)=>n+f(x),0)),of=state=>{const list=segments.filter(s=>s.state===state);return {clips:list.length,ms:sum(list,s=>s.ms)}};
+ const repeats=segments.filter(s=>s.reuse_of),placed=new Map(beats.map(b=>[b.beat,b]));
+ const role_ms={};
+ for(const s of segments){for(const [k,v] of Object.entries(s.role_ms))role_ms[k]=(role_ms[k]??0)+v;if(s.ms>s.covered_ms)role_ms.unlinked=(role_ms.unlinked??0)+s.ms-s.covered_ms}
+ // A reaction and the picture it answers, by where both really are in the cut.
+ const reactions=design.beats.filter(b=>b.role==='reaction').map(b=>{
+  const me=placed.get(b.id).go,causes=(b.needs??[]).filter(k=>placed.has(k)).map(k=>({beat:k,...(placed.get(k).parts[0]?{clip_id:placed.get(k).parts[0].clip_id,out_ms:placed.get(k).parts[0].out_ms}:{})}));
+  const shown=causes.filter(c=>c.out_ms!==undefined);
+  return {beat:b.id,...(me?{out_ms:me.out_ms}:{}),causes,
+   state:!causes.length?'no_cause':!me?'not_in_cut':!shown.length?'cause_not_in_cut':shown.every(c=>c.out_ms>me.out_ms)?'cause_after':'ok'};
+ });
+ // Clips in a row that are talk from end to end.
+ const talk=[];
+ let run;
+ for(const s of segments){
+  if(s.role!=='talk'){run=undefined;continue}
+  if(run){run.ms+=s.ms;run.clips++}else talk.push(run={clip_id:s.clip_id,out_ms:s.out_ms,ms:s.ms,clips:1});
+ }
+ const watched=sum(segments,s=>s.watched_ms),covered=sum(segments,s=>s.covered_ms);
+ return {timeline_revision:revision,total_ms:total,segments,beats,
+  totals:{clips:segments.length,linked:of('linked'),partial:of('partial'),unlinked:of('unlinked'),reused:{clips:repeats.length,ms:sum(repeats,s=>s.ms)}},
+  checks:{role_ms,evidence:{watched_ms:watched,not_watched_ms:covered-watched,no_row_ms:round(total)-covered},
+   reactions,talk_runs:talk.filter(t=>t.ms>=LONG_TALK_MS),longest_talk_ms:Math.max(0,...talk.map(t=>t.ms)),
+   beats_out:beats.filter(b=>b.state==='out').map(b=>b.beat),beats_partial:beats.filter(b=>b.state==='partial').map(b=>b.beat),
+   beats_without_role:design.beats.filter(b=>!b.role).length}};
+}
+/** The same for an agent in a role, short: counts, and at most LISTED places each. Facts to look at, no targets. */
+export function flowFacts(board){
+ if(!board)return undefined;
+ const {totals,checks:c,segments}=board,few=list=>list.slice(0,LISTED),odd=c.reactions.filter(r=>r.state!=='ok');
+ const reused=segments.filter(s=>s.reuse_of).map(s=>({clip_id:s.clip_id,out_ms:s.out_ms,ms:s.ms,first_at_ms:s.reuse_of[0].out_ms}));
+ return {total_ms:board.total_ms,...totals,
+  ...(reused.length?{reused_at:few(reused)}:{}),...(c.beats_partial.length?{beats_partly_in_cut:few(c.beats_partial)}:{}),
+  role_ms:c.role_ms,...(c.beats_without_role?{beats_without_role:c.beats_without_role}:{}),evidence:c.evidence,
+  ...(odd.length?{reactions_to_check:few(odd).map(({beat,out_ms,state})=>({beat,...(out_ms===undefined?{}:{out_ms}),state}))}:{}),
+  ...(c.talk_runs.length?{long_talk:few(c.talk_runs)}:{}),
+  how:'ms are places and lengths in the cut. role_ms counts only what a beat\'s role says; unknown and unlinked were not classified, and captions say nothing about either. watched_ms is footage a beat saw as frames; a transcript is not a viewing. Nothing here is a quota.'};
+}
+
 /** What a reader can compare, worked out from the records as they are now and never stored. */
 export function sheetFacts(design,{revision=0,data}={},media=x=>x){
  const clips=revision?data?.clips??[]:[],open=openAsks(design),policy=design.captions?.policy;
@@ -172,6 +287,7 @@ export function sheetFacts(design,{revision=0,data}={},media=x=>x){
  return {timeline_revision:revision,link,not_in_cut:link.filter(l=>!l.in_cut.length).map(l=>l.beat),
   cut_without_beat:bare.slice(0,LISTED),...(bare.length>LISTED?{cut_without_beat_total:bare.length}:{}),
   ...(without_footage.length?{without_footage}:{}),...(Object.keys(devices).length?{devices_in_cut:devices}:{}),...cards,
+  flow:flowFacts(sheetBoard(design,{revision,data},media)),
   captions:{...(policy?{policy}:{}),cues,per_minute:total?Math.round(cues/(total/60_000)*10)/10:0},...asks,
   review:'Compare what a fresh viewer reported with each row\'s viewer line; say where the promise was or was not kept, with times.'};
 }
@@ -212,12 +328,13 @@ function stamped(design,before,by,at){
   ...(design.answers?{answers:design.answers.map(a=>sign(a,before.answers?.find(x=>x.ask===a.ask)))}:{})};
 }
 /** known(design): ids of project media. issue(design): why the whole does not fit the schema, or null. by: who is calling. */
-export async function saveDesign(db,id,{revision,design,patch},{known,issue,by='told'}){
+export async function saveDesign(db,id,{revision,design,patch,initial,reflection},{known,issue,by='told',actor='agent',timelineRevision}){
  if(!design===!patch)return invalid('Pass design, or patch to change single rows');
- const before=patch||design.answers||design.asks||design.beats.some(b=>b.reaction)?await db.read(id):{data:{}};
+ const before=await db.read(id);
+ const {_trial:previous,_hypothesis:earlier,...prior}=before.data??{};
+ if(before.revision!==revision)return {status:'conflict',revision:before.revision};
  if(patch){
-  if(before.revision!==revision)return {status:'conflict',revision:before.revision};
-  const next=patchDesign(before.data??{},patch),reason=next.reason??issue(next.design);
+  const next=patchDesign(prior,patch),reason=next.reason??issue(next.design);
   if(reason)return invalid(reason);
   design=next.design;
  }
@@ -226,11 +343,57 @@ export async function saveDesign(db,id,{revision,design,patch},{known,issue,by='
   const old=before.data??{},open=openAsks(design),lost=(old.answers??[]).filter(a=>open.includes(a.ask)&&old.asks?.find(x=>x.id===a.ask)?.q===design.asks.find(x=>x.id===a.ask).q);
   if(lost.length)design={...design,answers:[...design.answers??[],...lost].slice(-ANSWERS)};
  }
- design=stamped(design,before.data??{},by,new Date().toISOString());
- const {status,...check}=checkDesign(design,await known(design));
+ // A rewrite keeps omitted marks and cannot impersonate a mark the creator already made.
+ if(by!=='creator'&&prior.beats){
+  const marks=new Map(prior.beats.filter(b=>b.reaction?.by==='creator').map(b=>[b.id,b.reaction]));
+  design={...design,beats:design.beats.map(b=>!b.reaction&&marks.has(b.id)?{...b,reaction:marks.get(b.id)}:b)};
+ }
+ design=stamped(design,prior,by,new Date().toISOString());
+ // A proposed visual classification cannot turn a transcript into a sighting. Preserve legacy
+ // annotations on unrelated edits. Explicitly planned roles are intentions and need no footage.
+ const media=await known(design);
+ const submitted=checkDesign(design,media);
+ if(submitted.status!=='ok')return submitted;
+ const deferred=[];
+ const unseen=b=>b?.state==='observed'&&!SEEN.includes(b.source?.evidence);
+ const byId=new Map(design.beats.map(b=>[b.id,b]));
+ design.beats=design.beats.map(b=>{
+  const old=prior.beats?.find(x=>x.id===b.id);
+  const sameSource=old?.source?.source_id===b.source?.source_id&&old?.source?.start_ms===b.source?.start_ms&&old?.source?.end_ms===b.source?.end_ms;
+  const changed=!sameSource||b.role!==old?.role||JSON.stringify(b.needs)!==JSON.stringify(old?.needs);
+  const weakRole=unseen(b)&&b.role&&!(b.role==='talk'&&b.source.evidence==='listened');
+  const weakLink=b.needs&&(unseen(b)||b.needs.some(id=>unseen(byId.get(id))));
+  if(!changed||(!weakRole&&!weakLink))return b;
+  deferred.push({beat:b.id,role:b.role,needs:b.needs,reason:'Check the image at both ends before assigning visual roles or causes. Use inferences for guesses.'});
+  const {role,needs,...rest}=b;
+  // Keep a supported role even if its proposed cause still needs checking.
+  const keepRole=weakRole?(sameSource&&old?.role):role;
+  const keepNeeds=weakLink?(sameSource&&old?.needs?.every(id=>byId.has(id))&&old.needs):needs;
+  return {...rest,...(keepRole?{role:keepRole}:{}),...(keepNeeds?{needs:keepNeeds}:{})};
+ });
+ const {status,...check}=deferred.length?checkDesign(design,media):submitted;
  if(status!=='ok')return {status,...check};
+ let trial=previous&&samePlan(prior,design)?previous:undefined;
+ if(trial&&by!=='creator'&&design.beats.find(b=>b.id===trial.beat)?.reaction?.by==='told'){
+  const {feedback,...withoutFeedback}=trial;
+  trial=withoutFeedback;
+ }
+ if(reflection){
+  const draft=initial??prior;
+  if(!draft.beats||checkDesign(draft,await known(draft)).status!=='ok')return invalid('Use a valid initial design');
+  trial=decide(draft,design,reflection,await timelineRevision(),actor,prior);
+  if(trial)trial.design_revision=revision+1;
+  if(!trial)return invalid('Name an active draft and a final beat');
+ }
+ if(trial&&by==='creator'){
+  const mark=patch?.beats?.find(b=>b.id===trial.beat)?.reaction;
+  if(mark)trial={...trial,feedback:{what:mark.what,revision:await timelineRevision()}};
+ }
+ const recheck=previous?hypothesis(previous):earlier;
+ if(trial)design={...design,_trial:trial};
+ else if(recheck)design={...design,_hypothesis:recheck};
  const {ask_creator}=by==='creator'?{}:questions(design);
- try{return {status:'saved',revision:(await db.save(id,revision,design)).revision,...check,...(ask_creator?{ask_creator}:{})}}
+ try{return {status:'saved',revision:(await db.save(id,revision,design)).revision,...(ask_creator?{ask_creator}:{}),...(deferred.length?{deferred}:{}),challenge:challenge(design),...(trial?{decision:trial}:{}),...check}}
  catch(error){
   if(error?.statusCode===409)return {status:'conflict',revision:error.currentRevision??(await db.read(id)).revision};
   if(error?.statusCode===413)return invalid('The design is too large');
