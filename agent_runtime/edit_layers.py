@@ -283,7 +283,8 @@ def _arrow(weight):
 def _animated_layer(i, idx, v, label, plan, start, end, fps):
     keys = _keys(v) or [dict(v,ms=0)]
     mask = _mask_factor(v)
-    local = f'n*1000/{fps}'
+    # The layer's own time, not its n: FFmpeg's scale counts frames from 1 (geq from 0).
+    local = 't*1000'
     main = f'(t*{fps}-{start})*1000/{fps}'
     curves = motion_curves(keys,start,fps) if v.get('keyframes') else None
     if curves:

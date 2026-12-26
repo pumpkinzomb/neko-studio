@@ -63,7 +63,8 @@ pub unsafe extern "C" fn neko_motion_v1(
     let result = [
         curve(rows, 1, &main),
         curve(rows, 2, &main),
-        curve(rows, 3, &format!("n*1000/{fps}")),
+        // scale counts n from 1, one frame ahead of the preview; its t starts at 0.
+        curve(rows, 3, "t*1000"),
         curve(rows, 4, &format!("N*1000/{fps}")),
         curve(rows, 3, &main),
     ]

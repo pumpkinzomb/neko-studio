@@ -125,6 +125,6 @@ def test_native_curves_match_reference(monkeypatch):
         for i in range(0,28,5):
             keys[i]['curve']=[i,100-i]
         main=f'(t*{fps}-138)*1000/{fps}'
-        clocks=[main,main,f'n*1000/{fps}',f'N*1000/{fps}',main]
+        clocks=[main,main,'t*1000',f'N*1000/{fps}',main]
         expected=[_curve(keys,k,t) for k,t in zip(['x','y','size','opacity','size'],clocks)]
         assert motion_curves(keys,138,fps)==expected

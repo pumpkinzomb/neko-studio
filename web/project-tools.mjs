@@ -44,7 +44,7 @@ import {editWorkflow,impactedCuts,reviewCuts} from './edit-workflow.mjs';
 import {readOrigin,originIssue} from './render-origin.mjs';
 import {ACTION_FIELDS,LINK_REASONS,OPTIONAL_FIELDS,clipDifferences,compareIntent,editDigest,emptyReview,intentDigest,intentOf,newId,observationIssue,openRows,put,renderExpectations,renderIdentity,renderScenes,renderVerdict,revealIntent,reviewTools,variantState} from './edit-review.mjs';
 import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, SHAPES, TEXT_MIN, timelineIssues} from './timeline.mjs';
-import {cardOf,deviceCounts,deviceLines,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
+import {cardOf,carriedReply,carryDevices,deviceCounts,deviceLines,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 import {applyCaptionPass,HEARD,heardIssue,onFootage,takenOff} from './caption-pass.mjs';
 import {chosenLines,keepHeard} from './heard-notes.mjs';
@@ -54,7 +54,7 @@ import {cutData as dataOf,putAside,putAway,switched,turned} from './open-version
 import {looksOf,workState} from './work-state.mjs';
 import {alsoOpen,leftOpen,SHORT_CHARS} from './experience.mjs';
 import {mediaIdFor} from './media-id.mjs';
-import {BLIND_TOOLS,blindIssue,blindMedia,blindReply,blindState,blindStore} from './blind-mode.mjs';
+import {BLIND_TOOLS,CARRIED,blindIssue,blindMedia,blindReply,blindState,blindStore} from './blind-mode.mjs';
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
 const schema = (properties = {}, required = []) => ({type: 'object', properties, required, additionalProperties: false});
@@ -321,7 +321,7 @@ const DEFINITIONS = [
       'clip_remove (clip_id); clip_move (clip_id, index); clip_split (clip_id, at_ms clip-relative); clip_trim (clip_id, start_ms new source in point and/or duration_ms; captions follow); ' +
       'zoom (clip_id or clip_ids, zoom 1..' + MAX_ZOOM + ', 1 resets); grade (clip_id or clip_ids, grade ' + GRADES.join('/') + ' or none); ' +
       'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
-      'markers keep their place in the footage when clip lengths change; marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
+      'markers and device layers keep their place in the footage when clip lengths change; marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
       'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain, x, y, size, opacity, and crop, frame, mask, keyframes, or label with typography on a text track, or shape on a visual one); layer_remove (layer_index). ' +
       'device (device object): a way to point the viewer at something, placed as one revision with tracks and margins worked out. replay (at_ms, from, region, line), arrow (at_ms, to, shape), punch_in (at_ms or clip_id with start_ms, region), notice (at_ms = the moment, text, lead_ms), title_card (text, sub, backdrop), cold_open (from, line), emphasis (at_ms, text = the word), hold (at_ms), counter (items), sound_cue (at_ms, sound). dry_run=true returns the result, the card with its advice, and notes, without saving; notes never block. device_remove (device_id) takes it away. ' +
       'For many changes at once, build the whole timeline and use timeline_import. ' +
@@ -1482,17 +1482,19 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           }else if(args.operation==='device'||args.operation==='device_remove'){
             const device_id=args.device_id,adding=args.operation==='device',sources=adding?await sourceResolver(id,data):undefined;
             const {next:changed,kind=args.device?.kind,...made}=adding?placeDevice(data,args.device,{file:v=>withPath(v,sources,args.device.sound?'sound':'from').path}):removeDevice(data,device_id);
-            next=checkTimeline(carryMarkers(data,changed));
+            const carried=carryDevices(data,changed,{placing:true,except:device_id});
+            next=checkTimeline(carryMarkers(data,carried.next));
             if(Buffer.byteLength(JSON.stringify(next))>EDIT_STORE_MAX_BYTES)throw Error('Timeline too large');
-            const reply={...(adding?{}:{device_id}),kind,...made,...(adding?{card:cardOf(kind)}:{}),in_cut:deviceCounts(next)[kind]?.in_cut??0,layer_count:layerCount(next)};
+            const reply={...(adding?{}:{device_id}),kind,...made,...(adding?{card:cardOf(kind)}:{}),in_cut:deviceCounts(next)[kind]?.in_cut??0,layer_count:layerCount(next),...carriedReply([carried])};
             // The id is chosen when it is saved.
             if(args.dry_run){const {device_id:_,...shown}=reply;return {status:'valid',dry_run:true,revision,...shown}}
             return save(db,id,revision,next,{operation:args.operation,...reply},cut);
           }else{
             const sources = await sourceResolver(id, data);
-            next = checkTimeline(carryMarkers(data,applyTimeline(data, editOperation(args, sources))));
+            const carried=carryDevices(data,applyTimeline(data, editOperation(args, sources)));
+            next = checkTimeline(carryMarkers(data,carried.next));
             const was=new Map((data.markers??[]).map(m=>[m.id,m.at])),moved=(next.markers??[]).filter(m=>was.has(m.id)&&was.get(m.id)!==m.at).length;
-            if(moved)extra={markers_moved:moved};
+            extra={...(moved?{markers_moved:moved}:{}),...carriedReply([carried])};
             if(args.operation==='subtitles'){
               // A file without marks replaces captions that had some. What is lost is said, not guessed.
               const marks=d=>d.clips.find(c=>c.id===args.clip_id)?.cues.filter(q=>q.check).length??0,had=marks(data),left=marks(next);
@@ -1519,10 +1521,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const known=args.validated&&validated.get(args.validated);
         if(args.validated&&!(known?.until>Date.now()&&known.home===home&&known.project===id))
           return {status:'invalid',reason:'validated is unknown or older than 15 minutes; send timeline again'};
-        const {draft, issues} = known?{draft:known.draft,issues:[]}:importTimeline(args.timeline, await sourceResolver(id, args.blind_source&&!cut ? null : revision ? current : (await main.read(id)).data));
+        const base = args.blind_source&&!cut ? null : revision ? current : (await main.read(id)).data;
+        const {draft: sent, issues} = known?{draft:known.draft,issues:[]}:importTimeline(args.timeline, await sourceResolver(id, base));
+        if (sent) issues.push(...timelineIssues(sent));
+        // Clips that kept their ids take their devices along; a device whose time was changed in the import keeps that time.
+        const carried = sent && base?.clips && !issues.length ? carryDevices(base, sent) : undefined, draft = carried?.next ?? sent, followed = carried ? carriedReply([carried]) : {};
         const warnings = [];
         if (draft) {
-          issues.push(...timelineIssues(draft));
+          if (carried && draft !== sent) issues.push(...timelineIssues(draft));
           if (!issues.length && Buffer.byteLength(JSON.stringify(draft), 'utf8') > EDIT_STORE_MAX_BYTES) issues.push('the timeline is larger than ' + EDIT_STORE_MAX_BYTES / (1024 * 1024) + ' MB');
           const layers = draft.overlays ?? [];
           if (layers.length > 40) warnings.push('more than 40 overlay layers: renders refuse this');
@@ -1531,13 +1537,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const summary = draft && !issues.length ? {clips: draft.clips.length, totalMs: arrangeTimeline(draft.clips).total, overlays: (draft.overlays ?? []).length,
           tracks: (draft.tracks ?? []).length, markers: (draft.markers ?? []).length} : undefined;
         if (args.dry_run) return {status: issues.length ? 'invalid' : 'valid', dry_run: true, revision, issues: issues.slice(0, 50),
-          ...(summary ? {validated: keepValidated({home,project:id,draft,bytes:Buffer.byteLength(JSON.stringify(draft))})} : {}),
-          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...(summary ? {summary,captionAudit:captionAudit(draft),
+          ...(summary ? {validated: keepValidated({home,project:id,draft:sent,bytes:Buffer.byteLength(JSON.stringify(sent))})} : {}),
+          ...(issues.length > 50 ? {moreIssues: issues.length - 50} : {}), warnings, ...followed, ...(summary ? {summary,captionAudit:captionAudit(draft),
             ...(args.production_modes||projectName?{strategy:strategy('',args.production_modes,projectName,draft.clips)}:{})} : {})};
         if (issues.length) return {status: 'invalid', reason: issues[0], issues: issues.slice(0, 50)};
         if (args.revision !== revision) return {status: 'conflict', revision};
         // Another whole cut takes the place of the current one: a kept alternative that was open there stays as it was.
-        const result = await save(db, id, revision, draft, {...summary, warnings},apart?db.cut:cut,!apart&&!cut?data=>replaceCurrent(db,id,revision,data):undefined);
+        const result = await save(db, id, revision, draft, {...summary, warnings, ...followed},apart?db.cut:cut,!apart&&!cut?data=>replaceCurrent(db,id,revision,data):undefined);
         if (result.status === 'saved' && draft.clips.length <= 500) result.clipIds = draft.clips.map((c) => c.id);
         return result;
       });
@@ -1549,7 +1555,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
 
   /** media_id -> project path for the project's files and every path the current timeline uses. */
   /** Runs an edit plan on a draft without saving. {next, report} or {reason}. */
-  function simulate(id,data,plan,carry=true){
+  function simulate(id,data,plan,carry=['devices','markers']){
     for(const s of plan.steps){
       const required=NEEDS[s.operation],options=ONE_OF[s.operation];
       const fields=['id','after','operation','clip_id',...required,...options??[]];
@@ -1557,7 +1563,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         Object.keys(s).some(k=>!fields.includes(k)))return {reason:'Invalid fields for '+s.id};
     }
     try{
-      const result=simulatePlan(id,data,plan,(draft,s)=>{const next=applyTimeline(draft,editOperation(s));return checkTimeline(carry?carryMarkers(draft,next):next)});
+      const carried=[];
+      const result=simulatePlan(id,data,plan,(draft,s)=>{
+        let next=applyTimeline(draft,editOperation(s));
+        if(carry.includes('devices')){const r=carryDevices(draft,next);carried.push(r);next=r.next}
+        return checkTimeline(carry.includes('markers')?carryMarkers(draft,next):next);
+      });
+      Object.assign(result.report,carriedReply(carried));
       return Buffer.byteLength(JSON.stringify(result.next))>EDIT_STORE_MAX_BYTES?{reason:'Timeline too large'}:result;
     }catch(error){return {reason:error.message};}
   }
@@ -1572,7 +1584,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     if(!write)return {status:'planned',revision,...report};
     if(args.plan_id!==report.plan_id)return {status:'conflict',revision,reason:'Preview changed'};
     if(!report.changed)return {status:'unchanged',revision};
-    return save(db,id,revision,next,{operation:'workflow',plan_id:report.plan_id,changes:report.changes},cut);
+    return save(db,id,revision,next,{operation:'workflow',plan_id:report.plan_id,changes:report.changes,...Object.fromEntries(CARRIED.filter(k=>report[k]).map(k=>[k,report[k]]))},cut);
   }
 
   // ---- independent viewing (media-evidence.mjs)
@@ -1781,8 +1793,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const base=(await db.readRevision(id,v.revision))?.data;
     if(!base)return {reason:'Base revision is missing'};
     let result=simulate(id,base,v.plan);
-    // Alternatives saved before markers followed their footage.
-    if(result.report&&result.report.plan_id!==v.plan_id)result=simulate(id,base,v.plan,false);
+    // Alternatives saved before devices, and before markers, followed their footage.
+    for(const carry of [['markers'],[]])if(result.report&&result.report.plan_id!==v.plan_id)result=simulate(id,base,v.plan,carry);
     if(result.reason)return result;
     return result.report.plan_id===v.plan_id?{base,...result}:{reason:'The saved plan no longer gives the same result'};
   }

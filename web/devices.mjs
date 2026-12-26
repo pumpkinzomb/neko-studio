@@ -110,6 +110,11 @@ function onScreen(d,ms){
  while(i>0&&starts[i]>ms)i--;
  return {clip:d.clips[i],at:ms-starts[i],start:starts[i],total};
 }
+/** The source moment at an output time, written while it is known, so that a layer can follow it. */
+function anchorAt(d,ms){
+ const {clip,at}=onScreen(d,ms);
+ return {clip_id:clip.id,source_ms:clip.startMs+Math.round(at*(clip.rate??1))};
+}
 /** A free Direction track for this stretch, added when there is none. above: a track it must be drawn over. */
 function lane(d,type,span,above){
  const rows=d.tracks??[],limit=above===undefined?rows.length:rows.findIndex(t=>t.id===above);
@@ -191,7 +196,7 @@ const PLACING={
   if(moved.held)notes.push({code:'layers_not_moved',say:moved.held+' layers on locked tracks stayed where they were.'});
   d=moved.d;
   const line=a.line??a.text;
-  return line?put(d,'text',{at:0,duration:length,...wordsAt(line,a.place??'top_left',sizeOf(a.size,'text',TEXT_MIN)),device:ref}).d:d;
+  return line?put(d,'text',{at:0,duration:length,...wordsAt(line,a.place??'top_left',sizeOf(a.size,'text',TEXT_MIN)),device:{...ref,anchor:anchorAt(d,0)}}).d:d;
  },
  emphasis(d,a,ref){
   const {clip,at}=onScreen(d,a.at_ms),j=clip.cues.findIndex(q=>q.startMs<=at&&at<q.endMs),old=clip.cues[j];
@@ -222,7 +227,7 @@ const PLACING={
   // One spot for the whole series, wide enough for its longest text.
   const spot=wordsAt(items.reduce((n,v)=>ems(v.text)>ems(n)?v.text:n,''),a.place??'top_right',size),end=Math.min(total,items.at(-1).at_ms+(a.duration_ms??3000));
   const free=lane(d,'text',{at:items[0].at_ms,duration:end-items[0].at_ms});
-  return items.reduce((d,v,i)=>applyTimeline(d,{type:'layerAdd',layer:{...spot,lane:free.id,label:v.text,at:v.at_ms,duration:(items[i+1]?.at_ms??end)-v.at_ms,device:ref}}),free.d);
+  return items.reduce((d,v,i)=>applyTimeline(d,{type:'layerAdd',layer:{...spot,lane:free.id,label:v.text,at:v.at_ms,duration:(items[i+1]?.at_ms??end)-v.at_ms,device:{...ref,anchor:anchorAt(d,v.at_ms)}}}),free.d);
  },
  sound_cue(d,a,ref,{file}){
   const {clip,at,total}=onScreen(d,a.at_ms);
@@ -249,9 +254,8 @@ export function placeDevice(d,args,{file,id='d-'+globalThis.crypto.randomUUID().
  if(args.region&&(args.region.x+args.region.w>100||args.region.y+args.region.h>100))refuse('region: x+w and y+h are at most 100');
  const {starts}=arrangeTimeline(d.clips),notes=[];
  const moment=args.at_ms??args.items?.[0]?.at_ms??(args.clip_id!==undefined?starts[d.clips.findIndex(c=>c.id===args.clip_id)]+(args.start_ms??0):0);
- const over=Number.isFinite(moment)?onScreen(d,moment):refuse('clip_id '+args.clip_id+' is not in this timeline');
- // Written now, while it is known, so that a later trim can be noticed.
- const ref={id,kind,...(beat?{beat}:{}),...(note?{note}:{}),...(kind==='cold_open'?{}:{anchor:{clip_id:over.clip.id,source_ms:over.clip.startMs+Math.round(over.at*(over.clip.rate??1))}})};
+ const anchor=Number.isFinite(moment)?anchorAt(d,moment):refuse('clip_id '+args.clip_id+' is not in this timeline');
+ const ref={id,kind,...(beat?{beat}:{}),...(note?{note}:{}),...(kind==='cold_open'?{}:{anchor})};
  const footage=(d,from)=>{
   if(from.clip_id===undefined)return {path:file(from),sourceMs:from.source_ms??0,rate:1,duration:from.duration_ms};
   const clip=d.clips.find(c=>c.id===from.clip_id)??refuse('from.clip_id '+from.clip_id+' is not in this timeline'),at=from.start_ms??0,rate=clip.rate??1;
@@ -424,6 +428,109 @@ export function removeDevice(d,id){
   return out;
  },[])};
  return {next,kind,notes};
+}
+
+// ---------------------------------------------------------------- following the footage
+
+const TOLD=20;
+const outOf=(c,start,m)=>start+Math.round((m-c.startMs)/(c.rate??1));
+/** Does the clip show this source moment? slack: rounding of a slow clip, in source ms. */
+const shows=(c,m,slack=0)=>{const t=(m-c.startMs)/(c.rate??1),s=slack/(c.rate??1);return t>=-s&&t<c.durationMs+s};
+/** The clip that shows an anchor's moment: its own, else one of the same footage that did not show it in `before` (the other part of a split, a joined clip). */
+function holder(d,{clip_id,source_ms},path,before){
+ const own=d.clips.find(c=>c.id===clip_id&&c.path===path);
+ if(own&&shows(own,source_ms))return own;
+ return d.clips.find(c=>c!==own&&c.path===path&&c.device?.kind!=='cold_open'&&shows(c,source_ms)&&!before?.clips.some(b=>b.id===c.id&&b.path===path&&shows(b,source_ms)))
+  ??(own&&shows(own,source_ms,1)?own:undefined);
+}
+/** Moved layers that now meet another one on their track go to a free one, and stay above what they were drawn over. */
+function settle(d,moved){
+ const row=(d,lane)=>(d.tracks??[]).findIndex(t=>t.id===lane),first=d,was=v=>row(first,v.lane);
+ for(const i of [...moved].sort((a,b)=>was(first.overlays[b])-was(first.overlays[a]))){
+  const v=d.overlays[i],type=typeOf(d,v),others=d.overlays.filter((x,j)=>j!==i&&during(x,v));
+  const below=type==='audio'?[]:d.overlays.flatMap((x,j)=>j!==i&&x.device?.id===v.device.id&&during(x,v)&&was(first.overlays[j])>was(first.overlays[i])?[x.lane]:[]);
+  const top=below.sort((a,b)=>row(d,a)-row(d,b))[0];
+  if(!others.some(x=>x.lane===v.lane)&&(top===undefined||row(d,v.lane)<row(d,top)))continue;
+  const free=lane(d,type,v,top);
+  d={...free.d,overlays:free.d.overlays.map((x,j)=>j===i?{...x,lane:free.id}:x)};
+ }
+ return d;
+}
+/**
+ * After clips changed: each device layer goes where the source moment it is anchored to went. Without that moment it is
+ * taken out and named. A layer that was given a new time in `after` keeps that time. {next, moved, dropped, held}.
+ * placing: the edit moved the layers itself (device, device_remove); only the anchors are brought up to date.
+ */
+export function carryDevices(before,after,{placing=false,except}={}){
+ const out={next:after,moved:[],dropped:[],held:[]};
+ if(before.clips===after.clips)return out;
+ const starts=d=>{const {starts,total}=arrangeTimeline(d.clips);return {at:new Map(d.clips.map((c,i)=>[c.id,starts[i]])),total}},old=starts(before),now=starts(after);
+ const key=v=>JSON.stringify([v.device.id,v.label??'',v.path??'',v.at]),known=new Map();
+ for(const v of before.overlays??[])if(v.device){const k=key(v);known.set(k,[...known.get(k)??[],v])}
+ const locked=new Set((after.tracks??[]).filter(t=>t.locked).map(t=>t.id)),gone=new Set(),lanes=new Set(),shifted=new Set(),changed=new Map();
+ const why=id=>after.clips.some(c=>c.id===id)?'the moment it points at was cut out of the clip':'its clip is no longer in the cut';
+ (after.overlays??[]).forEach((v,i)=>{
+  if(!v.device)return;
+  const anchor=(placing?v:known.get(key(v))?.shift())?.device.anchor,path=before.clips.find(c=>c.id===anchor?.clip_id)?.path;
+  const from=path&&holder(before,anchor,path);
+  if(!from)return;
+  const m=anchor.source_ms,to=holder(after,{clip_id:from.id,source_ms:m},path,before),told={device_id:v.device.id,kind:v.device.kind,clip_id:(to??from).id};
+  const drop=reason=>{gone.add(i);lanes.add(v.lane);out.dropped.push({...told,at_ms:v.at,why:reason})};
+  const stay=()=>out.held.push({...told,at_ms:v.at,why:'its track is locked'});
+  if(!to)return locked.has(v.lane)?stay():drop(why(from.id));
+  let next=to.id===v.device.anchor?.clip_id?v:{...v,device:{...v.device,anchor:{clip_id:to.id,source_ms:m}}};
+  const at=v.at+outOf(to,now.at.get(to.id),m)-outOf(from,old.at.get(from.id),m);
+  if(!placing&&at!==v.at){
+   if(locked.has(v.lane))return stay();
+   // What would hang over either end of the cut is shortened. Past the end it would make the film longer.
+   const cut=Math.max(0,-at),end=Math.max(now.total,v.at+v.duration>old.total?at+v.duration:0),duration=Math.min(at+v.duration,end)-at-cut;
+   if(duration<=0)return drop('it would play outside the cut');
+   next={...next,at:at+cut,duration,...(cut&&v.path&&!STILL.test(v.path)?{sourceMs:(v.sourceMs??0)+Math.round(cut*(v.rate??1))}:{}),
+    ...(cut&&v.keyframes?{keyframes:v.keyframes.map(k=>({...k,ms:k.ms-cut}))}:{})};
+   shifted.add(i);
+   out.moved.push({...told,from_ms:v.at,to_ms:next.at,...(duration<v.duration?{duration_ms:duration}:{})});
+  }
+  if(next!==v)changed.set(i,next);
+ });
+ // A count stays up until the next one.
+ const counts=(after.overlays??[]).map((v,i)=>({v,i})).filter(x=>x.v.device?.kind==='counter'&&!gone.has(x.i));
+ if(shifted.size)for(const {v,i} of counts){
+  const follower=counts.find(x=>x.v.device.id===v.device.id&&x.v.at===v.at+v.duration);
+  if(!follower)continue;
+  const own=changed.get(i)??v,length=(changed.get(follower.i)??follower.v).at-own.at;
+  if(length>0&&length!==own.duration&&!locked.has(v.lane))changed.set(i,{...own,duration:length});
+ }
+ if(changed.size||gone.size){
+  let d={...after,overlays:after.overlays.map((v,i)=>changed.get(i)??v)};
+  // Taken out last, so that the numbers above stay right.
+  const lost=new Set([...gone].map(i=>d.overlays[i])),empty=d=>d.tracks?.filter(t=>!(t.name===TRACK&&!t.customName&&lanes.has(t.id)&&!d.overlays.some(v=>v.lane===t.id)));
+  const movers=[...shifted].map(i=>d.overlays[i]);
+  d={...d,overlays:d.overlays.filter(v=>!lost.has(v))};
+  d=settle(d,movers.map(v=>d.overlays.indexOf(v)));
+  out.next=d.tracks&&lost.size?{...d,tracks:empty(d)}:d;
+ }
+ // Devices that are part of a clip (a punch-in, a marked word, a bell) go with it.
+ const left=new Set([...placedDevices(out.next).map(v=>v.device_id),...out.dropped.map(v=>v.device_id),except]);
+ for(const c of before.clips)for(const ref of [c.device,...c.cues.map(q=>q.device),...(c.fx??[]).map(f=>f.device)])if(ref&&!left.has(ref.id)){
+  left.add(ref.id);
+  out.dropped.push({device_id:ref.id,kind:ref.kind,clip_id:c.id,at_ms:old.at.get(c.id),why:after.clips.some(x=>x.id===c.id)?'it is no longer on its clip':'its clip is no longer in the cut'});
+ }
+ return out;
+}
+/** What a reply says about carried devices, over one or more edits in a row. Empty when nothing happened. */
+export function carriedReply(list){
+ const moved=[],dropped=list.flatMap(r=>r.dropped),held=list.at(-1)?.held??[];
+ for(const r of list){
+  const open=moved.slice();
+  for(const m of r.moved){
+   const i=open.findIndex(p=>p.device_id===m.device_id&&p.to_ms===m.from_ms);
+   if(i<0){moved.push({...m});continue}
+   const [p]=open.splice(i,1);
+   Object.assign(p,m,{from_ms:p.from_ms});
+  }
+ }
+ const rows={moved:moved.filter(m=>m.from_ms!==m.to_ms&&!dropped.some(p=>p.device_id===m.device_id&&p.at_ms===m.to_ms)),dropped,held},short=Object.entries(rows).map(([k,v])=>[k,v.filter((x,i)=>v.findIndex(y=>isDeepStrictEqual(x,y))===i)]).filter(([,v])=>v.length);
+ return Object.fromEntries(short.flatMap(([k,v])=>[[k,v.slice(0,TOLD)],...(v.length>TOLD?[[k+'_more',v.length-TOLD]]:[])]));
 }
 
 // ---------------------------------------------------------------- the arguments of timeline_edit operation=device

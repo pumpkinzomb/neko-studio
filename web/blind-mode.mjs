@@ -6,7 +6,8 @@
 const COMMON=['status','reason','note','revision','issues','moreIssues','retryAfterSeconds'];
 const CUT=['cut_id','cut_label'];
 const TIMELINE=['heading','totalMs','fadeOutMs','fadeOutAudio','peakNormalize','clips','overlays','tracks','markers','transitions','version','storyLayout','endingTitle','headingStyle','nextTrack','headingPoint','lanes'];
-const SAVED=[...CUT,'revisionBefore','work_state','checks','warnings','captions_too_short','clipIds','clip_id','track_id','operation','plan_id','changes','markers_moved','marks','caption_pass','dry_run','lines','captionAudit'];
+export const CARRIED=['moved','dropped','held'].flatMap(k=>[k,k+'_more']);
+const SAVED=[...CUT,'revisionBefore','work_state','checks','warnings','captions_too_short','clipIds','clip_id','track_id','operation','plan_id','changes','markers_moved',...CARRIED,'marks','caption_pass','dry_run','lines','captionAudit'];
 const EDITS=['project_id','cut_id','revision','work'];
 const TOOLS={
  projects_list:{args:[],reply:['projects']},
@@ -24,7 +25,7 @@ const TOOLS={
  // review_role would bring in the proposal, earlier decisions and memory; workflow the history of generated media.
  timeline_read:{args:['project_id','cut_id','detail','captions','offset','edit_plan','blind_viewer','caption_check'],
   reply:[...CUT,...TIMELINE,'checks','continuityChecks','view','facts','total','captions','nextOffset','fix','captionComparison','settled','cutsMs','cues','partial',
-   'plan_id','before','after','affected_clips','changes','changed','only_clips','untouched_clips','skipped']},
+   'plan_id','before','after','affected_clips','changes','changed',...CARRIED,'only_clips','untouched_clips','skipped']},
  captions_export:{args:['project_id','cut_id','format','clip_id','revision'],reply:[...CUT,'format','scope','cues','needs_check','text']},
 };
 export const BLIND_TOOLS=new Set(Object.keys(TOOLS));

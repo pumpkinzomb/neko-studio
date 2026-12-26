@@ -2,7 +2,7 @@
 // Nothing is refused because of a sheet, a missing sheet or how many there are already.
 import {afterEach,expect,it} from 'vitest';
 import {studio} from './test/core-fixture.mjs';
-import {CARDS,deviceKinds,middle,placeDevice,placeInset,punch,removeDevice} from './devices.mjs';
+import {CARDS,carryDevices,deviceKinds,middle,placeDevice,placeInset,punch,removeDevice} from './devices.mjs';
 import {applyTimeline,arrangeTimeline,checkTimeline,shapeIssue} from './timeline.mjs';
 import {makeJob} from './src/manualModel.ts';
 import {renderLookProblem} from './render-look.mjs';
@@ -226,4 +226,109 @@ it('stands beside the sheet: placed, planned and not placed, counted, with the c
  expect(r.devices).toEqual(deviceKinds.map(id=>({id,line:CARDS[id].line})));
  expect(r.devices_in_cut).toEqual({arrow:{in_cut:1,card_suggests:CARDS.arrow.cap},notice:{in_cut:1,card_suggests:CARDS.notice.cap}});
  expect(r.cards.map(c=>c.kind)).toEqual(['replay','arrow','title_card']);
+});
+
+// ---------------------------------------------------------------- following the footage
+
+const arrow=(at_ms,more={})=>({device:{kind:'arrow',at_ms,to:{x:70,y:30},...more}});
+const step=(d,op)=>{const r=carryDevices(d,applyTimeline(d,op));checkTimeline(r.next);return r};
+const meets=d=>d.overlays.some((v,i)=>d.overlays.some((x,j)=>j>i&&x.lane===v.lane&&x.at<v.at+v.duration&&v.at<x.at+x.duration));
+const over=(d,a,b)=>{const row=v=>d.tracks.findIndex(t=>t.id===v.lane);return row(a)<row(b)};
+
+it('a device layer follows its clip through trims, speed and moves; a layer placed by hand stays',async()=>{
+ const s=await setup(),{device_id}=await edit(s,1,'device',arrow(12_000)),from=(at,to,clip_id='c2')=>[{device_id,kind:'arrow',clip_id,from_ms:at,to_ms:to}];
+ await edit(s,2,'track_add',{track_type:'text'});
+ const lane=(await saved(s)).data.nextTrack-1;
+ await edit(s,3,'layer_add',{layer:{lane,at:12_000,duration:1000,label:'손으로'}});
+ const at=async()=>(await saved(s)).data.overlays.map(v=>v.at);
+ const r=await edit(s,4,'clip_trim',{clip_id:'c1',duration_ms:6000});
+ expect(r,r.reason).toMatchObject({status:'saved',moved:from(12_000,8000)});expect(r).not.toHaveProperty('dropped');
+ expect(await at()).toEqual([8000,12_000]);
+ // Its moment is source 64 000: 2000 ms into the clip at rate 2, 4000 ms at rate 1.
+ expect(await edit(s,5,'speed',{clip_id:'c2',rate:1})).toMatchObject({status:'saved',moved:from(8000,10_000)});
+ expect(await edit(s,6,'clip_move',{clip_id:'c2',index:0})).toMatchObject({status:'saved',moved:from(10_000,4000)});
+ expect(await edit(s,7,'clip_trim',{clip_id:'c2',start_ms:61_000,duration_ms:9000})).toMatchObject({status:'saved',moved:from(4000,3000)});
+ expect(await at()).toEqual([3000,12_000]);
+ // What does not touch the place of its footage says nothing.
+ const quiet=await edit(s,8,'zoom',{clip_id:'c2',zoom:1.2});
+ for(const k of ['moved','dropped','held'])expect(quiet).not.toHaveProperty(k);
+});
+it('a device whose moment or clip is gone is taken out and named, with its empty track',async()=>{
+ for(const [operation,more,why] of [['clip_trim',{clip_id:'c2',start_ms:66_000,duration_ms:5000},/cut out of the clip/],['clip_remove',{clip_id:'c2'},/no longer in the cut/]]){
+  const s=await setup(),{device_id}=await edit(s,1,'device',{device:{kind:'replay',...EVERY.replay}});
+  const r=await edit(s,2,operation,more);
+  expect(r,r.reason).toMatchObject({status:'saved',dropped:[{device_id,kind:'replay',clip_id:'c2',at_ms:12_000,why:expect.stringMatching(why)}]});
+  expect(r.dropped).toHaveLength(1);expect(r).not.toHaveProperty('moved');
+  const {data}=await saved(s);
+  expect(data.overlays).toEqual([]);expect(data.tracks).toEqual([]);
+ }
+ // A punch-in is the clip itself.
+ const s=await setup(),{device_id,clips}=await edit(s,1,'device',{device:{kind:'punch_in',...EVERY.punch_in}});
+ expect(await edit(s,2,'clip_remove',{clip_id:clips[0].clip_id})).toMatchObject({status:'saved',dropped:[{device_id,kind:'punch_in',clip_id:clips[0].clip_id}]});
+});
+it('stays with its footage when the clip is split, also by a punch-in, and when it is joined again',()=>{
+ const d=place(base(),{kind:'arrow',...EVERY.arrow,at_ms:5000}).next;
+ const split=step(d,{type:'clipSplit',clipId:'c1',at:3000,newId:'tail'});
+ expect(split).toMatchObject({moved:[],dropped:[]});
+ expect(split.next.overlays[0]).toMatchObject({at:5000,device:{anchor:{clip_id:'tail',source_ms:5000}}});
+ expect(step(split.next,{type:'clipRemove',clipId:'c1'})).toMatchObject({moved:[{clip_id:'tail',from_ms:5000,to_ms:2000}],dropped:[]});
+ const punched=placeDevice(split.next,{kind:'punch_in',at_ms:4000,duration_ms:2000,region:{x:0,y:0,w:50,h:50}},{file,id:'d-2'}).next;
+ const inside=carryDevices(split.next,punched,{placing:true}).next,mid=inside.clips.find(c=>c.device);
+ expect(inside.overlays[0]).toMatchObject({at:5000,device:{anchor:{clip_id:mid.id}}});
+ const back=carryDevices(inside,removeDevice(inside,'d-2').next,{placing:true,except:'d-2'});
+ expect(back).toMatchObject({moved:[],dropped:[],next:{overlays:[{at:5000,device:{anchor:{clip_id:'tail'}}}]}});
+});
+it('a notice still ends at its moment and is shortened at the start of the cut',()=>{
+ const d=place(base(),{kind:'notice',at_ms:12_000,text:'주의'}).next;
+ const front=step(d,{type:'clipMove',clipId:'c2',index:0});
+ expect(front.next.overlays[0]).toMatchObject({at:0,duration:2000});
+ expect(front.moved).toMatchObject([{from_ms:9000,to_ms:0,duration_ms:2000}]);
+ // A layer near the end does not make the film longer.
+ const last=place(base(),{kind:'arrow',at_ms:10_500,duration_ms:4000,to:{x:1,y:1}}).next;
+ const cutShort=step(step(last,{type:'clipRemove',clipId:'c3'}).next,{type:'clipTrim',clipId:'c2',durationMs:2000});
+ expect(cutShort.next.overlays[0]).toMatchObject({at:10_500,duration:4000});
+ const moved=step(last,{type:'clipMove',clipId:'c2',index:2}).next;
+ expect(step(moved,{type:'clipRemove',clipId:'c1'}).next.overlays[0]).toMatchObject({at:5500});
+});
+it('each count follows its own clip and stays up until the next',()=>{
+ const d=place(base(),{kind:'counter',items:[{at_ms:1000,text:'1'},{at_ms:12_000,text:'2'},{at_ms:21_000,text:'3'}],duration_ms:1000}).next;
+ expect(d.overlays.map(v=>v.device.anchor)).toEqual([{clip_id:'c1',source_ms:1000},{clip_id:'c2',source_ms:64_000},{clip_id:'c3',source_ms:31_000}]);
+ expect(step(d,{type:'clipTrim',clipId:'c1',durationMs:6000}).next.overlays.map(v=>[v.at,v.duration])).toEqual([[1000,7000],[8000,9000],[17_000,1000]]);
+ const less=step(d,{type:'clipRemove',clipId:'c2'});
+ expect(less.dropped).toHaveLength(1);expect(less.next.overlays.map(v=>[v.label,v.at])).toEqual([['1',1000],['3',11_000]]);
+});
+it('layers that meet after an edit get a track each, a label stays over its inset, and a locked track is left alone',()=>{
+ let d=place(base(),{kind:'replay',...EVERY.replay}).next;
+ d=placeDevice(d,{kind:'replay',...EVERY.replay,at_ms:2000},{file,id:'d-2'}).next;
+ // c2 now begins at 2000 less than before in front of c1, so both replays run at the same time.
+ const {next,moved}=step(d,{type:'clipMove',clipId:'c2',index:0}),pair=id=>next.overlays.filter(v=>v.device.id===id);
+ expect(moved.length).toBeGreaterThan(0);expect(meets(next)).toBe(false);
+ const trimmed=step(d,{type:'clipTrim',clipId:'c1',durationMs:2500}).next;
+ expect(meets(trimmed)).toBe(false);
+ for(const t of [next,trimmed])for(const id of ['d-1','d-2']){const [inset,label]=t.overlays.filter(v=>v.device.id===id);expect(over(t,label,inset)).toBe(true)}
+ expect(pair('d-1')).toHaveLength(2);
+ const fixed={...d,tracks:d.tracks.map(t=>({...t,locked:true}))},r=step(fixed,{type:'clipTrim',clipId:'c1',durationMs:6000});
+ expect(r.next.overlays).toEqual(fixed.overlays);expect(r.held.map(v=>v.device_id)).toEqual(['d-1','d-1']);
+});
+it('an import that kept the clip ids takes the devices along, and keeps a time that was given anew',async()=>{
+ const s=await setup(),{device_id}=await edit(s,1,'device',arrow(12_000)),full=await s.call('timeline_read',{detail:'full'});
+ const shorter={...full,clips:full.clips.map(c=>c.id==='c1'?{...c,durationMs:7000}:c)};
+ const checked=await s.call('timeline_import',{revision:2,timeline:shorter,dry_run:true});
+ expect(checked,checked.reason).toMatchObject({status:'valid',moved:[{device_id,clip_id:'c2',from_ms:12_000,to_ms:9000}]});
+ expect(await s.call('timeline_import',{revision:2,validated:checked.validated})).toMatchObject({status:'saved',moved:[{device_id,from_ms:12_000,to_ms:9000}]});
+ expect((await saved(s)).data.overlays[0].at).toBe(9000);
+ const now=await s.call('timeline_read',{detail:'full'}),own={...now,clips:now.clips.map(c=>c.id==='c1'?{...c,durationMs:5000}:c),overlays:now.overlays.map(v=>({...v,at:7500}))};
+ expect(await s.call('timeline_import',{revision:3,timeline:own})).not.toHaveProperty('moved');
+ expect((await saved(s)).data.overlays[0].at).toBe(7500);
+ const last=await s.call('timeline_read',{detail:'full'});
+ expect(await s.call('timeline_import',{revision:4,timeline:{...last,clips:last.clips.filter(c=>c.id!=='c2')}})).toMatchObject({status:'saved',dropped:[{device_id,clip_id:'c2'}]});
+ expect((await saved(s)).data.overlays).toEqual([]);
+});
+it('a plan of several steps tells the way of a device once, and may be limited to the scene in front of it',async()=>{
+ const s=await setup(),{device_id}=await edit(s,1,'device',arrow(12_000));
+ const edit_plan={revision:2,only_clips:['c1'],steps:[{id:'a',operation:'clip_trim',clip_id:'c1',duration_ms:8000},{id:'b',after:['a'],operation:'clip_trim',clip_id:'c1',duration_ms:6000}]};
+ const plan=await s.call('timeline_read',{edit_plan}),moved=[{device_id,kind:'arrow',clip_id:'c2',from_ms:12_000,to_ms:8000}];
+ expect(plan,plan.reason).toMatchObject({status:'planned',moved});
+ expect(await edit(s,2,'workflow',{edit_plan,plan_id:plan.plan_id})).toMatchObject({status:'saved',moved});
+ expect((await saved(s)).data.overlays[0].at).toBe(8000);
 });

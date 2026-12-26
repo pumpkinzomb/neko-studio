@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {reviewCuts} from './edit-workflow.mjs';
 import {arrangeTimeline} from './timeline.mjs';
+import {TRACK} from './devices.mjs';
 
 // Validate the entire graph, then evaluate only the requested dependency closure.
 export function simulatePlan(project,data,{revision,steps,targets,only_clips},apply){
@@ -48,8 +49,9 @@ export function simulatePlan(project,data,{revision,steps,targets,only_clips},ap
     if(only_clips.some(id=>!previous.has(id)))throw Error('Unknown selected scene');
     const rest=d=>d.clips.filter(c=>!allowed.has(c.id));
     const old=rest(data),kept=rest(next),escaped=old.filter((c,i)=>!isDeepStrictEqual(c,kept[i])).map(c=>c.id);
-    // Markers follow their footage when a selected scene changes length.
-    const {clips:_a,markers:_m,...before}=data,{clips:_b,markers:_n,...after}=next;
+    // Markers and device layers follow their footage when a selected scene changes length.
+    const others=({clips,markers,nextTrack,overlays,tracks,...d})=>({...d,overlays:(overlays??[]).filter(v=>!v.device),tracks:(tracks??[]).filter(t=>t.name!==TRACK)});
+    const before=others(data),after=others(next);
     if(escaped.length||old.length!==kept.length||!isDeepStrictEqual(before,after))
       throw Error('Plan changes scenes outside the selection: '+escaped.slice(0,5).join(', '));
   }
