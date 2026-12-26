@@ -91,6 +91,10 @@ export function subscribeToEvents(sessionId: string, onEvent: (event: AgentEvent
         window.dispatchEvent(new CustomEvent('studio-sources-change',{detail:{id:sessionId}}));
         if(event.type==='sources_changed')return;
       }
+      if(event.type==='sheet_changed'){
+        window.dispatchEvent(new CustomEvent('studio-sheet-change',{detail:{id:sessionId}}));
+        return;
+      }
       if(event.type==='workspace_snapshot'||event.type==='timeline_changed'){
         window.dispatchEvent(new CustomEvent('studio-timeline-change',{detail:{id:sessionId,revision:event.revision}}));
         if(event.type==='timeline_changed')return;

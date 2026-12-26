@@ -106,6 +106,9 @@ const stores=createPgStores(db,{onSources(account,sessionId){
 },onTimeline(account,sessionId,revision){
   const child=workers.get(account)?.child;
   if(child?.connected)child.send({type:'timeline_changed',sessionId,revision},()=>{});
+},onSheet(account,sessionId){
+  const child=workers.get(account)?.child;
+  if(child?.connected)child.send({type:'sheet_changed',sessionId},()=>{});
 }});
 const sessions=createSessionStore(db);
 await sessions.prune();

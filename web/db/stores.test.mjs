@@ -92,6 +92,18 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     await expect(snap.save('p2', 0, [])).rejects.toMatchObject({statusCode: 400});
   });
 
+  it('announces a saved idea sheet once it is committed, apart from the timeline', async () => {
+    const {stores, db} = await database();
+    await stores.accounts.ensure('alice');
+    const sheet = [], timeline = [];
+    const {createPgEditStore} = await import('./stores.mjs');
+    const edits = scope => createPgEditStore(db, 'alice', scope, (a, p, r) => timeline.push([a, p, r]), (a, p) => sheet.push([a, p]));
+    await edits('design').save('p1', 0, {beats: []});
+    expect(sheet).toEqual([['alice', 'p1']]);
+    expect(timeline).toEqual([]);
+    await expect(edits('design').save('p1', 0, {beats: []})).rejects.toThrow();
+    expect(sheet).toHaveLength(1);
+  });
   it('stores conversations, summaries and usage per account', async () => {
     const {stores} = await database();
     await stores.accounts.ensure('alice');

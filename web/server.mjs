@@ -80,7 +80,8 @@ const searchReleases = createReleaseSearch();
 // the account server, bound to this worker's account. The single-user Studio
 // keeps local SQLite files in its workspace.
 const notifyTimeline=(id,revision)=>broadcast({type:'timeline_changed',revision},id);
-const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot,notifyTimeline);
+const notifySheet=id=>broadcast({type:'sheet_changed'},id);
+const stores = process.env.NEKO_SOCKET && process.send ? createWorkerStores() : createLocalStores(repoRoot,notifyTimeline,notifySheet);
 const pdUsage=stores.usage();
 // What happened in a stretch of work is put into a few lines by the creator's own model, behind work that reached
 // this worker anyway (compactor.mjs). Nothing waits for it; without a key it does nothing.
@@ -485,6 +486,7 @@ if (process.env.NEKO_SOCKET && process.send) {
   process.on('message',msg=>{
     if(msg?.type==='projects_changed')void readSessionState(repoRoot).then(state=>broadcast({type:'sessions_changed',...state}));
     if(msg?.type==='sources_changed'&&typeof msg.sessionId==='string')broadcast({type:'sources_changed'},msg.sessionId);
+    if(msg?.type==='sheet_changed'&&typeof msg.sessionId==='string')notifySheet(msg.sessionId);
     if(msg?.type==='timeline_changed'&&typeof msg.sessionId==='string'&&Number.isSafeInteger(msg.revision))
       notifyTimeline(msg.sessionId,msg.revision);
   });

@@ -45,7 +45,7 @@ export function createAccountStore(db) {
 
 // ---------------------------------------------------------------- edit revisions
 
-export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline) {
+export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline, onSheet) {
   checkAccount(accountId);
   if (!EDIT_SCOPES.includes(scope)) throw Error('Unknown edit scope');
   const key = [accountId, scope];
@@ -74,6 +74,10 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline)
     // Notify only after COMMIT. Losing the transport must not turn a saved edit into a failed write.
     if(scope==='timeline'&&saved.revision){
       try{onTimeline?.(accountId,projectId,saved.revision)}catch{/* reconnect reads the latest version */}
+    }
+    // The idea sheet is shown in Studio while an agent writes it: tell the open card.
+    if(scope==='design'&&saved.revision){
+      try{onSheet?.(accountId,projectId)}catch{/* the card reads again on focus */}
     }
     return saved;
   }
@@ -384,7 +388,7 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
 /** A step is looked at a moment after each save, for what was closed by it, and once more when it has gone idle. */
 const MEASURE_AFTER_MS = 1500;
 /** All stores over one database. `forAccount(id)` is what tools and workers use. */
-export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources} = {}) {
+export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources,onSheet} = {}) {
   // What a step did is measured once it is over: closed by whoever came next, or idle. Comparing two cuts never
   // takes the turn of the reply to a save. The sweep measures whatever a stop leaves behind.
   const quiet = new Map();
@@ -420,7 +424,7 @@ export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources} = 
       checkAccount(accountId);
       return {
         accountId,
-        edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope,onTimeline),
+        edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope,onTimeline,onSheet),
         conversations: () => createPgConversationStore(db, accountId),
         usage: () => createPgUsageStore(db, accountId),
         sources: {
