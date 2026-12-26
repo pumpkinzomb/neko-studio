@@ -198,6 +198,22 @@ class LiveChecks(unittest.TestCase):
         self.assertEqual(len(waits), 4)
 
 
+    def test_sync_waits_for_storage_upkeep_to_let_go_of_the_lock(self):
+        busy, waits = [True, True, False], []
+        def take(lock, mode):
+            if busy.pop(0):
+                raise BlockingIOError()
+        release.hold(None, 180, sleep=waits.append, take=take)
+        self.assertEqual(waits, [5, 5])
+        def never(lock, mode):
+            raise BlockingIOError()
+        with self.assertRaises(BlockingIOError):
+            release.hold(None, 0, sleep=waits.append, take=never)
+        with self.assertRaises(BlockingIOError):
+            release.hold(None, 10, sleep=waits.append, take=never)
+        self.assertEqual(len(waits), 4)
+
+
 class WakeChecks(unittest.TestCase):
     def test_the_same_release_may_wake_again_after_a_pause(self):
         from ops.wake import again

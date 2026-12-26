@@ -228,6 +228,18 @@ def restore(archive,target,source):
     print('Restore verified; live volume and database unchanged.')
 
 
+def hold(lock, wait, sleep=time.sleep, take=fcntl.flock):
+    # Storage upkeep holds the same lock for a few seconds every ten minutes. A sync waits for it; a
+    # release signal that lands in that moment used to fail and leave the release to the next timer.
+    while True:
+        try:
+            return take(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            if wait<=0: raise
+            wait-=5
+            sleep(5)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('action',choices=['deploy','backup','restore','sync'])
@@ -248,7 +260,7 @@ def main():
         if not folder.is_absolute() or not folder.is_dir() or folder.is_symlink():
             raise ValueError('Provision absolute private storage directories')
     with (state/'lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        hold(lock,180 if args.action=='sync' else 0)
         current=Path(os.getenv('STUDIO_COMPOSE_ENV',state/'current'))
         prior=active_ref(current)
         if args.action=='backup':
