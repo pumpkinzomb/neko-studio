@@ -19,7 +19,7 @@
 .edit-comparison .cmp-line input[type=range]{flex:1;min-width:60px;width:auto}
 .edit-comparison .cmp-frame{position:relative;container-type:inline-size;aspect-ratio:16/9;max-height:43vh;width:100%;margin:auto;overflow:hidden;background:#090b10;display:grid;place-items:center;border-radius:8px}
 .edit-comparison .cmp-frame :is(video,img){position:absolute;inset:0;width:100%;height:100%;max-height:none}
-.edit-comparison .cmp-caption{position:absolute;--frame-width:100cqw;width:max-content;max-width:96%;white-space:pre-line;text-align:center;font-weight:700;text-shadow:0 1px 3px #000}
+.edit-comparison .cmp-caption{position:absolute;--frame-width:100cqw;width:max-content;max-width:96%;white-space:pre-line;word-break:keep-all;overflow-wrap:anywhere;text-align:center;font-weight:700;text-shadow:0 1px 3px #000}
 .edit-comparison .cmp-frame i{position:absolute;width:96%;transform:translate(-50%,-50%);border-top:1px dashed #53bbff}
 .edit-comparison .cmp-frame i:after{content:'';position:absolute;left:50%;top:-4px;width:7px;height:7px;border-radius:50%;background:#53bbff}
 .edit-comparison .cmp-frame[data-side=remote] i,.edit-comparison i[data-ghost="1"]{border-color:#ffa853}

@@ -4,7 +4,7 @@ import {useClipPosters} from './useClipPosters';
 import {SplitPreview} from './SplitPreview';
 import {type EffectProps,EffectButtons,captionStyle,pasteCaption} from './EffectClipboard';
 import {useMarkers} from './MarkerBar';
-import {recipes,recipeOf,styleCue} from '../cueDirection.mjs';
+import {cueSize,recipes,recipeOf,styleCue} from '../cueDirection.mjs';
 import {correctedCue} from '../timeline.mjs';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
@@ -224,7 +224,7 @@ export function Layers({effects,c,update,time,ko,assets,previewCue,checks}:Effec
  <EffectButtons effects={effects} ko={ko} kind="caption" locked={q.styleLocked} read={()=>captionStyle(q)}
   apply={e=>update({cues:c.cues.map(x=>x===q?pasteCaption(e,q):x)})}/>
  <TypePanel caption ko={ko} value={q.typography} put={typography=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography}:x)})}
- size={q.point?.size??q.typography?.size??(q.direction?.look==='aside'?51:q.direction?.look==='emphasis'?69:62)}
+ size={cueSize(q)}
  resize={size=>update({cues:c.cues.map((x,j)=>i===j?{...x,typography:{...q.typography,size},point:q.point?{...q.point,size}:undefined}:x)})}/>
  </div>)}
  <button disabled={c.cues.some(q=>q.startMs<=at&&q.endMs>at)} onClick={()=>update({cues:[...c.cues,{startMs:at,endMs:Math.min(c.durationMs,at+2200,...c.cues.filter(q=>q.startMs>at).map(q=>q.startMs)),text:t('새 자막','Caption')}].sort((a,b)=>a.startMs-b.startMs)})}>＋ {t('현재 위치에 자막','Caption here')}</button>

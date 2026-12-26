@@ -4,7 +4,7 @@
 .stage-item{position:absolute;cursor:move;touch-action:none;user-select:none;box-sizing:border-box}
 .stage-item.frozen{pointer-events:none}
 .stage-item:is(:focus,:focus-within,:hover){outline:1px solid #cdeaff;outline-offset:2px}
-.stage-word{text-align:center;white-space:pre-line;font-weight:700;line-height:1.23;text-shadow:0 1px 3px black;z-index:3;overflow-wrap:anywhere;width:max-content;max-width:66%;min-width:16px}
+.stage-word{text-align:center;white-space:pre-line;font-weight:700;line-height:1.23;text-shadow:0 1px 3px black;z-index:3;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance;width:max-content;max-width:66%;min-width:16px}
 .stage-heading .stage-copy::first-line{color:#fff}
 .manual .stage-word .stage-copy{display:block;min-height:1lh;margin:0;padding:0;border:0;outline:0;background:transparent;box-shadow:none;font:inherit;letter-spacing:inherit;line-height:inherit;color:inherit;text-shadow:inherit;text-align:inherit;white-space:pre-line;overflow-wrap:anywhere}
 .manual .stage-copy[contenteditable]{cursor:text;user-select:text;touch-action:auto;caret-color:currentColor}
@@ -38,7 +38,7 @@
 .story-frame .stage-base{inset:21.875% 0;overflow:hidden}
 .manual .story-frame .stage-base :is(video,img){object-fit:cover!important}
 .manual .story-frame .stage-heading .stage-copy::first-line{color:#fffdf8;font-size:.81em}
-.story-frame .stage-word{max-width:82%;text-wrap:balance}
+.story-frame .stage-word{max-width:82%}
 .story-credit{position:absolute;top:89%;left:50%;transform:translate(-50%,-50%);color:#b9b9bf;line-height:1.15;font-size:calc(var(--frame-width)*.028);width:78%;overflow-wrap:anywhere;text-align:center;pointer-events:none;z-index:3}
 .manual .m-frame.comic-frame{background:#e6f1f6}
 .comic-frame .stage-base{inset:20% 0 23.75%}

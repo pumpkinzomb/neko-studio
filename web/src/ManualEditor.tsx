@@ -1051,7 +1051,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {c?.fx?.map((f,i)=>f.kind==='image'&&time>=f.at&&time<Math.min(c.durationMs,f.at+f.duration)?<img key={i} crossOrigin="anonymous" className="mx-sticker" src={assets.find(a=>a.path===f.path)?.url} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'center']}}/>:null)}
  {c?.fx?.map((f,i)=>f.kind==='badge'&&time>=f.at&&time<f.at+f.duration?<span className="mx-badge" key={i} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'bottom']}}>{f.label}</span>:null)}
  {cue&&<StageItem typography={cue.typography} key={c.id+':'+cue.startMs} label={t('대사','Dialogue')} pause={pauseStage} point={cue.point}
- style={{...captionStyle(cue,safe),...typeStyle(cue.typography),...captionMotion(cue.typography,time-cue.startMs,cue.endMs-cue.startMs,playAll),left:'50%',right:'auto',transform:'translateX(-50%)'}} text={cue.text}
+ style={{...captionStyle(cue,safe),...typeStyle(cue.typography),...captionMotion(cue.typography,time-cue.startMs,cue.endMs-cue.startMs,playAll),left:'50%',right:'auto',transform:'translateX(-50%)',...(story?{maxWidth:'82%'}:{})}} text={cue.text}
  save={point=>update({cues:c.cues.map(x=>x===rawCue?{...x,point}:x)})}
  edit={(text,typography=cue.typography)=>update({cues:c.cues.map(x=>x===rawCue?{...x,text,typography}:x)})}/>}
  {comic&&cue?.reaction&&<div className="comic-reaction">{cue.reaction}</div>}

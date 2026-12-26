@@ -4,7 +4,7 @@
 // come from the creator's computer (local_captions) or from any recogniser an agent has.
 import {arrangeTimeline,MAX_CUES} from './timeline.mjs';
 import {audible,bareSpeech,captionFacts,CHECK_REASONS,letters,minus,readableMs,shortCues,sourceEnd,unheard} from './caption-state.mjs';
-import {styleCue} from './cueDirection.mjs';
+import {cueSize,styleCue} from './cueDirection.mjs';
 
 const ms={type:'integer',minimum:0,maximum:604_800_000},unit={type:'number',minimum:0,maximum:1};
 const object=(properties,required=Object.keys(properties))=>({type:'object',properties,required,additionalProperties:false});
@@ -73,7 +73,7 @@ function onScreen(b,c){
 /** Moves a caption off text that is already in the picture, or says that it could not. */
 function clearOf(q,boxes,ours=true){
  // Sizes are per 1000 of the width; heights below are shares of a 16:9 frame (social_frame.py social_layer).
- const size=q.typography?.size??62,line=size*1.19/1000*16/9;
+ const size=cueSize(q),line=size*1.19/1000*16/9;
  const lines=Math.max(q.text.split('\n').length,Math.ceil(width(q.text)*size/2000/.88)),half=lines*line/2;
  const low=q.point?.y??({middle:.4,picture:.49}[q.direction?.placement]??.88)-(lines-1)*line/2;
  const span=Math.min(.46,width(q.text)*size/4000+.02),hits=(y,b)=>b.y<y+half&&b.y+b.h>y-half&&b.x<.5+span&&b.x+b.w>.5-span;

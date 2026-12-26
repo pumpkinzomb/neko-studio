@@ -2,6 +2,7 @@ import unittest
 from PIL import Image
 from agent_runtime.portrait_layout import InterviewLayout,balanced_lines
 from agent_runtime.cut_render import _font,render_caption_image
+from agent_runtime.social_frame import social_layer
 
 class LayoutTest(unittest.TestCase):
  def test_sizes(self):
@@ -22,6 +23,27 @@ class LayoutTest(unittest.TestCase):
       self.assertLessEqual(y2,layout.safe_bottom)
  def test_long(self):
   with self.assertRaises(ValueError):balanced_lines('a'*30,len,9)
+ def test_words_stay_whole(self):
+  text='오늘은 임산부 이야기를 해볼게요 정말로'
+  for limit in range(6,22):
+   try:lines=balanced_lines(text,len,limit)
+   except ValueError:continue
+   self.assertEqual(' '.join(lines),text)
+   self.assertLessEqual(max(map(len,lines)),limit)
+  # A two-line split by letter used to win over three whole-word lines.
+  self.assertEqual(balanced_lines('가나다 라마바사아 자차카타',len,8),['가나다','라마바사아','자차카타'])
+  self.assertEqual(balanced_lines('해줘~ 100%라고',len,6),['해줘~','100%라고'])
+ def test_only_a_word_wider_than_a_line_breaks(self):
+  self.assertEqual(balanced_lines('나 '+'가'*12,len,8),['나','가'*8,'가'*4])
+ def test_written_breaks_stay(self):
+  self.assertEqual(balanced_lines('임산부,\n심신 약자는 안 돼요',len,30),['임산부,','심신 약자는 안 돼요'])
+  self.assertEqual(balanced_lines('하나\n둘\n셋',len,30),['하나','둘','셋'])
+  with self.assertRaises(ValueError):balanced_lines('하나\n둘\n셋\n넷',len,30)
+ def test_plain_caption_has_the_recipe_size(self):
+  look=dict(safe=dict(top=.05,bottom=.05,left=.04,right=.04))
+  for mode,size in (('dialogue',38),('emphasis',54),('aside',33)):
+   plain,sized=[social_layer((960,540),look,'임산부 이야기',_font,(mode,'lower'),typography=t) for t in (None,dict(size=size,shadow=False))]
+   self.assertEqual(plain.tobytes(),sized.tobytes())
  def test_render(self):
   for w in (540,720,1080):
    image=render_caption_image('가장 비슷하셨어서',w,w*16//9,portrait=True,safe=dict(top=.12,bottom=.26,left=.05,right=.16))

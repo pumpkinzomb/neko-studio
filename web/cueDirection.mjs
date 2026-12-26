@@ -14,6 +14,10 @@ export const recipes={
   reading:recipe('화면 글 읽기','Reading aloud','gowundodum',34,'#cfe3f5'),
   lyric:recipe('리듬 · 가사','Lyric','bold',39,'#83efae','dialogue','lower',{outline:3})
 };
+// A caption nobody styled has the size of the recipe for its look. social_frame.py LOOKS draws the same.
+export const lookSize={dialogue:recipes.dialogue.typography.size,emphasis:recipes.beat.typography.size,aside:recipes.aside.typography.size};
+/** Per 1000 of the frame width. */
+export const cueSize=q=>q.point?.size??q.typography?.size??lookSize[q.direction?.look]??lookSize.dialogue;
 export function recipeOf(q){
   return Object.keys(recipes).find(k=>{
     const r=recipes[k];

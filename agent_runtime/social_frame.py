@@ -45,6 +45,10 @@ def text_width(font, style, text):
 from .frame_engine import caption_pen
 from .portrait_layout import balanced_lines, centered_width
 
+# Per 1000 of the frame width, for a caption nobody styled: web/cueDirection.mjs lookSize.
+LOOKS = {"dialogue": (38, "#fffdf8"), "emphasis": (54, None), "aside": (33, "#d6e5f5")}
+
+
 def social_layer(size, look, text, font, direction=("dialogue","lower"),point=None,typography=None):
     w,h=size
     safe=look.get("safe")
@@ -111,11 +115,12 @@ def social_layer(size, look, text, font, direction=("dialogue","lower"),point=No
         offset+=len(s)+1
     if text:
         mode,placement=direction
-        scale,color={"dialogue":(.062,"#fffdf8"),"emphasis":(.069,gold),"aside":(.051,"#d6e5f5")}[mode]
+        plain,color=LOOKS[mode]
+        color=color or gold
         style=style_options(typography)
         if comic:note(style.get('reaction',''),.04,.224,.041,'white',True)
         leading=style.get('leading',119)/100
-        scale=font_scale(point,style.get('size',scale*1000)/1000)
+        scale=font_scale(point,style.get('size',plain)/1000)
         f=styled_font(font,round(scale*w),style)
         lines=balanced_lines(text,lambda s: text_width(f,style,s),limit)
         bottom=h*{'lower':1-safe['bottom'],'picture':.561,'middle':.47}[placement]-.04*w

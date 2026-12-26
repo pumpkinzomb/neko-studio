@@ -17,7 +17,7 @@ export function viewerCheck(draft){
   if(visible<target)reasons.push('reading');
   if(q.point&&(q.point.x<.08||q.point.x>.92||q.point.y<.08||q.point.y>.92))reasons.push('edge');
   if(title&&q.point&&(Math.abs(q.point.y-.5)>.1||Math.abs(q.point.x-.5)>.1))reasons.push('placement');
-  if(text.split('\n').length>2)reasons.push('lines');
+  if(text.split('\n').length>3)reasons.push('lines');
   cues.push({clip:c.id,index,start,end,visible,target,reasons,text:text.slice(0,80),title});
  }
  cues.sort((a,b)=>a.start-b.start);

@@ -20,7 +20,7 @@ export function StageItem({typography,point,save,style,children,text,edit,label,
    if(!value.trim()||value.length>limit||(limit===70&&value.split('\n').length>2))return;
    write(false);edit(value,style);
  }:undefined);
- const display=text?richText(text,typography):text;
+ const display=text?richText(text,typography,!writing):text;
  const resize=useRef<{start:number;px:number;py:number;w:number;h:number;radius:number;id:number}>();
  const sizing=useRef<Point>();
  const endSize=(apply:boolean)=>{

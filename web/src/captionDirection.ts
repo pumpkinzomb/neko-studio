@@ -1,10 +1,11 @@
 import type {Typography} from './Typography';
 import type {CSSProperties} from 'react';
+import {cueSize,lookSize} from '../cueDirection.mjs';
 
 export const looks = {
-  dialogue: {scale:.062, color:'#fffdf8'},
-  emphasis: {scale:.069, color:'#ffdb70'},
-  aside: {scale:.051, color:'#d6e5f5'},
+  dialogue: {scale:lookSize.dialogue/1000, color:'#fffdf8'},
+  emphasis: {scale:lookSize.emphasis/1000, color:'#ffdb70'},
+  aside: {scale:lookSize.aside/1000, color:'#d6e5f5'},
 } as const;
 export const placements = ['lower','picture','middle'] as const;
 export type Direction={look:keyof typeof looks;placement:typeof placements[number]};
@@ -25,9 +26,11 @@ export function direct(c:Caption,d:Direction,by:'user'|'pd'):Caption{
 export function captionStyle(c:Caption|undefined,safe:{left:number;right:number;bottom:number}):CSSProperties{
  const {look,placement}=c?.direction??defaultDirection;
  const {scale,color}=looks[look];
- const edge=(Math.max(safe.left,safe.right)+.012)*100+'%';
+ const size=cueSize({...c,point:undefined})/1000,leading=c?.typography?.leading??119;
+ const margin=Math.max(safe.left,safe.right)+.012;
+ const edge=margin*100+'%';
  const anchor=placement==='lower'?1-safe.bottom:placement==='picture'?.561:.47;
  return {left:edge,right:edge,color,fontSize:'calc(var(--frame-width,180px)*'+scale+')',
-   bottom:'calc('+(1-anchor)*100+'% + var(--frame-width,180px) * '+(.04-scale*.59)+')',
-   lineHeight:1.19,textWrap:'balance'};
+   bottom:'calc('+(1-anchor)*100+'% + var(--frame-width,180px) * '+(.04-size*leading/200)+')',
+   lineHeight:1.19,textWrap:'balance',maxWidth:+((1-2*margin)*100).toFixed(2)+'%'};
 }

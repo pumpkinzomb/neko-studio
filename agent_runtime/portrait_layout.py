@@ -1,5 +1,9 @@
 """Shared typography for portrait dialogue and framed interview shorts."""
 from dataclasses import dataclass
+from itertools import combinations
+import re
+
+MAX_LINES = 3
 
 
 def dialogue_size(width):
@@ -11,25 +15,62 @@ def centered_width(width, left, right, padding=.012):
     return int(width * (1 - 2 * (max(left, right) + padding)))
 
 
+# A word ends at a space, or after full-width punctuation in text written without spaces.
+# The preview keeps the same words together: glued() in web/src/TextSelection.tsx.
+_WORD = re.compile(r"[^\s、。，！？」』）]*[、。，！？」』）]+|[^\s、。，！？」』）]+")
+
+
+def _wrap(line, measure, limit):
+    """Greedy: a word that does not fit goes to the next line whole. Only one wider than a line is broken."""
+    out, start, end = [], 0, 0
+    for word in _WORD.finditer(line):
+        a, b = word.span()
+        if end and measure(line[start:b]) <= limit:
+            end = b
+            continue
+        if end:
+            out.append(line[start:end])
+        start, end = a, b
+        while end - start > 1 and measure(line[start:end]) > limit:
+            cut = start + 1
+            while measure(line[start:cut + 1]) <= limit:
+                cut += 1
+            out.append(line[start:cut])
+            start = cut
+    out.append(line[start:end])
+    return out
+
+
+def _even(line, measure, limit, count):
+    """The split of one written line whose lines are closest in width, first line longer on a tie."""
+    words = [word.span() for word in _WORD.finditer(line)]
+    best = None
+    for breaks in combinations(range(1, len(words)), count - 1):
+        edges = (0, *breaks, len(words))
+        lines = [line[words[a][0]:words[b - 1][1]] for a, b in zip(edges, edges[1:])]
+        widths = [measure(part) for part in lines]
+        if max(widths) <= limit:
+            key = (round(sum((limit - w) ** 2 for w in widths)), [-b for b in breaks])
+            if best is None or key < best[0]:
+                best = (key, lines)
+    return best[1]
+
+
 def balanced_lines(text, measure, limit):
-    if not text.strip():
-        return []
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) == 1 and measure(lines[0]) > limit:
-        line = lines[0]
-        candidates = []
-        for i in range(1, len(line)):
-            a, b = line[:i].strip(), line[i:].strip()
-            if not a or not b or b[0] in ".,!?…:;)]":
-                continue
-            wa, wb = measure(a), measure(b)
-            if max(wa, wb) <= limit:
-                candidates.append((not line[i].isspace(), abs(wa-wb), a, b))
-        if candidates:
-            return list(min(candidates)[2:])
-    if len(lines) > 2 or any(measure(line) > limit for line in lines):
-        raise ValueError("Split caption into shorter cues: two readable lines required")
-    return lines
+    """The lines the editor shows (.stage-word: keep-all and balanced, as Chromium lays them out).
+
+    Written line breaks stay, words stay whole, at most three lines.
+    """
+    written = [line.strip() for line in text.splitlines() if line.strip()]
+    wrapped = [_wrap(line, measure, limit) for line in written]
+    if sum(map(len, wrapped)) > MAX_LINES:
+        raise ValueError("Split caption into shorter cues: three readable lines at most")
+    if all(measure(word) <= limit for line in written for word in _WORD.findall(line)):
+        # Chromium fills the last of several written lines instead of evening it out.
+        for i, line in enumerate(written):
+            if len(wrapped[i]) > 1 and (i < len(written) - 1 or not i):
+                wrapped[i] = _even(line, measure, limit, len(wrapped[i]))
+    return [part for lines in wrapped for part in lines]
 
 
 @dataclass(frozen=True)
