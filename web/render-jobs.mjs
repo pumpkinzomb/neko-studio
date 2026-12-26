@@ -69,11 +69,11 @@ export async function mediaId(file) {
   }
 }
 
-/** Every value under a `path` key, anywhere in the job. */
+/** Every value under a `path` key, anywhere in the job. Text layers and drawn shapes carry '' there: they have no file. */
 function mediaPaths(job) {
   const found = new Set();
   JSON.stringify(job, (key, value) => {
-    if (key === 'path') {
+    if (key === 'path' && value !== '') {
       if (typeof value !== 'string' || !(SERVER_MEDIA.test(value) || generatedAsset(value) || DEVICE_MEDIA.test(value) || isReviewCut(value)) || value.includes('\0')) throw invalid('invalid_job');
       found.add(value);
     }

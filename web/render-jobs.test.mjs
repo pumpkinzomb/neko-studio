@@ -307,6 +307,17 @@ describe('render job API', () => {
     expect((await pending).json).toEqual({port:53210,token:result.json.sources.token,ids:[DEVICE]});
     expect((await claim(pc,0)).status).toBe(204);
   });
+  it('connects the footage of a cut that has a text layer or a drawn shape, which have no source file', async () => {
+    const overlays=[{lane:5,path:'',at:0,duration:1000,sourceMs:0,x:50,y:50,size:40,opacity:100,label:'Look here'},
+      {lane:4,path:'',at:0,duration:1000,sourceMs:0,x:50,y:50,size:20,opacity:100,shape:{kind:'arrow'}}];
+    const draft={version:1,heading:'',overlays,clips:[{id:'a',path:DEVICE,name:'a',startMs:0,durationMs:2000,fit:true,focusX:.5,cues:[]}]};
+    const {call,grant}=await setup({readDraft:async()=>({revision:3,data:draft})});
+    const pc=await grant('alice',['render']);
+    const pending=call('/api/render-jobs/sources',{method:'POST',body:{project:'p1',ids:[DEVICE]}});
+    const claimed=await call('/api/render-device/claim',{method:'POST',body:{wait:2,sourcePort:53210},token:pc.tokens.access_token});
+    expect(claimed.json.sources.ids).toEqual([DEVICE]);
+    expect((await pending).json.ids).toEqual([DEVICE]);
+  });
   it('tells the render PC which saved revision a job shows, only when that is proven', async () => {
     const output = {fps: 30, resolution: 720, quality: 'high'};
     const draft = {version: 1, heading: '', overlays: [], clips: [{id: 'a', path: DEVICE, name: 'a', startMs: 0, durationMs: 2000, fit: true, focusX: .5, cues: []}]};
