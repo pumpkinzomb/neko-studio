@@ -1,4 +1,5 @@
 import {poseAt,type MotionKey} from './keyframes';
+import {TEXT_MIN} from '../timeline.mjs';
 import type {Insert} from './videoLayers';
 import type {LayerMask} from './layerMask';
 
@@ -20,7 +21,7 @@ export function MotionTools({v,segment,ko,locked,pause,jump,put,text}:Props){
      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){
        const r=e.currentTarget.ownerSVGElement!.getBoundingClientRect();
        const value=Math.round((40-44*(e.clientY-r.top)/r.height)/.36);
-       change(j,{[prop]:Math.max(prop==='size'?(text?30:10):0,Math.min(100,value))});
+       change(j,{[prop]:Math.max(prop==='size'?(text?TEXT_MIN:10):0,Math.min(100,value))});
      }}}><title>{k.ms} ms · {k[prop]}%</title></circle>)}
   </svg>
  </div>)}

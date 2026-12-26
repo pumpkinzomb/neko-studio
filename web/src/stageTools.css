@@ -9,6 +9,9 @@
 .manual .stage-word .stage-copy{display:block;min-height:1lh;margin:0;padding:0;border:0;outline:0;background:transparent;box-shadow:none;font:inherit;letter-spacing:inherit;line-height:inherit;color:inherit;text-shadow:inherit;text-align:inherit;white-space:pre-line;overflow-wrap:anywhere}
 .manual .stage-copy[contenteditable]{cursor:text;user-select:text;touch-action:auto;caret-color:currentColor}
 .manual .stage-copy[aria-invalid]{outline:1px solid #ff796e}
+.layer-frame{position:absolute;inset:0;pointer-events:none}
+.crop-box{position:absolute;cursor:move;touch-action:none;outline:1px solid #fff;box-shadow:0 0 0 9999px #000a}
+.crop-box i{position:absolute;width:14px;height:14px;margin:-7px;background:#fff;border:1px solid #33475a;border-radius:3px;touch-action:none}
 .stage-base{position:absolute;inset:0;cursor:grab;touch-action:none;user-select:none}
 .stage-base:active{cursor:grabbing}
 .manual .stage-base :is(img,video){object-position:var(--media-position)!important;pointer-events:none}

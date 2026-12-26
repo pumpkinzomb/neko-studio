@@ -5,6 +5,8 @@
 // a KeyError/TypeError. Each rule names the Python code it protects.
 // Returns null when the job is fine, or a short problem string (English, for logs and tests).
 
+import {pictureLookIssue} from './timeline.mjs';
+
 /** Caption styles the renderer draws: social/plain use social_frame.py, the rest render_caption_image. */
 export const RENDER_STYLES = ['social', 'plain', 'classic', 'lyric', 'focus'];
 const POSITIONS = ['top', 'center', 'bottom'];
@@ -55,6 +57,8 @@ export function renderLookProblem(job) {
       if (!isObject(layer) || typeof layer.kind !== 'string') return 'look.layers';
       if (['image', 'badge'].includes(layer.kind) && !POSITIONS.includes(layer.position)) return 'look.layers.position';
       if (layer.typography !== undefined && !isObject(layer.typography)) return 'look.layers.typography';
+      // _picture_look reads both by key and draws them on video and picture layers only.
+      if (pictureLookIssue(layer) || (layer.crop || layer.frame) && !['video', 'picture'].includes(layer.kind)) return 'look.layers.crop';
     }
   }
   // _write_caption_track calls typography.get(...) and _parse_cues reads direction as an object.

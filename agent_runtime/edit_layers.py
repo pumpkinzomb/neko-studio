@@ -182,6 +182,34 @@ def _mask_factor(v):
     return fade(u)+'*'+fade(vv)
 
 
+def _picture_look(v, plan):
+    """(crop filter, frame thickness in px or 0). web/timeline.mjs pictureLookIssue has the same rules."""
+    crop, frame = v.get('crop'), v.get('frame')
+    if crop is None and frame is None:
+        return '', 0
+    if v.get('kind') not in ('video','picture'):
+        raise ValueError('Invalid picture look')
+    cut = ''
+    if crop is not None:
+        if not isinstance(crop,dict) or any(type(crop.get(k)) is not int for k in 'xywh'):
+            raise ValueError('Invalid crop')
+        x,y,w,h = (crop[k] for k in 'xywh')
+        if x<0 or y<0 or w<5 or h<5 or x+w>100 or y+h>100:
+            raise ValueError('Invalid crop')
+        cut = f"crop=w='min(iw,max(2,iw*{w}/100))':h='min(ih,max(2,ih*{h}/100))':x=iw*{x}/100:y=ih*{y}/100,"
+    if frame is None:
+        return cut, 0
+    if (not isinstance(frame,dict) or type(frame.get('width')) is not int or not 1<=frame['width']<=12
+            or not isinstance(frame.get('color'),str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',frame['color'])):
+        raise ValueError('Invalid frame')
+    return cut, max(1,round(plan.width*frame['width']/1000))
+
+
+def _frame_box(v, thick):
+    # Part of the picture: drawn before mask and opacity, and also over transparent pixels.
+    return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{v['frame']['color'][1:]}@1:t={thick}:replace=1,"
+
+
 def _animated_layer(i, idx, v, label, plan, start, end, fps):
     keys = _keys(v) or [dict(v,ms=0)]
     mask = _mask_factor(v)
@@ -205,6 +233,20 @@ def _animated_layer(i, idx, v, label, plan, start, end, fps):
         oy = f'(H-H*{box}/100)*{y}/100+(H*{box}/100-h)/2'
     chain = (f';[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},format=yuva420p,'
              f'tpad=stop_mode=clone:stop={end-start},trim=end_frame={end-start},')
+    cut,thick = _picture_look(v, plan)
+    chain += cut
+    if thick:
+        # At the largest size first, so the border has its own pixels; drawbox cannot follow a changing one.
+        most = max(k['size'] for k in keys)
+        w,h = (max(2,round(d*most/200)*2) for d in (plan.width,plan.height))
+        chain += f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+        if len({k['size'] for k in keys})==1:
+            chain += 'format=yuva420p,'+_frame_box(v, thick)
+        else:
+            edge = f"lt(min(min(X,W-1-X),min(Y,H-1-Y)),{thick*most}/{_curve(keys,'size',f'N*1000/{fps}')})"
+            ink = [int(v['frame']['color'][n:n+2],16) for n in (1,3,5)]
+            chain += 'format=rgba,geq='+':'.join(f"{c}='if({edge},{n},{f}(X,Y))'" for c,n,f in
+                                                zip('rgba',(*ink,255),('r','g','b','alpha')))+',format=yuva420p,'
     if mask!='1' or len({k['opacity'] for k in keys})>1:
         chain += (f"split[rgba{i}][mask{i}];[mask{i}]alphaextract,"
                   f"geq=lum='lum(X,Y)*{opacity}/100*{mask}'[alpha{i}];[rgba{i}][alpha{i}]alphamerge,")
@@ -227,6 +269,7 @@ def video_stack(inputs, plan, layers, project, fps, probe):
     used={}
     for layer in layers:
         if 'mask' in layer: _mask_factor(layer)
+        _picture_look(layer, plan)
     for v in inserts:
         _keys(v)
         for key in ('shot','lane','sourceMs','at','duration','x','y','size','opacity'):
@@ -268,7 +311,8 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             text=v.get('label')
             if not isinstance(text,str) or not text.strip() or len(text)>100: raise ValueError('Invalid text')
             from .social_frame import draw_styled,style_options,styled_font,inline_runs,draw_runs,text_width
-            style=style_options(v.get('typography'))
+            # The layer's own size is the text size.
+            style=style_options({k:s for k,s in v['typography'].items() if k!='size'} if isinstance(v.get('typography'),dict) else v.get('typography'))
             if v.get('keyframes'):
                 v=dict(v,x=50,y=50,size=max(k['size'] for k in v['keyframes']))
             font=styled_font(_font,round(plan.width*v['size']/1000),style)
@@ -319,12 +363,13 @@ def video_stack(inputs, plan, layers, project, fps, probe):
             previous_video=i+1
             continue
         rate = _rate(v)
-        native = layer_filter(int('z' in v and v['kind'] != 'title'), i, idx, previous_video,
+        cut,thick = _picture_look(v, plan)
+        native = None if cut or thick else layer_filter(int('z' in v and v['kind'] != 'title'), i, idx, previous_video,
                               start, fps, stop=end, width=w, height=h, x=v['x'], y=v['y'],
                               level=v['opacity'], rate=rate)
         previous_video=i+1
-        graph+=native or (f";[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:"
-                f"force_divisible_by=2,setsar=1,format=yuva420p,colorchannelmixer=aa={v['opacity']/100},"
+        graph+=native or (f";[{idx}:v:0]settb=AVTB,setpts=(PTS-STARTPTS)/{_rate(v)},fps={fps},{cut}scale={w}:{h}:force_original_aspect_ratio=decrease:"
+                f"force_divisible_by=2,setsar=1,format=yuva420p,{_frame_box(v,thick) if thick else ''}colorchannelmixer=aa={v['opacity']/100},"
                 f"setpts=PTS+{start}/{fps}/TB[ins{i}];{label}[ins{i}]overlay="
                 f"x={ox}:y={oy}:repeatlast=1:"
                 f"enable='gte(n,{start})*lt(n,{end})'[stack{i}]")

@@ -43,7 +43,7 @@ import {simulatePlan} from './workflow-plan.mjs';
 import {editWorkflow,impactedCuts,reviewCuts} from './edit-workflow.mjs';
 import {readOrigin,originIssue} from './render-origin.mjs';
 import {ACTION_FIELDS,LINK_REASONS,OPTIONAL_FIELDS,clipDifferences,compareIntent,editDigest,emptyReview,intentDigest,intentOf,newId,observationIssue,openRows,put,renderExpectations,renderIdentity,renderScenes,renderVerdict,revealIntent,reviewTools,variantState} from './edit-review.mjs';
-import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, timelineIssues} from './timeline.mjs';
+import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, TEXT_MIN, timelineIssues} from './timeline.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 import {applyCaptionPass,HEARD} from './caption-pass.mjs';
 import {captionFacts,CHECK_REASONS,flaggedCues,shortCues} from './caption-state.mjs';
@@ -103,12 +103,23 @@ const CLIP = {type: 'object', additionalProperties: true, description: 'One main
     heard: {type: 'object', additionalProperties: true, properties: {from: sourceMs, to: sourceMs}, description: 'Kept by caption_pass: which footage was listened to (source ms). Send it back unchanged.'},
     quiet: {type: 'array', maxItems: 200, description: 'Stretches meant to have no caption, source ms.', items: {type: 'object', properties: {from: sourceMs, to: sourceMs, note: {type: 'string', maxLength: 200}}, required: ['from', 'to'], additionalProperties: false}}},
   required: ['durationMs']};
+const LAYER_INK = {type: 'string', pattern: '#[0-9a-fA-F]{6}'};
+const span = (minimum, maximum) => ({type: 'integer', minimum, maximum});
+const CROP = {type: 'object', description: 'Part of the source picture to show, in percent of it (x+w and y+h at most 100). Video and picture layers. The layer box, mask and frame then apply to this part.',
+  properties: {x: percent, y: percent, w: span(5, 100), h: span(5, 100)}, required: ['x', 'y', 'w', 'h'], additionalProperties: false};
+const FRAME = {type: 'object', description: 'Border drawn inside the picture edge of a video or picture layer; width per 1000 of the frame width.',
+  properties: {width: span(1, 12), color: LAYER_INK}, required: ['width', 'color'], additionalProperties: false};
+const LAYER_TYPE = {type: 'object', additionalProperties: true, description: 'Look of a text layer. plate puts a dark plate behind the words. Its size is the layer size.',
+  properties: {face: {type: 'string', enum: ['bold', 'regular', 'serif', 'gowunbatang', 'gowundodum', 'dohyeon', 'blackhansans', 'jua', 'gaegu']}, ink: LAYER_INK, edge: LAYER_INK, accent: LAYER_INK,
+    keyword: {type: 'string', maxLength: 60}, plate: {type: 'boolean'}, outline: span(0, 10), leading: span(100, 180), shadow: {type: 'boolean'}, shadowColor: LAYER_INK, shadowOpacity: percent,
+    shadowX: span(-50, 50), shadowY: span(-50, 50), shadowBlur: span(0, 60)}};
 const LAYER = {type: 'object', additionalProperties: true, description: 'An audio, visual or text layer on output time. For text use label instead of a media source.',
   properties: {lane: {type: 'integer', minimum: 2, description: 'Track id.'}, ...SOURCE, at: {...ms, description: 'Output time where the layer starts, ms.'},
     duration: {type: 'integer', minimum: 1, maximum: 86_400_000}, sourceMs: {...ms, description: 'Offset into the source, ms.'},
     sourceAudio: {type:'boolean',description:'Include the audio stream of this video layer. Defaults on for new video inserts.'},
     gain: {...percent, description: 'Audio level in percent.'}, rate: {type: 'number'}, label: {type: 'string', maxLength: 80},
-    x: percent, y: percent, size: {type: 'integer', minimum: 10, maximum: 100}, opacity: percent, keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK},
+    x: percent, y: percent, size: {type: 'integer', minimum: 10, maximum: 100, description: 'Percent of the frame for a picture or video; for text the letter size per 1000 of the frame width, at least ' + TEXT_MIN + '.'}, opacity: percent,
+    keyframes: {type: 'array', items: KEY, maxItems: 32}, mask: MASK, crop: CROP, frame: FRAME, typography: LAYER_TYPE},
   required: ['lane', 'at', 'duration']};
 const TRACK = {type: 'object', additionalProperties: true, properties: {id: {type: 'integer', minimum: 1}, name: {type: 'string', minLength: 1, maxLength: 60},
   type: {type: 'string', enum: ['visual', 'audio', 'text']}, role: {type: 'string', enum: ['overlay', 'main', 'captions', 'source', 'effects']},
@@ -299,13 +310,13 @@ const DEFINITIONS = [
       'title (text, max 70 chars, 2 lines); caption (clip_id, cue_index from 0, text); focus (clip_id, focus_x 0..1); ' +
       'subtitles (clip_id, subtitles: scene-relative SRT or WebVTT text that replaces the scene\'s unlocked captions); speed (clip_id, rate 0.25..2, captions follow); ' +
       'layer_speed (layer_index, rate 0.25..2 for an audio or video overlay); mask (layer_index, mask object or null to remove); ' +
-      'keyframes (layer_index, keys: upsert up to 32 motion keys at overlay-relative ms; x, y, opacity 0..100, size 10..100, text layers 30..100). ' +
+      'keyframes (layer_index, keys: upsert up to 32 motion keys at overlay-relative ms; x, y, opacity 0..100, size 10..100, text layers ' + TEXT_MIN + '..100). ' +
       'clip_add (clip object with mediaId or contentId, startMs, durationMs and optional rate, pan, zoom, grade, muted, gain, cues; index to insert at, default the end); ' +
       'clip_remove (clip_id); clip_move (clip_id, index); clip_split (clip_id, at_ms clip-relative); clip_trim (clip_id, start_ms new source in point and/or duration_ms; captions follow); ' +
       'zoom (clip_id or clip_ids, zoom 1..' + MAX_ZOOM + ', 1 resets); grade (clip_id or clip_ids, grade ' + GRADES.join('/') + ' or none); ' +
       'clip_audio (clip_id or clip_ids, muted and/or gain 0..' + MAX_GAIN + '%); fade (fade_out_ms 100..' + MAX_FADE_MS + ' to fade the end to black, 0 removes; fade_audio also fades sound); ' +
       'markers keep their place in the footage when clip lengths change; marker_add (at_ms, label, color 0..3, optional marker_id); marker_remove (marker_id); track_add (track_type audio, visual or text, optional name; returns track_id); ' +
-      'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain); layer_remove (layer_index). ' +
+      'track_remove (track_id, removes its layers); layer_add (layer object: lane = track id, mediaId or contentId, at, duration, sourceMs, gain, x, y, size, opacity, and crop, frame, mask, keyframes, or label with typography on a text track); layer_remove (layer_index). ' +
       'For many changes at once, build the whole timeline and use timeline_import. ' +
       'layer_index is the overlay index from timeline_read detail=full. A stale revision returns conflict with the current revision. confirmed is accepted and ignored.',
     inputSchema: schema({...projectArg, ...cutArg, revision: {type: 'integer', minimum: 1},

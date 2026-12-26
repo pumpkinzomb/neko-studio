@@ -20,6 +20,15 @@ it('accepts every editor job, for every template and story layout',()=>{
    expect(renderLookProblem(job)).toBeNull();
   }
 });
+it('passes crop and frame on to the renderer, and names a broken one',()=>{
+ const look={crop:{x:10,y:0,w:50,h:80},frame:{width:3,color:'#ffffff'}};
+ const job=wire(makeJob('p1',{...base,overlays:[...base.overlays!,{lane:3,path:'uploads/s.png',at:0,duration:900,sourceMs:0,opacity:100,size:40,x:50,y:50,...look}]},'shorts'));
+ const layer=job.look.layers.find((v:{kind:string})=>v.kind==='picture');
+ expect(layer).toMatchObject(look);
+ expect(renderLookProblem(job)).toBeNull();
+ layer.crop.w=95;
+ expect(renderLookProblem(job)).toBe('look.layers.crop');
+});
 it('names the field the PC renderer could not read',()=>{
  const job=wire(makeJob('p1',base,'shorts'));
  delete job.look.safe;

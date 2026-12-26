@@ -64,7 +64,7 @@ def build(project: str):
     def timeline_keyframes(revision: StrictInt, layer_index: StrictInt, keys: list[LayerKey],
                            confirmed: StrictBool = False) -> dict[str, Any]:
         """Upsert motion keys on a shared visual/text layer from timeline_read. Times are clip-relative
-        milliseconds; x/y and opacity are 0..100, size 10..100 (text 30..100). Max 32 keys.
+        milliseconds; x/y and opacity are 0..100, size 10..100 (text 18..100). Max 32 keys.
         Optional curve is two cubic control heights 0..100 at 1/3 and 2/3 time. Optional ease applies from this key to the next. Read again after conflicts. Never initiates rendering or model calls."""
         return invoke({"action": "edit", "revision": revision,
                        "op": {"type": "keyframes", "index": layer_index,

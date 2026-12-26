@@ -23,8 +23,8 @@ export function typeStyle(s?:Typography):CSSProperties{
   ...(s.size?{fontSize:'calc(var(--frame-width)*'+s.size/1000+')'}:{})
  };
 }
-export function TypePanel({caption=false,value,put,ko,disabled=false,size,resize}:{
- caption?:boolean;value?:Typography;put:(s?:Typography)=>void;ko:boolean;disabled?:boolean;size:number;resize:(n:number)=>void;
+export function TypePanel({caption=false,min=30,value,put,ko,disabled=false,size,resize}:{
+ caption?:boolean;min?:number;value?:Typography;put:(s?:Typography)=>void;ko:boolean;disabled?:boolean;size:number;resize:(n:number)=>void;
 }){
  const s=value??{},t=(k:string,e:string)=>ko?k:e;
  const set=(patch:Typography)=>put({...s,...patch});
@@ -44,7 +44,7 @@ export function TypePanel({caption=false,value,put,ko,disabled=false,size,resize
  <option value="bold">{t('고딕 · 굵게','Gothic · Bold')}</option><option value="regular">{t('고딕 · 보통','Gothic · Regular')}</option><option value="serif">{t('명조','Serif')}</option>
  <optgroup label="Google Fonts · OFL">{Object.entries(studioFaces).map(([id,names])=><option key={id} value={id}>{names[ko?0:1]}</option>)}</optgroup></select>
  {s.face&&Object.hasOwn(studioFaces,s.face)&&<output style={{gridColumn:'1 / -1',fontFamily:family(s.face),fontSize:'21px',lineHeight:1.5,padding:'6px 0'}}>{t('다시, 한 번 더','One more time · 다시')}</output>}
- <label>{t('크기','Size')} {size}<input type="range" min={30} max={100} value={size} onChange={e=>resize(+e.target.value)}/></label>
+ <label>{t('크기','Size')} {size}<input type="range" min={min} max={100} value={size} onChange={e=>resize(+e.target.value)}/></label>
  <label>{t('글자색','Color')}<input type="color" value={s.ink??'#ffffff'} onChange={e=>set({ink:e.target.value})}/></label>
  <label>{t('외곽선','Outline')} {s.outline??0}<input type="range" min={0} max={10} value={s.outline??0} onChange={e=>set({outline:+e.target.value})}/></label>
  <label>{t('외곽선 색','Stroke')}<input type="color" value={s.edge??'#101017'} onChange={e=>set({edge:e.target.value,outline:s.outline||3})}/></label>

@@ -33,4 +33,6 @@ export function arrangeTimeline(clips:Draft['clips']):{starts:number[];total:num
 export function formatCaptions(d:Draft,format:'srt'|'vtt',clipId?:string):{text:string;cues:number;needs_check:{number:number;atMs:number;reasons:string[]}[]};
 export function carryMarkers(before:Draft,after:Draft):Draft;
 export function correctedCue<T extends import('./src/captionDirection').Caption>(old:T,next:T):T;
+export function pictureLookIssue(v:object):string;
+export const TEXT_MIN:number;
 export const MIN_RATE:number, MAX_RATE:number;

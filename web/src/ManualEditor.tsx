@@ -286,6 +286,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  const [tab,switchTab]=useState('monitor');
  const [binSelection,selectSource]=useState<{project:string;path:string}>();
  const [playAll,run]=useState(false);
+ const [cropping,setCropping]=useState<number>();
  const clips=draft.clips,c=clips[index],safe=view==='none'?{top:.05,bottom:.05,left:.04,right:.04}:safeInsets(view);
  const assets=useMemo(()=>media.filter(f=>generatedAsset(f.path)||isReviewCut(f.path)||/^(local\/[^/]+|uploads\/[^/]+|production\/vimax\/scene_\d+\/shots\/\d+\/(first_frame|last_frame|video))\.(png|webp|jpe?g|mp4|webm|mov|m4v|gif|wav|mp3|m4a|aac|ogg|flac)$/i.test(f.path)),[media]);
  const outputs=useMemo(()=>media.filter(f=>f.kind==='video'&&f.path.startsWith('exports/')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),[media]);
@@ -1045,7 +1046,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  {c&&activeItems(layer,rows).map(({v,i,t:track})=>{
    const src=assets.find(a=>a.path===v.path)?.url;
    return absolute>=v.at&&absolute<v.at+v.duration?<InsertPreview key={':'+i+':'+v.path} item={v} src={src} time={absolute}
-     level={control.level} track={track} playing={playAll&&active} pause={pauseStage}
+     level={control.level} cropping={cropping===i&&!playAll&&!track.locked&&showClip&&clipTab==='overlays'} track={track} playing={playAll&&active} pause={pauseStage}
      put={next=>updateLayer({inserts:layer.inserts?.map((item,j)=>i===j?next:item)})}/>:null;
  })}
  {c?.fx?.map((f,i)=>f.kind==='image'&&time>=f.at&&time<Math.min(c.durationMs,f.at+f.duration)?<img key={i} crossOrigin="anonymous" className="mx-sticker" src={assets.find(a=>a.path===f.path)?.url} style={{top:({top:'26%',center:'47%',bottom:'61%'})[f.position||'center']}}/>:null)}
@@ -1257,7 +1258,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        if(next!==draft&&change(next))selectLayer(next.nextTrack!-1);
      }} view={layerView} ko={ko} busy={!!progress} selected={activeRow?.id} choose={selectLayer} dropMedia={dropLayer}
      commit={next=>{pauseStage();change(applyTrackView(draft,next))}}/>
-   <InsertControls detach={v=>{
+   <InsertControls cropping={cropping} setCropping={setCropping} detach={v=>{
      const next=detachInsertAudio(draft,v,ko);
      if(next!==draft){pauseStage();if(change(next))selectLayer(next.nextTrack!-1)}
    }} maps={audioMaps} effects={effects} jump={jump} pause={pauseStage} importSource={add} rows={activeRow?[activeRow]:[]} c={layer} update={updateLayer} time={absolute} {...{ko,assets}}/></>}

@@ -12,6 +12,17 @@ const fail=why=>{throw new Error(why||GENERIC)};
 export const MAX_CUES=4000;
 // Playback rates of clips and overlays; agent_runtime/cut_render.py MIN_RATE/MAX_RATE match.
 export const MIN_RATE=.25,MAX_RATE=2;
+// Smallest text layer, per 1000 of the frame width (about 35 px on a 1920 px wide frame). Captions and titles keep 30..100.
+export const TEXT_MIN=18;
+/** Why a layer's crop or frame cannot be kept, or ''. agent_runtime/edit_layers.py _picture_look matches. */
+export function pictureLookIssue(v){
+  const {crop,frame}=v;
+  if(crop!==undefined&&(!crop||typeof crop!=='object'||!['x','y','w','h'].every(k=>int(crop[k]))||crop.w<5||crop.h<5||crop.x+crop.w>100||crop.y+crop.h>100))
+    return 'crop: x, y, w, h in whole percent of the source picture, w and h at least 5, x+w and y+h at most 100';
+  if(frame!==undefined&&(!frame||typeof frame!=='object'||!int(frame.width)||frame.width<1||frame.width>12||!/^#[0-9a-f]{6}$/i.test(frame.color)))
+    return 'frame: width 1..12 (per 1000 of the frame width) and color #rrggbb';
+  return '';
+}
 const badRate=r=>!Number.isFinite(r)||r<MIN_RATE||r>MAX_RATE;
 /** Why a marker cannot be kept, or ''. seen: ids already used. */
 export function markerIssue(m,seen=new Set()){
@@ -62,6 +73,9 @@ export function checkTimeline(d){
        !['cx','cy'].every(k=>mask[k]===undefined||int(mask[k])&&mask[k]<=100)||
        (mask.rotation!==undefined&&(!Number.isInteger(mask.rotation)||Math.abs(mask.rotation)>180))||
        !int(mask.feather)||mask.feather>100||d.tracks?.some(t=>t.id===layer.lane&&t.type!=='visual')))fail('mask: shape circle/rect/diamond/ellipse, size 5..100, feather/cx/cy 0..100, rotation -180..180, on a visual track');
+    const look=pictureLookIssue(layer);
+    if(look)fail(look);
+    if((layer.crop||layer.frame)&&d.tracks?.some(t=>t.id===layer.lane&&t.type!=='visual'))fail('crop and frame belong to a picture or video on a visual track');
     const keys=layer.keyframes;
     if(keys===undefined)continue;
     if(!Array.isArray(keys)||keys.length>32)fail('keyframes must be a list of at most 32');
@@ -136,7 +150,7 @@ export function applyTimeline(d,op){
     const keys=new Map((v.keyframes??[]).map(k=>[k.ms,k]));
     const touched=new Set();
     for(const {ms,x,y,size,opacity,ease,curve:handles} of op.keys){
-      if(!int(ms)||ms>=v.duration||touched.has(ms)||row?.type==='text'&&size<30)fail('key at '+ms+' ms: must be inside the layer ('+v.duration+' ms), given once, and size 30 or more on text');
+      if(!int(ms)||ms>=v.duration||touched.has(ms)||row?.type==='text'&&size<TEXT_MIN)fail('key at '+ms+' ms: must be inside the layer ('+v.duration+' ms), given once, and size '+TEXT_MIN+' or more on text');
       touched.add(ms);
       const curve=ease??keys.get(ms)?.ease;
       const control=handles??(ease===undefined?keys.get(ms)?.curve:undefined);
@@ -443,9 +457,13 @@ const EDITS={
     const video=row.type==='visual'&&MOVIE.test(path);
     if(v.sourceAudio!==undefined&&(!video||typeof v.sourceAudio!=='boolean'))fail('sourceAudio is true or false on a video layer');
     const layer={...(video?{sourceAudio:v.sourceAudio??true}:{}),lane:v.lane,path,at:v.at,duration:v.duration,sourceMs:v.sourceMs??0,x:v.x??50,y:v.y??50,size:v.size??100,opacity:v.opacity??100,
-      ...(v.gain!==undefined?{gain:v.gain}:{}),...(v.rate!==undefined&&v.rate!==1?{rate:v.rate}:{}),...(v.label!==undefined?{label:v.label}:{})};
-    if(!int(layer.at)||!int(layer.duration)||!layer.duration||!int(layer.sourceMs)||![layer.x,layer.y,layer.size,layer.opacity].every(n=>int(n)&&n<=100)||layer.size<10||
-      layer.gain!==undefined&&(!int(layer.gain)||layer.gain>100)||layer.label!==undefined&&!text(layer.label,80))fail('layer: at, duration and sourceMs in whole ms, x/y/opacity/gain 0..100, size 10..100, label up to 80 characters');
+      ...(v.gain!==undefined?{gain:v.gain}:{}),...(v.rate!==undefined&&v.rate!==1?{rate:v.rate}:{}),...(v.label!==undefined?{label:v.label}:{}),
+      ...(v.mask!==undefined?{mask:{size:90,feather:8,...v.mask}}:{}),...Object.fromEntries(['typography','keyframes','crop','frame'].filter(k=>v[k]!==undefined).map(k=>[k,v[k]]))};
+    const min=row.type==='text'?TEXT_MIN:10;
+    if(layer.typography!==undefined&&(row.type!=='text'||!layer.typography||typeof layer.typography!=='object'))fail('typography is an object on a text layer');
+    if(layer.keyframes!==undefined&&(row.type==='audio'||!Array.isArray(layer.keyframes)||layer.keyframes.some(k=>!int(k?.ms)||k.ms>=layer.duration||k.size<min)))fail('keyframes: on a picture, video or text layer, ms inside the layer, size '+min+' or more');
+    if(!int(layer.at)||!int(layer.duration)||!layer.duration||!int(layer.sourceMs)||![layer.x,layer.y,layer.size,layer.opacity].every(n=>int(n)&&n<=100)||layer.size<min||
+      layer.gain!==undefined&&(!int(layer.gain)||layer.gain>100)||layer.label!==undefined&&!text(layer.label,80))fail('layer: at, duration and sourceMs in whole ms, x/y/opacity/gain 0..100, size '+min+'..100, label up to 80 characters');
     const hit=(d.overlays??[]).findIndex(x=>x.lane===layer.lane&&x.at<layer.at+layer.duration&&x.at+x.duration>layer.at);
     if(hit>=0)fail('layer overlaps layer_index '+hit+' on track '+layer.lane);
     return {...d,tracks:d.tracks??rows(d),overlays:[...(d.overlays??[]),layer]};

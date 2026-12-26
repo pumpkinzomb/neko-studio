@@ -145,6 +145,10 @@
 .split-review button:disabled{opacity:.45}
 .manual .motion-graph svg,.manual .mask-pad{display:block;width:100%;background:var(--canvas);border-radius:6px;touch-action:none;user-select:none}
 .manual .motion-graph circle{fill:var(--blue);cursor:ns-resize}
+.manual .crop-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.manual.nle .nle-inspector .insert-controls label.frame-row{display:flex;flex-direction:row;align-items:center;gap:8px}
+.manual .insert-controls .frame-row input[type=checkbox]{width:auto}
+.manual.nle .insert-controls .frame-row input[type=color]{width:48px;height:24px;padding:1px;margin-left:auto}
 .manual .mask-pad{position:relative;aspect-ratio:1;max-width:135px;overflow:hidden;cursor:crosshair;margin:6px auto;border:1px solid var(--line)}
 .manual .mask-pad span{position:absolute;border:1px solid var(--blue);background:color-mix(in srgb,var(--blue) 14%,transparent);pointer-events:none}
 /* Render on my PC: the lead export is filled, the other one is outlined. */

@@ -1,4 +1,4 @@
-import {it,expect} from 'vitest';
+import {describe,it,expect} from 'vitest';
 import {splitClip,makeJob,type Clip,type Draft} from './manualModel';
 const clip:Clip={name:'letter',id:'a',path:'uploads/a.mp4',startMs:53550,durationMs:15000,fit:true,focusX:.5,cues:[{startMs:2000,endMs:5000,text:'test'}]};
 const draft:Draft={version:1,heading:'제목',clips:[clip]};
@@ -39,7 +39,7 @@ it('keeps source time through splits and follows reordered scenes, omitting hidd
 });
 
 // ---- clip look and the shared structure edits (timeline.mjs), same for the editor and MCP
-import {applyTimeline,checkTimeline,timelineIssues,MAX_CLIPS} from '../timeline.mjs';
+import {applyTimeline,checkTimeline,timelineIssues,MAX_CLIPS,TEXT_MIN} from '../timeline.mjs';
 import {mediaLook,fadeCover} from './clipLook';
 const device=(n:number)=>'local/'+String(n%10).repeat(64)+'.mp4';
 const short=(i:number):Clip=>({id:'s'+i,name:String(i),path:device(i),startMs:i*100,durationMs:500,fit:false,focusX:.5,cues:[]});
@@ -116,4 +116,41 @@ it('adds independent text layers without media or default visual tracks',()=>{
  const layer={lane:4,path:'',label:'한 번 더',at:0,duration:1200};
  expect(applyTimeline(d,{type:'layerAdd',layer}).overlays?.[0].label).toBe(layer.label);
  expect(()=>applyTimeline(d,{type:'layerAdd',layer:{...layer,label:' '}})).toThrow();
+});
+
+describe('layer look fields',()=>{
+ const path='local/'+'a'.repeat(64)+'.mp4';
+ const base=applyTimeline(applyTimeline({version:1,heading:'',clips:[]},{type:'trackAdd',kind:'visual'}),{type:'trackAdd',kind:'text'});
+ const inset={lane:4,path,at:0,duration:2000,size:40,x:90,y:10};
+ const label={lane:5,path:'',label:'다시 보기',at:0,duration:2000,size:20,x:50,y:80};
+ const add=(layer:object)=>applyTimeline(base,{type:'layerAdd',layer:layer as typeof inset}).overlays![0];
+ it('keeps every look field a new layer is given',()=>{
+  const look={crop:{x:25,y:0,w:50,h:80},frame:{width:4,color:'#ffdb70'},mask:{shape:'rect' as const,size:80,feather:0,cx:40},
+   keyframes:[{ms:0,x:90,y:10,size:40,opacity:100},{ms:1999,x:10,y:10,size:30,opacity:100,ease:'smooth' as const}]};
+  expect(add({...inset,...look})).toMatchObject(look);
+  expect(add({...inset,mask:{shape:'circle'}}).mask).toEqual({shape:'circle',size:90,feather:8});
+  expect(add({...label,typography:{plate:true,ink:'#ffffff'}})).toMatchObject({size:20,typography:{plate:true,ink:'#ffffff'}});
+  expect(Object.keys(add(inset))).not.toEqual(expect.arrayContaining(['crop']));
+ });
+ it.each([{x:60,y:0,w:50,h:50},{x:0,y:0,w:4,h:50},{x:0,y:0,w:50},{x:-1,y:0,w:50,h:50},{x:.5,y:0,w:50,h:50},null])('refuses crop %j',crop=>{
+  expect(()=>add({...inset,crop})).toThrow(/^crop:/);
+ });
+ it.each([{width:0,color:'#ffffff'},{width:13,color:'#ffffff'},{width:4,color:'white'},{width:4},null])('refuses frame %j',frame=>{
+  expect(()=>add({...inset,frame})).toThrow(/^frame:/);
+ });
+ it('keeps look fields on the tracks that draw them',()=>{
+  expect(()=>add({...label,frame:{width:4,color:'#ffffff'}})).toThrow(/visual track/);
+  expect(()=>add({...inset,typography:{plate:true}})).toThrow(/text layer/);
+  expect(()=>add({...inset,keyframes:[{ms:2000,x:0,y:0,size:40,opacity:100}]})).toThrow(/inside the layer/);
+ });
+ it('has one smallest text size, for layers and their keys',()=>{
+  const key={ms:0,x:50,y:50,opacity:100};
+  expect(TEXT_MIN).toBe(18);
+  expect(add({...label,size:TEXT_MIN}).size).toBe(TEXT_MIN);
+  expect(()=>add({...label,size:TEXT_MIN-1})).toThrow('size 18..100');
+  expect(()=>add({...label,keyframes:[{...key,size:TEXT_MIN-1}]})).toThrow('size 18');
+  const saved=applyTimeline(base,{type:'layerAdd',layer:label});
+  expect(applyTimeline(saved,{type:'keyframes',index:0,keys:[{...key,size:TEXT_MIN}]}).overlays![0].keyframes).toHaveLength(1);
+  expect(()=>applyTimeline(saved,{type:'keyframes',index:0,keys:[{...key,size:TEXT_MIN-1}]})).toThrow('size 18');
+ });
 });

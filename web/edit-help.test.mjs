@@ -533,3 +533,23 @@ it('measures what an edit changed and in which direction, without a word of it',
   expect(Math.min(...took)).toBeLessThan(500);
  }
 });
+
+// ---------------------------------------------------------------- layers
+
+it('keeps what a layer looks like when it is added, and reads it back',async()=>{
+ const {call}=await studio();
+ let revision=(await call('timeline_import',{revision:0,timeline:cut(clip('a',0))})).revision;
+ const edit=async(args,status='saved')=>{const r=await call('timeline_edit',{revision,...args});expect(r.status,JSON.stringify(r)).toBe(status);if(r.revision)revision=r.revision;return r};
+ const visual=(await edit({operation:'track_add',track_type:'visual'})).track_id,words=(await edit({operation:'track_add',track_type:'text'})).track_id;
+ const inset={lane:visual,contentId:A,at:0,duration:1000,size:40},label={lane:words,label:'다시 보기',at:0,duration:1000,size:20,typography:{plate:true}};
+ const look={crop:{x:25,y:0,w:50,h:100},frame:{width:4,color:'#ffdb70'},mask:{shape:'rect',size:100,feather:0},keyframes:[{ms:0,x:90,y:10,size:40,opacity:100}]};
+ await edit({operation:'layer_add',layer:{...inset,...look}});
+ await edit({operation:'layer_add',layer:label});
+ await edit({operation:'layer_add',layer:{...label,at:2000,size:17}},'invalid');
+ await edit({operation:'layer_add',layer:{...inset,at:2000,crop:{x:60,y:0,w:50,h:100}}},'invalid');
+ const read=await call('timeline_read',{detail:'full'});
+ expect(read.overlays).toMatchObject([look,{label:'다시 보기',size:20,typography:{plate:true}}]);
+ // The full read can be sent back as it is.
+ const {heading,clips,tracks,overlays}=read;
+ expect(await call('timeline_import',{revision,timeline:{heading,clips,tracks,overlays},dry_run:true})).toMatchObject({status:'valid'});
+});

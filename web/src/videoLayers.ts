@@ -2,11 +2,17 @@ import {rebaseKeys,type MotionKey} from './keyframes';
 import type {Typography} from './Typography';
 import type {Clip} from './manualModel';
 
+/** Percent of the source picture. */
+export type Crop={x:number;y:number;w:number;h:number};
+/** Width per 1000 of the video's width, drawn inside the picture edge. */
+export type Frame={width:number;color:string};
+
 // Positions are fractions of the free space, not of the source resolution.
 export type Insert = {
   sourceAudio?:boolean; // absent on legacy silent video overlays
   rate?:number;
   mask?:import('./layerMask').LayerMask; keyframes?:MotionKey[]; typography?:Typography;
+  crop?:Crop; frame?:Frame;
   lane: number; label?:string; gain?:number; path: string; at: number; duration: number; sourceMs: number;
   x: number; y: number; size: number; opacity: number; hidden?: boolean;
 };

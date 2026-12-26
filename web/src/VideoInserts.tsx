@@ -5,18 +5,20 @@ import {type EffectProps,EffectButtons,capture,pasteInsert} from './EffectClipbo
 import {MotionTools,MaskPad} from './MotionTools';
 import {maskStyle,type LayerMask} from './layerMask';
 import type {Ease} from './keyframes';
+import {LayerPicture,PictureFields,cropStyle} from './LayerCrop';
+import {TEXT_MIN} from '../timeline.mjs';
 import {poseAt,setPose,removeKey,maxKeys} from './keyframes';
 import {RangeInput} from './TextSelection';
 import {typeStyle,TypePanel} from './Typography';
 import type {ImportSource} from './sourceLength';
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,type CSSProperties} from 'react';
 import type {Clip} from './manualModel';
 import type {Artifact} from './types';
 import type {Insert} from './videoLayers';
 import {StageItem} from './StageTools';
 import {canPlace,isSound,isStill,type Track} from './tracks';
 
-function TimedMedia({src,at,playing,audio,linked=false,gain,mask,level,rate=1}:{linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
+function TimedMedia({src,at,playing,audio,linked=false,gain,mask,look,measure,level,rate=1}:{look?:CSSProperties;measure?:(ratio:number)=>void;linked?:boolean;level:number;rate?:number;mask?:LayerMask;src:string;at:number;playing:boolean;audio:boolean;gain:number}){
  const ref=useRef<HTMLVideoElement>(null);
  useEffect(()=>{
    const v=ref.current;if(!v)return;
@@ -27,25 +29,29 @@ function TimedMedia({src,at,playing,audio,linked=false,gain,mask,level,rate=1}:{
    else if(v.paused&&!v.ended)void v.play().catch(()=>{});
  },[at,playing,src,gain,audio,linked,rate,level]);
  return <video crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} className="insert-preview" ref={ref} src={src} muted={!audio&&!linked} playsInline
-   onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)v.style.setProperty('--media-ratio',String(v.videoWidth/v.videoHeight))}}
-   style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...maskStyle(mask)}}/>;
+   onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight){const ratio=v.videoWidth/v.videoHeight;v.style.setProperty('--media-ratio',String(ratio));measure?.(ratio)}}}
+   style={{display:audio?'none':'block',objectFit:'contain',pointerEvents:'none',...(look??maskStyle(mask))}}/>;
 }
-export function InsertPreview({item:base,src,time,playing,track,pause,put,level=.5}:{level?:number;
+export function InsertPreview({item:base,src,time,playing,track,pause,put,level=.5,cropping=false}:{level?:number;cropping?:boolean;
  item:Insert;src?:string;time:number;playing:boolean;track:Track;pause:()=>void;put:(item:Insert)=>void;
 }){
  const ms=Math.round(time-base.at);
  const v={...base,...poseAt(base,ms)};
- const media=src&&<TimedMedia level={level} mask={v.mask} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
+ const [ratio,measure]=useState<number>();
+ const picture=track.type==='visual'&&(cropping||!!v.crop||!!v.frame);
+ const look=picture?cropStyle(cropping?undefined:v.crop):undefined;
+ const media=src&&<TimedMedia level={level} mask={v.mask} look={look} measure={measure} src={src} rate={v.rate} at={((time-v.at)*(v.rate??1)+v.sourceMs)/1000} playing={playing} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
  const point=text?{x:v.x/100,y:v.y/100}:{x:(v.size/2+free*v.x/100)/100,y:(v.size/2+free*v.y/100)/100};
  const pos=(n:number)=>free?Math.max(0,Math.min(100,Math.round((n*100-v.size/2)*100/free))):50;
+ const shown=isStill(v.path)?<img crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight){const ratio=img.naturalWidth/img.naturalHeight;img.style.setProperty('--media-ratio',String(ratio));measure(ratio)}}} style={{objectFit:'contain',pointerEvents:'none',...(look??maskStyle(v.mask))}} alt=""/>:media;
  return <StageItem typography={v.typography} label={track.name} point={point} pause={pause} locked={track.locked||((base.keyframes?.length??0)>=maxKeys&&!base.keyframes?.some(k=>k.ms===ms))}
-   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask?'size':undefined})}}
+   style={{zIndex:1,opacity:v.opacity/100,...(text?{color:'white',...typeStyle(v.typography),fontSize:'calc(var(--frame-width)*'+v.size/1000+')'}:{width:v.size+'%',height:v.size+'%',containerType:v.mask||picture?'size':undefined})}}
    save={p=>put(setPose(base,ms,{size:text?p.size??v.size:v.size,x:text?Math.round(p.x*100):pos(p.x),y:text?Math.round(p.y*100):pos(p.y)}))}
-   text={v.label} limit={100} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
-   {text?v.label:isStill(v.path)?<img crossOrigin={src?.startsWith("http://127.0.0.1:")?"anonymous":undefined} draggable={false} src={src} onLoad={e=>{const img=e.currentTarget;if(img.naturalHeight)img.style.setProperty('--media-ratio',String(img.naturalWidth/img.naturalHeight))}} style={{objectFit:'contain',pointerEvents:'none',...maskStyle(v.mask)}} alt=""/>:media}
+   text={v.label} limit={100} min={TEXT_MIN} edit={text?(label,typography=v.typography)=>put({...base,label,typography}):undefined}>
+   {text?v.label:picture?<LayerPicture crop={v.crop} frame={v.frame} mask={v.mask} ratio={ratio} edit={cropping?crop=>put({...base,crop:crop.w===100&&crop.h===100?undefined:crop}):undefined}>{shown}</LayerPicture>:shown}
  </StageItem>
 }
 
@@ -75,7 +81,8 @@ function AudioStrip({map,item,now,jump,ko,locked,adjust}:{map:MusicMap;item:Inse
  </>
 }
 
-export function InsertControls({detach,maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
+export function InsertControls({cropping,setCropping,detach,maps,effects,jump,pause,importSource,c,assets,time,ko,update,rows}:EffectProps & {
+ cropping?:number;setCropping:(index?:number)=>void;
  detach?:(v:Insert)=>void;maps:Record<string,MusicMap|null>;jump:(ms:number)=>void;pause:()=>void;importSource:ImportSource;rows:Track[];c:Clip;assets:Artifact[];time:number;ko:boolean;update:(patch:Partial<Clip>)=>void;
 }){
  const items=c.inserts??[];
@@ -143,6 +150,7 @@ export function InsertControls({detach,maps,effects,jump,pause,importSource,c,as
         {segment<0&&<small>{t('앞쪽 키를 선택하세요.','Select the earlier key.')}</small>}
        </label>}
        {!audio&&keys.length>0&&<MotionTools {...{v,segment,ko,locked:row.locked,pause,jump,put,text}}/>}
+       {!text&&!audio&&<PictureFields {...{v,ko,pause,put}} locked={row.locked} cropping={cropping===items.indexOf(v)} setCropping={on=>{setCropping(on?items.indexOf(v):undefined);if(on&&!active)jump(v.at)}}/>}
        {!text&&!audio&&<label>{t('마스크','Mask')}
         <select disabled={row.locked} value={v.mask?.shape??'off'} onChange={e=>{
           pause();const shape=e.target.value;put({mask:shape==='circle'||shape==='rect'||shape==='ellipse'||shape==='diamond'?{size:90,feather:8,...v.mask,shape}:undefined});
@@ -160,16 +168,16 @@ export function InsertControls({detach,maps,effects,jump,pause,importSource,c,as
          {[.25,.5,.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
         </select></label>}
        {text?<RangeInput disabled={row.locked} limit={100} label={row.name} value={v.label??''} style={v.typography} put={(label,typography)=>put({label,typography})}/>:null}
-       {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}
+       {text&&<TypePanel ko={ko} disabled={frozen} value={v.typography} put={typography=>put({typography})} min={TEXT_MIN} size={Math.round(pose.size)} resize={size=>put(setPose(v,ms,{size}))}/>}
        <div className="insert-actions"><button disabled={row.locked} onClick={()=>put({hidden:!v.hidden})}>{audio?(v.hidden?t('음소거 해제','Unmute clip'):t('음소거','Mute clip')):v.hidden?t('표시','Show'):t('숨기기','Hide')}</button>
-       <button disabled={row.locked} onClick={()=>update({inserts:items.filter(x=>x!==v)})}>{t('제거','Remove')}</button></div>
+       <button disabled={row.locked} onClick={()=>{setCropping(undefined);update({inserts:items.filter(x=>x!==v)})}}>{t('제거','Remove')}</button></div>
        {(['at','sourceMs','duration'] as const).map((k,j)=>k==='sourceMs'&&(text||isStill(v.path))?null:
         <label key={k}>{(ko?['타임라인 시작 (초)','원본 시작 (초)','길이 (초)']:['Timeline start (s)','Source in (s)','Length (s)'])[j]}
         <input disabled={row.locked} type="number" step=".001" min={0} value={v[k]/1000}
          onChange={e=>put({[k]:Math.min(86400000,Math.max(0,Math.round(+e.target.value*1000)))})}/></label>)}
        {(['size','x','y','opacity','gain'] as const).map((k,j)=>audio||k==='gain'?null:
         <label key={k}>{(ko?['크기','가로','세로','불투명도','음량']:['Size','X','Y','Opacity','Volume'])[j]} {Math.round(pose[k]??100)}%
-        <input disabled={frozen} onPointerDown={pause} type="range" min={k==='size'?(text?30:10):0} max={100} value={Math.round(pose[k]??100)} onChange={e=>put(setPose(v,ms,{[k]:+e.target.value}))}/></label>)}
+        <input disabled={frozen} onPointerDown={pause} type="range" min={k==='size'?(text?TEXT_MIN:10):0} max={100} value={Math.round(pose[k]??100)} onChange={e=>put(setPose(v,ms,{[k]:+e.target.value}))}/></label>)}
        </div>
       </details>
     })}

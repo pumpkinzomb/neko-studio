@@ -6,9 +6,9 @@ import './stageTools.css';
 
 export type Point={x:number;y:number;size?:number};
 const bound=(x:number,r:number)=>Math.max(r,Math.min(1-r,x));
-export function StageItem({typography,point,save,style,children,text,edit,label,locked,pause,limit=500}:{
+export function StageItem({typography,point,save,style,children,text,edit,label,locked,pause,limit=500,min=30}:{
  typography?:import('./Typography').Typography;point?:Point;save:(p:Point)=>void;style:CSSProperties;children?:ReactNode;text?:string;
- edit?:(s:string,style?:import('./Typography').Typography)=>void;label:string;locked?:boolean;pause:()=>void;limit?:number;
+ edit?:(s:string,style?:import('./Typography').Typography)=>void;label:string;locked?:boolean;pause:()=>void;limit?:number;min?:number;
 }){
  const grid=useContext(GridContext);
  const [pos,preview]=useState<Point>();
@@ -100,7 +100,7 @@ export function StageItem({typography,point,save,style,children,text,edit,label,
  onPointerMove={e=>{
    const g=resize.current;if(!g||e.pointerId!==g.id)return;
    const f=e.currentTarget.parentElement!.parentElement!.getBoundingClientRect();
-   const size=Math.max(30,Math.min(100,Math.round(g.start*Math.hypot(e.clientX-g.px,e.clientY-g.py)/g.radius)));
+   const size=Math.max(min,Math.min(100,Math.round(g.start*Math.hypot(e.clientX-g.px,e.clientY-g.py)/g.radius)));
    sizing.current={x:bound((g.px-g.w)/f.width,0),y:bound((g.py-g.h)/f.height,0),size};preview(sizing.current);
  }}
  onPointerUp={e=>{e.stopPropagation();endSize(true)}} onPointerCancel={()=>endSize(false)} />}
