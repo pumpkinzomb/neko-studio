@@ -38,6 +38,29 @@ it('keeps an answer on the sheet',async()=>{
  const out=await s.mark(1,{ask:'q1',text:'예'});
  expect(out.data.design.answers).toEqual([{ask:'q1',text:'예',by:'creator',at:expect.any(String)}]);expect(out.data.message).toBeUndefined();expect(s.chat()).toEqual([]);
 });
+it('shows an answer heard by an agent on the next read of the card, and an answer from the card to the agent once',async()=>{
+ const s=await setup();await s.call('design_save',{revision:0,design:{...design,asks:[...design.asks,{id:'q2',q:'욕설은?'}]}});
+ await s.call('design_save',{revision:1,patch:{top:{answers:[{ask:'q2',text:'삐 처리'}]}}});
+ expect((await s.ask('GET')).data.design.answers).toEqual([{ask:'q2',text:'삐 처리',by:'told',at:expect.any(String)}]);
+ await s.mark(2,{ask:'q1',text:'예'});
+ expect((await s.call('design_read')).answered).toEqual(['q1 얼굴을 가릴까요? = 예']);
+ expect(await s.call('design_read')).not.toHaveProperty('answered');
+});
+it('the chat of Studio asks what is open on the sheet, and an answer typed there is kept on it',async()=>{
+ const s=await setup(),direct=(reply,...actions)=>({collaboration_intent:'direct',reply,actions});
+ const model=scripted(direct('',{tool:'design_save',arguments:{revision:0,design}}),direct('얼굴을 가릴까요? 예 / 아니오'),
+  {collaboration_intent:'adjust',reply:'',actions:[{tool:'design_save',arguments:{revision:1,patch:{top:{answers:[{ask:'q1',text:'예, 가려요'}]}}}}]},{collaboration_intent:'adjust',reply:'적어 뒀어요',actions:[]});
+ const chat=createPdChat({home:s.home,stores:s.stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,timeoutMs:5000}),sent=i=>JSON.stringify(model.requests[i].messages);
+ const first=await chat.runTurn('p1','구성 잡아줘');
+ // The rule is in the prompt, and the reply to its own save brings the questions back before it answers.
+ expect(model.requests[0].messages[0].content).toContain('your reply asks the same questions');
+ expect(model.requests[1].messages.at(-1).content).toContain('"ask_creator":{"questions":[{"id":"q1","q":"얼굴을 가릴까요?","options":["예","아니오"]}]');
+ expect(first.messages.at(-1).text).toContain('얼굴을 가릴까요?');
+ await chat.runTurn('p1','응 가려줘');
+ // The next turn starts with what is open and where to write the answer.
+ expect(sent(2)).toContain('q1 얼굴을 가릴까요? (예 / 아니오)');expect(sent(2)).toContain('design_save revision 1 patch.top.answers');
+ expect((await s.ask('GET')).data.design.answers).toMatchObject([{ask:'q1',text:'예, 가려요',by:'told'}]);
+});
 it('says where the rows are in the cut',async()=>{
  const s=await setup();await s.call('design_save',{revision:0,design});
  await s.call('timeline_import',{revision:0,timeline:{clips:[{id:'c1',contentId:A,startMs:0,durationMs:3000,cues:[]}]}});

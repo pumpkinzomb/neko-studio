@@ -43,7 +43,7 @@ export const core={
  ...genreSkills,
  // Last, and never at the cost of another one (resolve, fitSkills).
  direction:skill('연출 · 시청자 옆자리','director','연출 다시보기 리플레이 화살표 짤방 콜드오픈 replay punch-in cold-open directing','Before choosing the cut, and when a viewer could miss something',
- 'Stand beside somebody who sees this for the first time. Per beat: what would they miss, or must know first? Pick at most one device for it; none is a good answer. Words on screen only where the picture cannot explain. Keep the peak unspent. An idea sheet (design_save) can hold this; it is optional. Ask at most three things once, then go on with the best reading.',
+ 'Stand beside somebody who sees this for the first time. Per beat: what would they miss, or must know first? Pick at most one device for it; none is a good answer. Words on screen only where the picture cannot explain. Keep the peak unspent. An idea sheet (design_save) can hold this; it is optional. Ask at most three things once, in the conversation as well as on the sheet (asks), record what they say there (answers), then go on with the best reading.',
  'Watch around each device: does the eye arrive in time, and is a face or a caption covered? Take away what is not missed.','design_read design_save timeline_edit')
 };
 /** Whether an intent speaks of guiding the viewer. */

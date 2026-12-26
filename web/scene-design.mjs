@@ -17,6 +17,7 @@ const carriers=['face','body','action','voice','words','sound','music','silence'
 
 const stamp={by:{type:'string',enum:['creator','told'],description:'Filled in by Studio, like at.'},at:text(40)};
 
+const ANSWERS=12;
 const look=object({framing:text(200),camera:text(200),light:text(200),colour:text(200),space:text(200),motion:text(200),join:text(200)});
 export function designSchema(source_id){
  const beat=object({id,state:{type:'string',enum:['observed','planned'],description:'observed: seen or heard in source.source_id. planned: does not exist yet.'},
@@ -42,7 +43,7 @@ export function designSchema(source_id){
   ending:object({note:text(200),beat:id},['note']),
   left_out:list(object({what:text(200),why:text(200),source:object({source_id,start_ms:ms,end_ms:ms},['source_id'])},['what','why']),30),
   asks:list(object({id,q:text(200),options:list(text(80),4)},['id','q']),3),
-  answers:list(object({ask:id,text:text(300),...stamp},['ask','text']),12)},['starting_point','beats']);
+  answers:list(object({ask:id,text:text(300),...stamp},['ask','text']),ANSWERS)},['starting_point','beats']);
 }
 export function designTools(project,read,write,source_id){
  const design=designSchema(source_id);
@@ -51,7 +52,7 @@ export function designTools(project,read,write,source_id){
    description:'Read the saved design of situations, feelings, planted clues and visual direction, with notes on what is unsupported and, once a cut exists, which beats are in it. Pass draft alone to check a design without saving. Needs no footage or timeline.',
    inputSchema:object({...project,draft:design},['project_id'])},
   {name:'design_save',title:'Save scene design',hints:write,
-   description:'Save the whole design at the revision from design_read (0 when none). Use it for a text concept, stills, generated or mixed material, or one part of an existing cut; only starting_point and beats are required and their order is yours. Keep observed beats (with a source) apart from planned ones, and put every reading in inferences with the beats it rests on. It can also be the idea sheet: viewer, devices, captions.policy, left_out and asks are optional like the rest. patch changes single rows instead of sending the whole; say also posts the idea to the chat. Notes in the reply never block. Changes no timeline and generates nothing.',
+   description:'Save the whole design at the revision from design_read (0 when none). Use it for a text concept, stills, generated or mixed material, or one part of an existing cut; only starting_point and beats are required and their order is yours. Keep observed beats (with a source) apart from planned ones, and put every reading in inferences with the beats it rests on. It can also be the idea sheet: viewer, devices, captions.policy, left_out and asks are optional like the rest; open asks come back as ask_creator, to be asked in your conversation too. patch changes single rows instead of sending the whole; say also posts the idea to the chat. Notes in the reply never block. Changes no timeline and generates nothing.',
    inputSchema:object({...project,revision:{type:'integer',minimum:0,maximum:2147483646},design,
     patch:{...object({top:{type:'object',properties:{},additionalProperties:true},
      beats:list({type:'object',properties:{id},required:['id'],additionalProperties:true},120),remove:list(id,120)}),
@@ -118,7 +119,7 @@ export async function readDesign(db,id,{draft},known){
  const {revision,data}=await db.read(id);
  if(!revision)return {status:'ok',revision:0,design:null};
  const {status,...check}=checkDesign(data);
- return {status:'ok',revision,design:data,...check,devices:deviceLines()};
+ return {status:'ok',revision,design:data,...check,...questions(data),devices:deviceLines()};
 }
 
 // ---------------------------------------------------------------- the design beside the cut
@@ -133,6 +134,19 @@ const sourced=design=>design.beats.filter(b=>b.source);
 /** Beats with footage of which no clip shows anything. Beats without footage cannot be looked up this way. */
 export const beatsOutside=(design,clips,media=x=>x)=>sourced(design).filter(b=>!clips.some(c=>holds(b,c,media))).map(b=>b.id);
 export const openAsks=design=>(design.asks??[]).filter(a=>!design.answers?.some(x=>x.ask===a.id)).map(a=>a.id);
+/** What the creator tapped or wrote in Studio, as one line each, for an agent that asked the same in its own conversation. */
+export const answeredAsks=design=>(design.asks??[]).flatMap(a=>{const x=design.answers?.find(x=>x.ask===a.id&&x.by==='creator');return x?[a.id+' '+a.q+' = '+x.text]:[]});
+const HOW='Put these same questions to the creator in your own conversation as well, and record what they say with design_save patch.top.answers [{ask,text}] (merged by ask); whichever side answers first closes the question on both.';
+/** A question is one thing with one answer: Studio shows it on the card, and whoever talks with the creator asks it there. */
+export function questions(design){
+ const ids=openAsks(design),answered=answeredAsks(design);
+ return {...(ids.length?{ask_creator:{questions:design.asks.filter(a=>ids.includes(a.id)),how:HOW}}:{}),...(answered.length?{answered}:{})};
+}
+/** The same in few characters, for a reply that comes with every edit. */
+export function questionLines(design,revision){
+ const {ask_creator:ask,answered}=questions(design);
+ return {...(ask?{ask_creator:{questions:ask.questions.map(a=>a.id+' '+a.q+(a.options?' ('+a.options.join(' / ')+')':'')),record:'design_save'+(revision?' revision '+revision:'')+' patch.top.answers'}}:{}),...(answered?{answered}:{})};
+}
 const LISTED=20;
 /** What a reader can compare, worked out from the records as they are now and never stored. */
 export function sheetFacts(design,{revision=0,data}={},media=x=>x){
@@ -165,6 +179,18 @@ export function sheetFacts(design,{revision=0,data}={},media=x=>x){
 // ---------------------------------------------------------------- saving
 
 const given=(old,fields)=>{const out={...old};for(const [k,v] of Object.entries(fields))if(v===null)delete out[k];else out[k]=v;return out};
+/**
+ * The answers sent now, and those on record whose question is still the one that was answered. An id used again for
+ * another question is a new question. When the list is full, the oldest answers to questions no longer asked go.
+ */
+function keepAnswers(next,before,sent){
+ const q=(d,id)=>d.asks?.find?.(a=>a?.id===id)?.q,now=new Set(sent.map(a=>a?.ask));
+ const old=(before.answers??[]).filter(a=>now.has(a.ask)||q(next,a.ask)===undefined||q(next,a.ask)===q(before,a.ask));
+ const all=[...new Map([...old,...sent].map(a=>[a?.ask,a])).values()];
+ let over=all.length-ANSWERS;
+ const kept=all.filter(a=>over<=0||now.has(a?.ask)||q(next,a.ask)!==undefined||(over--,false));
+ if(kept.length)next.answers=kept;else delete next.answers;
+}
 /** {design} with single rows changed, or {reason}. Fields are checked afterwards, on the whole. */
 export function patchDesign(design,{top={},beats=[],remove=[]}){
  if(Object.hasOwn(top,'beats'))return {reason:'patch.beats changes beats, not patch.top'};
@@ -176,7 +202,7 @@ export function patchDesign(design,{top={},beats=[],remove=[]}){
  }
  const next=given(design,top);
  // One answer at a time comes in; the others stay.
- if(Array.isArray(top.answers))next.answers=[...new Map([...design.answers??[],...top.answers].map(a=>[a?.ask,a])).values()];
+ if(top.answers===undefined||Array.isArray(top.answers))keepAnswers(next,design,top.answers??[]);
  return {design:{...next,beats:[...rows.values()]}};
 }
 /** Who reacted is known from the call, never from what was sent. What was already on record keeps its name. */
@@ -188,17 +214,23 @@ function stamped(design,before,by,at){
 /** known(design): ids of project media. issue(design): why the whole does not fit the schema, or null. by: who is calling. */
 export async function saveDesign(db,id,{revision,design,patch},{known,issue,by='told'}){
  if(!design===!patch)return invalid('Pass design, or patch to change single rows');
- const before=patch||design.answers||design.beats.some(b=>b.reaction)?await db.read(id):{data:{}};
+ const before=patch||design.answers||design.asks||design.beats.some(b=>b.reaction)?await db.read(id):{data:{}};
  if(patch){
   if(before.revision!==revision)return {status:'conflict',revision:before.revision};
   const next=patchDesign(before.data??{},patch),reason=next.reason??issue(next.design);
   if(reason)return invalid(reason);
   design=next.design;
  }
+ // A whole sheet sent without an answer that was given meanwhile does not open that question again.
+ else{
+  const old=before.data??{},open=openAsks(design),lost=(old.answers??[]).filter(a=>open.includes(a.ask)&&old.asks?.find(x=>x.id===a.ask)?.q===design.asks.find(x=>x.id===a.ask).q);
+  if(lost.length)design={...design,answers:[...design.answers??[],...lost].slice(-ANSWERS)};
+ }
  design=stamped(design,before.data??{},by,new Date().toISOString());
  const {status,...check}=checkDesign(design,await known(design));
  if(status!=='ok')return {status,...check};
- try{return {status:'saved',revision:(await db.save(id,revision,design)).revision,...check}}
+ const {ask_creator}=by==='creator'?{}:questions(design);
+ try{return {status:'saved',revision:(await db.save(id,revision,design)).revision,...check,...(ask_creator?{ask_creator}:{})}}
  catch(error){
   if(error?.statusCode===409)return {status:'conflict',revision:error.currentRevision??(await db.read(id)).revision};
   if(error?.statusCode===413)return invalid('The design is too large');

@@ -5,8 +5,10 @@ import './ideaSheet.css'
 
 type Source={source_id:string;start_ms?:number;end_ms?:number}
 export type Beat={id:string;state:'observed'|'planned';situation:string;source?:Source;viewer?:string;devices?:{kind:string;line?:string;note?:string}[];reaction?:{what:'keep'|'change'|'drop';text?:string}}
+/** by: the creator on this card, or told: an agent that heard it in its own conversation. */
+type Answer={ask?:string;text:string;by?:'creator'|'told'}
 type Design={promise?:string;runtime_s?:number;captions?:{policy:string;note?:string};opening?:{kind:string;note?:string};ending?:{note:string};left_out?:{what:string;why:string}[];
- asks?:{id:string;q:string;options?:string[]}[];answers?:{ask:string;text:string}[];beats:Beat[]}
+ asks?:{id:string;q:string;options?:string[]}[];answers?:Answer[];beats:Beat[]}
 /** The saved sheet and where its rows are in the cut, both as they are now. */
 export type Sheet={revision:number;design:Design;link:{beat:string;in_cut:{clip_id:string;out_ms:number}[]}[];not_in_cut:string[];captions?:{cues?:number}}
 /** What the creator does to it: a mark on one row, or an answer in their words. */
@@ -98,15 +100,18 @@ export function Row({beat:b,source,missing,linked,hands}:{beat:Beat;source:strin
     <button type="button" data-out aria-label={(dropped?t('다시 넣기: ','Put back: '):t('빼기: ','Leave out: '))+b.situation} onClick={()=>mark({beat:b.id,what:dropped?'keep':'drop'})}>{dropped?t('다시 넣기','Put back'):t('빼기','Leave out')}</button></p></>}
  </li>
 }
-/** Something the agent could not decide. Tapped or answered in words, or left as it is. */
-export function Ask({ask:a,answer,hands}:{ask:{id:string;q:string;options?:string[]};answer?:string;hands:Hands}){
- const {ko,draft,write,mark}=hands,t=(x:string,e:string)=>ko?x:e,at='ask:'+a.id,own=answer!==undefined&&!a.options?.includes(answer)
+/** Something the agent could not decide. Tapped or answered in words, here or where the agent asked it, or left as it is. */
+export function Ask({ask:a,answer,hands}:{ask:{id:string;q:string;options?:string[]};answer?:Answer;hands:Hands}){
+ const {ko,draft,write,mark}=hands,t=(x:string,e:string)=>ko?x:e,at='ask:'+a.id,said=answer?.text,editing=draft?.at===at,own=said!==undefined&&!a.options?.includes(said)
+ const chips=a.options?.map(o=><button type="button" key={o} aria-pressed={o===said} onClick={()=>{if(o===said)write(null);else mark({ask:a.id,text:o})}}>{o}</button>)
+ const who=answer?.by==='creator'?t('여기서 답함','Answered here'):answer?.by==='told'?t('대화에서 답함','Answered in conversation'):''
  return <div className="sheet-ask" role="group" aria-label={a.q}>
   <p>{a.q}</p>
-  {own&&draft?.at!==at&&<p className="sheet-note">{answer}</p>}
-  {draft?.at===at?<Box label={a.q} from={own?answer:''} hands={hands} save={text=>mark({ask:a.id,text})}/>:
-   <p className="sheet-chips">{a.options?.map(o=><button type="button" key={o} aria-pressed={o===answer} onClick={()=>{if(o!==answer)mark({ask:a.id,text:o})}}>{o}</button>)}
-    <button type="button" data-at={at} data-own aria-label={t('직접 답하기: ','Answer in words: ')+a.q} onClick={()=>write({at,text:own?answer:''})}>{own?t('고쳐 쓰기','Rewrite'):t('직접 쓰기','In my words')}</button></p>}
+  {answer&&!editing?<><p className="sheet-note">{who&&<small>{who}</small>}{said}</p>
+    <p className="sheet-chips"><button type="button" data-at={at} data-own aria-label={t('답 바꾸기: ','Change the answer: ')+a.q} onClick={()=>write({at,text:own?said!:''})}>{t('바꾸기','Change')}</button></p></>:
+   editing?<>{answer&&chips&&<p className="sheet-chips">{chips}</p>}<Box label={a.q} from={own?said:''} hands={hands} save={text=>mark({ask:a.id,text})}/></>:
+   <p className="sheet-chips">{chips}
+    <button type="button" data-at={at} data-own aria-label={t('직접 답하기: ','Answer in words: ')+a.q} onClick={()=>write({at,text:''})}>{t('직접 쓰기','In my words')}</button></p>}
  </div>
 }
 /** Rows shown at once. One more is shown rather than folded: the fold would take its place. */
@@ -135,7 +140,7 @@ export function SheetBody({sheet,words,hands}:{sheet:Sheet;words?:string;hands:H
   <p className="sheet-key"><span>{t(`장면 ${d.beats.length}개`,`${d.beats.length} ${d.beats.length===1?'scene':'scenes'}`)}</span>{need&&<span aria-hidden>{t('시청자에게 필요한 것','What the viewer needs')}{how&&t(' → 편집 방법',' → how')}</span>}</p>
   <ol>{d.beats.slice(0,shown).map(row)}</ol>
   {folded.length>0&&<Fold ko={ko} label={t(`나머지 ${folded.length}개 더 보기`,`${folded.length} more`)+(lost?t(` · 편집본에 없음 ${lost}개`,` · ${lost} not in the cut`):'')}><ol start={shown+1}>{folded.map(row)}</ol></Fold>}
-  {!!d.asks?.length&&<div className="sheet-asks">{d.asks.map(a=><Ask key={a.id} ask={a} answer={d.answers?.find(x=>x.ask===a.id)?.text} hands={hands}/>)}</div>}
+  {!!d.asks?.length&&<div className="sheet-asks">{d.asks.map(a=><Ask key={a.id} ask={a} answer={d.answers?.find(x=>x.ask===a.id)} hands={hands}/>)}</div>}
  </>
 }
 /** Shows a moment of the cut in whichever player is on the page; a production opens its editor there. */
@@ -153,7 +158,7 @@ export function IdeaSheet({id,sheet,words}:{id:string;sheet:Sheet;words?:string}
   if(draft){left.current=draft.at;return}
   if(left.current)root.current?.querySelector<HTMLElement>(`[data-at="${CSS.escape(left.current)}"]`)?.focus({preventScroll:true})
   left.current=''
- },[draft])
+ },[draft,sheet])
  async function mark(m:Mark){
   if(busy.current)return
   busy.current=true;say('')
@@ -165,6 +170,8 @@ export function IdeaSheet({id,sheet,words}:{id:string;sheet:Sheet;words?:string}
    }
    if(!r.ok)throw Error()
    const {status:_,message,...next}=await r.json()
+   // The buttons that were tapped are gone with the answer; the one that takes their place gets the focus.
+   if('ask' in m)left.current='ask:'+m.ask
    window.dispatchEvent(new CustomEvent('studio-sheet-change',{detail:{id,sheet:next,message}}))
    write(null)
   }catch{say(t('저장하지 못했어요.','Could not save.'))}

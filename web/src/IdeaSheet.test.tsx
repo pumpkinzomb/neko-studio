@@ -91,12 +91,17 @@ it('opens a box in the row: save sends the words, cancel and Escape send nothing
  // A box open elsewhere is not this row's.
  expect(all(<Row beat={beats[1]} source="" missing={false} linked={false} hands={{ko:true,ask(){},draft:{at:'beat:b1',text:''},write(){},mark(){},seek(){}}}/>).some(e=>e.type===Box)).toBe(false);
 });
-it('takes an answer by tap or in words, and keeps every choice open afterwards',()=>{
- const ask=sheet().design.asks![0],q=(answer?:string)=>hold(hands=><Ask ask={ask} answer={answer} hands={hands}/>);
+it('takes an answer by tap or in words, then shows it with where it was said, and every choice one tap away',()=>{
+ const ask=sheet().design.asks![0],q=(text?:string,by:'creator'|'told'='creator')=>hold(hands=><Ask ask={ask} answer={text===undefined?undefined:{text,by}} hands={hands}/>);
  const a=q();a.press('아니오');expect(a.state.marks).toEqual([{ask:'q1',text:'아니오'}]);
  a.press('직접 쓰기');a.type('반만');a.press('저장');expect(a.state.marks[1]).toEqual({ask:'q1',text:'반만'});
- const done=q('예');expect(done.button('예')!.props['aria-pressed']).toBe(true);done.press('예');expect(done.state.marks).toEqual([]);done.press('아니오');expect(done.state.marks).toHaveLength(1);
- const own=q('반만');expect(own.now().some(e=>text(e.props.children)==='반만')).toBe(true);own.press('고쳐 쓰기');expect(own.state.draft!.text).toBe('반만');
+ // The buttons give way to the answer.
+ const done=q('예');expect(done.button('예')).toBeUndefined();expect(done.button('직접 쓰기')).toBeUndefined();
+ done.press('바꾸기');expect(done.state.draft!.text).toBe('');expect(done.button('예')!.props['aria-pressed']).toBe(true);
+ done.press('예');expect(done.state).toMatchObject({draft:null,marks:[]});done.press('바꾸기');done.press('아니오');expect(done.state.marks).toEqual([{ask:'q1',text:'아니오'}]);
+ const own=q('반만');own.press('바꾸기');expect(own.state.draft!.text).toBe('반만');
+ const html=(by:'creator'|'told')=>card(sheet({},{answers:[{ask:'q1',text:'예',by}]}));
+ expect(html('told')).toContain('<p class="sheet-note"><small>대화에서 답함</small>예</p>');expect(html('creator')).toContain('<small>여기서 답함</small>예');expect(html('told')).not.toContain('아니오');
 });
 it('once there is a cut, a row leads to its place and one that is not in it says so',()=>{
  const cut=sheet({link:[{beat:'b1',in_cut:[{clip_id:'c1',out_ms:0}]},{beat:'b2',in_cut:[]}],not_in_cut:['b2'],captions:{cues:189}}),html=card(cut);

@@ -396,6 +396,8 @@ for(const tool of DEFINITIONS)if(BLIND_TOOLS.has(tool.name))tool.inputSchema={..
 const VIEWED=new Set(['media_evidence','viewer_packet']);
 /** When each connection last left such a line. A tool layer is made per call, so this outlives it. */
 const looks=new Map();
+/** Which answers a connection has been told, so that each is said once. Forgotten with the process: said twice does no harm. */
+const told=new Map();
 const RECORDED=new Set(['timeline_edit','timeline_import','timeline_restore','edit_review','screening_record','conversation_append','design_save','source_record','production_save']);
 for(const tool of DEFINITIONS)if(['timeline_edit','timeline_import','edit_review','screening_record','conversation_append','design_save'].includes(tool.name))tool.inputSchema={...tool.inputSchema,properties:{...tool.inputSchema.properties,work:workNotes}};
 
@@ -1835,7 +1837,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const blind = args?.blind_source === true, closed = blind && blindIssue(name, args);
     if (closed) return {status: 'forbidden', reason: closed};
     if (args?.blind_source === false) { args = {...args}; delete args.blind_source; }
-    const shown = result => blind ? blindReply(name, result) : result;
+    const shown = result => blind ? blindReply(name, result) : result, once = result => blind ? result : tellOnce(result, args?.project_id, ctx);
     const issue = checkArguments(tool.inputSchema, args ?? {});
     if (issue) return {status: 'invalid', reason: issue};
     if (tool.needs && typeof services[tool.needs] !== 'function') return {status: 'unavailable', reason: 'Not available on this Studio connection.'};
@@ -1846,7 +1848,17 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const result = await handlers[name](asked, ctx, found);
     if (RECORDED.has(name) && result?.status === 'saved') await record(found.sessionId, name, asked, work, ctx, result);
     else if (VIEWED.has(name) && !blind && result?.status === 'ok') looked(found.sessionId, name, ctx);
-    return shown(result);
+    return shown(once(result));
+  }
+  /** An answer the creator gave in Studio reaches each connected agent once, in whichever reply comes first. The chat keeps no session, so it always gets it. */
+  function tellOnce(result, id, ctx) {
+    const at = Array.isArray(result?.answered) ? result : Array.isArray(result?.work_state?.answered) ? result.work_state : null;
+    if (!at || ctx?.source !== 'mcp') return result;
+    const key = [home, id, ctx.grant ?? ctx.author].join('\n'), before = told.get(key) ?? [], {answered, ...rest} = at, fresh = answered.filter(x => !before.includes(x));
+    if (told.size > 500) told.clear();
+    told.set(key, answered);
+    const next = fresh.length ? {...rest, answered: fresh} : rest;
+    return at === result ? next : {...result, work_state: next};
   }
   /**
    * The work ledger. Written from the call and its result, so a client that never heard of roles or

@@ -73,6 +73,47 @@ it('signs reactions and answers with who called, whatever the call claims',async
  await s.call('design_save',{revision:4,design:{...own,beats:[{...own.beats[0],reaction:{...own.beats[0].reaction,what:'drop'}},...own.beats.slice(1)]}});
  expect((await read()).beats[0].reaction).toMatchObject({what:'drop',by:'told'});
 });
+it('hands the open questions to whoever talks with the creator, until either side has the answer',async()=>{
+ const s=await setup(),studioCall={source:'studio',author:'Studio'},B2={author:'Another agent'};
+ const saved=await s.call('design_save',{revision:0,design:sheet});
+ expect(saved.ask_creator).toEqual({questions:sheet.asks,how:expect.stringMatching(/your own conversation.*design_save patch\.top\.answers/)});
+ expect(saved.ask_creator.how).not.toMatch(/must|required|mandatory|have to|should/i);
+ expect((await s.call('design_read')).ask_creator).toEqual(saved.ask_creator);
+ // An agent that joins later has them too, short, beside the count.
+ const state=async(who)=>(await s.call('project_read',{},who)).work_state;
+ expect((await state(B2)).ask_creator).toEqual({questions:['q1 얼굴을 가릴까요? (예 / 아니오)','q2 욕설은?'],record:'design_save revision 1 patch.top.answers'});
+ expect(stage(await state()).detail).toContain('2 questions open');
+ // Heard in the conversation: closed, and no news to the agents.
+ const told=await s.call('design_save',{revision:1,patch:{top:{answers:[{ask:'q2',text:'살려요'}]}}});
+ expect(told.ask_creator.questions).toEqual([sheet.asks[0]]);
+ expect(stage(await state()).detail).toContain('1 question open');expect(await state()).not.toHaveProperty('answered');
+ // Tapped in Studio: closed, and each agent hears it once, in whichever reply comes first.
+ expect(await s.call('design_save',{revision:2,patch:{top:{answers:[{ask:'q1',text:'예'}]}}},studioCall)).not.toHaveProperty('ask_creator');
+ const cut=await s.call('timeline_import',{revision:0,timeline:{heading:'',clips:[clip('one',10_000,6000)]}});
+ expect(cut.work_state.answered).toEqual(['q1 얼굴을 가릴까요? = 예']);
+ expect(cut.work_state).not.toHaveProperty('ask_creator');expect(stage(cut.work_state).detail).not.toContain('open');
+ expect(await state()).not.toHaveProperty('answered');
+ const other=await s.call('design_read',{},B2);
+ expect(other.answered).toEqual(['q1 얼굴을 가릴까요? = 예']);expect(other).not.toHaveProperty('ask_creator');expect(await state(B2)).not.toHaveProperty('answered');
+ // Another mind is news again. Somebody working blind hears nothing and uses nothing up.
+ await s.call('design_save',{revision:3,patch:{top:{answers:[{ask:'q1',text:'아니오'}]}}},studioCall);
+ expect(JSON.stringify(await s.call('project_read',{blind_source:true}))).not.toMatch(/얼굴|answered|ask_creator/);
+ expect((await state()).answered).toEqual(['q1 얼굴을 가릴까요? = 아니오']);
+});
+it('keeps an answer with its question, and takes an id used again for a new one',async()=>{
+ const s=await setup(),studioCall={source:'studio',author:'Studio'},read=async()=>(await s.call('design_read')).design;
+ await s.call('design_save',{revision:0,design:sheet});
+ await s.call('design_save',{revision:1,patch:{top:{answers:[{ask:'q1',text:'예'}]}}},studioCall);
+ // A whole sheet without the answer does not ask again.
+ expect((await s.call('design_save',{revision:2,design:sheet})).ask_creator.questions).toEqual([sheet.asks[1]]);
+ expect((await read()).answers).toMatchObject([{ask:'q1',text:'예',by:'creator'}]);
+ const next=await s.call('design_save',{revision:3,patch:{top:{asks:[{id:'q1',q:'제목을 넣을까요?'}]}}});
+ expect(next.ask_creator.questions).toEqual([{id:'q1',q:'제목을 넣을까요?'}]);expect(await read()).not.toHaveProperty('answers');
+ // Many rounds of questions never fill the list up.
+ let design={...sheet,answers:undefined};
+ for(let i=0;i<20;i++)design=patchDesign(patchDesign(design,{top:{asks:[{id:'r'+i,q:'?'+i}]}}).design,{top:{answers:[{ask:'r'+i,text:'네'}]}}).design;
+ expect(design.answers).toHaveLength(12);expect(design.answers.at(-1).ask).toBe('r19');
+});
 it('posts the idea to the chat only when it is said, pointing at the version',async()=>{
  const s=await setup(),notes=()=>s.stores.conversations().recent('p1',20);
  await s.call('design_save',{revision:0,design:sheet});

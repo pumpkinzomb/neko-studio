@@ -5,7 +5,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {arrangeTimeline} from './timeline.mjs';
 import {captionFacts,flaggedCues,minus,shownClip,unheard} from './caption-state.mjs';
 import {bound} from './review-state.mjs';
-import {beatsOutside,openAsks} from './scene-design.mjs';
+import {beatsOutside,openAsks,questionLines} from './scene-design.mjs';
 
 const clock=ms=>{const s=Math.max(0,Math.round(ms/1000));return (s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')};
 const short=(x,n)=>{const t=String(x??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t};
@@ -205,5 +205,5 @@ export function workState({project_id,cut_id,revision=0,data,book,doc,production
  const order=clips.length?['captions','caption_review','intent','screening','thumbnail','source_analysis']:['source_analysis','intent'];
  const first=order.find(k=>offers[k]),next=first?{stage:first,...offers[first]}:null;
  const word=s=>s.stage.replace('_',' ')+': '+s.detail;
- return {state:{revision,...(cut_id?{cut_id}:{}),line:stages.filter(s=>['captions','caption_review','intent','screening'].includes(s.stage)).map(word).join('; ')+(next?' — next: '+next.tool:''),stages,next},offers};
+ return {state:{revision,...(cut_id?{cut_id}:{}),line:stages.filter(s=>['captions','caption_review','intent','screening'].includes(s.stage)).map(word).join('; ')+(next?' — next: '+next.tool:''),stages,next,...(design?.beats?.length?questionLines(design,design_revision):{})},offers};
 }
