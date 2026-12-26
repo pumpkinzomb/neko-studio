@@ -35,7 +35,7 @@ def wake(revision, key, post=None):
         return None
 
 
-def check(revision, timeout=1440, sleep=time.sleep, clock=time.monotonic, again=None, every=40):
+def check(revision, timeout=1440, sleep=time.sleep, clock=time.monotonic, again=None, every=40, most=3):
     if not re.fullmatch('[a-f0-9]{40}', revision):
         raise ValueError('Expected full commit SHA')
     deadline = clock() + timeout
@@ -56,9 +56,11 @@ def check(revision, timeout=1440, sleep=time.sleep, clock=time.monotonic, again=
                 return f'Live: https://nekostudio.app/healthz — HTTP 200 twice, revision `{revision}`.'
         except (OSError, http.client.HTTPException):
             matches = 0
-        # A signal sent while a sync was running is lost: ask again until the revision is live.
-        if again and not matches and clock() - asked >= every:
+        # A signal sent while a sync was running is lost: ask again, a few times only. Each signal can start
+        # a full sync (backup, switch, roll back), so a release that cannot go live is left to the timer.
+        if again and most > 0 and not matches and clock() - asked >= every:
             asked = clock()
+            most -= 1
             again()
         sleep(5 if matches else 10)
     raise SystemExit('VM sync not confirmed: check release health and the sync timer. No forced deployment.')

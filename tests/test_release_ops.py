@@ -174,6 +174,12 @@ class LiveChecks(unittest.TestCase):
                                        again=lambda: asked.append(now[0]))
         self.assertIn('Live:', result)
         self.assertEqual(asked, [40, 80])
+        # A release that never goes live is asked for three times, then left to the VM timer.
+        now[0], asked[:] = -10000, []
+        with patch.object(verify_live, 'fetch', side_effect=fetch), self.assertRaises(SystemExit):
+            verify_live.check(current, timeout=1440, sleep=lambda s: now.__setitem__(0, now[0]+s), clock=lambda: now[0],
+                              again=lambda: asked.append(now[0]))
+        self.assertEqual(len(asked), 3)
 
     def test_a_wake_that_cannot_be_sent_never_fails_the_check(self):
         from ops import verify_live
