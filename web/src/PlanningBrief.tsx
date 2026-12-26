@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import type {Brief} from './productionReview';
 import {useI18n} from './LocaleContext';
 import type {LibraryTab} from './ArtifactViews';
+import {IdeaSheet,type Sheet} from './IdeaSheet';
 import {ArrowDown,Download} from 'lucide-react';
 
 export function usePlanningBrief(id:string, panelOpen:boolean, busy:boolean){
@@ -26,10 +27,10 @@ export function usePlanningBrief(id:string, panelOpen:boolean, busy:boolean){
  return record?.id===id?record.plan:undefined;
 }
 
-export function PlanningBrief({plan,tab}:{plan:Brief;tab:LibraryTab}){
+export function PlanningBrief({plan,sheet,projectId='',tab}:{plan?:Brief;sheet?:Sheet;projectId?:string;tab:LibraryTab}){
  const ko=useI18n().locale==='ko';
  const graph=tab==='graph';
- return <section className="planning-brief">
+ return <>{sheet&&<IdeaSheet id={projectId} sheet={sheet}/>}{plan&&<section className="planning-brief">
   <small>{graph?(ko?'기획 순서 · 편집 전':'Planned sequence · before editing'):(ko?'제작 기획':'Production plan')} · {plan.scenes.length}{ko?'장면':' scenes'}</small>
   <strong>{plan.title}</strong>
   {tab==='files'?<>
@@ -42,5 +43,5 @@ export function PlanningBrief({plan,tab}:{plan:Brief;tab:LibraryTab}){
     <div><b>{String(i+1).padStart(2,'0')}</b>{s.intent}</div>
    </li>)}</ol>}
   </>}
- </section>
+ </section>}</>
 }

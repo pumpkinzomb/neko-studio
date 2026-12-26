@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ChevronDown,RefreshCw} from 'lucide-react';
 import {useI18n} from './LocaleContext';
+import {IdeaSheet,sheetSentence,useSheet} from './IdeaSheet';
 import './productionProgress.css';
 
 const items=[
@@ -17,6 +18,7 @@ export function ProductionProgress({id}:{id:string}){
  const ko=useI18n().locale==='ko';
  const [open,setOpen]=useState(false),[tick,refresh]=useState(0);
  const [data,show]=useState<Progress>();
+ const sheet=useSheet(open?id:''),[card,showCard]=useState(false);
  const [failed,fail]=useState(false);
  useEffect(()=>{
   if(!open)return;
@@ -35,7 +37,7 @@ export function ProductionProgress({id}:{id:string}){
   read();events.forEach(name=>window.addEventListener(name,read));
   return()=>{controller?.abort();events.forEach(name=>window.removeEventListener(name,read))};
  },[id,open,tick]);
- return <section className="production-progress">
+ return <><section className="production-progress">
   <button type="button" aria-expanded={open} onClick={()=>setOpen(x=>!x)}>
    <ChevronDown size={14}/>{ko?'제작 현황':'Project status'}
   </button>
@@ -45,10 +47,12 @@ export function ProductionProgress({id}:{id:string}){
    <dl>{items.map(([key,kr,en])=>{
     const state=data[key],n=key==='cut'?data.clips:key==='plan'?data.scenes:key==='captions'?data.captionCount:0;
     const captions=ko?n+'개'+(data.captionChecks?' · 살펴볼 '+data.captionChecks:''):n+(data.captionChecks?' · '+data.captionChecks+' unsure':'');
+    if(key==='plan'&&sheet)return <div key={key}><dt>{ko?kr:en}</dt>
+     <dd><button type="button" className="progress-sheet" aria-expanded={card} onClick={()=>showCard(x=>!x)}>{sheetSentence(sheet,ko)}</button></dd></div>;
     return <div key={key}><dt>{ko?kr:en}</dt>
      <dd data-state={state}>{n>0?key==='captions'?captions:(key==='cut'?(ko?n+'클립':n+' clips'):(ko?n+'장면':n+' scenes')):(labels[state]??labels.unknown)[ko?0:1]}</dd>
     </div>;
    })}</dl>}
   </>}
- </section>;
+ </section>{open&&sheet&&card&&<IdeaSheet id={id} sheet={sheet}/>}</>;
 }

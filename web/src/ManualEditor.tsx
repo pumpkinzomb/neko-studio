@@ -572,6 +572,16 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    const i=clips.findIndex(v=>v.id===clipId);
    if(i>=0)jump(layout.starts[i]+offset);
  }
+ // The idea sheet points at a scene. Where the draft here has the clip, its own order counts, not the saved one's.
+ const pointed=useRef<(e:Event)=>void>(()=>{});
+ pointed.current=e=>{
+  const d=(e as CustomEvent).detail,i=clips.findIndex(v=>v.id===d.clip_id);
+  if(d.id!==id||!active||!ready||!clips.length)return;
+  e.preventDefault();pauseStage();
+  const v=clips[i];
+  jump(v?layout.starts[i]+Math.min(v.durationMs-1,Math.max(0,((d.source_ms??v.startMs)-v.startMs)/(v.rate??1))):d.at_ms);
+ };
+ useEffect(()=>{const go=(e:Event)=>pointed.current(e);window.addEventListener('studio-seek',go);return()=>window.removeEventListener('studio-seek',go)},[]);
  function jump(ms:number,play=false,next=clips,limit=total){
    cancelCut();
    if(!next.length)return;

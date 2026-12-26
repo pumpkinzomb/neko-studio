@@ -23,7 +23,7 @@ import {coverageOf,covered,evidenceTools,issuePacket,mediaView,packetView,readPa
 import {readProgress} from './production-progress.mjs';
 import {thumbnail,addArt,visualBoard} from './thumbnail.mjs';
 import {catalog,core} from './production-skills.mjs';
-import {collaboration,intents} from './pd-collaboration.mjs';
+import {collaboration,intents,sheetMark} from './pd-collaboration.mjs';
 import {honour,modes,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
 import {fitSkills,memoryQuery,ROLES,workNotes} from './memory-core.mjs';
 import {continuityBrief,entryView} from './continuity.mjs';
@@ -584,7 +584,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const memory=stores.pdMemory?.();
     if(!memory?.recall||!request)return {lessons:[]};
     try{
-      const flow=collaboration(recent,undefined),said=[...recent].reverse().find(m=>m.role==='user')?.text;
+      const flow=collaboration(recent,undefined),said=[...recent].reverse().find(m=>m.role==='user'&&!sheetMark(m))?.text;
       const query=memoryQuery({request,proposal:flow.proposal?.text,earlier:said,findings}),learned=skills.flatMap(s=>s.learned??[]).map(l=>l.id);
       const job=await memory.genres?.(id)??[],only=role==='pd'?null:role,tone=toneOf(plan.modes,request);
       const lessons=relevantLessons(specialistRows(role,await memory.recall(id,query,null,only,{genres:plan.modes,tone,exclude:learned,standing:true})),plan,job);

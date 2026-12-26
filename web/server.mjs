@@ -136,6 +136,7 @@ const storyboards = createProductionStoryboardRoute({
 });
 
 let studioTools;
+let sheetRoute;
 let generatingCover=false;
 const motion=createMotion({root:repoRoot,readBody:readBinaryBody,send:sendJson,
   exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id),
@@ -192,6 +193,11 @@ const server = createServer(async (request, response) => {
     }
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
+    if(url.pathname==='/api/sheet'){
+      const [{createSheetRoute},{createProjectTools}]=await Promise.all([import('./sheet-route.mjs'),import('./project-tools.mjs')]);
+      sheetRoute??=createSheetRoute({tools:createProjectTools({home:repoRoot,stores}),readBody:readBinaryBody,send:sendJson});
+      return await sheetRoute(request,response,url);
+    }
     if(url.pathname==='/api/pd-skills')return await handlePdSkills(request,response,url);
     if(url.pathname==='/api/edit-review')return await handleEditReview(request,response,url);
     if(url.pathname==='/api/pd-memory')return await handlePdMemory(request,response,url);

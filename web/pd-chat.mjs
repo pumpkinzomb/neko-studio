@@ -4,7 +4,7 @@ import {isSpecialist} from './pd-specialists.mjs';
 // the current timeline, and edits through the same tool layer as MCP. The
 // model answers in a small JSON protocol (no provider-specific tool calling),
 // so any OpenAI-compatible endpoint configured in Settings works.
-import {collaboration} from './pd-collaboration.mjs';
+import {collaboration,sheetMark} from './pd-collaboration.mjs';
 import {honour,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
 import {selection,learning} from './skill-review.mjs';
 import {completeChat, DirectorError, directorTimeout} from './director.mjs';
@@ -196,7 +196,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     }catch{/* Notes are a bonus; the turn runs without them. */}
     // What the job is about, not only the last words: "go ahead" is searched as the proposal it accepts.
     const memory=stores?.pdMemory?.(),learned=fitted.flatMap(s=>s.learned??[]);
-    const query=memoryQuery({request:text,proposal:flow.proposal?.text,earlier:earlier.recent.findLast(m=>m.role==='user')?.text,findings:[...notes.map(f=>f.issue),...(regression?.open??[]).map(f=>f.note)]});
+    const query=memoryQuery({request:text,proposal:flow.proposal?.text,earlier:earlier.recent.findLast(m=>m.role==='user'&&!sheetMark(m))?.text,findings:[...notes.map(f=>f.issue),...(regression?.open??[]).map(f=>f.note)]});
     const job=await Promise.resolve(memory?.genres?.(projectId)).catch(()=>undefined)??[];
     const tone=toneOf(plan.modes,text),scope={genres:plan.modes,tone,exclude:learned.map(l=>l.id),standing:true};
     let lessons = [], turnVector=null, similar=[], question=null;
@@ -217,7 +217,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const userMessage = await tools.conversation((db) => db.append(projectId, {role: 'user', author: USER_AUTHOR, text, meta: inFront(seen, timeline)}));
     const endpoint = await loadEndpoint();
     const reports=[];
-    const edits = [];
+    const edits = [], proposed = [];
     const used = [];
     /** Every provider call goes through here, so none is missed by the limits or the usage record. */
     async function ask(input,maxTokens,spare=0){
@@ -595,6 +595,8 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
         evidence.note(action.tool,result,args);
         // Our own base was right, so another writer got in between. Never merge over them.
         if(writes&&!wrongBase&&result.status==='conflict'&&result.revision!==undefined&&result.revision!==pinned)loop.stop('conflict');
+        // A sheet posted to the chat shows with this turn, not only after a reload.
+        if(result.message_id&&action.tool==='design_save')proposed.push(await tools.conversation(db=>db.get(projectId,result.message_id)));
         if (writes&&result.status==='saved')repairs.saved(fixes,targets);
         if (['timeline_edit', 'timeline_restore', 'timeline_import'].includes(action.tool) && result.status === 'saved') {
           preview=undefined;
@@ -643,7 +645,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     // Index after replying, so a slow embedding endpoint never delays the answer.
     // An exhausted turn leaves that to the next one.
     if (knowledge && !loop.exhausted) void tools.conversation((db) => knowledge.indexConversation(projectId, db)).catch(() => {});
-    return {messages: [userMessage, assistant], revision};
+    return {messages: [userMessage, ...proposed.filter(Boolean), assistant], revision};
   }
 
   async function restore(projectId, messageId, expected) {

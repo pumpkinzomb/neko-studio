@@ -7,10 +7,11 @@ import {ArrowUp, FilePenLine, MessageSquareText, Pause, RotateCcw, X} from 'luci
 import {WorkTrace, type Trace} from './PdWorkTrace';
 import {useI18n} from './LocaleContext';
 import type {MessageKey} from './i18n';
+import {SheetNote} from './IdeaSheet';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
-  meta?: {stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;trace?:Trace;reviews?:{role:string;revision?:number;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+  meta?: {/** On a proposal: the revision of the sheet it points at. On the creator's own line: what they did to a row. */sheet?:number|{revision:number;beat:string;what:string};stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;trace?:Trace;reviews?:{role:string;revision?:number;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
 
 const errorKey = (status: number, code: string | undefined): MessageKey =>
   code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
@@ -55,8 +56,13 @@ export function usePdChat(projectId: string) {
       const d=(e as CustomEvent).detail;
       if(d?.id===projectId&&Number.isSafeInteger(d.revision))setRevision(d.revision);
     }
-    window.addEventListener('studio-timeline-change',changed);
-    return ()=>{window.removeEventListener('studio-timeline-change',changed);request.current?.abort()};
+    // A mark on the sheet leaves a line of the creator's own. It is no request, so nothing is sent.
+    function marked(e:Event){
+      const {id,message}=(e as CustomEvent).detail;
+      if(id===projectId&&message)setMessages(cur=>cur.some(m=>m.id===message.id)?cur:[...cur,message]);
+    }
+    window.addEventListener('studio-timeline-change',changed);window.addEventListener('studio-sheet-change',marked);
+    return ()=>{window.removeEventListener('studio-timeline-change',changed);window.removeEventListener('studio-sheet-change',marked);request.current?.abort()};
   },[projectId]);
   const [pendingText, setPendingText] = useState('');
   const [error, setError] = useState('');
@@ -94,6 +100,8 @@ export function usePdChat(projectId: string) {
         return true;
       }
       setMessages(cur => [...cur, ...data.messages]);
+      // The turn may have changed the sheet without a word about it.
+      window.dispatchEvent(new CustomEvent('studio-sheet-change',{detail:{id:projectId}}));
       setRevision(data.revision);
       return true;
     } catch {
@@ -170,8 +178,11 @@ export function PdChatStream({chat}: {chat: PdChat}) {
   const ko=locale==='ko'
   const labels:Record<string,[string,string]>={editor:['영상 편집자','Video editor'],designer:['그래픽 디자이너','Graphic designer'],writer:['작가','Writer'],sound:['사운드 디렉터','Sound director'],art_director:['아트 디렉터','Art director'],researcher:['리서처','Researcher'],viewer:['독립 검수자','Independent reviewer'],blind:['시청자','Viewer']}
   const label=(role:string)=>labels[role]?.[ko?0:1]??role
+  // The sheet is shown as it is now, so once: at the newest proposal that points at it. Earlier ones keep their words.
+  const card=[...chat.messages].reverse().find(m=>m.role==='note'&&m.meta?.stage==='proposal'&&typeof m.meta.sheet==='number')?.id;
   return <>
     {chat.messages.map(m => {
+      if(m.role==='user'&&typeof m.meta?.sheet==='object')return <div key={m.id} className="message-row role-user sheet-said"><p title={m.text}>{m.text}</p></div>;
       if (m.role === 'user' || m.role === 'assistant') return <div key={m.id}>
         <article className={'message-row role-' + m.role}>
           <div className="message-body">
@@ -199,10 +210,11 @@ export function PdChatStream({chat}: {chat: PdChat}) {
           </div>
         </div>}
       </div>;
-      return <div key={m.id} className="activity-row status-done pd-note">
+      const note=<div key={m.id} className="activity-row status-done pd-note">
         <span className="activity-indicator"><MessageSquareText size={13} strokeWidth={1.8}/></span>
         <div><strong>{m.meta?.stage==='proposal'?(ko?'구성 제안':'Proposed cut'):m.meta?.source === 'mcp' ? m.author : t('pdChat.note')}</strong><span>{m.text}</span></div>
       </div>;
+      return m.id===card?<SheetNote key={m.id} id={chat.projectId} revision={m.meta!.sheet as number} words={m.text}>{note}</SheetNote>:note;
     })}
     {chat.pendingText && <article className="message-row role-user"><div className="message-body"><p>{chat.pendingText}</p></div></article>}
     {chat.busy && chat.pendingText && <div className="thinking-row"><span className="thinking-mark"><i/><i/><i/></span><span role="status">{chat.reviewing.length?chat.reviewing.map(label).join(' · ')+(ko?' 검토 중…':' reviewing…'):t('activity.thinking')}</span></div>}

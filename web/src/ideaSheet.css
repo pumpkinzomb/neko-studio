@@ -1,0 +1,63 @@
+/* Buttons repeat the class: in the full editor they have to outrank `.manual` buttons. */
+/* The idea sheet (IdeaSheet.tsx): dividers, no boxes inside boxes. --sheet-soft is the ink thinned on the surface, readable at AA in both themes. */
+.idea-sheet{--sheet-soft:color-mix(in srgb,var(--ink) 70%,var(--surface));container-type:inline-size;box-sizing:border-box;width:100%;max-width:760px;margin:0 0 22px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font-size:13px;line-height:1.6;text-align:left;overflow-wrap:anywhere}
+html[lang='ko'] .idea-sheet{word-break:keep-all}
+.idea-sheet :is(p,ol,dl,dd){margin:0;padding:0}
+.idea-sheet small{font-size:12px;color:var(--sheet-soft)}
+.idea-sheet .sheet-title{display:block;font-weight:600}
+.idea-sheet .sheet-words{margin-top:6px;white-space:pre-wrap}
+.idea-sheet dl{display:grid;gap:4px;margin-top:10px}
+.idea-sheet dl:empty{display:none}
+.idea-sheet dl>div{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px}
+.idea-sheet dt{color:var(--sheet-soft);font-size:12px;line-height:21px}
+.idea-sheet .sheet-left span{display:block}
+.idea-sheet summary{min-height:28px;align-content:center;color:var(--sheet-soft);font-size:12px;cursor:pointer}
+.idea-sheet ol{margin-top:12px;list-style:none;border-top:1px solid var(--line)}
+.idea-sheet li{padding:10px 0;border-bottom:1px solid var(--line)}
+.idea-sheet.idea-sheet.idea-sheet button{min-height:0;margin:0;font:inherit;color:inherit;background:transparent;border:0;border-radius:4px;cursor:pointer}
+.idea-sheet.idea-sheet.idea-sheet .sheet-beat{display:grid;grid-template-columns:104px minmax(0,1fr) minmax(0,1fr);gap:4px 14px;width:100%;padding:0;text-align:left;font-weight:400}
+.idea-sheet.idea-sheet.idea-sheet button.sheet-beat:hover .sheet-seen{text-decoration:underline;text-underline-offset:3px}
+.idea-sheet .sheet-when{grid-row:span 2;display:block;color:var(--sheet-soft);font-size:12px;font-variant-numeric:tabular-nums;line-height:21px}
+.idea-sheet .sheet-when>b{display:block;color:var(--ink);font-weight:600}
+.idea-sheet .sheet-viewer small{display:block}
+.idea-sheet .sheet-devices{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px}
+.idea-sheet .sheet-devices>span{padding:1px 8px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;line-height:18px}
+.idea-sheet .sheet-foot{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;padding-left:118px}
+.idea-sheet .sheet-note{flex:1 0 100%;margin-top:6px;padding-left:10px;border-left:2px solid var(--line-strong)}
+.idea-sheet .sheet-note small{margin-right:8px}
+.idea-sheet.idea-sheet.idea-sheet .sheet-actions{display:flex;gap:16px}
+.idea-sheet.idea-sheet.idea-sheet .sheet-actions button{min-height:28px;padding:0;color:var(--sheet-soft);font-size:12px;font-weight:400}
+.idea-sheet.idea-sheet.idea-sheet .sheet-actions button:hover:not(:disabled){text-decoration:underline}
+.idea-sheet.idea-sheet.idea-sheet .sheet-actions button:disabled{color:var(--faint);opacity:1;cursor:default}
+.idea-sheet :is([data-missing],[data-dropped]) .sheet-beat :is(*){color:var(--sheet-soft)}
+.idea-sheet [data-dropped] .sheet-seen{text-decoration:line-through}
+.idea-sheet .sheet-state{color:var(--ink);font-weight:600}
+.idea-sheet .sheet-box{flex:1 0 100%;margin-top:6px}
+.idea-sheet.idea-sheet.idea-sheet textarea{display:block;box-sizing:border-box;width:100%;min-height:60px;padding:8px;resize:vertical;font:inherit;color:var(--ink);background:var(--canvas);border:1px solid var(--line-strong);border-radius:8px}
+.idea-sheet .sheet-ask{margin-top:12px}
+.idea-sheet .sheet-ask .sheet-note{margin-top:4px}
+.idea-sheet .sheet-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.idea-sheet.idea-sheet.idea-sheet .sheet-chips button{min-height:30px;padding:3px 12px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;font-weight:400}
+.idea-sheet.idea-sheet.idea-sheet .sheet-chips button:hover{border-color:var(--sheet-soft)}
+.idea-sheet.idea-sheet.idea-sheet .sheet-chips button[aria-pressed=true]{border-color:var(--ink);font-weight:600}
+.idea-sheet.idea-sheet.idea-sheet .sheet-chips button[data-own]{border-color:transparent;padding-inline:6px;color:var(--sheet-soft)}
+.idea-sheet>[role=status]{display:block;margin-top:8px}
+.idea-sheet>[role=status]:empty{display:none}
+.idea-sheet .sheet-free{display:block;margin-top:12px}
+@container (max-width:520px){
+ .idea-sheet.idea-sheet.idea-sheet .sheet-beat{grid-template-columns:minmax(0,1fr)}
+ .idea-sheet .sheet-when{grid-row:auto}
+ .idea-sheet .sheet-when>b{display:inline;margin-right:8px}
+ .idea-sheet .sheet-devices{grid-column:1}
+ .idea-sheet .sheet-foot{padding-left:0}
+}
+@media (max-width:620px){.idea-sheet.idea-sheet.idea-sheet :is(.sheet-actions button,.sheet-chips button,summary){min-height:44px}}
+/* What the creator did on the sheet, in the chat: one quiet line of theirs. */
+.message-row.sheet-said{margin-bottom:14px}
+.message-row.sheet-said p{max-width:min(76%,680px);margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;line-height:1.6;color:color-mix(in srgb,var(--ink) 70%,var(--canvas))}
+.production-progress dl>div:has(.progress-sheet){grid-column:1/-1}
+.production-progress button.progress-sheet{display:inline;min-height:0;padding:0;border:0;text-align:left;color:var(--ink);font-weight:600;line-height:1.5}
+.production-progress button.progress-sheet:is(:hover,:focus-visible){background:none;text-decoration:underline;text-underline-offset:3px}
+.production-progress+.idea-sheet{max-width:none;margin:8px 0 0}
+.library-scroll>.idea-sheet{margin:0 0 16px}
+@media (max-width:620px){.production-progress button.progress-sheet{min-height:44px}}

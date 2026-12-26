@@ -1,7 +1,9 @@
 // Only model/client decisions, never a classification of the creator's wording.
 export const intents=['discuss','clarify','review','implement','direct','adjust'];
+/** A mark the creator left on a row of the idea sheet. It says something about the proposal and does not replace it. */
+export const sheetMark=m=>m.role==='user'&&!!m.meta?.sheet;
 export function collaboration(recent,revision,intent){
- const last=recent.slice().reverse().find(m=>m.role==='assistant'||m.role==='user'||m.meta?.kind==='proposal');
+ const last=recent.slice().reverse().find(m=>m.role==='assistant'||m.role==='user'&&!sheetMark(m)||m.meta?.kind==='proposal');
  const proposal=last?.meta?.stage==='proposal'&&
    (last.role==='assistant'||last.role==='note'&&last.meta.kind==='proposal')?last:null;
  let phase=intents.includes(intent)?intent:'interpret';
