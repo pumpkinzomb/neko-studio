@@ -412,3 +412,30 @@ it('keeps with a message what the creator had in front of them, and nothing else
   // The model is not told by itself, and it is not part of what tools hand out.
   expect(JSON.stringify(model.requests.map(r=>r.body))).not.toMatch(/at_ms\\*":1235|"seen"/);
 });
+
+it('checks prior titles for a new work without exposing other cuts or giving chat a list tool',async()=>{
+  const home=await project();
+  for(const [text,show] of [['다른 공포게임 추천해줘',true],['새 프로젝트 만들어줘',true],['이전 작업 목록 보여줘',true],['다음 영상 추천해줘 블라인드로',false],['첫 자막만 고쳐줘',false]]){
+    const model=scriptedModel([{reply:'알겠어요',actions:[]}]);
+    const readProjects=async()=>({sessions:[{sessionId:'p1',projectName:'One'},{sessionId:'private-id',projectName:'8번 출구'}]});
+    const chat=createPdChat({home,readProjects,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+    await chat.runTurn('p1',text);
+    const prompt=JSON.stringify(model.requests[0].body.messages);
+    expect(prompt.includes('8번 출구')).toBe(show);
+    expect(prompt).not.toContain('private-id');
+    expect(prompt).not.toContain('projects_list(');
+  }
+});
+
+it('keeps recalled observations separate from production instructions',async()=>{
+  const home=await project(),stores=createLocalStores(home);
+  const model=scriptedModel([{reply:'좋아요',actions:[]}]);
+  const layers={learned:[{key:'cuts',id:'mem1',text:'previous-cut-evidence'}]};
+  const chat=createPdChat({home,stores:{...stores,skills:()=>({read:async()=>layers})},loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+  try{
+    await chat.runTurn('p1','컷 편집 호흡을 정리해줘');
+    const prompt=model.requests[0].body.messages.map(m=>m.content).join('\n');
+    expect(prompt.match(/<DATA production skills[^>]*>([^<]*)<\/DATA>/)?.[1]).not.toContain('previous-cut-evidence');
+    expect(prompt).toMatch(/<DATA editing memory by skill[^>]*>[^<]*previous-cut-evidence/);
+  }finally{await stores.close?.()}
+});

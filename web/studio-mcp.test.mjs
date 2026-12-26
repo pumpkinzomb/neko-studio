@@ -967,3 +967,15 @@ it('audits visible intervals, title duplication and gaps without modifying cues'
   expect(audit.findings.map(x=>x.reason)).toEqual(['repeats_persistent_heading','brief_blank','short_read']);
   expect(draft).toEqual(before);
 });
+
+it.skipIf(!testDatabaseUrl)('checks visible titles and exact sources before creation without treating a re-edit as a duplicate',async()=>{
+  const {work,stores}=await fakeAccount();
+  const contentId='local/'+'a'.repeat(64)+'.mp4';
+  await stores.edits('timeline').save('p1',1,{...TIMELINE,clips:[{...TIMELINE.clips[0],path:contentId,rate:2}]});
+  const tools=createProjectTools({home:work,stores,readProjects:async()=>({sessions:[{sessionId:'p1',projectName:'풍월량 [8번 출구]'},{sessionId:'p2',projectName:'빈 기획'}]})});
+  const check=args=>tools.call('projects_list',args,reader);
+  expect(await check({})).not.toHaveProperty('history');
+  expect((await check({candidate:{title:'８번출구',contentId}})).history.matches).toEqual([{id:'p1',title_match:true,same_source_clips:1,source_ranges_ms:[[0,8000]]}]);
+  expect((await check({candidate:{title:'다른 게임'}})).history.matches).toEqual([]);
+  expect((await check({candidate:{contentId},blind_source:true}))).not.toHaveProperty('history');
+});

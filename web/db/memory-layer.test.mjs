@@ -145,7 +145,7 @@ db('grows across projects into one account item, then into a skill, and leaves w
  expect(third.sources.map(s=>s.project)).toEqual(['p1','p2','p3']);
  expect(await m.recall('p4','리액션 컷 유지',null,null,{genres:['vlog']})).toMatchObject([{id:both.id,seen:{for:0,against:0}}]);
  // The creator does the same by hand. One kind of video is not enough for a skill; two kinds of streams are.
- const slower=(id,rate)=>d=>{Object.assign(d.clips.find(c=>c.id===id),{rate,durationMs:4000/rate});return d},carried=async()=>(await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']})).skills[0].learned;
+ const slower=(id,rate)=>d=>{Object.assign(d.clips.find(c=>c.id===id),{rate,durationMs:4000/rate});return d},carried=async()=>(await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']})).editing_memory;
  await byHand('p1',slower('c2',.8));await settle('p1');expect(await carried()).toBeUndefined();
  for(let i=0;i<6;i++){
   const p='s'+i;
@@ -154,13 +154,18 @@ db('grows across projects into one account item, then into a skill, and leaves w
   if(i===2)expect(await carried()).toBeUndefined();
  }
  const brief=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']});
- expect(brief.skills[0].learned).toEqual([{id:both.id,text:both.rule}]);
+ expect(brief.skills[0]).not.toHaveProperty('learned');
+ expect(brief.editing_memory).toEqual([{skill_id:'genre-streamer',id:both.id,text:both.rule}]);
+ const list=await as('Codex','p4')('skills_list',{});
+ expect(list.layers).not.toHaveProperty('learned');
+ expect(list.skills.every(s=>!s.learned)).toBe(true);
+ expect(list.editing_memory).toContainEqual(brief.editing_memory[0]);
  expect(brief.lessons.map(l=>l.id)).not.toContain(both.id); // shown once, not twice
  const hash=brief.skills[0].hash;
  const at=(await m.read('p1')).revision;
  await m.change('p1',{type:'remove',revision:at,id:both.id});
  const next=await as('Codex','p4')('skills_resolve',{intent:'컷 호흡 정리',ids:['genre-streamer']});
- expect(next.skills[0].learned).toBeUndefined();
+ expect(next.editing_memory).toBeUndefined();
  expect(next.skills[0].hash).not.toBe(hash);
  expect((await stores.skills().read('p4')).personal.rules).toEqual({}); // no copy was left behind
  // Removed is remembered: the same finding does not bring it back.

@@ -17,7 +17,7 @@ const SIZES={
   phone:{width:390,height:571,scale:2.5,mobile:true,from:'.m-monitor'},
   chat:{width:390,height:452,scale:2.5,mobile:true,chat:true},
   // Three moments of the chat (example.ts), without the panel around them. Korean says the same in fewer lines.
-  ...Object.fromEntries([1,2,3].map(video=>['video'+video,{width:390,height:{ko:214,en:252},scale:2.5,mobile:true,chat:true,video}])),
+  ...Object.fromEntries([1,2,3].map(video=>['video'+video,{width:390,height:{ko:238,en:276},scale:2.5,mobile:true,chat:true,video}])),
 };
 const SHARE='og.png',QUALITY=88;
 const JOBS=['ko','en'].flatMap(lang=>['light','dark'].flatMap(theme=>Object.keys(SIZES).map(size=>({lang,theme,size,name:`editor-${lang}-${theme}-${size}.webp`}))));

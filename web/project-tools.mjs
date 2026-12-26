@@ -1,3 +1,4 @@
+import {compareHistory} from './project-history.mjs';
 import {libraryBrief,libraryPage} from './video-library.mjs';
 import {specialists,specialistBrief} from './pd-specialists.mjs';
 // The one tool layer behind both the account MCP endpoint and the in-Studio
@@ -27,7 +28,7 @@ import {thumbnail,addArt,visualBoard} from './thumbnail.mjs';
 import {catalog,core,directed,motionBrief} from './production-skills.mjs';
 import {collaboration,intents,sheetMark} from './pd-collaboration.mjs';
 import {honour,modes,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
-import {fitSkills,memoryQuery,ROLES,workNotes} from './memory-core.mjs';
+import {fitSkills,skillBrief,memoryQuery,ROLES,workNotes} from './memory-core.mjs';
 import {continuityBrief,entryView} from './continuity.mjs';
 import {compareDialogue,continuityChecks} from './editorial-review.mjs';
 import {selection,editChecks} from './skill-review.mjs';
@@ -212,8 +213,8 @@ const DEFINITIONS = [
     inputSchema:schema({...projectArg,subject:{type:'string',enum:subjects},detail:{type:'string',enum:details},also:{type:'string',enum:details},
       medium:{type:'string',enum:mediums},era:{type:'string',enum:eras},page:range(0,4)},['project_id','subject'])},
   {name: 'projects_list', title: 'List projects', hints: READ,
-    description: 'List the Studio projects this connection may access, with saved timeline revisions.',
-    inputSchema: schema()},
+    description: 'List the Studio projects this connection may access, with saved timeline revisions. Before suggesting new material, check candidate.title (work title without creator prefix) and/or candidate.contentId (known device source). Inspect plausible matches before claiming novelty.',
+    inputSchema: schema({candidate:{...schema({title:{type:'string',minLength:1,maxLength:160},contentId:SOURCE.contentId}),minProperties:1}})},
   {name: 'project_create', title: 'Create project', hints: WRITE, needs: 'createProject',
     description: 'Create a new empty project, like New project in Studio. Returns its id for the other tools and, when there are earlier videos, a short experience: what happened on earlier videos like it and what the last job left open. Every call makes another project, so check projects_list before repeating one. Needs a connection to all projects.',
     inputSchema: schema({name: {type: 'string', minLength: 1, maxLength: 64, description: 'Project name shown in Studio.'}}, ['name'])},
@@ -592,7 +593,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     // The ways to point at something, one line each: for a director, beside a sheet, or when the request speaks of it.
     const devices=role==='director'||directed(args.intent)||await Promise.resolve().then(()=>stores.edits('design').read(id)).then(d=>!!d.data?.beats,()=>false);
     const {experience,...found}=await remember(id,ctx,{request:args.intent,situation:args.situation,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
-    return {...(experience?{experience}:{}),strategy:plan,skills,...libraryBrief(args.intent,skills,clips),...motionBrief(skills,args),...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
+    return {...(experience?{experience}:{}),strategy:plan,...skillBrief(skills),...libraryBrief(args.intent,skills,clips),...motionBrief(skills,args),...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).filter(([k])=>k!=='learned').map(([k,v])=>[k,v.revision]))};
   }
   /**
@@ -1147,7 +1148,8 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async skills_list(args,ctx,{sessionId:id}){
       const layers=await skillLayers(id);
-      return {status:'ok',note:DATA_NOTE,layers,skills:catalog(layers)};
+      const {learned,...settings}=layers;
+      return {status:'ok',note:DATA_NOTE,layers:settings,...skillBrief(catalog(layers))};
     },
     async skills_resolve(args,ctx,{sessionId:id,projectName}){
       if(args.library)return args.blind_source?{status:'invalid',reason:'No external references in blind mode'}:libraryPage(args.library);
@@ -1201,8 +1203,12 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async projects_list(args) {
       const {sessions} = await readProjects();
-      return timeline(async (db) => ({status: 'ok', note: DATA_NOTE, projects: await Promise.all(sessions.map(async (s) => ({id: s.sessionId, name: s.projectName,
-        updatedAt: s.updatedAt, revision: await db.version(s.sessionId)})))}));
+      return timeline(async db => {
+        const projects = await Promise.all(sessions.map(async s => ({id:s.sessionId, name:s.projectName,
+          updatedAt:s.updatedAt, revision:await db.version(s.sessionId)})));
+        return {status:'ok', note:DATA_NOTE, projects,
+          ...(args.candidate ? {history:await compareHistory(projects,db,args.candidate)} : {})};
+      });
     },
     async project_create({name}) {
       const label = name.trim();

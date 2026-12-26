@@ -210,6 +210,16 @@ export const knownGenres=list=>[...new Set(list??[])].filter(g=>genreIds.include
 
 // ---------------------------------------------------------------- fitting a prompt
 
+// Keep the original selection hash for attribution. Only separate the material handed to the agent.
+export function skillBrief(rows){
+ const skills=[],editing_memory=[];
+ for(const {learned,...skill} of rows){
+  skills.push(skill);
+  for(const item of learned??[])editing_memory.push({skill_id:skill.id,id:item.id,text:item.text});
+ }
+ return {skills,...(editing_memory.length?{editing_memory}:{})};
+}
+
 const guided=s=>s.personal||s.project||s.learned?.length;
 const slim=({triggers,enabled,...s})=>JSON.parse(JSON.stringify(s));
 /**

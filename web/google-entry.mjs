@@ -252,7 +252,7 @@ const VIDEOS={
 export function videos(lang,formal=false){
   const {steps,alt,...v}=VIDEOS[lang],{lines,note}=formal&&v.formal||{note:v.note};
   return `<figure class="videos"><ol>${steps.map(([shot,line,name,text],i)=>`<li><div class="scene" role="img" aria-label="${alt[i]}">${cut(shot,cap(line))}${
-    ['light','dark'].map(tone=>`<div data-tone="${tone}">${deskImage(`editor-${lang}-${tone}-video${i+1}`,[390,lang==='ko'?214:252])}</div>`).join('')}</div><p><b>${name}</b>${lines?.[i]??text}</p></li>`).join('')}</ol><figcaption>${note}</figcaption></figure>`;
+    ['light','dark'].map(tone=>`<div data-tone="${tone}">${deskImage(`editor-${lang}-${tone}-video${i+1}`,[390,lang==='ko'?238:276])}</div>`).join('')}</div><p><b>${name}</b>${lines?.[i]??text}</p></li>`).join('')}</ol><figcaption>${note}</figcaption></figure>`;
 }
 const GROW={
   ko:{title:'만들수록,<br>나를 더 잘 아는 PD',lead:'머물고 싶은 표정, 아껴 둔 첫 장면. 함께 고른 순간을 AI PD가 기억했다가 다음 영상에서 떠올려요. 한 편씩 만들다 보면, 어느새 손발이 맞아 가요.',rows:[
