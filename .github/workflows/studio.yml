@@ -213,6 +213,8 @@ jobs:
           fi
       - name: Confirm live Studio revision after VM sync
         id: live
+        env:
+          WAKE_KEY: ${{ secrets.STUDIO_WAKE_KEY }}
         run: |
           result=$(python3 ops/verify_live.py "$GITHUB_SHA")
           echo "$result" >> "$GITHUB_STEP_SUMMARY"

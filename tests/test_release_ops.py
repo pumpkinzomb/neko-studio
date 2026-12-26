@@ -162,7 +162,51 @@ class LiveChecks(unittest.TestCase):
             verify_live.check('b'*40, timeout=0)
 
 
+    def test_asks_the_vm_again_while_the_release_is_not_live(self):
+        from ops import verify_live
+        current, now, asked = 'c'*40, [0], []
+        def fetch(host, path, accept='text/plain'):
+            if host == 'api.github.com':
+                return 200, None, current.encode()
+            return (200, current, b'ok') if now[0] >= 100 else (200, 'b'*40, b'ok')
+        with patch.object(verify_live, 'fetch', side_effect=fetch):
+            result = verify_live.check(current, sleep=lambda s: now.__setitem__(0, now[0]+s), clock=lambda: now[0],
+                                       again=lambda: asked.append(now[0]))
+        self.assertIn('Live:', result)
+        self.assertEqual(asked, [40, 80])
+
+    def test_a_wake_that_cannot_be_sent_never_fails_the_check(self):
+        from ops import verify_live
+        def down(body, headers):
+            raise OSError('unreachable')
+        self.assertIsNone(verify_live.wake('c'*40, 'k'*64, post=down))
+        seen = []
+        self.assertEqual(verify_live.wake('c'*40, 'k'*64, post=lambda body, headers: seen.append((body, headers)) or 202), 202)
+        self.assertRegex(seen[0][0].decode(), r'^[0-9]{10}:c{40}$')
+        self.assertEqual(seen[0][1]['Content-Length'], '51')
+
+    def test_sync_looks_again_while_the_stable_tag_is_behind_main(self):
+        head = 'c'*40
+        def info(revision):
+            return {'Config': {'Labels': {'org.opencontainers.image.revision': revision,
+                    'org.opencontainers.image.source': 'https://github.com/pumpkinzomb/neko-studio'}}, 'RepoDigests': [GOOD]}
+        reads, waits = [info('b'*40), info('b'*40), info(head)], []
+        self.assertEqual(release.settled(head, lambda: reads.pop(0), sleep=waits.append), GOOD)
+        self.assertEqual(waits, [10, 10])
+        with self.assertRaises(ValueError):
+            release.settled(head, lambda: info('b'*40), tries=3, sleep=waits.append)
+        self.assertEqual(len(waits), 4)
+
+
 class WakeChecks(unittest.TestCase):
+    def test_the_same_release_may_wake_again_after_a_pause(self):
+        from ops.wake import again
+        sha = b'a'*40
+        self.assertTrue(again(None, sha, 100))
+        self.assertFalse(again((sha, 100), sha, 110))
+        self.assertTrue(again((sha, 100), sha, 120))
+        self.assertTrue(again((sha, 100), b'b'*40, 101))
+
     def test_only_recent_signed_release_signals(self):
         import hmac
         from ops.wake import valid

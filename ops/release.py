@@ -4,6 +4,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import time
 import shutil
 import urllib.request
 import os
@@ -84,9 +85,17 @@ def candidate():
     if not re.fullmatch('[0-9a-f]{40}',head):
         raise ValueError('No valid main revision')
     tag=REPO+':stable'
-    run('docker','pull',tag)
-    info=json.loads(run('docker','image','inspect',tag,stdout=subprocess.PIPE,text=True).stdout)[0]
-    return resolve_candidate(info,head)
+    return settled(head,lambda:(run('docker','pull',tag),
+        json.loads(run('docker','image','inspect',tag,stdout=subprocess.PIPE,text=True).stdout)[0])[1])
+
+
+def settled(head, read, tries=7, sleep=time.sleep):
+    # CI moves the stable tag seconds after main: a sync that starts in between looks again for a minute.
+    for left in range(tries-1,-1,-1):
+        info=read()
+        if not left or info['Config']['Labels'].get('org.opencontainers.image.revision')==head:
+            return resolve_candidate(info,head)
+        sleep(10)
 
 
 def save_current(path,ref):
