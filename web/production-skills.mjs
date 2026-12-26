@@ -40,8 +40,14 @@ export const core={
  screening:skill('시사 · 재검수','pd','시사 검토 검수 리뷰 완성본 평가 review screen quality export','Before signoff or after changes',
  'Pin revision and output. Check that each turn is motivated, clues precede answers, and the title pays off. Flag uncertain dialogue by time; never certify from ASR alone. Record timestamp, discipline, observation and desired change. Recheck the same issue in a different render before treating it as resolved.',
  'Inspect actual composite frames via local_screening frames around cuts and cue boundaries if available. Match the export to the revision first. For server exports follow export_review cursor until null; report partial checks and missing frames. Use timeline_read(blind_viewer=true) for a caption-only cold read, not a screening. For a fresh local viewer use local_screening mode blind_viewer at output offset_ms for sampled frames and sound. Verify the selected export separately. Samples are not continuous viewing. For a blind screening give a fresh viewer only the cut, without the pitch. Record confusion, anticipation, attention drops and payoff times before revealing intent. In benchmarks freeze the independent draft first, then compare source-matched beats against baseline and reference. Baselines are never examples to imitate or lessons. Report relative change separately from standalone quality; keep hypotheses out of approved memory. Watch at 1× without pausing. Compare the thumbnail to the current cut at phone size; if the promised beat moved or was cut, revise the cover. Test the title promise, why each cut follows, whether the last word and reaction both register, and collisions with baked-in text. Rewatch after revision. Hold unknowns. Technical metrics are not signoff.','skills_resolve timeline_read viewer_packet export_review screening_record'),
- ...genreSkills
+ ...genreSkills,
+ // Last, and never at the cost of another one (resolve, fitSkills).
+ direction:skill('연출 · 시청자 옆자리','director','연출 다시보기 리플레이 화살표 짤방 콜드오픈 replay punch-in cold-open directing','Before choosing the cut, and when a viewer could miss something',
+ 'Stand beside somebody who sees this for the first time. Per beat: what would they miss, or must know first? Pick at most one device for it; none is a good answer. Words on screen only where the picture cannot explain. Keep the peak unspent. An idea sheet (design_save) can hold this; it is optional. Ask at most three things once, then go on with the best reading.',
+ 'Watch around each device: does the eye arrive in time, and is a face or a caption covered? Take away what is not missed.','design_read design_save timeline_edit')
 };
+/** Whether an intent speaks of guiding the viewer. */
+export const directed=intent=>triggered(core.direction,String(intent??'').toLowerCase())>0;
 export function catalog(layers){
  const personal=layers.personal?.rules??{}, project=layers.project?.rules??{};
  const entries={...core};
@@ -50,6 +56,7 @@ export function catalog(layers){
    personal:personal[id]?.guidance||undefined,project:project[id]?.guidance||undefined,...learnedFor(layers,id,[personal[id]?.guidance,project[id]?.guidance])}))
   .map(s=>({...s,hash:skillHash(s)}));
 }
+const triggered=(s,query)=>s.triggers.toLowerCase().split(/[ ,]+/).filter(t=>t&&query.includes(t)).length;
 const flat=s=>String(s??'').normalize('NFC').replace(/\[genre:[a-z-]+\]/gi,'').trim().replace(/\s+/g,' ');
 /** Small additions from memory, each with the id of its item. What the creator wrote already is not repeated. */
 function learnedFor(layers,id,written){
@@ -60,15 +67,16 @@ function learnedFor(layers,id,written){
 export const skillHash=({steps,check,when,personal,project,learned})=>createHash('sha256').update(JSON.stringify([steps,check,when,personal??'',project??'',learned??[]])).digest('hex').slice(0,12);
 export function resolve(layers,{role='pd',intent='',ids=[]}={}){
  const query=intent.toLowerCase();
- const ranked=catalog(layers).filter(s=>s.enabled&&skillAllowed(role,s))
- .map(s=>({s,score:s.triggers.toLowerCase().split(/[ ,]+/).filter(t=>t&&query.includes(t)).length}))
- .sort((a,b)=>b.score-a.score);
- if(ids.length)return [...new Set(ids)].map(id=>ranked.find(x=>x.s.id===id)?.s).filter(Boolean);
+ const all=catalog(layers).filter(s=>s.enabled&&skillAllowed(role,s)).map(s=>({s,score:triggered(s,query)}));
+ if(ids.length)return [...new Set(ids)].map(id=>all.find(x=>x.s.id===id)?.s).filter(Boolean);
+ // It comes after what is chosen without it and takes no place among those.
+ const direction=all.find(x=>x.s.id==='direction'),last=direction&&(role==='director'||direction.score)?[direction.s]:[];
+ const ranked=all.filter(x=>x!==direction).sort((a,b)=>b.score-a.score);
  // Source-led cuts need both discovery and a story; do not displace explicit IDs.
  if(role==='pd'&&/(하이라이트|영상.{0,12}편집|원본.{0,20}(만들|편집|구성)|highlight|rough cut)/u.test(query)){
    for(const x of ranked)if(['analysis','planning'].includes(x.s.id))x.score+=10;
    ranked.sort((a,b)=>b.score-a.score);
  }
  const hits=ranked.filter(x=>x.score).slice(0,3).map(x=>x.s);
- return hits.length?hits:ranked.slice(0,1).map(x=>x.s);
+ return [...hits.length?hits:ranked.slice(0,1).map(x=>x.s),...last];
 }

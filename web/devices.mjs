@@ -2,6 +2,7 @@
 // chosen; a cap is a sentence on a card and a count in a reply, and nothing here reads it as a limit.
 // Placing a device is the ordinary edits of timeline.mjs applied one after another and saved once. What it made
 // carries device {id, kind}, so it can be counted, found beside a beat and taken away again.
+import {isDeepStrictEqual} from 'node:util';
 import {applyTimeline,arrangeTimeline,MAX_ZOOM,sliceClip,TEXT_MIN} from './timeline.mjs';
 import {cueSize,directBatch} from './cueDirection.mjs';
 
@@ -26,6 +27,8 @@ export const CARDS={
 };
 export const deviceKinds=Object.keys(CARDS);
 export const cardOf=kind=>({kind,...CARDS[kind]});
+/** One line each, for somebody choosing. The whole card comes with the choice. */
+export const deviceLines=()=>deviceKinds.map(id=>({id,line:CARDS[id].line}));
 
 // ---------------------------------------------------------------- where things go, in percent of the frame
 
@@ -285,6 +288,59 @@ export function placedDevices(d){
  }
  for(const m of d?.markers??[])add(m.device,m.at,m.device?.was?.ms??0);
  return [...found.values()].sort((a,b)=>a.out_ms-b.out_ms);
+}
+const sourceOf=(c,from=0,ms=c.durationMs)=>({path:c.path,start_ms:c.startMs+Math.round(from*(c.rate??1)),end_ms:c.startMs+Math.round((from+ms)*(c.rate??1))});
+// What of a layer somebody can see or hear. Browser and server may write the same thing with or without its default.
+const SEEN={duration:0,x:50,y:50,size:100,opacity:100,rate:1,hidden:false,label:'',path:'',sourceMs:0,crop:null,frame:null,shape:null,typography:null,keyframes:null,mask:null,gain:100};
+const look=(v,keys)=>Object.fromEntries(Object.entries(keys).map(([k,plain])=>[k,v[k]??plain]));
+/**
+ * One entry per device: where it is, which footage it shows or stands over, the words it puts up, and `parts`, what
+ * two cuts are compared by. off: how long after the picture it was put over a layer starts. One that was carried along
+ * with that picture has not changed; what sits on a clip has only its place in the footage.
+ */
+function described(d){
+ const out=new Map(),clips=d?.clips??[],{starts}=arrangeTimeline(clips),rows=new Map((d?.tracks??[]).map(t=>[t.id,t.type]));
+ for(const {device_id:id,kind,beat,out_ms} of placedDevices(d))out.set(id,{id,kind,...(beat?{beat}:{}),at_ms:out_ms,parts:[],words:[]});
+ const under=ref=>{const i=clips.findIndex(c=>c.id===ref.anchor?.clip_id);return i<0?null:{c:clips[i],ms:starts[i]+Math.round((ref.anchor.source_ms-clips[i].startMs)/(clips[i].rate??1))}};
+ const put=(ref,part,at)=>{const e=out.get(ref.id),base=under(ref);e.parts.push({...part,at,...(base&&at!==undefined?{off:at-base.ms}:{})});return {e}};
+ for(const v of d?.overlays??[])if(v.device){
+  const {e}=put(v.device,look(v,SEEN),v.at);
+  if(v.label)e.words.push(v.label);
+  if(v.path&&v.sourceMs!==undefined&&!STILL.test(v.path)&&rows.get(v.lane)!=='audio')e.source=sourceOf({path:v.path,startMs:v.sourceMs,durationMs:v.duration,rate:v.rate});
+ }
+ for(const c of clips){
+  if(c.device){const {e}=put(c.device,{startMs:c.startMs,durationMs:c.durationMs,zoom:c.zoom??1,pan:c.pan??null});e.source=sourceOf(c)}
+  // Captions and sounds sit on their clip: their place is a place of the footage. Words of the film are not told.
+  for(const q of c.cues??[])if(q.device){put(q.device,{text:q.text,typography:q.typography??null,direction:q.direction??null,point:q.point??null,from:Math.round(c.startMs+q.startMs*(c.rate??1))}).e.source=sourceOf(c,q.startMs,q.endMs-q.startMs)}
+  for(const f of c.fx??[])if(f.device)put(f.device,{kind:f.kind,from:Math.round(c.startMs+f.at*(c.rate??1))}).e.source=sourceOf(c,f.at,f.duration);
+ }
+ for(const m of d?.markers??[])if(m.device)put(m.device,{label:m.label},m.at);
+ // What it stands over, where it shows no footage of its own. Taken from the note made when it was placed.
+ const refs=[...(d?.overlays??[]),...(d?.markers??[])].filter(v=>v.device);
+ for(const e of out.values())if(!e.source){
+  const v=refs.find(v=>v.device.id===e.id),base=v&&under(v.device),ms=v&&(v.duration??v.device.was?.ms??0);
+  if(base)e.source={path:base.c.path,start_ms:v.device.anchor.source_ms,end_ms:v.device.anchor.source_ms+Math.round(ms*(base.c.rate??1))};
+ }
+ return out;
+}
+const moved=(a,b)=>a.length!==b.length||a.some((p,i)=>{
+ const {at,off,...x}=p,{at:then,off:was,...y}=b[i];
+ return !isDeepStrictEqual(x,y)||(off===undefined||was===undefined?at!==then:off!==was&&at!==then);
+});
+const RECORDED=20;
+/**
+ * The devices that came, went or changed between two cuts, in output order: [{op, id, kind, beat?, at_ms, source?:
+ * {id, start_ms, end_ms}, line?}]. media(path): the id a file is known by outside; no path leaves this file.
+ */
+export function changedDevices(before,after,media=x=>x){
+ const [x,y]=[described(before),described(after)],rows=[];
+ for(const id of new Set([...x.keys(),...y.keys()])){
+  const p=x.get(id),q=y.get(id),op=!p?'add':!q?'remove':moved(p.parts,q.parts)?'change':'';
+  if(!op)continue;
+  const {parts,words,source,...e}=q??p,line=Array.from([...new Set(words)].join(' / ').replace(/\s+/g,' ')).slice(0,40).join('');
+  rows.push({op,...e,...(source?{source:{id:media(source.path),start_ms:source.start_ms,end_ms:source.end_ms}}:{}),...(line?{line}:{})});
+ }
+ return rows.sort((a,b)=>a.at_ms-b.at_ms).slice(0,RECORDED);
 }
 /** {replay:{in_cut:3, card_suggests:'about 4 in a ten-minute video'}}: two facts side by side, compared by nobody. */
 export function deviceCounts(d){

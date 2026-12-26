@@ -9,6 +9,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {clipParts,cutSnapshot,MEASURE,snapshotDelta} from '../edit-facts.mjs';
 import {changedClips} from '../edit-review.mjs';
 import {changeKinds,subjectsOf,swapped} from '../reactions.mjs';
+import {changedDevices} from '../devices.mjs';
+import {mediaIdFor} from '../media-id.mjs';
 import {arrangeTimeline} from '../timeline.mjs';
 
 const line=(x,max)=>String(x??'').replace(/\0/g,'').replace(/\s+/g,' ').trim().slice(0,max);
@@ -99,6 +101,9 @@ export async function measureLog(db,account,{project,limit=50,open=false}={}){
   if(!after){await db.query('UPDATE pd_edit_log SET measure=$3 WHERE seq=$1 AND measure IS NULL AND revision=$2',[r.seq,r.revision,MEASURE]);return}
   const design=await doc(r.video,'design'),review=await doc(r.video,'review');
   const ids=before?changedClips(before,after):[],{starts}=arrangeTimeline(after.clips??[]),places=(after.clips??[]).flatMap((c,i)=>ids.includes(c.id)?[[starts[i],starts[i]+c.durationMs]]:[]);
+  // Nothing for a first cut or another whole one: those devices were not put into what stood. A file on the creator's
+  // computer has one id everywhere; one on the server is known by its id in this project.
+  const devices=before&&!swapped(before,after)?changedDevices(before,after,path=>path.startsWith('local/')?path:mediaIdFor(r.video,path)):[];
   const snapshot=cutSnapshot(after,design);
   const {rows:[prev]}=await db.query('SELECT snapshot FROM pd_edit_log WHERE account_id=$1 AND video=$2 AND revision=$3',[account,r.video,r.revision_before]);
   const delta=before?snapshotDelta(prev?.snapshot??cutSnapshot(before,design),snapshot):{};
@@ -121,7 +126,7 @@ export async function measureLog(db,account,{project,limit=50,open=false}={}){
   const {rowCount}=await db.query(`UPDATE pd_edit_log SET changed=$2,parts=$3,clips=$4,from_ms=$5,to_ms=$6,answers=$7,seen=coalesce(seen,$8::jsonb),snapshot=$9,delta=$10,kindof=$11::jsonb||coalesce(kindof,'{}'),
     kind=CASE WHEN kind IN ('edit','hand') THEN $12 ELSE kind END,restored_to=coalesce(restored_to,$13),measure=$14,closed_at=CASE WHEN $12 IN ('switch','restore') THEN coalesce(closed_at,last_at) ELSE closed_at END
    WHERE seq=$1 AND measure IS NULL AND revision=$15`,
-   [r.seq,JSON.stringify({facts:before?subjectsOf(before,after):[],kinds:changeKinds(before,after),swapped:!!before&&swapped(before,after)}),JSON.stringify(before?clipParts(before,after,ids):[]),ids.slice(0,40),
+   [r.seq,JSON.stringify({facts:before?subjectsOf(before,after):[],kinds:changeKinds(before,after),swapped:!!before&&swapped(before,after),...(devices.length?{devices}:{})}),JSON.stringify(before?clipParts(before,after,ids):[]),ids.slice(0,40),
     places.length?Math.min(...places.map(p=>p[0])):null,places.length?Math.max(...places.map(p=>p[1])):null,answers?.revision??null,seen&&JSON.stringify(seen),JSON.stringify(snapshot),JSON.stringify(delta),
     JSON.stringify({genres:job?.genres??[],tone:job?.tone??''}),kind,restored,MEASURE,r.revision]);
   done+=rowCount;

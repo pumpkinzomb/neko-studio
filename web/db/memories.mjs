@@ -6,6 +6,7 @@ import {CLAIM,labelOf,MERGE_AT,SITTING,WORKER_FRESH} from '../compaction.mjs';
 import {createGone} from './gone.mjs';
 import {AGENT_GIVEN,AGENT_MEMORIES,counting,experienceLine,MEMORY_CHARS,memoryLine,leadWith,MERGE_ASK,MERGE_DAILY,MERGE_GIVEN,MERGE_MEMORIES,MERGE_READ,PAIR_NEAR,planMerge,sentence} from '../memory-merge.mjs';
 import {entriesOf,rulerSlowly,sayWeight,unsettled} from '../memory-weight.mjs';
+import {sheetSaid} from '../pd-collaboration.mjs';
 import {actWords} from '../record-lines.mjs';
 import {restsOn} from '../memory-standing.mjs';
 
@@ -29,7 +30,9 @@ export function createMemories(db,account,{hold,unsend,xp,print}){
  /** The creator's recorded messages an experience cites, for quotes to be found in. */
  async function withSaid(q,rows){
   const ids=[...new Set(rows.flatMap(e=>(e.records??[]).map(r=>r.message).filter(Number.isSafeInteger)))];
-  const by=new Map(ids.length?(await q.query("SELECT id,text FROM conversation_messages WHERE account_id=$1 AND role='user' AND id=ANY($2::bigint[])",[account,ids])).rows.map(r=>[Number(r.id),r.text]):[]);
+  const by=new Map(ids.length?(await q.query("SELECT id,text,meta::jsonb AS meta FROM conversation_messages WHERE account_id=$1 AND role='user' AND id=ANY($2::bigint[])",[account,ids])).rows
+   // Of a mark on the idea sheet only what the creator wrote: the line of a tap is Studio's and settles nothing.
+   .map(r=>[Number(r.id),r.meta?.sheet?sheetSaid(r):r.text]):[]);
   return rows.map(e=>({...e,said:(e.records??[]).map(r=>by.get(r.message)).filter(Boolean)}));
  }
  /** Open links of these memories with their experiences, oldest first. Paused videos and removed experiences are not there. */

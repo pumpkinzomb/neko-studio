@@ -78,6 +78,8 @@ function pairCues(x,y){
  }
  return {pairs,more:lone[1]-lone[0]};
 }
+/** Tracks something can be heard from. A picture or text track, or an empty one, is no music. */
+const heardTracks=d=>list(d?.tracks).filter(t=>t.type==='audio'&&list(d?.overlays).some(v=>v.lane===t.id));
 const LOOK=['rate','zoom','gain','muted','grade','focusX','fit','lane'];
 /** How many pieces a list shows: two that touch in the footage and look the same are still one. */
 const piecesOf=(items,touch)=>items.filter((c,i)=>!(i&&touch(items[i-1],c)&&LOOK.every(k=>items[i-1][k]===c[k]))).length;
@@ -125,9 +127,9 @@ export function editFacts(before,after,{clip}={}){
   const joins=(draft,other)=>{const stays=c=>long(shared(other.get(c.path)??[],span(c)))>=long([span(c)])*.5;
    return list(draft?.clips).filter((c,i,l)=>c.join?.to&&c.join.to===l[i+1]?.id&&stays(c)&&stays(l[i+1])).length};
   count('transitions.count',joins(after,was)-joins(before,is));
-  const laid=(draft,key)=>{const l=list(draft?.[key]),order=l.slice().sort((a,b)=>(a.lane??0)-(b.lane??0)||(a.at??0)-(b.at??0));
+  const laid=l=>{const order=l.slice().sort((a,b)=>(a.lane??0)-(b.lane??0)||(a.at??0)-(b.at??0));
    return [l.length,piecesOf(order,(a,b)=>a.path!==undefined&&a.path===b.path&&Math.abs((a.at??0)+(a.duration??0)-(b.at??0))<=TOUCH)]};
-  for(const [name,key] of [['layers.count','overlays'],['sound.tracks','tracks']]){const [a,b]=[laid(before,key),laid(after,key)];count(name,b[0]-a[0],b[1]-a[1])}
+  for(const [name,rows] of [['layers.count',d=>list(d?.overlays)],['sound.tracks',heardTracks]]){const [a,b]=[laid(rows(before)),laid(rows(after))];count(name,b[0]-a[0],b[1]-a[1])}
   add('ending.fade',(after?.fadeOutMs??0)-(before?.fadeOutMs??0));
  }
  return [...ways].flatMap(([name,[up,down]])=>{
@@ -146,7 +148,7 @@ export function cutMeasures(draft){
   const clips=list(draft?.clips),cues=clips.flatMap(c=>list(c.cues));
   return {'captions.count':cues.length,'captions.on_screen':mean(cues.map(q=>q.endMs-q.startMs)),'captions.length':mean(cues.map(q=>[...String(q.text??'')].length)),
    'clips.count':clips.length,'clips.length':mean(clips.map(c=>c.durationMs*(c.rate??1))),'clips.speed':mean(clips.map(c=>c.rate??1)),'transitions.count':clips.filter(c=>c.join).length,
-   'framing.zoom':mean(clips.map(c=>c.zoom??1)),'layers.count':list(draft?.overlays).length,'sound.level':mean(clips.map(level)),'sound.tracks':list(draft?.tracks).length,'ending.fade':draft?.fadeOutMs??0};
+   'framing.zoom':mean(clips.map(c=>c.zoom??1)),'layers.count':list(draft?.overlays).length,'sound.level':mean(clips.map(level)),'sound.tracks':heardTracks(draft).length,'ending.fade':draft?.fadeOutMs??0};
 }
 export function cutFacts(before,after){
  const [x,y]=[cutMeasures(before),cutMeasures(after)];

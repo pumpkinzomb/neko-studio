@@ -223,6 +223,7 @@ it('stands beside the sheet: placed, planned and not placed, counted, with the c
  expect(r.link[0]).toMatchObject({beat:'b1',devices_placed:[{device_id:expect.any(String),kind:'arrow',out_ms:1000}],planned_not_placed:['arrow','replay']});
  expect(r.without_footage).toEqual([{beat:'card',planned_not_placed:['title_card']}]);
  expect(r.not_in_cut).toEqual([]);
- expect(r.devices).toEqual({arrow:{in_cut:1,card_suggests:CARDS.arrow.cap},notice:{in_cut:1,card_suggests:CARDS.notice.cap}});
+ expect(r.devices).toEqual(deviceKinds.map(id=>({id,line:CARDS[id].line})));
+ expect(r.devices_in_cut).toEqual({arrow:{in_cut:1,card_suggests:CARDS.arrow.cap},notice:{in_cut:1,card_suggests:CARDS.notice.cap}});
  expect(r.cards.map(c=>c.kind)).toEqual(['replay','arrow','title_card']);
 });

@@ -88,6 +88,11 @@ export function relevantLessons(lessons,plan,job=[]){
 }
 
 export function composeSkills(layers,args,plan){
+ const chosen=compose(layers,args,plan);
+ // Named by id it stays where it was named.
+ return args.ids?.length?chosen:[...chosen.filter(s=>s.id!=='direction'),...chosen.filter(s=>s.id==='direction')];
+}
+function compose(layers,args,plan){
  const start=args.starting_point,bare=FROM_NOTHING.includes(start),wordless=plan.modes.includes('wordless');
  // Work without footage has nothing to survey, and a small fix needs no new concept.
  const skip=[...(bare?['analysis','channel']:[]),...(start==='partial_edit'?['analysis','channel','planning']:[]),...(wordless?['dialogue']:[])];

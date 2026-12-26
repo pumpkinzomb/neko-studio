@@ -1,6 +1,10 @@
 import {editChecks,learning,selection} from './skill-review.mjs';
 import {expect,it} from 'vitest';
 import {strategy,composeSkills,relevantLessons} from './production-director.mjs';
+import {CARDS,deviceKinds} from './devices.mjs';
+import {fitSkills} from './memory-core.mjs';
+import {genreIds} from './genre-skills.mjs';
+import {catalog} from './production-skills.mjs';
 import {createProjectTools} from './project-tools.mjs';
 
 const lessons=[{rule:'[genre:streamer] 채팅 고정'},{rule:'[genre:all] 원음 보존'},
@@ -141,4 +145,27 @@ it('requires a comparable retest, never silently promotes a rule',()=>{
    expect(learning(bad,2)).toMatchObject({candidates:[],open:[{role:'cut'}]});
  }
  expect(learning({...book,version:2},2)).toMatchObject({candidates:[],open:[]});
+});
+
+const NEVER_HERE=k=>k.id!=='direction';
+it('gives a director the direction skill last and one line per device, and nobody else either without a reason',async()=>{
+ const res=await call('skills_resolve',{role:'director',intent:'게임 실황'});
+ expect(res.skills.at(-1)).toMatchObject({id:'direction',steps:expect.stringContaining('at most one device')});
+ expect(res.skills.every(k=>['direction','camera','layout','reaction','typography'].includes(k.id))).toBe(true);
+ expect(res.devices).toEqual(deviceKinds.map(id=>({id,line:CARDS[id].line})));expect(JSON.stringify(res.devices).length).toBeLessThan(800);
+ expect((await call('skills_resolve',{intent:'놓친 장면을 다시보기로 연출해줘'}))).toMatchObject({devices:expect.any(Array)});
+ const plain=await call('skills_resolve',{intent:'게임 실황'});
+ expect(plain).not.toHaveProperty('devices');expect(plain.skills.some(k=>k.id==='direction')).toBe(false);
+ expect((await call('timeline_read',{review_role:'director',review_query:'화살표'})).review_brief.focus).toMatch(/first-time viewer.*at most three things, once.*promise was kept/s);
+});
+it('never costs another skill its place or its text, at every budget in use',()=>{
+ const guide={personal:{revision:1,rules:Object.fromEntries(catalog({}).filter(NEVER_HERE).map(k=>[k.id,{guidance:('g-'+k.id+' ').repeat(60).slice(0,700)}]))}};
+ let there=0;
+ for(const layers of [{},guide])for(const intent of ['스트리머 하이라이트 연출','광고 연출 자막 색감','다시보기 화살표'])for(const modes of [undefined,['streamer','tension'],genreIds])for(const budget of [8000,12_000,16_000]){
+  const plan=strategy(intent,modes),all=composeSkills(layers,{intent},plan),off=composeSkills({...layers,project:{revision:1,rules:{direction:{enabled:false}}}},{intent},plan);
+  expect(all.at(-1).id).toBe('direction');expect(all.filter(NEVER_HERE)).toEqual(off);
+  const fit=fitSkills(all,budget);there+=fit.skills.some(k=>k.id==='direction');
+  expect(fit.skills.filter(NEVER_HERE)).toEqual(fitSkills(off,budget).skills);expect(JSON.stringify(fit.skills).length).toBeLessThanOrEqual(budget);
+ }
+ expect(there).toBeGreaterThan(0);
 });

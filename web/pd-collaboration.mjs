@@ -2,6 +2,8 @@
 export const intents=['discuss','clarify','review','implement','direct','adjust'];
 /** A mark the creator left on a row of the idea sheet. It says something about the proposal and does not replace it. */
 export const sheetMark=m=>m.role==='user'&&!!m.meta?.sheet;
+/** What the creator wrote with such a mark. A tap says which row and what became of it, and no words of theirs. */
+export const sheetSaid=m=>m.meta?.sheet?.what==='change'?String(m.text??'').split(': ').slice(1).join(': '):'';
 export function collaboration(recent,revision,intent){
  const last=recent.slice().reverse().find(m=>m.role==='assistant'||m.role==='user'&&!sheetMark(m)||m.meta?.kind==='proposal');
  const proposal=last?.meta?.stage==='proposal'&&

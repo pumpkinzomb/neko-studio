@@ -7,7 +7,7 @@ AI PD 채팅과 MCP가 같은 도구를 쓴다. 장르, 순서, 원본, 타임�
 | 실제 화면과 소리 보기 | `media_evidence`, 기기 원본은 `local_source_scan` 의 `evidence` | 신호는 탐색용이다. 소리는 크기만 재며 들은 것이 아니다 |
 | 상황·감정·복선·연출 설계 | `design_read`, `design_save` | 관찰, 계획, 추론을 나눠 적는다. 점검 메모는 작업을 막지 않는다 |
 | 아이디어 시트 (선택) | 같은 `design_save` 의 `viewer`, `devices`, `captions`, `left_out`, `asks`. 한 행만 고칠 때 `patch`, 채팅에도 올릴 때 `say` | 시트를 조건으로 읽는 도구는 없다. 편집본에 들어간 행과 빠진 행은 `design_read` 가 원본 시각으로 그때그때 계산하며 저장하지 않는다. 반응의 `by` 는 서버가 적는다. Studio 화면은 같은 호출을 `/api/sheet` 로 쓰고, 행 반응은 제작자의 짧은 메시지(`meta.sheet`)로도 남는다. 이때 모델은 부르지 않는다 |
-| 연출 장치 | `timeline_edit` 의 `device`(다시 보기, 화살표, 당겨 보기, 예고, 제목 카드 등 열 가지), `device_remove` | 카드와 배치는 `web/devices.mjs`. 권장 횟수는 카드에 적힌 말일 뿐 막는 곳이 없고, `notes` 도 알려 주기만 한다. 장치 하나가 저장 한 번이다. 만든 레이어·클립·자막에 `device {id, kind}` 가 남아 있어서 되돌릴 수 있다. 위치는 16:9 화면을 기준으로 계산한다 |
+| 연출 장치 | `timeline_edit` 의 `device`(다시 보기, 화살표, 당겨 보기, 예고, 제목 카드 등 열 가지), `device_remove` | 카드와 배치는 `web/devices.mjs`. 권장 횟수는 카드에 적힌 말일 뿐 막는 곳이 없고, `notes` 도 알려 주기만 한다. 장치 하나가 저장 한 번이다. 만든 레이어·클립·자막에 `device {id, kind}` 가 남아 있어서 되돌릴 수 있다. 위치는 16:9 화면을 기준으로 계산한다. 역할 `director`(연출)와 스킬 `direction`이 고르는 일을 돕는다. 열 가지의 한 줄 설명은 `skills_resolve`(역할이 연출이거나, 시트가 있거나, 요청이 연출을 말할 때)와 `design_read`의 `devices`에 오고, 편집본에 든 수는 `devices_in_cut`에 온다 |
 | 장르 판단 고르기 | `skills_resolve` 의 `production_modes`, `ids`(`genre-*`), `starting_point` | 단어로 고른 장르는 첫 제안일 뿐이다. `[]` 는 장르 없음 |
 | 독립 검수 | 채팅 `consult`(`blind_viewer`), MCP `viewer_packet` → `edit_review viewer_record` | 검수자는 렌더 표본만 받는다. 표본 밖 관찰은 저장되지 않는다 |
 | 레퍼런스와 비교 | `reference_compare`, 기기 파일은 `local_reference_match` | 같은 원본일 때만. 못 찾은 샷은 "모름"이다 |

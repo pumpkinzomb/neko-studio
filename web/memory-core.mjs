@@ -216,8 +216,14 @@ const slim=({triggers,enabled,...s})=>JSON.parse(JSON.stringify(s));
  * Whole skills within `budget` characters. The creator's own and learned guidance goes in first,
  * then full skills in order. One that does not fit is listed by name, never cut or dropped.
  * {skills, leftOut}: leftOut lost its built-in text, or everything but its name.
+ * The direction skill gets the room the others leave: without guidance of the creator it never costs one of them.
  */
 export function fitSkills(skills,budget=12_000){
+ const extra=skills.find(s=>s.id==='direction'&&!guided(s));
+ if(extra&&skills.length>1){
+  const {skills:rest,leftOut}=fitSkills(skills.filter(s=>s!==extra),budget),at=skills.indexOf(extra),out=[...rest.slice(0,at),slim(extra),...rest.slice(at)];
+  return JSON.stringify(out).length<=budget?{skills:out,leftOut}:{skills:rest,leftOut:[...leftOut,extra.id]};
+ }
  const full=skills.map(slim),rank=full.map((s,i)=>({i,first:guided(s)?0:s.id==='screening'?1:2})).sort((a,b)=>a.first-b.first||a.i-b.i).map(x=>x.i);
  const name=s=>({id:s.id,version:s.version,hash:s.hash,name:s.name,left_out:true});
  const short=s=>guided(s)?{...name(s),...(s.personal?{personal:s.personal}:{}),...(s.project?{project:s.project}:{}),...(s.learned?.length?{learned:s.learned}:{})}:name(s);

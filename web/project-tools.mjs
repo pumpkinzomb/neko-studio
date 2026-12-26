@@ -22,7 +22,7 @@ import {proposals,proposalTool} from './skill-proposals.mjs';
 import {coverageOf,covered,evidenceTools,issuePacket,mediaView,packetView,readPacket,VIEW_FRAMES,VIEW_LONG,VIEW_WINDOW} from './media-evidence.mjs';
 import {readProgress} from './production-progress.mjs';
 import {thumbnail,addArt,visualBoard} from './thumbnail.mjs';
-import {catalog,core} from './production-skills.mjs';
+import {catalog,core,directed} from './production-skills.mjs';
 import {collaboration,intents,sheetMark} from './pd-collaboration.mjs';
 import {honour,modes,strategy,composeSkills,relevantLessons,creatorContext} from './production-director.mjs';
 import {fitSkills,memoryQuery,ROLES,workNotes} from './memory-core.mjs';
@@ -44,7 +44,7 @@ import {editWorkflow,impactedCuts,reviewCuts} from './edit-workflow.mjs';
 import {readOrigin,originIssue} from './render-origin.mjs';
 import {ACTION_FIELDS,LINK_REASONS,OPTIONAL_FIELDS,clipDifferences,compareIntent,editDigest,emptyReview,intentDigest,intentOf,newId,observationIssue,openRows,put,renderExpectations,renderIdentity,renderScenes,renderVerdict,revealIntent,reviewTools,variantState} from './edit-review.mjs';
 import {applyTimeline, captionAudit, arrangeTimeline, carryMarkers, checkTimeline, formatCaptions, MAX_CUES, GRADES, makeClip, MAX_CLIPS, MAX_FADE_MS, MAX_GAIN, MAX_ZOOM, SHAPES, TEXT_MIN, timelineIssues} from './timeline.mjs';
-import {cardOf,deviceCounts,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
+import {cardOf,deviceCounts,deviceLines,deviceSchema,layerCount,placeDevice,placedDevices,removeDevice} from './devices.mjs';
 import {EDIT_STORE_MAX_BYTES} from './edit-store.mjs';
 import {applyCaptionPass,HEARD} from './caption-pass.mjs';
 import {captionFacts,CHECK_REASONS,flaggedCues,shortCues} from './caption-state.mjs';
@@ -583,8 +583,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const plan=honour(strategy(args.intent,modesOf(args),args.context,clips,start),layers);
     const chosen=composeSkills(layers,{...args,role,starting_point:start},plan);
     const {skills,leftOut}=fitSkills(chosen,ctx.source==='pd'?8000:16_000);
+    // The ways to point at something, one line each: for a director, beside a sheet, or when the request speaks of it.
+    const devices=role==='director'||directed(args.intent)||await Promise.resolve().then(()=>stores.edits('design').read(id)).then(d=>!!d.data?.beats,()=>false);
     const {experience,...found}=await remember(id,ctx,{request:args.intent,situation:args.situation,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
-    return {...(experience?{experience}:{}),strategy:plan,skills,...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
+    return {...(experience?{experience}:{}),strategy:plan,skills,...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).filter(([k])=>k!=='learned').map(([k,v])=>[k,v.revision]))};
   }
   /**

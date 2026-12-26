@@ -8,8 +8,9 @@ import {acceptUnits,labelOf,ACCOUNT_DAILY,ASK,BACKOFF,CHARACTER_CHARS,characterT
 import {jobFacts,opposite} from '../edit-facts.mjs';
 import {mainGenre} from '../genre-skills.mjs';
 import {samePrint,withoutCaptions,wordPrint} from '../memory-core.mjs';
+import {sheetSaid} from '../pd-collaboration.mjs';
 import {pickFacts,pickOf} from '../reactions.mjs';
-import {actWords,recordLine} from '../record-lines.mjs';
+import {actWords,deviceName,recordLine} from '../record-lines.mjs';
 import {measureLog,STEP_IDLE} from './edit-log.mjs';
 import {mediaIdFor} from '../media-id.mjs';
 
@@ -17,6 +18,7 @@ const ms=x=>x===null||x===undefined?null:new Date(x).getTime();
 const JUDGING=['benchmark_read','benchmark_record','reference_compare'];
 const VIEWED=['media_evidence','viewer_packet','screening_record'];
 const EVIDENCE={asr:'받아쓰기',signal:'신호',frame:'프레임',listened:'들음',watched:'봄',reported:'전해 들음'};
+const POLICY={every_line:'모든 대사',where_needed:'필요한 곳만',none:'없음'};
 const short=(text,max)=>{const s=[...String(text??'').replace(/\s+/g,' ').trim()];return s.length>max?s.slice(0,max-1).join('')+'…':s.join('')};
 
 export function createExperiences(db,account,{hold,unsend}){
@@ -46,6 +48,12 @@ export function createExperiences(db,account,{hold,unsend}){
  const renders=async(q,id)=>(await q.query(`SELECT (facts::jsonb->>'revision')::int AS revision,to_timestamp(coalesce(finished_at,updated_at)/1000.0) AS at FROM render_jobs WHERE account_id=$1 AND project_id=$2 AND status='done' AND facts::jsonb->>'revision' ~ '^[0-9]+$'
    UNION ALL SELECT substr(reactions->0->>'ref',2)::int,(reactions->0->>'at')::timestamptz FROM pd_traces WHERE account_id=$1 AND project_id=$2 AND source='studio' AND tool='render' AND reactions->0->>'ref' ~ '^r[0-9]+$'`,[account,id])).rows
   .map(r=>({revision:r.revision,at:ms(r.at)})).sort((a,b)=>a.at-b.at);
+ /** A mark on the idea sheet with its place: the row as it stood in the version of the sheet the creator had marked. */
+ async function rowOf(q,id,m,captions){
+  const {beat,what,revision}=m.meta.sheet,{rows:[row]}=Number.isSafeInteger(revision)?await q.query("SELECT data::text AS data FROM edit_revisions WHERE account_id=$1 AND scope='design' AND project_id=$2 AND revision=$3",[account,id,revision]):{rows:[]};
+  const b=row&&JSON.parse(row.data).beats?.find(x=>x.id===beat),said=withoutCaptions(sheetSaid(m),captions);
+  return {beat,what,...(said?{said}:{}),...(b?.situation?{situation:b.situation}:{}),...(b?.source?.end_ms!==undefined?{source:{start_ms:b.source.start_ms,end_ms:b.source.end_ms}}:{})};
+ }
  /**
   * The records of a project after `from` (and up to `upto`), oldest first: changes by agents and tools (t), what the
   * creator did by hand or took back (h), the version they went with (c), what they said in the Studio chat (m),
@@ -59,21 +67,23 @@ export function createExperiences(db,account,{hold,unsend}){
     WHERE l.account_id=$1 AND l.project_id=$2 AND l.video=$2 AND NOT l.blind AND NOT l.backfilled AND l.revision>$3 AND l.revision<=$4 ORDER BY l.revision LIMIT $5`,[...key,from.revision,to.revision,STRETCH*2])).rows;
   // One row of the log is one modification: every save of one maker for one request. t ids name its latest cut.
   const records=[],context=[],edit=r=>({id:'t'+r.revision,kind:'t',revision:r.revision,before:r.revision_before,saves:r.revisions,at:ms(r.last_at),maker:r.maker,client:r.client,grant:r.mcp_grant,asked:r.asked,why:r.why,trace:r.trace_id?Number(r.trace_id):undefined,
-   role:r.role??'',undo:r.kind==='restore',facts:r.changed?.facts??[],kinds:r.changed?.kinds??{},parts:r.parts??[],clips:r.clips??[]});
+   role:r.role??'',undo:r.kind==='restore',facts:r.changed?.facts??[],devices:r.changed?.devices??[],kinds:r.changed?.kinds??{},parts:r.parts??[],clips:r.clips??[]});
   for(const r of rows){
    // A modification still going on, or not measured yet, is not a record: it and what follows wait.
    if(r.measure===null||!r.closed_at&&Date.now()-ms(r.last_at)<STEP_IDLE*60_000)break;
    if(r.kind==='switch')continue;
    // A save by no agent in which nothing measured moved, such as the first one of a video, tells a writer nothing.
-   if(r.maker==='tool'&&!r.asked&&!r.changed?.facts?.length&&!r.parts?.length)continue;
+   if(r.maker==='tool'&&!r.asked&&!r.changed?.facts?.length&&!r.changed?.devices?.length&&!r.parts?.length)continue;
    if(r.kind==='hand'&&r.maker==='hand'){
-    const [first,last,at]=[r.revision_before+1,r.revision,ms(r.last_at)],facts=r.changed?.facts??[],ids=r.clips??[];
-    if(!ids.length&&!facts.length)continue;
+    const [first,last,at]=[r.revision_before+1,r.revision,ms(r.last_at)],facts=r.changed?.facts??[],devices=r.changed?.devices??[],ids=r.clips??[],placed=devices.filter(v=>v.op!=='add').map(v=>v.id);
+    if(!ids.length&&!facts.length&&!devices.length)continue;
     // The agent's change this answers, when it lies behind the cursor: shown so that the fact can say what was there.
-    const {rows:[was]}=ids.length?await q.query(`SELECT ${COLS} FROM pd_edit_log l LEFT JOIN pd_traces t ON t.id=l.trace_id
-      WHERE l.account_id=$1 AND l.video=$2 AND l.revision<$3 AND l.maker<>'hand' AND l.kind NOT IN ('switch','import') AND NOT l.blind AND l.clips && $4::text[] ORDER BY l.revision DESC LIMIT 1`,[...key,first,ids.slice(0,40)]):{rows:[]};
+    // A device on a layer touches no clip: then it is the edit that placed it.
+    const {rows:[was]}=ids.length||placed.length?await q.query(`SELECT ${COLS} FROM pd_edit_log l LEFT JOIN pd_traces t ON t.id=l.trace_id
+      WHERE l.account_id=$1 AND l.video=$2 AND l.revision<$3 AND l.maker<>'hand' AND l.kind NOT IN ('switch','import') AND NOT l.blind AND (l.clips && $4::text[] OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(l.changed->'devices','[]')) v WHERE v->>'id'=ANY($5::text[])))
+      ORDER BY EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(l.changed->'devices','[]')) v WHERE v->>'id'=ANY($5::text[])) DESC,l.revision DESC LIMIT 1`,[...key,first,ids.slice(0,40),placed]):{rows:[]};
     if(was&&was.revision<=from.revision&&!context.some(c=>c.revision===was.revision))context.push({...edit(was),context:true});
-    records.push({id:'h'+last,kind:'h',what:'edited',first,last,saves:r.revisions,at,on:facts.map(f=>f.subject),counts:Object.fromEntries(facts.map(f=>[f.subject,f.count])),kinds:r.changed?.kinds??{},facts,
+    records.push({id:'h'+last,kind:'h',what:'edited',first,last,saves:r.revisions,at,on:facts.map(f=>f.subject),counts:Object.fromEntries(facts.map(f=>[f.subject,f.count])),kinds:r.changed?.kinds??{},facts,devices,
      parts:r.parts??[],clips:ids,...(was?{answers:'t'+was.revision}:{})});
     continue;
    }
@@ -83,9 +93,9 @@ export function createExperiences(db,account,{hold,unsend}){
   }
   const film=await latest(q,id,'timeline'),captions=(film.data?.clips??[]).flatMap(c=>(c.cues??[]).map(x=>x.text));
   // Words about a benchmark or a reference cut are judgements of those: they are no record of this work.
-  for(const m of (await q.query(`SELECT m.id,m.text,m.meta::jsonb->'seen' AS seen,m.created_at,(SELECT a.meta::jsonb FROM conversation_messages a WHERE a.account_id=m.account_id AND a.project_id=m.project_id AND a.id>m.id ORDER BY a.id LIMIT 1) AS answer
+  for(const m of (await q.query(`SELECT m.id,m.text,m.meta::jsonb AS meta,m.meta::jsonb->'seen' AS seen,m.created_at,(SELECT a.meta::jsonb FROM conversation_messages a WHERE a.account_id=m.account_id AND a.project_id=m.project_id AND a.id>m.id ORDER BY a.id LIMIT 1) AS answer
     FROM conversation_messages m WHERE m.account_id=$1 AND m.project_id=$2 AND m.role='user' AND m.id>$3 AND m.id<=$4 AND m.created_at::timestamptz>to_timestamp($5::float8/1000) ORDER BY m.id LIMIT $6`,[...key,from.message,to.message,start,STRETCH*2])).rows)
-   if(!(m.answer?.source==='pd'&&(m.answer.evaluated||(m.answer.tools??[]).some(x=>JUDGING.includes(x)))))records.push({id:'m'+m.id,kind:'m',message:Number(m.id),at:ms(m.created_at),text:withoutCaptions(m.text,captions),seen:m.seen});
+   if(!(m.answer?.source==='pd'&&(m.answer.evaluated||(m.answer.tools??[]).some(x=>JUDGING.includes(x)))))records.push({id:'m'+m.id,kind:'m',message:Number(m.id),at:ms(m.created_at),text:withoutCaptions(m.text,captions),seen:m.seen,...(m.meta?.sheet?{sheet:await rowOf(q,id,m,captions)}:{})});
   const all=await renders(q,id),inside=at=>at>start&&(from.at===null||at>from.at)&&(to.at===null||at<=to.at);
   for(const [i,r] of all.entries())if(inside(r.at)&&!all.slice(0,i).some(x=>x.revision===r.revision))records.push({id:'r'+r.revision,kind:'r',revision:r.revision,at:r.at});
   // Which version the creator went with, of those they had opened themselves.
@@ -114,6 +124,14 @@ export function createExperiences(db,account,{hold,unsend}){
    }
    const said=(c.cues??[]).map(q=>q.text).join(' / ');
    if(said)lines.push(`  ${clip} (영상 속 대사, 자료) ${short(said,100)}`);
+  }
+  // A device on a layer changes no clip. What was planned or seen there is known by its row or by the footage.
+  for(const v of (record.devices??[]).slice(0,4)){
+   const s=v.source,over=(from,to)=>from===undefined||from<s.end_ms&&to>s.start_ms,name=deviceName(v.kind);
+   const beat=(design?.beats??[]).find(b=>b.id===v.beat)??(s&&(design?.beats??[]).find(b=>b.source?.source_id===s.id&&over(b.source.start_ms,b.source.end_ms)));
+   if(beat){lines.push(`  ${name} 기획 메모(${EVIDENCE[beat.source?.evidence]??'메모'}): ${short(beat.situation,80)}${beat.viewer?' / 보는 사람에게: '+short(beat.viewer,80):''}`);known=true}
+   const seen=s&&(source?.items??[]).find(o=>o.kind==='observation'&&o.evidence!=='asr'&&o.source_id===s.id&&o.text&&over(o.start_ms,o.end_ms));
+   if(seen){lines.push(`  ${name} 원본 메모(${EVIDENCE[seen.evidence]??'메모'}): ${short(seen.text,80)}`);known=true}
   }
   // known: something says what is in a clip. The lines spoken there alone do not.
   return Object.assign(lines,{known});
@@ -176,6 +194,8 @@ export function createExperiences(db,account,{hold,unsend}){
    logs.at(-1)?.kindof?.skills?.length&&'스킬: '+logs.at(-1).kindof.skills.join(', '),
    design?.promise&&'보는 사람에게 한 약속: '+short(design.promise,160),
    design?.beats?.length&&'기획한 장면: '+design.beats.slice(0,8).map(b=>short(b.situation,40)).join(' / '),
+   design?.captions?.policy&&'자막 방침: '+POLICY[design.captions.policy]+(design.captions.note?' ('+short(design.captions.note,80)+')':''),
+   (list=>list.length&&'기획한 연출: '+list.slice(0,8).join(', ')+(list.length>8?' 외 '+(list.length-8)+'개':''))((design?.beats??[]).flatMap(b=>(b.devices??[]).map(v=>deviceName(v.kind)+'('+b.id+')'))),
    stretch.film.data&&(f=>`편집 수치: 클립 ${f.clips}개, 자막 ${f.captions}개, ${f.seconds}초`)(jobFacts(stretch.film.data)),
    ...others.map(o=>`앞선 영상 [${o.project_id}]의 성격:\n${o.text}`)].filter(Boolean),offered:others.map(o=>o.project_id)};
  }

@@ -94,9 +94,9 @@ export function acceptUnits(units,stretch,{writer,client='',grant='',objected=ne
   const ids=[...new Set(u.from.map(x=>String(x).replace(/^\[|\]$/g,'')))],cited=ids.map(id=>known.get(id)).filter(Boolean).sort((a,b)=>a.at-b.at);
   // An id that names no record (a clip's id taken for one, say) is left out; what the unit rests on is the records it did name.
   if(!cited.length||!cited.some(r=>!r.context))continue;
-  const edits=cited.filter(r=>r.kind==='t'),hands=cited.filter(r=>r.kind==='h'||r.kind==='c'),words=cited.filter(r=>r.kind==='m');
+  const edits=cited.filter(r=>r.kind==='t'),hands=cited.filter(r=>r.kind==='h'||r.kind==='c'),words=cited.filter(r=>r.kind==='m'&&(!r.sheet||r.sheet.said)),taps=cited.filter(r=>r.kind==='m'&&!words.includes(r));
   // What happened is what the creator did or said. A model that reads an edit nobody answered is only guessing at it.
-  if(writer==='provider'&&!hands.length&&!words.length)continue;
+  if(writer==='provider'&&!hands.length&&!words.length&&!taps.length)continue;
   // A telling is taken only from whoever made the edits it is about.
   const own=writer==='agent'&&!!grant&&edits.every(r=>r.grant===grant);
   const text=(x,max)=>{const t=tidy(x,max,captions);return spent(t)?'':t};
@@ -122,16 +122,27 @@ export function acceptUnits(units,stretch,{writer,client='',grant='',objected=ne
   // second reader said that they do. From the request alone it would be a guess, and an empty reading is better.
   if(writer==='provider'&&off&&looked==='numbers'&&!(words.length&&named.has(index)&&!unchecked)){off='';reading='none'}
   // Nothing the creator said and nothing measured that their hand moved: there is nothing here to read.
-  if(writer==='provider'&&off&&!words.length&&!acts.length){off='';reading='none'}
+  if(writer==='provider'&&off&&!words.length&&!acts.length&&!hands.some(r=>r.devices?.length)){off='';reading='none'}
   // Only a reading travels with the creator's words: a message alone stays in its own video.
   const backing=hands.length?'hand':words.length&&off?'words':told&&off&&edits.length?'told':'none';
   if(tally){const key=acts[0]?.subject??'';if(tallies.has(key))continue;tallies.add(key)}
-  const stage=cited.find(r=>r.role)?.role??'',name=craft.name??'';
+  const stage=stageOf(cited),name=craft.name??'';
   out.push({situation,fact:factOf(cited,{lang}),gist:gistOf(cited,{lang}),lang,acts,off_text:off,told,brought,reading,looked,once:u.once===true,tally,backing,stage,
    generic:[...situation].length<12||likeness(situation,name+' '+stage)>=.8,craft:craft.id,craft_name:name,writer,client,state:unchecked?'unchecked':'live',at:Math.max(...cited.map(r=>r.at)),
    records:cited.map(r=>({id:r.id,...(r.revision?{revision:r.revision}:{}),...(r.first?{first:r.first,last:r.last}:{}),...(r.trace?{trace:r.trace}:{}),...(r.message?{message:r.message}:{}),...(r.context?{context:true}:{})}))});
  }
  return out;
+}
+/** What moves when a device comes or goes, whoever's work it is. */
+const BY_DEVICE=['layers.count','sound.tracks','framing.zoom'];
+/**
+ * The role an experience is kept under. What the creator's hand did to a device is the director's, whoever put it
+ * there, unless that hand moved other things as well; then, and without a hand, the role the work was done in comes first.
+ */
+function stageOf(cited){
+ const devices=cited.some(r=>r.devices?.length),hands=cited.filter(r=>r.kind==='h');
+ const only=hands.some(r=>r.devices?.length)&&hands.every(r=>(r.on??[]).every(s=>BY_DEVICE.includes(factName(s))));
+ return only?'director':cited.find(r=>r.role)?.role||(devices?'director':'');
 }
 /** The language of a stretch's line: the creator's, as far as their messages and their video's own lines show. */
 export const langOf=stretch=>{const said=(stretch.records??[]).filter(r=>r.kind==='m').map(r=>r.text).join(' ')||(stretch.captions??[]).join(' ');return !said||/[가-힣]/.test(said)?'ko':'en'};
@@ -142,10 +153,10 @@ export const langOf=stretch=>{const said=(stretch.records??[]).filter(r=>r.kind=
 export function codeUnits(stretch,accepted,{craft={id:null,name:''},words=false}={}){
  const cited=new Set(accepted.flatMap(u=>u.records.map(r=>r.id))),lang=langOf(stretch),out=[];
  for(const r of stretch.records){
-  if(cited.has(r.id)||!(r.kind==='h'&&r.on?.length||r.kind==='c'||words&&r.kind==='m'))continue;
+  if(cited.has(r.id)||!(r.kind==='h'&&(r.on?.length||r.devices?.length)||r.kind==='c'||words&&r.kind==='m'))continue;
   const from=[...(stretch.context??[]).filter(c=>c.id===r.answers),...stretch.records.filter(x=>x.id===r.answers),r];
   const acts=(r.on??[]).map(subject=>({subject,n:r.counts?.[subject]??1})).filter((a,i,l)=>!l.some(b=>b.subject===opposite(a.subject))).slice(0,6);
-  out.push({situation:'',fact:factOf(from,{lang}),gist:gistOf(from,{lang}),lang,acts,off_text:'',told:'',brought:'',reading:'none',looked:'numbers',once:false,tally:false,backing:r.kind==='m'?'none':'hand',stage:'',generic:true,
+  out.push({situation:'',fact:factOf(from,{lang}),gist:gistOf(from,{lang}),lang,acts,off_text:'',told:'',brought:'',reading:'none',looked:'numbers',once:false,tally:false,backing:r.kind==='m'?'none':'hand',stage:r.devices?.length?stageOf(from):'',generic:true,
    craft:craft.id,craft_name:craft.name??'',writer:'code',client:'',state:'live',at:r.at,
    records:from.map(x=>({id:x.id,...(x.revision?{revision:x.revision}:{}),...(x.first?{first:x.first,last:x.last}:{}),...(x.trace?{trace:x.trace}:{}),...(x.message?{message:x.message}:{}),...(x.context?{context:true}:{})}))});
  }

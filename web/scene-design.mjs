@@ -5,7 +5,7 @@
 // The idea sheet is the same document with a few optional fields: what a viewer needs per beat, how the
 // captions are meant, what is left out, what is still open. No tool reads it as a condition.
 import {arrangeTimeline} from './timeline.mjs';
-import {cardOf,deviceCounts,deviceKinds,placedDevices} from './devices.mjs';
+import {cardOf,deviceCounts,deviceKinds,deviceLines,placedDevices} from './devices.mjs';
 export const starts=['idea','script','images','generated','footage','mixed','partial_edit'];
 export const startingPoint={type:'string',enum:starts,description:'What the work starts from. idea, script, images and generated need no source footage or timeline; partial_edit touches only the named part.'};
 const text=(maxLength,description)=>({type:'string',minLength:1,maxLength,...(description?{description}:{})});
@@ -118,7 +118,7 @@ export async function readDesign(db,id,{draft},known){
  const {revision,data}=await db.read(id);
  if(!revision)return {status:'ok',revision:0,design:null};
  const {status,...check}=checkDesign(data);
- return {status:'ok',revision,design:data,...check};
+ return {status:'ok',revision,design:data,...check,devices:deviceLines()};
 }
 
 // ---------------------------------------------------------------- the design beside the cut
@@ -157,7 +157,7 @@ export function sheetFacts(design,{revision=0,data}={},media=x=>x){
  const bare=clips.flatMap((c,i)=>beats.some(b=>holds(b,c,media))?[]:[{clip_id:c.id,out_ms:starts[i],ms:c.durationMs}]);
  return {timeline_revision:revision,link,not_in_cut:link.filter(l=>!l.in_cut.length).map(l=>l.beat),
   cut_without_beat:bare.slice(0,LISTED),...(bare.length>LISTED?{cut_without_beat_total:bare.length}:{}),
-  ...(without_footage.length?{without_footage}:{}),...(Object.keys(devices).length?{devices}:{}),...cards,
+  ...(without_footage.length?{without_footage}:{}),...(Object.keys(devices).length?{devices_in_cut:devices}:{}),...cards,
   captions:{...(policy?{policy}:{}),cues,per_minute:total?Math.round(cues/(total/60_000)*10)/10:0},...asks,
   review:'Compare what a fresh viewer reported with each row\'s viewer line; say where the promise was or was not kept, with times.'};
 }

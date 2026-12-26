@@ -176,7 +176,7 @@ export function recheckedLines(focus:Focus|undefined,ko:boolean):{title:string;l
 export function PdChatStream({chat}: {chat: PdChat}) {
   const {t,locale} = useI18n();
   const ko=locale==='ko'
-  const labels:Record<string,[string,string]>={editor:['영상 편집자','Video editor'],designer:['그래픽 디자이너','Graphic designer'],writer:['작가','Writer'],sound:['사운드 디렉터','Sound director'],art_director:['아트 디렉터','Art director'],researcher:['리서처','Researcher'],viewer:['독립 검수자','Independent reviewer'],blind:['시청자','Viewer']}
+  const labels:Record<string,[string,string]>={editor:['영상 편집자','Video editor'],designer:['그래픽 디자이너','Graphic designer'],writer:['작가','Writer'],sound:['사운드 디렉터','Sound director'],art_director:['아트 디렉터','Art director'],researcher:['리서처','Researcher'],director:['연출','Director'],viewer:['독립 검수자','Independent reviewer'],blind:['시청자','Viewer']}
   const label=(role:string)=>labels[role]?.[ko?0:1]??role
   // The sheet is shown as it is now, so once: at the newest proposal that points at it. Earlier ones keep their words.
   const card=[...chat.messages].reverse().find(m=>m.role==='note'&&m.meta?.stage==='proposal'&&typeof m.meta.sheet==='number')?.id;
