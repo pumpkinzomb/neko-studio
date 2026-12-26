@@ -616,9 +616,17 @@ it('shot generation and Mac transcription are named in title, description and he
 
 it('feature pages and guides show the work on the example cuts, say so, and ship every picture',async()=>{
   const cuts=['hide','peek','paw','out'],accounts=await readFile(new URL('./accounts.mjs',import.meta.url),'utf8'),ignore=await readFile(new URL('../.dockerignore',import.meta.url),'utf8');
-  // Served from an allowlist, and copied into the image by name.
-  expect(accounts).toContain("['hide','peek','paw','out'].map(cut=>[`cut-${cut}.webp`,'image/webp'])");
+  // Every .webp beside the pages is served, and copied into the image by name.
+  expect(accounts).toContain("filter(name=>name.endsWith('.webp')).map(name=>[name,'image/webp'])");
   expect(ignore).toContain('!web/public/site/cut-*.webp\n');
+  // A picture a page asks for exists beside it (and so is served): one shipped broken when the list was kept by hand.
+  const {googleEntry}=await import('./google-entry.mjs');
+  const home=async lang=>{let html='';await googleEntry('nekostudio.app',{NEKO_GOOGLE_CLIENT_ID:'test.apps.googleusercontent.com',NEKO_LOGIN_MASTER:'ca'.repeat(32)}).handle({req:{method:'GET',headers:{}},
+    res:{setHeader(){},getHeader(){}},url:new URL(lang==='en'?'/en/':'/','https://nekostudio.app'),send:(_,body)=>{html=body}});return html};
+  let asked=0;
+  for(const lang of ['ko','en'])for(const [,name] of (await home(lang)).matchAll(/["=]\/site\/([\w.-]+\.webp)/g))
+    {asked++;expect((await readFile(new URL('./public/site/'+name,import.meta.url))).length,name).toBeGreaterThan(100)}
+  expect(asked).toBeGreaterThan(20);
   const size=Object.fromEntries(await Promise.all(cuts.map(async cut=>{
     const bytes=await readFile(new URL('./public/site/cut-'+cut+'.webp',import.meta.url));
     expect(bytes.toString('latin1',8,15)).toBe('WEBPVP8');

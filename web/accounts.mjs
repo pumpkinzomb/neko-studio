@@ -1,3 +1,4 @@
+import {readdirSync} from 'node:fs';
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
 import {loginSite,devLoginEnabled} from './login-site.mjs';
@@ -218,8 +219,8 @@ async function password(req){
   return new URLSearchParams(raw);
 }
 const siteTypes={'site.js':'text/javascript','motion.js':'text/javascript','studio.css':'text/css','space-grotesk.woff2':'font/woff2','mark.svg':'image/svg+xml','wordmark.svg':'image/svg+xml','space-grotesk-OFL.txt':'text/plain','favicon.svg':'image/svg+xml','og.png':'image/png',
-  ...Object.fromEntries(['ko','en'].flatMap(lang=>['light','dark'].flatMap(tone=>['wide','phone','chat'].map(size=>[`editor-${lang}-${tone}-${size}.webp`,'image/webp'])))),
-  ...Object.fromEntries(['hide','peek','paw','out'].map(cut=>[`cut-${cut}.webp`,'image/webp']))};
+  // Every picture kept beside the pages is one of theirs; a list by hand left new ones unserved.
+  ...Object.fromEntries(readdirSync(new URL('./public/site/',import.meta.url)).filter(name=>name.endsWith('.webp')).map(name=>[name,'image/webp']))};
 async function handle(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');

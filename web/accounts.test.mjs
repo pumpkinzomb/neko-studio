@@ -44,6 +44,11 @@ it('separates accounts, provider settings, media, edits and project access via H
       const head=await call('alice',route,'','HEAD');
       expect([head.status,head.text,head.robots],route).toEqual([200,'',undefined]);
     }
+    // Every picture the pages ask for is served: a new one once shipped as a broken image.
+    const asked=new Set();
+    for(const page of ['/','/ai-video-editor','/guides'])for(const [,name] of (await call('alice',page)).text.matchAll(/["=]\/site\/([\w.-]+\.(?:webp|png|svg))/g))asked.add(name);
+    expect(asked.size).toBeGreaterThan(8);
+    for(const name of asked)expect((await call('alice','/site/'+name,'','HEAD')).status,name).toBe(200);
     const slash=await call('alice','/guides/?utm_source=test');
     expect([slash.status,slash.location]).toEqual([301,'/guides?utm_source=test']);
     const robots=await call('alice','/robots.txt');
