@@ -4,10 +4,14 @@
 import {sameOriginJson} from './director.mjs';
 
 const WHATS=['drop','change','keep'];
-/** What the creator did to a row, as one short line of their own. */
-export const sheetLine=({beat,what,text},en)=>en
- ?{drop:`Sheet ${beat} left out`,change:`Sheet ${beat} to change: ${text}`,keep:`Sheet ${beat} put back`}[what]
- :{drop:`시트 ${beat} 뺌`,change:`시트 ${beat} 고칠 점: ${text}`,keep:`시트 ${beat} 다시 넣음`}[what];
+/** What the creator did to a row, as one short line of their own. The scene is named by its words; the id stays in meta. */
+export const sheetLine=({beat,scene,what,text},en)=>{
+ const name=String(scene??'').replace(/\s+/g,' ').trim(),short=name.length>40?name.slice(0,39)+'…':name;
+ const of=short?(en?`"${short}"`:`"${short}" 장면`):(en?`scene ${beat}`:`${beat} 장면`);
+ return en
+  ?{drop:`Sheet: left out ${of}`,change:`Sheet: ${of} to change: ${text}`,keep:`Sheet: put ${of} back`}[what]
+  :{drop:`시트에서 ${of}을 뺌`,change:`시트 ${of} 고칠 점: ${text}`,keep:`시트에 ${of}을 다시 넣음`}[what];
+};
 
 /** One reaction to a row, or one answer to a question. null when it is neither. */
 export function sheetPatch({beat,what,ask,text}){
@@ -37,15 +41,17 @@ export function createSheetRoute({tools,readBody,send}){
   const saved=await call(body.session,'design_save',{revision:body.revision,patch});
   if(saved.status!=='saved')return send(response,code(saved),saved);
   // The mark is saved by now. A line that could not be kept is no reason to call it failed.
-  let message;
+  let message,after;
   const said=patch.beats?.[0];
   if(said){
    const {id:beat,reaction:{what,text}}=said;
    try{
+    after=await call(body.session,'design_read');
+    const row=after.design?.beats?.find(b=>b.id===beat),scene=row?.situation||row?.title;
     const {sessionId}=await tools.project(body.session);
-    message=await tools.conversation(db=>db.append(sessionId,{role:'user',author:'Studio',text:sheetLine({beat,what,text},body.lang==='en'),meta:{sheet:{revision:saved.revision,beat,what}}}));
+    message=await tools.conversation(db=>db.append(sessionId,{role:'user',author:'Studio',text:sheetLine({beat,scene,what,text},body.lang==='en'),meta:{sheet:{revision:saved.revision,beat,what}}}));
    }catch{console.warn('The sheet was saved; its chat line was not')}
   }
-  return send(response,200,{status:'saved',...view(await call(body.session,'design_read')),...(message?{message}:{})});
+  return send(response,200,{status:'saved',...view(after??await call(body.session,'design_read')),...(message?{message}:{})});
  };
 }

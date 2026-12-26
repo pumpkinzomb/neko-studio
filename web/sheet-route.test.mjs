@@ -25,13 +25,13 @@ it('has nothing to show without a sheet, and only for a project that is there',a
 it('keeps a mark as the creator\'s own and leaves one short line of theirs, with no provider involved',async()=>{
  const s=await setup();await s.call('design_save',{revision:0,design,say:'이렇게 가요'});
  const out=await s.mark(1,{beat:'b3',what:'drop'});
- expect(out).toMatchObject({status:200,data:{status:'saved',revision:2,message:{role:'user',text:'시트 b3 뺌',meta:{sheet:{revision:2,beat:'b3',what:'drop'}}}}});
+ expect(out).toMatchObject({status:200,data:{status:'saved',revision:2,message:{role:'user',text:'시트에서 "제목" 장면을 뺌',meta:{sheet:{revision:2,beat:'b3',what:'drop'}}}}});
  expect(out.data.design.beats[2].reaction).toMatchObject({what:'drop',by:'creator'});
  await s.mark(2,{beat:'b1',what:'change',text:' 더 짧게 '});await s.mark(3,{beat:'b3',what:'keep'});
- expect(s.chat().map(m=>[m.role,m.text])).toEqual([['note','이렇게 가요'],['user','시트 b3 뺌'],['user','시트 b1 고칠 점: 더 짧게'],['user','시트 b3 다시 넣음']]);
+ expect(s.chat().map(m=>[m.role,m.text])).toEqual([['note','이렇게 가요'],['user','시트에서 "제목" 장면을 뺌'],['user','시트 "문" 장면 고칠 점: 더 짧게'],['user','시트에 "제목" 장면을 다시 넣음']]);
  // The connected agent reads the same thing.
  expect((await s.call('design_read')).design.beats[0].reaction).toMatchObject({what:'change',text:'더 짧게',by:'creator'});
- expect(sheetLine({beat:'b3',what:'drop'},true)).toBe('Sheet b3 left out');
+ expect(sheetLine({beat:'b3',what:'drop'},true)).toBe('Sheet: left out scene b3');
 });
 it('keeps an answer on the sheet',async()=>{
  const s=await setup();await s.call('design_save',{revision:0,design});
@@ -62,6 +62,6 @@ it('the next request carries the mark to the PD, and a sheet it posts comes back
  const model=scripted({collaboration_intent:'direct',reply:'',actions:[{tool:'design_save',arguments:{revision:2,patch:{remove:['b3']},say:'다시 짰어요'}}]},{collaboration_intent:'direct',reply:'고쳤어요',actions:[]});
  const chat=createPdChat({home:s.home,stores:s.stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl,timeoutMs:5000});
  const {messages}=await chat.runTurn('p1','시트대로 정리해줘');
- expect(JSON.stringify(model.requests[0].messages)).toContain('시트 b3 뺌');
+ expect(JSON.stringify(model.requests[0].messages)).toContain('장면을 뺌');
  expect(messages.map(m=>[m.role,m.meta?.sheet])).toEqual([['user',undefined],['note',3],['assistant',undefined]]);
 });
