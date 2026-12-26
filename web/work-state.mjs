@@ -5,6 +5,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {arrangeTimeline} from './timeline.mjs';
 import {captionFacts,flaggedCues,shownClip} from './caption-state.mjs';
 import {bound} from './review-state.mjs';
+import {beatsOutside,openAsks} from './scene-design.mjs';
 
 const clock=ms=>{const s=Math.max(0,Math.round(ms/1000));return (s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')};
 const short=(x,n)=>{const t=String(x??'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n-1)+'…':t};
@@ -15,14 +16,14 @@ const ranges=(spans,n=3)=>join(spans).slice(0,n).map(([a,b])=>clock(a)+'-'+clock
 // ---------------------------------------------------------------- planning
 
 /** What has been said about this video, wherever it was said, and whether the cut still fits it. */
-export function intentState({revision,data,book,production,design,messages=[],rejected=[]}){
+export function intentState({revision,data,book,production,design,design_revision,messages=[],rejected=[],media=x=>x}){
  const proposal=[...messages].reverse().find(m=>m.meta?.stage==='proposal'),plan=book?.plan;
  // A screening attached without a plan gets a stand-in one. That is not something anybody intended.
  const stated=plan&&!(plan.scenes?.length===1&&plan.scenes[0].id==='full')?plan:null;
  const goal=stated?.goal||production?.idea||production?.synopsis||design?.promise||design?.purpose||'';
  const scenes=stated?.scenes??production?.scenes??design?.beats??[];
- const planned=stated?Math.round(stated.scenes.reduce((n,s)=>n+s.seconds,0)*1000):production?.targetSeconds?production.targetSeconds*1000:0;
- const left=design?.avoid||production?.avoid||rejected.length;
+ const planned=stated?Math.round(stated.scenes.reduce((n,s)=>n+s.seconds,0)*1000):production?.targetSeconds?production.targetSeconds*1000:design?.runtime_s?design.runtime_s*1000:0;
+ const left=design?.avoid||design?.left_out?.length||production?.avoid||rejected.length;
  if(!goal&&!scenes.length&&!proposal)return {stage:'intent',state:'none',detail:'nothing written down yet about the viewer question, beat order, runtime or what is left out'};
  // A proposal is prose; it may well name all of these, so only what the structured plans lack is listed.
  const missing=proposal?[]:[!goal&&'viewer question',!scenes.length&&'beat order',!planned&&'target runtime',!left&&'what is left out'].filter(Boolean);
@@ -30,13 +31,34 @@ export function intentState({revision,data,book,production,design,messages=[],re
  if(planned&&total)detail.push('planned '+clock(planned)+', the cut runs '+clock(total));
  const names=new Set((data?.markers??[]).map(m=>m.label.trim().toLowerCase()).filter(Boolean));
  const beats=scenes.map(s=>s.title||s.id).filter(Boolean),found=beats.filter(b=>names.has(String(b).toLowerCase()));
- // Only when markers use the names of the plan can a missing one mean anything.
- const lost=found.length?beats.filter(b=>!found.includes(b)):[];
+ // Only when markers use the names of the plan can a missing one mean anything. A design says itself where its beats lie.
+ const sheet=design?.beats?.length?design:null,lost=found.length&&!sheet?beats.filter(b=>!found.includes(b)):[];
  if(lost.length)detail.push('planned beats without a marker: '+lost.slice(0,4).map(b=>short(b,40)).join(', '));
  const drifted=planned&&total&&Math.abs(planned-total)>Math.max(15_000,planned*.25)||lost.length>0;
  if(missing.length)detail.push('not stated: '+missing.join(', '));
+ if(sheet)detail.push(...sheetLine(sheet,design_revision,revision?data.clips:[],media));
  if(proposal&&revision>proposal.meta.baseRevision)detail.push('proposed at r'+proposal.meta.baseRevision+', the cut is at r'+revision);
  return {stage:'intent',state:drifted?'stale':missing.length?'partial':'done',detail:detail.filter(Boolean).join(' · ')};
+}
+const POLICY={every_line:'every line',where_needed:'only where needed',none:'none'};
+/** The idea sheet beside the cut, in numbers. It never decides the state of the stage or what comes next. */
+function sheetLine(design,at,clips,media){
+ const out=clips.length?beatsOutside(design,clips,media).length:0,open=openAsks(design).length,policy=POLICY[design.captions?.policy];
+ const cues=clips.reduce((n,c)=>n+(c.cues?.length??0),0);
+ return ['sheet'+(at?' r'+at:'')+' · '+count(design.beats.length,'beat')+(out?', '+out+' not in the cut':''),
+  policy&&'captions: '+policy+(clips.length?', the cut has '+cues:''),open&&count(open,'question')+' open'].filter(Boolean);
+}
+/** The same start as a sheet, from what somebody saw in the footage. null when nobody noted a picture or sound yet. */
+export function draftSheet({observations=[]}){
+ const seen=observations.filter(o=>o.kind==='observation'&&o.channel!=='speech');
+ if(!seen.length)return null;
+ const order=[...new Set(seen.map(o=>o.source_id))];
+ seen.sort((a,b)=>order.indexOf(a.source_id)-order.indexOf(b.source_id)||a.start_ms-b.start_ms);
+ // Spread over the footage, so that the end of a long one is in it too.
+ const rows=8,step=Math.max(1,seen.length/rows),picked=new Set(Array.from({length:Math.min(rows,seen.length)},(_,i)=>seen[Math.floor(i*step)]));
+ const place=({source_id,start_ms,end_ms})=>({source_id,start_ms,end_ms}),out=seen.filter(o=>!picked.has(o)).slice(0,3);
+ return {starting_point:'footage',promise:'…',beats:[...picked].map((o,i)=>({id:'b'+(i+1),state:'observed',situation:short(o.text,120),source:{...place(o),evidence:o.evidence},viewer:'…'})),
+  ...(out.length?{left_out:out.map(o=>({what:short(o.text,80),why:'…',source:place(o)}))}:{})};
 }
 /** A first wording from what is on record, for whoever wants to start from it. Facts only; the idea stays open. */
 export function draftIntent({revision,data,observations=[],media=x=>x}){
@@ -109,9 +131,10 @@ function invert(holes=[],end=0){
 
 /**
  * Everything is optional input; a stage whose records could not be read is 'unknown', never a fault.
+ * small: the request is one adjustment or delegated outright, so no sheet is suggested.
  * cut_id: set when this describes a kept alternative rather than the current cut.
  */
-export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,messages,rejected,observations,linked,cover,looks=[],exports:files,jobs,before={},media=x=>x}){
+export function workState({project_id,cut_id,revision=0,data,book,doc,production,design,design_revision,small,messages,rejected,observations,linked,cover,looks=[],exports:files,jobs,before={},media=x=>x}){
  const stages=[],offers={},base={project_id,...(cut_id?{cut_id}:{})},add=(stage,state,detail)=>stages.push({stage,state,detail});
  const clips=revision?data?.clips??[]:[];
  // ---- footage
@@ -123,9 +146,11 @@ export function workState({project_id,cut_id,revision=0,data,book,doc,production
  const local=open.find(s=>s.startsWith('local/'));
  if(local)offers.source_analysis={why:'saved observations let anyone find moments again without scanning',tool:'local_source_scan',arguments:{project_id,contentId:local,mode:'survey',start_ms:0},then:'source_record keeps what you saw'};
  // ---- intent
- const intent=intentState({revision,data,book,production,design,messages,rejected});
+ const intent=intentState({revision,data,book,production,design,design_revision,messages,rejected,media});
  stages.push(intent);
- if(intent.state==='none')offers.intent={why:'whoever edits or reviews next can hold the cut against an idea',tool:'conversation_append',arguments:{project_id,kind:'proposal',revision,text:draftIntent({revision,data,observations,media})},then:'the text is only a start from the records; reword it freely'};
+ const sheet=intent.state==='none'&&!revision&&!small?draftSheet({observations}):null;
+ if(sheet)offers.intent={why:'whoever cuts next can see what each moment is for, and what a viewer needs there',tool:'design_save',arguments:{project_id,revision:design_revision??0,design:sheet},then:'the rows are only a start from the notes; change them freely, or tell the idea in words with conversation_append'};
+ else if(intent.state==='none')offers.intent={why:'whoever edits or reviews next can hold the cut against an idea',tool:'conversation_append',arguments:{project_id,kind:'proposal',revision,text:draftIntent({revision,data,observations,media})},then:'the text is only a start from the records; reword it freely'};
  // ---- cut
  if(!clips.length)add('cut','none','no timeline saved');
  else add('cut','done','r'+revision+' · '+count(clips.length,'clip')+' · '+clock(arrangeTimeline(clips).total));

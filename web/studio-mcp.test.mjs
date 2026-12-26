@@ -235,6 +235,41 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     expect((await account.pg.stores.forAccount('bobby').skills().read('p1')).personal.rules).toEqual({});
   });
 
+  it('keeps an idea sheet from before the cut to a reaction on one row, over the endpoint',async()=>{
+    const call=await serve(await fakeAccount()),origin={origin:'http://alice.localhost'},A='local/'+'a'.repeat(64)+'.mp4';
+    const token=(await call('/api/mcp-connections',{body:{name:'Agent'},headers:origin})).json.access_token;
+    let seq=0;
+    const use=async(name,args={})=>{
+      const reply=(await call('/mcp',{token,body:rpc(++seq,'tools/call',{name,arguments:{project_id:'p2',...args}})})).json.result.structuredContent;
+      return reply;
+    };
+    expect((await use('design_read')).design).toBeNull();
+    expect((await use('project_source_register',{contentId:A})).status).toBe('saved');
+    const notes=[['door',10_000,'문이 이미 열려 있다'],['chair',40_000,'의자가 혼자 움직인다'],['scream',60_000,'비명을 지른다']];
+    expect((await use('source_record',{revision:0,items:notes.map(([id,start_ms,text])=>({id,kind:'observation',channel:'image',source_id:A,start_ms,end_ms:start_ms+6000,evidence:'watched',text}))})).status).toBe('saved');
+    const {intent}=(await use('project_read',{include_progress:true})).work_state.offers;
+    expect(intent).toMatchObject({tool:'design_save',arguments:{revision:0}});
+    const beat=([id,start_ms,situation],viewer,kind)=>({id,state:'observed',situation,source:{source_id:A,start_ms,end_ms:start_ms+6000,evidence:'watched'},viewer,devices:[{kind}]});
+    const design={starting_point:'footage',promise:'문 뒤에 뭐가 있나',runtime_s:20,captions:{policy:'where_needed'},asks:[{id:'q1',q:'비명을 앞에 둘까요?'}],
+      beats:[beat(notes[0],'문이 열려 있던 것을 놓친다','replay'),beat(notes[1],'구석의 의자를 못 본다','arrow'),beat(notes[2],'소리가 크다','notice')]};
+    expect(await use('design_save',{revision:0,design,say:'문 하나로 20초. 비명은 마지막에.'})).toMatchObject({status:'saved',revision:1,message_id:expect.any(Number)});
+    const before=await use('design_read');
+    expect(before).toMatchObject({revision:1,design,captions:{policy:'where_needed'},open_asks:['q1']});
+    expect(before).not.toHaveProperty('not_in_cut');
+    const cut=await use('timeline_import',{revision:0,timeline:{heading:'',clips:[{id:'one',contentId:A,startMs:8000,durationMs:9000,cues:[{text:'어?',startMs:0,endMs:900}]},
+      {id:'two',contentId:A,startMs:38_000,durationMs:9000,cues:[]},{id:'extra',contentId:A,startMs:90_000,durationMs:2000,cues:[]}]}});
+    expect(cut.status).toBe('saved');
+    expect(cut.work_state.stages.find(s=>s.stage==='intent').detail).toContain('sheet r1 · 3 beats, 1 not in the cut · captions: only where needed, the cut has 1 · 1 question open');
+    expect(await use('design_read')).toMatchObject({timeline_revision:1,link:[{beat:'door',in_cut:[{clip_id:'one',out_ms:2000,ms:6000}]},{beat:'chair',in_cut:[{clip_id:'two',out_ms:11_000,ms:6000}]},{beat:'scream',in_cut:[]}],
+      not_in_cut:['scream'],cut_without_beat:[{clip_id:'extra',out_ms:18_000,ms:2000}],captions:{policy:'where_needed',cues:1,per_minute:3}});
+    expect(await use('design_save',{revision:1,patch:{beats:[{id:'chair',reaction:{what:'change',text:'화살표 말고 확대'}}],top:{answers:[{ask:'q1',text:'아니, 마지막에'}]}}})).toMatchObject({status:'saved',revision:2});
+    const after=await use('design_read');
+    expect(after.design.beats[1].reaction).toEqual({what:'change',text:'화살표 말고 확대',by:'told',at:expect.any(String)});
+    expect(after.design.beats[0]).toEqual(design.beats[0]);
+    expect(after).not.toHaveProperty('open_asks');
+    expect((await use('conversation_read')).messages.at(-1)).toMatchObject({stage:'proposal',sheet:1});
+  });
+
   it('handles initialize, tools/list and tools/call for every agent connection, and stops after revoke', async () => {
     const call = await serve(await fakeAccount());
     const origin = {origin: 'http://alice.localhost'};

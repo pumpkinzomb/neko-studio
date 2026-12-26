@@ -6,6 +6,7 @@ AI PD 채팅과 MCP가 같은 도구를 쓴다. 장르, 순서, 원본, 타임�
 | --- | --- | --- |
 | 실제 화면과 소리 보기 | `media_evidence`, 기기 원본은 `local_source_scan` 의 `evidence` | 신호는 탐색용이다. 소리는 크기만 재며 들은 것이 아니다 |
 | 상황·감정·복선·연출 설계 | `design_read`, `design_save` | 관찰, 계획, 추론을 나눠 적는다. 점검 메모는 작업을 막지 않는다 |
+| 아이디어 시트 (선택) | 같은 `design_save` 의 `viewer`, `devices`, `captions`, `left_out`, `asks`. 한 행만 고칠 때 `patch`, 채팅에도 올릴 때 `say` | 시트를 조건으로 읽는 도구는 없다. 편집본에 들어간 행과 빠진 행은 `design_read` 가 원본 시각으로 그때그때 계산하며 저장하지 않는다. 반응의 `by` 는 서버가 적는다 |
 | 장르 판단 고르기 | `skills_resolve` 의 `production_modes`, `ids`(`genre-*`), `starting_point` | 단어로 고른 장르는 첫 제안일 뿐이다. `[]` 는 장르 없음 |
 | 독립 검수 | 채팅 `consult`(`blind_viewer`), MCP `viewer_packet` → `edit_review viewer_record` | 검수자는 렌더 표본만 받는다. 표본 밖 관찰은 저장되지 않는다 |
 | 레퍼런스와 비교 | `reference_compare`, 기기 파일은 `local_reference_match` | 같은 원본일 때만. 못 찾은 샷은 "모름"이다 |

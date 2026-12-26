@@ -15,7 +15,7 @@ import {addFindings,addResearch,applyChecks,closed,findingView,publicLink} from 
 import {sourceTools,readSource,recordSource,unusedRanges} from './source-intelligence.mjs';
 import {situationBoard} from './situation-board.mjs';
 import {genresIn,toneOf} from './genre-skills.mjs';
-import {designTools,readDesign,saveDesign,startingPoint} from './scene-design.mjs';
+import {designTools,readDesign,saveDesign,sheetFacts,startingPoint} from './scene-design.mjs';
 import {benchmarkFields,benchmarkTools,createRun,judge,runView} from './benchmark.mjs';
 import {compareUse,referenceTools,shotIssue} from './reference-compare.mjs';
 import {proposals,proposalTool} from './skill-proposals.mjs';
@@ -525,7 +525,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     return (await readProjects()).sessions.find((s) => s.sessionId === id) ?? null;
   }
   const messageView = (m) => ({id: m.id, role: m.role, author: m.author, text: m.text, createdAt: m.createdAt,
-    ...(m.meta?.stage?{stage:m.meta.stage,baseRevision:m.meta.baseRevision}:{}),
+    ...(m.meta?.stage?{stage:m.meta.stage,baseRevision:m.meta.baseRevision}:{}),...(m.meta?.sheet?{sheet:m.meta.sheet}:{}),
     ...(m.meta?.reviews?{reviews:m.meta.reviews.map(({role,revision,basis,degraded,unavailable})=>({role,revision:revision??m.meta.reviewRevision,basis,...(degraded?{degraded}:{}),...(unavailable?{unavailable}:{})}))}:{}),
     ...(m.meta?.trace?{trace:m.meta.trace}:{}),
     ...(m.meta?.revisionBefore !== undefined ? {revisionBefore: m.meta.revisionBefore, revisionAfter: m.meta.revisionAfter} : {})});
@@ -549,7 +549,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     return known;
   }
   const designMedia=(id,design)=>{
-    const wanted=design.beats.flatMap(b=>b.source?[b.source.source_id]:[]);
+    const wanted=[...design.beats,...design.left_out??[]].flatMap(b=>b.source?[b.source.source_id]:[]);
     return wanted.length?knownMedia(id,wanted):new Set();
   };
   const skillLayers=id=>stores.skills?.().read(id)??{};
@@ -594,14 +594,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
   }
   const specialistRows=(role,rows)=>role==='pd'?rows:specialistBrief(role,rows).lessons;
   /** Everything a cold agent needs to go on, read from the records as they are now (continuity.mjs). */
-  async function continuity(id,{role,budget,cut,recent}={}){
+  async function continuity(id,{role,budget,cut,recent,small}={}){
     const quiet=work=>Promise.resolve().then(work).catch(()=>undefined);
     const memory=stores.pdMemory?.();
     cut??=await timeline(db=>db.read(id));
     const [ledger,messages,summary,review,book,design,saved]=await Promise.all([quiet(()=>memory?.ledger?.(id,{limit:80})),
       quiet(()=>stores.conversations&&conversation(db=>db.recent(id,60))),quiet(()=>stores.conversations&&conversation(db=>db.summary(id))),
       quiet(()=>readReview(id)),quiet(()=>memoryBook(id)),quiet(()=>stores.edits('design').read(id)),quiet(()=>readSavedProduction(home,id))]);
-    const {work_state}=await stateOf(id,{cut,review,production:saved?.production??null,design:design?.data?.design??design?.data,messages:messages??recent,book,ledger});
+    const {work_state}=await stateOf(id,{cut,review,production:saved?.production??null,design,small,messages:messages??recent,book,ledger});
     const brief=continuityBrief({cut,ledger:ledger??[],messages:messages??recent??[],summary:summary?.text,doc:review?.doc,book,design:design?.data?.design??design?.data,production:saved?.production,role,budget,
       media:mediaOf(id)});
     return {...brief,...(work_state?{work_state}:{})};
@@ -728,7 +728,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
    * Where the work stands (work-state.mjs), from records that exist. Never fails a call and never changes
    * one: when something cannot be read the reply is only shorter.
    */
-  async function stateOf(id,{kept,cut,offers,jobs,...known}={}){
+  async function stateOf(id,{kept,cut,offers,jobs,small,...known}={}){
     const quiet=work=>Promise.resolve().then(work).catch(()=>undefined);
     try{
       const media=mediaOf(id);
@@ -736,7 +736,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       cut??=await timeline(db=>db.read(id));
       const memory=stores.pdMemory?.();
       const [review,book,production,design,messages,ledger,notes,linked,cover,found,past]=await Promise.all([known.review??quiet(()=>readReview(id)),known.book!==undefined?known.book:quiet(()=>memoryBook(id)),
-        known.production!==undefined?known.production:quiet(async()=>(await readSavedProduction(home,id))?.production),known.design!==undefined?known.design:quiet(async()=>{const {data}=await stores.edits('design').read(id);return data?.design??data}),
+        known.production!==undefined?known.production:quiet(async()=>(await readSavedProduction(home,id))?.production),known.design!==undefined?known.design:quiet(()=>stores.edits('design').read(id)),
         known.messages??quiet(()=>stores.conversations&&conversation(db=>db.recent(id,60))),known.ledger??quiet(()=>memory?.ledger?.(id,{limit:80})),
         quiet(()=>stores.edits('source').read(id)),quiet(()=>stores.sources?.list(id)),quiet(()=>thumbnail(home,id)),jobs??quiet(()=>services.listRenders?.(id,10)),kept?undefined:quiet(()=>memory?.experience?.(id,{stages:true}))]);
       const files=cut.revision&&!kept?await quiet(()=>exportLinks(id,cut.data)):undefined;
@@ -746,7 +746,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const last=all.find(l=>l.how===how);
         for(const l of last?all.filter(x=>x.how===how&&x.revision===last.revision):[])looks.push({...l,data:l.revision===cut.revision?cut.data:(await quiet(()=>timeline(db=>db.readRevision(id,l.revision))))?.data});
       }
-      const result=workState({project_id:id,...(kept?{cut_id:kept.id}:{}),...cut,book,doc:review?.doc,production,design,messages,rejected:(ledger??[]).flatMap(t=>t.rejected??[]),
+      const result=workState({project_id:id,...(kept?{cut_id:kept.id}:{}),...cut,book,doc:review?.doc,production,design:design?.data?.design??design?.data,design_revision:design?.revision,small,messages,rejected:(ledger??[]).flatMap(t=>t.rejected??[]),
         observations:notes?.data?notes.data.items??[]:undefined,linked,cover:kept?undefined:cover,looks:looks.sort((a,b)=>b.revision-a.revision),exports:files,jobs:found,before:past?.before,media});
       return {work_state:{...result.state,...(offers?{offers:result.offers}:{})}};
     }catch{return {}}
@@ -887,10 +887,19 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async design_read(args,ctx,{sessionId:id}){
       const found=await readDesign(stores.edits('design'),id,args,args.draft&&await designMedia(id,args.draft));
-      return {note:DATA_NOTE,...found};
+      const facts=found.design&&!args.draft?sheetFacts(found.design,await timeline(db=>db.read(id)),mediaOf(id)):{};
+      return {note:DATA_NOTE,...found,...facts};
     },
     async design_save(args,ctx,{sessionId:id}){
-      return saveDesign(stores.edits('design'),id,args,await designMedia(id,args.design));
+      const {design}=DEFINITIONS.find(t=>t.name==='design_save').inputSchema.properties;
+      const saved=await saveDesign(stores.edits('design'),id,args,{known:x=>designMedia(id,x),issue:x=>checkValue(design,x,'design'),by:ctx.source==='studio'?'creator':'told'});
+      if(saved.status!=='saved'||!args.say)return saved;
+      // The sheet is saved by now, so words that could not be posted are said and not raised.
+      try{
+        const baseRevision=await timeline(db=>db.version(id));
+        const message=await conversation(db=>db.append(id,{role:'note',author:ctx.author,text:args.say.trim(),meta:{source:ctx.source,kind:'proposal',stage:'proposal',baseRevision,sheet:saved.revision}}));
+        return {...saved,message_id:message.id};
+      }catch{return {...saved,message_id:null,message_note:'The design is saved; the words were not posted to the chat.'}}
     },
     async edit_compare(args,ctx,{sessionId:id}){
       return timeline(async db=>{
@@ -1121,7 +1130,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if(args.include_decisions){
         context.decisions=recent.filter(m=>m.role==='note'&&m.meta?.kind==='decision').slice(-3).map(messageView);
       }
-      const {work_state,...record}=await continuity(id,{role:args.role,cut:{revision,data},recent});
+      const {work_state,...record}=await continuity(id,{role:args.role,cut:{revision,data},recent,small:['adjust','direct'].includes(args.collaboration_intent)});
       const {experience,...advice}=await brief({...args,recent,revision,regression:context.screening.learning,context:creatorContext(recent,context.screening.plan?.goal||data?.heading||projectName)},ctx,id,data?.clips);
       return {status:'ok',note:DATA_NOTE,revision,work_state,continuity:record,...(experience?{experience}:{}),...context,checks:editChecks(data,revision),...advice};
     },
@@ -1738,11 +1747,11 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     if (!memory?.trace || String(ctx?.source).startsWith('pd')) return;
     try {
       const edit = result.revisionBefore !== undefined && result.revision !== undefined;
-      const text = {conversation_append: ['proposal', 'decision'].includes(args.kind) ? args.text : '', screening_record: args.note, edit_review: args.note, design_save: args.design?.promise ?? args.design?.purpose}[name];
+      const text = {conversation_append: ['proposal', 'decision'].includes(args.kind) ? args.text : '', screening_record: args.note, edit_review: args.note, design_save: args.say ?? args.design?.promise ?? args.design?.purpose}[name];
       await memory.trace(id, {source: ctx?.source ?? 'mcp', client: ctx?.author, grant: ctx?.grant, tool: name, notes: work, why: text, blind: !!args.blind_source,
         ...(name === 'timeline_restore' ? {restoredTo: args.revision} : {}),
         operations: [args.operation ?? args.kind ?? args.action ?? {timeline_import: 'import', timeline_restore: 'restore'}[name] ?? name],
-        ...(name === 'edit_review' && args.role && ROLES.includes(args.role) ? {role: args.role} : {}), ...(name === 'conversation_append' ? {messageId: result.id} : {}),
+        ...(name === 'edit_review' && args.role && ROLES.includes(args.role) ? {role: args.role} : {}), ...(name === 'conversation_append' ? {messageId: result.id} : {}), ...(name === 'design_save' && result.message_id ? {messageId: result.message_id} : {}),
         ...(edit ? {revisionBefore: result.revisionBefore, revisionAfter: result.revision} : {})});
       // What an agent answers to a note it was offered, and the next note, are worked out behind the reply.
       if (ctx?.source === 'mcp' && ctx.grant && !args.blind_source) {
