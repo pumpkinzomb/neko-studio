@@ -52,13 +52,16 @@ describe('channel settings',()=>{
     expect(isLocalStudio('me.localhost')).toBe(true);
     expect(isLocalStudio('localhost.example.com')).toBe(false);
   });
-  it('requires the YouTube terms and leaves retention unchecked',()=>{
+  it('leads with one connect action and gates actual Google sign-in on consent',()=>{
     const page=html(ready);
-    expect(signIn(page)).toContain('disabled=""');
-    expect(page).toContain('시청 유지율도 조회하기 (선택');
-    expect(page).not.toContain('checked=""');
-    expect(signIn(html(ready,{agreed:true}))).not.toContain('disabled');
-    expect(signIn(html(ready,{channel:'instagram'}))).not.toContain('disabled');
+    expect(page).toContain('유튜브 연결');
+    expect(page).not.toContain('시청 유지율도 조회하기');
+    expect(page).not.toContain('영상 업로드');
+    expect(signIn(page)).toBe('');
+    const expired={...ready,reconnect:true};
+    expect(signIn(html(expired))).toContain('disabled=""');
+    expect(signIn(html(expired,{agreed:true}))).not.toContain('disabled');
+    expect(html(ready,{channel:'instagram'})).toContain('인스타그램 연결');
   });
   it('shows the account and results first once connected, with refused access as optional',()=>{
     const page=html(connected);

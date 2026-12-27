@@ -1,7 +1,7 @@
 // Settings view of the channel connections. PublishPanel owns the sign-in,
 // consent and status logic; this file only decides what to show and in what order.
 import {useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
-import {AlertCircle, BarChart3, CheckCircle2, CircleDashed, ExternalLink, Link2, Link2Off, Loader2, LogIn, Plus, RefreshCw, Upload, UserRound} from 'lucide-react';
+import {AlertCircle, CheckCircle2, CircleDashed, ExternalLink, Link2, Link2Off, Loader2, LogIn, Plus, RefreshCw, Upload, UserRound} from 'lucide-react';
 import {AccountPicker, SandboxNote, until, useKeepFocus} from './AccountPicker';
 import {accountName, accountsOf, listsAccounts, overallView} from './channelAccounts';
 import {ChannelInsights} from './ChannelInsights';
@@ -29,23 +29,6 @@ const SERVER_FIELDS:Record<Channel,string>={
   tiktok:'VIMAX_TIKTOK_CLIENT_KEY · VIMAX_TIKTOK_CLIENT_SECRET · VIMAX_TIKTOK_REDIRECT_URI',
   instagram:'NEKO_META_APP_ID · NEKO_META_APP_SECRET · NEKO_META_CONFIG_ID · NEKO_INSTAGRAM_REDIRECT_URI',
 };
-
-type Capability={icon:typeof Upload;title:string;note:string};
-function capabilities(channel:Channel,ko:boolean):Capability[]{
-  if(channel==='youtube')return [
-    {icon:Upload,title:ko?'영상 업로드':'Upload videos',note:ko?'기본은 비공개예요. 올리기 전에 제목과 공개 범위를 확인해요.':'Private by default. You review the title and visibility first.'},
-    {icon:BarChart3,title:ko?'최근 영상 실적':'Recent video stats',note:ko?'조회수, 좋아요, 댓글을 볼 수 있어요.':'See views, likes and comments.'},
-  ];
-  if(channel==='instagram')return [
-    {icon:Upload,title:ko?'릴스 게시':'Publish Reels',note:ko?'마지막 확인을 누르면 초안 없이 바로 공개돼요.':'Goes public as soon as you confirm. There is no draft.'},
-    {icon:BarChart3,title:ko?'최근 영상 실적':'Recent video stats',note:ko?'최근 게시물 10개 중 영상만 표시해요.':'Covers the videos among your last 10 posts.'},
-    {icon:UserRound,title:ko?'로그인할 때마다 프로페셔널 계정 1개':'One professional account per sign-in',note:ko?'로그인할 때 Facebook 페이지에 연결된 계정 하나만 선택하세요.':'When signing in, choose a single account linked to a Facebook Page.'},
-  ];
-  return [
-    {icon:Upload,title:ko?'초안 보내기':'Send drafts',note:ko?'게시는 틱톡 앱의 받은편지함에서 직접 마무리해요.':'You finish and post them from your inbox in the TikTok app.'},
-    {icon:BarChart3,title:ko?'공개 영상 실적 (선택)':'Public video stats (optional)',note:ko?'허용하면 공개한 영상의 조회수와 반응을 볼 수 있어요.':'If you allow it, see views and reactions on public posts.'},
-  ];
-}
 
 export function YoutubeConsent({ko,agreed,disabled,onChange}:{ko:boolean;agreed:boolean;disabled:boolean;onChange:(agreed:boolean)=>void}){
   return <div className="studio-info">
@@ -180,7 +163,7 @@ function SignIn({ko,channel,busy,agreed,onAgree,analytics,onAnalytics,onConnect,
         <Link2 size={14} aria-hidden="true"/><span>{label}</span></button>
       {children}
     </div>
-    {blocked&&<p id={hint} className="publish-note">{ko?'약관에 동의하면 로그인할 수 있어요.':'Agree to the terms to sign in.'}</p>}
+    {blocked&&<p id={hint} className="channel-sr-only">{ko?'약관에 동의하면 로그인할 수 있어요.':'Agree to the terms to sign in.'}</p>}
   </div>;
 }
 
@@ -225,6 +208,7 @@ function ChannelPanel(p:Omit<ChannelManagerProps,'status'>&{current:ChannelStatu
   const lang=ko?0:1;
   const mode=listed&&current.binding?'reconnect':'add';
   const manager=useRef<HTMLElement>(null);
+  const [opening,setOpening]=useState<Channel>();
   const name=NAMES[channel][lang];
 
   const sameAccount=ko?'이 계정으로 다시 로그인하세요. 다른 계정을 고르면 바뀌지 않아요.':'Sign in with this same account. Picking a different one changes nothing.';
@@ -257,21 +241,31 @@ function ChannelPanel(p:Omit<ChannelManagerProps,'status'>&{current:ChannelStatu
     </>;
   }
 
+  if(view==='ready' && opening!==channel){
+    return <>
+      {channel==='instagram'&&<p className="publish-note">{ko?'Facebook 페이지에 연결된 프로페셔널 계정이 필요해요.':'Requires a professional account linked to a Facebook Page.'}</p>}
+      {channel==='tiktok'&&<p className="publish-note">{ko?'초안을 보내고 틱톡 앱에서 게시를 마무리해요.':'Send drafts and finish posting in TikTok.'}</p>}
+      <div className="publish-row"><button type="button" className="publish-button is-primary" disabled={busy}
+        onClick={()=>{if(channel==='instagram')p.onConnect(mode);else {p.onAgree(false);p.onAnalytics(false);setOpening(channel);}}}>
+        <Link2 size={14} aria-hidden="true"/><span>{ko?name+' 연결':'Connect '+name}</span>
+      </button></div>
+      {p.feedback}
+    </>;
+  }
   if(view!=='connected'){
     const again=view==='reconnect';
     return <>
       {again?<Head tone="warn" title={p.title?(ko?`${p.title} · 다시 로그인해 주세요`:`${p.title} · Sign in again`):ko?`${name}에 다시 로그인해 주세요`:`Sign in to ${name} again`}
         note={p.checkFailed?(ko?'아래에서 다시 확인하거나 로그인해 주세요.':'Check the account again or sign in below.')
           :(ko?'로그인이 만료됐거나 연결이 끊겼어요. 이미 올린 영상은 그대로예요.':'The sign-in expired or was disconnected. Videos you already uploaded are not affected.')}/>
-        :<Head title={ko?`${name} 채널을 연결하세요`:`Connect your ${name} account`} note={ko?'로그인하면 이런 일을 할 수 있어요.':'Signing in lets you:'}/>}
-      {!again&&<Capabilities {...p}/>}
+        :null}
       {mode==='reconnect'&&<p className="publish-note">{sameAccount}</p>}
       <SignIn {...p} mode={mode} label={SIGN_IN[channel][lang]} primary>
+        {!again&&<button type="button" className="publish-button" disabled={busy} onClick={()=>{p.onAgree(false);p.onAnalytics(false);setOpening(undefined)}}>{ko?'취소':'Cancel'}</button>}
         {again&&p.checkFailed&&<button type="button" className="publish-button" disabled={busy} onClick={p.onVerify}><RefreshCw size={14} aria-hidden="true"/><span>{ko?'다시 확인':'Check again'}</span></button>}
         {(current.connected||mode==='reconnect')&&<button type="button" className="publish-button" disabled={busy} onClick={p.onDisconnect}><Link2Off size={14} aria-hidden="true"/><span>{ko?'연결 해제':'Disconnect'}</span></button>}
       </SignIn>
       {p.feedback}
-      <p className="publish-note">{p.storageNote}</p>
     </>;
   }
 
@@ -311,10 +305,4 @@ function ChannelPanel(p:Omit<ChannelManagerProps,'status'>&{current:ChannelStatu
     </div>
     <p className="publish-note">{p.storageNote}</p>
   </>;
-}
-
-function Capabilities({channel,ko}:Pick<ChannelManagerProps,'channel'|'ko'>){
-  return <ul className="channel-capabilities">
-    {capabilities(channel,ko).map(({icon:Icon,title,note})=><li key={title}><Icon size={16} aria-hidden="true"/><div><strong>{title}</strong><span>{note}</span></div></li>)}
-  </ul>;
 }

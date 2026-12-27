@@ -122,9 +122,14 @@ html[data-theme='dark'] .model-picker .model-picker-option:is(:hover,.is-active)
 .settings-view .config-fields label>button{align-self:flex-start;padding:2px 0;color:var(--muted);font:inherit;font-size:11px;background:none;border:0;cursor:pointer}
 .settings-view .config-fields label>button:hover{color:var(--red)}
 .settings-view .config-fields label>select{font-size:12px}
-.older-settings>summary{padding:16px 0;color:var(--muted);font-size:12px;cursor:pointer}
-.older-settings[open]>summary{border-bottom:1px solid var(--line)}
-.older-settings>.config-section:last-child{border-bottom:0}
+.older-settings{max-width:980px;margin:0 auto;border-bottom:1px solid var(--line)}
+.older-settings>summary{display:flex;align-items:center;justify-content:space-between;list-style:none;padding:18px 0;color:var(--ink);font-size:14px;font-weight:650;cursor:pointer}
+.older-settings>summary::-webkit-details-marker{display:none}
+.older-settings>summary svg{color:var(--muted);transform:rotate(-90deg)}
+.older-settings[open]>summary svg{transform:none}
+.settings-view .older-settings>summary+.config-section{padding-top:0}
+.settings-view .older-settings>.config-section:last-of-type{border-bottom:0;padding-bottom:12px}
+.older-settings>.settings-save-group{justify-content:flex-end;padding:0 0 18px}
 
 @container (max-width:620px){
  .connection-row{grid-template-columns:minmax(0,1fr) auto}

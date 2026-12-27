@@ -1,12 +1,24 @@
-.skill-settings{min-width:0;overflow-wrap:anywhere}
-.skill-settings summary{cursor:pointer;font-weight:600}
-.skill-settings>summary{font-size:15px}
-.skill-settings p,.skill-settings small{color:var(--muted);line-height:1.55}
-.skill-settings fieldset{display:grid;gap:12px;border:0;min-width:0;padding:12px 0;margin:0}
-.skill-settings :is(input:not([type=checkbox]),textarea,select){width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);color:inherit;font:inherit}
-.skill-settings textarea{resize:vertical;line-height:1.55}
-.skill-settings :is(div,label){display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.skill-settings div{justify-content:space-between;padding-top:6px}
-.skill-settings button{min-height:32px;padding:5px 10px;border-radius:8px}
-.skill-settings button:not(.studio-primary){color:inherit;background:transparent;border:1px solid var(--line)}
+.skill-settings{min-width:0;overflow-wrap:anywhere;border-bottom:1px solid var(--line);font-size:13px}
+.skill-settings summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;font-size:12px;font-weight:600}
+.skill-settings summary::-webkit-details-marker{display:none}
+.skill-settings summary svg{color:var(--muted);transform:rotate(-90deg)}
+.skill-settings[open]>summary svg,.skill-settings details[open]>summary svg{transform:none}
+.skill-settings>summary{padding:20px 0;font-size:14px;font-weight:650;justify-content:space-between}
+.skill-settings>summary svg{order:1}
+.settings-view .skill-settings>.config-section{padding-top:0;border-bottom:0}
+.skill-settings>.config-section{padding-top:0;border:0}
+.skill-settings p,.skill-settings small,.settings-view .legacy-endpoint-note{margin:0;color:var(--quiet,var(--muted));font-size:12px;line-height:1.55}
+.skill-settings details p{margin-top:7px}
+.skill-controls,.skill-settings fieldset{display:grid;min-width:0;gap:12px;border:0;padding:0;margin:0}
+.skill-settings label{display:grid;min-width:0;gap:6px;font-size:12px;line-height:1.5;font-weight:550;color:var(--quiet,var(--muted))}
+.skill-settings .settings-select{display:block;position:relative;min-width:0;color:var(--ink)}
+.skill-settings .settings-select select{font-size:13px;text-overflow:ellipsis;font-weight:400}
+.skill-settings :is(input:not([type=checkbox]),textarea){box-sizing:border-box;min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:6px;color:var(--ink);background:var(--surface);font-family:inherit;font-size:13px;font-weight:400;line-height:1.5}
+.skill-settings textarea{resize:vertical}
+.skill-settings .skill-toggle{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:400}
+.skill-toggle input{margin:0;accent-color:var(--blue)}
+.skill-actions,.skill-settings details>div{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.skill-actions small,.skill-settings details>div span{margin-right:auto}
+.settings-view .skill-settings button{font-size:12px;min-height:34px;padding:6px 12px}
 .skill-settings button:disabled{opacity:.5}
+.channel-sr-only{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}

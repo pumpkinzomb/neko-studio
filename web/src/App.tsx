@@ -1,3 +1,4 @@
+import {ChevronDown} from 'lucide-react';
 import {AssetUse,type AssetRequest} from './assetUse';
 import {AccountEntry} from './AccountEntry';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
@@ -1009,10 +1010,14 @@ const CONFIG_SECTIONS: Array<{key: keyof AgentConfig['sections']; title: Message
   {key: 'reranker', title: 'settings.reranker', description: 'settings.reranker.description'},
 ];
 
-const isModelRole = (key: string) => ROLES.some((role) => role === key);
-/** Older per-role settings keep their form only while the role still runs on them. */
-const hasForm = (config: AgentConfig, key: string) => !config.connections || (!isModelRole(key) ? !config.searchDefaults?.[key as 'embedding'|'reranker'] :
-  !config.defaults?.[key as ModelKind] && config.models[key as ModelKind].keySource !== 'missing');
+// Only separately stored keys need the legacy editor. Presets are not saved connections.
+const hasForm = (config: AgentConfig, key: string) => {
+  if (!config.connections) return true;
+  if (!config.sections[key as keyof AgentConfig['sections']]?.has_api_key) return false;
+  return key==='embedding'||key==='reranker'
+    ? !config.searchDefaults?.[key] && !config.searchLocked?.[key]
+    : !config.defaults?.[key as ModelKind] && !config.models[key as ModelKind].locked;
+};
 
 function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {projectId:string;projectTitle:string;providerFocus?:string;theme: Theme; onTheme: (theme: Theme) => void}) {
   const {t,locale} = useI18n();
@@ -1073,7 +1078,7 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
   const editor=(definition:typeof CONFIG_SECTIONS[number])=>config&&<ConfigSectionEditor key={definition.key} definition={definition} value={config.sections[definition.key]}
     onChange={(field, value) => update(definition.key, field, value)}/>;
   const connected=!!config?.connections;
-  const older=config&&connected?CONFIG_SECTIONS.filter(({key})=>isModelRole(key)&&hasForm(config,key)):[];
+  const older=config?CONFIG_SECTIONS.filter(({key})=>hasForm(config,key)):[];
   return (
     <section className="settings-view">
       {config?.connections&&<div id="ai-connections"><ConnectionSettings config={config} note={byok}
@@ -1084,14 +1089,16 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
         <AccountSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
         <ChannelSection/>
+        {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       </div>
-      {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       {signedIn&&<McpSettings/>}
-      <details className="older-settings" open={!connected}>
-      <summary>{ko?'고급 설정 · 직접 입력 및 기존 연결':'Advanced · manual and legacy settings'}</summary>
-      <div className="settings-subheader">
-        <h2>{connected?(ko?'검색 모델 및 고급 설정':'Search models and advanced settings'):t('settings.providers')}</h2>
-        {config && (
+      {loading ? <div className="settings-loading" role="status">{t('settings.loading')}</div>
+        : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
+        : (!connected || older.length>0) && (
+          <details className="older-settings" open={!connected}>
+            <summary><span>{connected ? (ko?'기존 개별 연결':'Legacy connections') : t('settings.providers')}</span><ChevronDown size={14} aria-hidden="true"/></summary>
+            {!connected && <>{byok}<MotionKeys config={config} update={next=>{setConfig(next);setSaved(false)}}/></>}
+            {older.map(editor)}
           <div className="settings-save-group">
             {saved && <span className="is-saved" role="status">{t('common.saved')}</span>}
             {status && <span className="is-error" role="alert">{status}</span>}
@@ -1099,19 +1106,8 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
               <Save size={15} />{t(saving ? 'common.saving' : 'common.save')}
             </button>
           </div>
+          </details>
         )}
-      </div>
-      {!connected&&byok}
-      {loading ? <div className="settings-loading" role="status">{t('settings.loading')}</div>
-        : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
-        : (
-          <div className="settings-sections">
-            {!connected && <MotionKeys config={config} update={next=>{setConfig(next);setSaved(false)}}/>}
-            {CONFIG_SECTIONS.filter(({key})=>!connected||(!isModelRole(key)&&hasForm(config,key))).map(editor)}
-            {!!older.length&&<details className="older-settings"><summary>{ko?'고급 · 기존 설정':'Advanced · earlier settings'}</summary>{older.map(editor)}</details>}
-          </div>
-        )}
-      </details>
         <nav className="studio-info" aria-label="Neko Studio">
           {['index','privacy','terms','data-deletion','contact'].map((slug,i)=><a key={slug} href={'/site/'+slug+'.html'} target="_blank" rel="noreferrer">{(ko?['서비스 소개','개인정보처리방침','이용약관','데이터 삭제','문의']:['About','Privacy','Terms','Data deletion','Contact'])[i]}</a>)}
         </nav>
@@ -1135,16 +1131,16 @@ function ConfigSectionEditor({definition, value, onChange}: {
     <section className="config-section">
       <header><h2>{t(definition.title)}</h2><p>{t(definition.description)}</p></header>
       <div className="config-fields">
-        {['llm','image','video'].includes(kind)&&<label className="config-field-wide"><span>{ko?'연결 서비스 · 용도별 API 키':'Connection · separate key per role'}</span>
-          <select value={selected} onChange={e=>{
+        {['llm','image','video'].includes(kind)&&<label className="config-field-wide"><span>{ko?'기존 제공처':'Legacy provider'}</span>
+          <span className="settings-select"><select value={selected} onChange={e=>{
             const preset=presets[e.target.value];
             onChange('base_url',preset?.[0]||'');onChange('model',preset?.[1]||'');onChange('api_key','');
             if(kind==='llm')onChange('model_provider','openai');
           }}>
             {Object.keys(presets).map(name=><option key={name}>{name}</option>)}
             <option value="">{ko?'직접 입력 (지원 형식만)':'Custom (compatible APIs only)'}</option>
-          </select>
-          <small>{ko?'주소를 바꾸면 기존 키는 이전되지 않습니다. 새 키를 입력하고 저장하세요.':'Keys do not transfer between endpoints. Enter a new key before saving.'}</small>
+          </select><ChevronDown size={14} aria-hidden="true"/></span>
+          <small className="legacy-endpoint-note">{ko?'주소를 바꾸면 기존 키는 이전되지 않습니다. 새 키를 입력하고 저장하세요.':'Changing the address requires a new API key.'}</small>
         </label>}
         {value.model_provider !== undefined && (
           <label><span>{t('config.provider')}</span><input value={value.model_provider} onChange={(event) => onChange('model_provider', event.target.value)} /></label>
