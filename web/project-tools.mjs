@@ -1982,9 +1982,14 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const answered=latest&&recent.some(m=>m.role==='assistant'&&m.meta?.workflow?.requestId===latest.id&&!m.meta?.interrupted);
       if(latest&&!answered&&!work?.unrelated){
         const linked=(await workHistory(stores,found.sessionId)).some(e=>e.requestId===latest.id);
-        if(!linked&&(work?.feedback_id!==latest.id||!work?.why?.trim()||!work?.next?.trim()))
+        // An incremental edit is not a new direction. Legacy clients cite work.said
+        // or make a direct adjustment without claiming any creator instruction.
+        const direct=name==='timeline_edit'&&work?.feedback_id===undefined;
+        const quoted=direct&&work?.said?.length&&work.said.every(s=>
+          s.quote?.trim().length>=4&&latest.text.includes(s.quote.trim()));
+        if(!linked&&!direct&&(work?.feedback_id!==latest.id||!work?.why?.trim()||!work?.next?.trim()))
           return {status:'invalid',feedback_id:latest.id,reason:'Read the latest creator message. For this project include work.feedback_id, why and next. If changing projects save a decision here first. For unrelated chat use work.unrelated=true.'};
-        if(!linked)feedbackId=latest.id;
+        if(!linked&&(!direct||quoted))feedbackId=latest.id;
       }
     }
     const evidence={requestId:feedbackId,proposalId:ctx?.proposalId??work?.proposal_id,request:work?.request,

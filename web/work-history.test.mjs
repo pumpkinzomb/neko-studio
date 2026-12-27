@@ -98,6 +98,17 @@ it('requires specific formats before MCP creates anything and lists a new custom
  expect((await tools.call('projects_list',{},ctx)).projects.find(p=>p.id==='b').video_type).toBe('공연 실황');
 });
 
+it('keeps direct edits working with pending feedback and links only supported quotes',async()=>{
+ const {stores,tools}=fixture();
+ stores.edits('timeline').save('a',0,{version:1,heading:'',clips:[{id:'c1',path:'uploads/a.mp4',startMs:0,durationMs:4000,cues:[]}]});
+ const msg=stores.conversations().append('a',{role:'user',author:'Creator',text:'Hold the reaction. Keep the title.'});
+ const edit=(revision,work)=>tools.call('timeline_edit',{project_id:'a',operation:'zoom',clip_id:'c1',zoom:1+revision/10,revision,...(work?{work}:{})},ctx);
+ expect((await edit(1)).status).toBe('saved');
+ expect((await edit(2,{said:[{quote:'Something else'}]})).status).toBe('saved');
+ expect((await edit(3,{said:[{quote:'Hold the reaction'},{quote:'Keep the title'}]})).status).toBe('saved');
+ expect((await history(stores,'a')).filter(e=>e.requestId===msg.id).map(e=>e.id)).toEqual(['timeline-4']);
+});
+
 it('keeps one decision per change, links proposals and restores and omits ordinary chat',async()=>{
  const {stores,tools}=fixture();
  const message=stores.conversations(),cut=stores.edits('timeline');
