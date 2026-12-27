@@ -1,3 +1,4 @@
+import type {CutPoint} from './shotGraphTrace';
 import {shownClips} from './draftSync';
 import {watchTimeline} from './timelinePull';
 import {useContext} from 'react';
@@ -44,7 +45,7 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   const [editing,edit]=useState(false);
   const [visited,visit]=useState(false);
   const startAt=useRef(0);
-  const [entry,setEntry]=useState<{shot?:string;path?:string}>({});
+  const [entry,setEntry]=useState<{shot?:string;path?:string;point?:CutPoint}>({});
   const [selected,select]=useState('');
   const [bindings,bind]=useState<Clip[]>([]);
   const seed=files.find(f=>f.path==='production/manual-edit.json')?.url;
@@ -78,9 +79,9 @@ export function EditMonitor({projectId,title,files,production,stage,refresh,edit
   },[projectId,production,same]);
   useEffect(()=>{
     function open(e:Event){
-      const {id,at}=(e as CustomEvent).detail;
+      const {id,at,point}=(e as CustomEvent).detail;
       if(id!==projectId||!Number.isFinite(at))return;
-      ref.current?.pause();startAt.current=at;setEntry({});visit(true);edit(true);
+      ref.current?.pause();startAt.current=at;setEntry({point});visit(true);edit(true);
     }
     window.addEventListener('neko-open-cut',open);
     return()=>window.removeEventListener('neko-open-cut',open);

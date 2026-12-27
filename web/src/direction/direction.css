@@ -422,7 +422,7 @@
 }
 
 .dir-tray-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 6px;
 }
 
@@ -589,3 +589,7 @@
     transition: none;
   }
 }
+
+.dir-refs > fieldset { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.dir-migration { overflow-wrap: anywhere; color: var(--ink); }
+.dir-migration .dir-pill { max-width: 100%; height: auto; min-height: 34px; white-space: normal; }

@@ -60,6 +60,7 @@ import {EditorMedia,SourcePreview,droppedFiles} from './EditorMedia';
 import {exportDestinations,fitSizes,readSizes,viewLabel,type Destination,type PanelSizes} from './editorLayout';
 import {Download,MessageSquare,PanelLeft,PanelRight,Sparkles,X} from 'lucide-react';
 import './editor.css';
+import {graphCutPosition,type CutPoint} from './shotGraphTrace';
 import {reviewPosition,planCutSeed,seedFromExport,seedFromShots} from './cutSeed';
 import {cutShots} from './cut/cutModel';
 import type {Production} from './production';
@@ -83,7 +84,7 @@ import './manual.css';
 import {ProjectOverview,type OverviewActions} from './ProjectOverview';
 
 export function ManualEditor({id,title,production,onClose,files,refresh,active,startAt,entry,onPosition,reviewOnly=false,sessionFiles,onOpenEditor,onEmptyReview,overview}:{overview?:OverviewActions;reviewOnly?:boolean;onEmptyReview?:()=>void;sessionFiles?:Map<string,File>;onOpenEditor?:()=>void;
- id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;entry?:{shot?:string;path?:string};
+ id:string;title?:string;production?:Production;onClose?:()=>void;files:Artifact[];refresh:()=>void;active:boolean;startAt:number;entry?:{shot?:string;path?:string;point?:CutPoint};
  onPosition:(position:{at:number;total:number})=>void;
 }){
  const effects=useEffects();
@@ -580,14 +581,22 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  pointed.current=e=>{
   const d=(e as CustomEvent).detail,i=clips.findIndex(v=>v.id===d.clip_id);
   if(d.id!==id||!active||!ready||!clips.length)return;
+  if(d.path){
+   const at=graphCutPosition(clips,d,layout.starts);
+   if(at!==undefined){e.preventDefault();pauseStage();jump(at);}
+   return;
+  }
   e.preventDefault();pauseStage();
   const v=clips[i];
   jump(v?layout.starts[i]+Math.min(v.durationMs-1,Math.max(0,((d.source_ms??v.startMs)-v.startMs)/(v.rate??1))):d.at_ms);
  };
  useEffect(()=>{const go=(e:Event)=>pointed.current(e);window.addEventListener('studio-seek',go);return()=>window.removeEventListener('studio-seek',go)},[]);
- function jump(ms:number,play=false,next=clips,limit=total){
+ function entryPosition(next:Clip[], offsets:number[], duration:number){
+   return entry?.point ? graphCutPosition(next,entry.point,offsets) : reviewPosition(next,offsets,entry?.shot,startAt*1000,duration);
+ }
+ function jump(ms:number|undefined,play=false,next=clips,limit=total){
+   if(ms===undefined||!next.length)return;
    cancelCut();
-   if(!next.length)return;
    selectSource(undefined);setFocus('clip');
    const {starts}=arrangement(next);
    let i=0,left=Math.max(0,Math.min(ms,limit));
@@ -600,7 +609,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
  useEffect(()=>{
    if(!ready)return;
    if(active&&!wasActive.current&&total){
-     jump(reviewPosition(clips,starts,entry?.shot,startAt*1000,total));
+     jump(entryPosition(clips,starts,total));
      setFocus('clip');
    }
    if(!active&&wasActive.current){
@@ -922,7 +931,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
        provisional.current=next;set(next);
      }
      setFocus('clip');fail('');
-     jump(reviewPosition(next.clips,layout.starts,entry?.shot,startAt*1000,layout.total),false,next.clips,layout.total);
+     jump(entryPosition(next.clips,layout.starts,layout.total),false,next.clips,layout.total);
    }
    void prepare(seedPlan).catch(()=>{if(!cancelled)fail(t('컷을 열지 못했어요. 다시 시도하거나 미디어를 선택하세요.','Unable to open this cut. Retry or choose media.'))})
      .finally(()=>{if(!cancelled){manualSeed.current=false;setOpening(false)}});
@@ -1149,7 +1158,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
      if(opened)history.clear();
      if(!clips.length&&incoming.clips.length){
        const layout=arrangement(incoming.clips);
-       jump(reviewPosition(incoming.clips,layout.starts,entry?.shot,startAt*1000,layout.total),false,incoming.clips,layout.total);
+       jump(entryPosition(incoming.clips,layout.starts,layout.total),false,incoming.clips,layout.total);
        setFocus('clip');
      }
      return true;

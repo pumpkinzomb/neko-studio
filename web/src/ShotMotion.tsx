@@ -2,19 +2,21 @@ import {useEffect,useState,useRef} from 'react';
 import {getAgentConfig} from './api';
 import type {PromptTarget} from './shotPlan';
 import {initPreviewVolume} from './previewVolume';
+import {supportsMotionReferences} from './direction/references';
 import {shotModel} from '../shot-models.mjs';
 type Version={token:string;created:number;status:string;shot:string;kind:string;model:string;file?:string;prompt?:string;references?:{path:string}[];cost:number|null;usage?:number};
 type Job={kind?:string;token:string;status:string;provider:string;duration:number;ratio:string;shot:string;file?:string};
-type Ticket={ticket:string;model:string;host:string;resolution:string;ratio:string;duration:number;audio:boolean;signature:string};
-type Props={session:string;shot?:string;provider:PromptTarget;prompt:string;duration:number;blocked:boolean;ko:boolean;references:import('./direction/references').ResolvedReference[]};
-export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,references}:Props){
+type Ticket={ticket:string;model:string;host:string;resolution:string;ratio:string;duration:number;audio:boolean;revision:number};
+type Props={session:string;shot?:string;provider:PromptTarget;prompt:string;duration:number;blocked:boolean;ko:boolean;entryFocus?:boolean;referenceVersion?:number;referencesReady:boolean;inputVersion:number;inputsCurrent:()=>boolean;verifyTarget:()=>Promise<boolean>;onRecheckReferences:()=>void;references:import('./direction/references').ResolvedReference[]};
+export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,references,entryFocus,referenceVersion,referencesReady,inputVersion,inputsCurrent,verifyTarget,onRecheckReferences}:Props){
  const t=(k:string,e:string)=>ko?k:e;
  const [filter,findUses]=useState('');
  const [versions,listVersions]=useState<Version[]>();
- const [review,reviewImage]=useState<{ticket:string;model:string;maximum:number;scene:string}>();
+ const [review,reviewImage]=useState<{ticket:string;model:string;maximum:number;revision:number}>();
  const [ratio,aspect]=useState('16:9'),[audio,sound]=useState(true);
  const [ticket,prepare]=useState<Ticket>(),[job,record]=useState<Job>(),[error,fail]=useState('');
  const [busy,wait]=useState(false),lock=useRef(false);
+ const [statusReady,setStatusReady]=useState(false);
  const [check,recheck]=useState(0);
  const [endpoint,routeTo]=useState('');
  const [keyState,keyStatus]=useState<'checking'|'missing'|'ready'|'offline'>('checking');
@@ -33,30 +35,55 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
  },[session,provider,check]);
  const refs=references.map(r=>({path:r.path,kind:r.asset?.kind,note:r.asset?.note}));
  const linked=refs.length>0;
- const supported=refs.length<=9&&references.every(r=>r.status==='ok'&&r.asset&&/\.(png|webp|jpe?g)$/i.test(r.path));
+ const supported=supportsMotionReferences(references);
  const scene=JSON.stringify([session,shot,provider,prompt,ratio,refs]);
  const [history,update]=useState<{scene:string;paths:string[];selected?:string}>();
  const [compare,pair]=useState('');
  const paths=history?.scene===scene?history.paths:[];
  const frame=history?.scene===scene?history.selected:undefined;
- const signature=JSON.stringify([scene,duration,audio,frame,supported]);
+ const inputs=JSON.stringify([scene,duration,audio,frame,supported,inputVersion,referenceVersion,referencesReady,blocked]);
+ const [approval,setApproval]=useState({inputs,revision:0});
+ const revision=approval.inputs===inputs?approval.revision:approval.revision+1;
+ if(approval.inputs!==inputs)setApproval({inputs,revision});
+ const ready = referencesReady && statusReady && !blocked && !job?.status.match(/^(pending|uncertain)$/);
+ const latest=useRef({revision,ready,inputsCurrent});
+ latest.current={revision,ready,inputsCurrent};
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
  const readyFrame=!linked||!!(supported&&frame);
  const src=(path:string)=>'/api/artifact?session='+encodeURIComponent(session)+'&path='+encodeURIComponent(path);
- const quote=ticket?.signature===signature?ticket:undefined;
+ const quote=ticket?.revision===revision?ticket:undefined;
  const {name,max}=shotModel(provider,endpoint);
  const valid=duration>=4&&duration<=max&&Number.isInteger(duration);
  const pending=job?.status==='pending',uncertain=job?.status==='uncertain';
  async function call(action:string,restore?:string){
    if(lock.current||!session)return;
+   const paid=action==='frame'||action==='submit';
+   const requested=paid||action==='reviewFrame'||action==='prepare';
+   if(paid&&(action==='submit'?!quote:review?.revision!==revision))return;
+   if(requested&&(!ready||!supported||!inputsCurrent())){
+     prepare(undefined);reviewImage(undefined);
+     fail(t('참조 또는 샷 상태를 다시 확인하세요.','Recheck the shot and its references.'));
+     return;
+   }
    lock.current=true;wait(true);fail('');
    try{
-     const data=['prepare','frame','frames','reviewFrame'].includes(action)?{provider,prompt,duration,ratio,audio,shot,references:refs,frame,ticket:action==='frame'?review?.ticket:undefined,confirmed:action==='frame'}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
+     if(paid){
+       const verified=await verifyTarget();
+       if(!mounted.current||!verified||!latest.current.ready||latest.current.revision!==revision||!latest.current.inputsCurrent()){
+         prepare(undefined);reviewImage(undefined);
+         if(mounted.current)fail(t('샷 또는 참조가 변경되었거나 확인할 수 없습니다. 새로 검토하세요.','Shot or references changed or could not be verified. Review again.'));
+         return;
+       }
+     }
+     const data=['prepare','frame','frames','reviewFrame'].includes(action)?{provider,prompt,duration,ratio,audio,shot,referenceVersion:shot&&action!=='frames'?referenceVersion:undefined,references:refs,frame,ticket:action==='frame'?review?.ticket:undefined,confirmed:action==='frame'}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
      const res=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json','x-neko-billing':'byok'},body:JSON.stringify({session,action,...data})});
      if(!res.headers.get('content-type')?.includes('application/json'))throw Error('restart');
      const result=await res.json();
      if(!res.ok)throw Error(result.error);
      if(action==='history'){listVersions(result.versions);return}
-     if(action==='reviewFrame'){reviewImage({...result,scene});prepare(undefined);return}
+     if((action==='reviewFrame'||action==='prepare')&&(!mounted.current||latest.current.revision!==revision||!latest.current.inputsCurrent()))return;
+     if(action==='reviewFrame'){reviewImage({...result,revision});prepare(undefined);return}
      if(action==='frame'){reviewImage(undefined);listVersions(undefined);if(result.job){record(result.job);return}}
      if(action==='frame'||action==='frames'){
        const list:string[]=action==='frames'?result.frames:[...new Set([result.frame,...paths])];
@@ -64,11 +91,13 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
        update({scene,paths:list,selected:restore?restore:action==='frame'?result.frame:list.includes(frame??'')?frame:undefined});
        if(!list.length)fail(t('이 설정의 저장된 시안이 없어요.','No saved frames for this setup.'));
        prepare(undefined);
-     }else if(action==='prepare'){reviewImage(undefined);prepare({...result,signature})}
-     else{record(result.job??undefined);prepare(undefined)}
+     }else if(action==='prepare'){reviewImage(undefined);prepare({...result,revision})}
+     else{record(result.job??undefined);prepare(undefined);if(action==='status')setStatusReady(true)}
    }catch(e){
-     if(action==='submit'||action==='frame'){prepare(undefined);reviewImage(undefined)}
+     if(action==='status'||paid)setStatusReady(false);
+     if(paid){prepare(undefined);reviewImage(undefined)}
      const reason=e instanceof Error?e.message:'';
+     if(reason==='stale'){prepare(undefined);reviewImage(undefined);onRecheckReferences()}
      if(reason==='missing_key'||reason==='changed_key')recheck(x=>x+1);
      const errors:Record<string,string>={
        capabilities:t('이미지 모델의 참조 지원 정보를 확인할 수 없어 전송하지 않았어요.','Could not verify reference support. Nothing sent.'),
@@ -93,18 +122,20 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
    return()=>clearTimeout(timer);
  },[pending,job,busy,error]);
  if(!session)return <small>{t('프로젝트를 먼저 열어 주세요.','Open a project to generate video.')}</small>;
- return <section className="motion-box">
+ return <section className="motion-box" tabIndex={entryFocus?-1:undefined} aria-label={t('샷 영상 생성','Generate shot')}>
    <strong>{t('샷 영상 생성','Generate shot')} · {name}</strong>
    <div><select aria-label={t('화면비','Aspect ratio')} value={ratio} onChange={e=>aspect(e.target.value)}>{['16:9','9:16','1:1'].map(r=><option key={r}>{r}</option>)}</select>
    <label><input type="checkbox" checked={audio} onChange={e=>sound(e.target.checked)}/>{t('생성 음향','Generated audio')}</label></div>
-   <small>{duration}s · {!linked?t('텍스트만 전송','Text only'):t('참조 '+refs.length+'장 → 키프레임 → 영상',refs.length+' references → Keyframe → Video')}</small>
+   <small>{duration}s · {!referencesReady?t('참조 확인 필요','References need verification'):!linked?t('텍스트만 전송','Text only'):t('참조 '+refs.length+'장 → 키프레임 → 영상',refs.length+' references → Keyframe → Video')}</small>
+   {!referencesReady&&<div><small role="status">{t('참조 상태를 확인할 수 없어 생성 승인이 잠겼습니다.','Generation approval is blocked until references can be verified.')}</small>
+    <button type="button" className="planner-button" onClick={onRecheckReferences}>{t('참조 다시 확인','Recheck references')}</button></div>}
    {linked&&(!supported?<small role="status">{t('PNG·JPEG·WebP 참조 연결을 확인하세요.','Check linked PNG, JPEG or WebP files.')}</small>:<>
     <div>{references.map(r=><img key={r.path} src={r.thumbnail||src(r.path)} alt={r.name} title={r.path} width={52} height={42} style={{objectFit:'contain'}}/>)}</div>
     <div>
-      <button type="button" className="planner-button" disabled={busy||blocked||pending||uncertain}
+      <button type="button" className="planner-button" disabled={busy||!ready}
        onClick={()=>void call('reviewFrame')}>{t('키프레임 요청 검토','Review keyframe')}</button>
-      {review?.scene===scene&&<><small>OpenRouter · {review.model} · {refs.length}/{review.maximum} · {t('샷 설명과 연결 이미지를 전송합니다. 비용 미확정.','Sends prompt and images. Price unknown.')}</small>
-        <button type="button" className="planner-button is-primary" disabled={busy||blocked||pending||uncertain} onClick={()=>void call('frame')}>{t('유료 시안 1장 승인','Approve one paid still')}</button></>}
+      {review?.revision===revision&&<><small>OpenRouter · {review.model} · {refs.length}/{review.maximum} · {t('샷 설명과 연결 이미지를 전송합니다. 비용 미확정.','Sends prompt and images. Price unknown.')}</small>
+        <button type="button" className="planner-button is-primary" disabled={busy||!ready} onClick={()=>void call('frame')}>{t('유료 시안 1장 승인','Approve one paid still')}</button></>}
       <button type="button" className="planner-button" disabled={busy||pending||uncertain} onClick={()=>void call('frames')}>{t('저장된 시안 보기','Load saved frames')}</button>
     </div>
     {!!paths.length&&<div>{paths.map((path,i)=><button key={path} type="button" disabled={busy} className="planner-button" aria-pressed={path===frame} onClick={()=>{update({scene,paths,selected:path});prepare(undefined)}}>
@@ -158,10 +189,10 @@ export function ShotMotion({session,shot,provider,prompt,duration,blocked,ko,ref
       t('키 설정을 확인하지 못했어요.','Could not check key settings.')}</small>
     {keyState!=='checking'&&<button type="button" className="planner-button" onClick={()=>recheck(x=>x+1)}>{t('다시 확인','Recheck')}</button>}
    </div>}
-   {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={blocked||!valid||busy||!readyFrame} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
+   {!pending&&!uncertain&&keyState==='ready'&&!quote&&<button type="button" className="planner-button" disabled={!ready||!valid||busy||!readyFrame} onClick={()=>void call('prepare')}>{t('요청 검토 · 무료','Review request · free')}</button>}
    {quote&&keyState==='ready'&&!pending&&!uncertain&&<><small>{quote.host} · {quote.model} · {quote.resolution} · {quote.ratio==='adaptive'?t('첫 프레임 비율 그대로 (adaptive)','First frame’s ratio (adaptive)'):quote.ratio} · {quote.duration}s · {quote.audio?t('음향 포함','With audio'):t('무음','Silent')}</small>
     <pre>{prompt}</pre><strong>{t('비용 미확정 · 개인 API 키로 제공사가 직접 과금합니다.','Price unknown · provider bills your API key directly.')}</strong>
-    <button type="button" className="planner-button is-primary" disabled={busy||blocked||!readyFrame} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
+    <button type="button" className="planner-button is-primary" disabled={busy||!ready||!readyFrame} onClick={()=>void call('submit')}>{t('유료 생성 1건 승인','Approve 1 paid generation')}</button>
     <button type="button" disabled={busy} className="planner-button" onClick={()=>prepare(undefined)}>{t('취소','Cancel')}</button></>}
  </section>
 }

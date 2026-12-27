@@ -97,13 +97,18 @@ describe('native boards of a production', () => {
     expect(isProductionBoardPath('production/production.json')).toBe(false);
   });
 
-  it('maps zero-based board folders back to plan shots for the Shot editor', () => {
+  it('uses manifest scene and shot identity, and requires a current board for writes', () => {
     const plan = production();
-    expect(productionShotForBoardPath(plan, 'production/vimax/scene_0/shots/0/')).toBe(plan.scenes[0].shots[0].id);
-    expect(productionShotForBoardPath(plan, 'production/vimax/scene_1/shots/0')).toBe(plan.scenes[1].shots[0].id);
-    expect(productionShotForBoardPath(plan, 'production/vimax/scene_99/shots/0/')).toBeUndefined();
-    expect(productionShotForBoardPath(plan, 'idea2video/scene_0/shots/0/')).toBeUndefined();
-    expect(productionShotForBoardPath(null, 'production/vimax/scene_0/shots/0/')).toBeUndefined();
+    const manifest = {shots:plan.scenes.map((scene,sceneIndex)=>({id:scene.shots[0].id,sceneId:scene.id,sceneIndex,
+      shotIndex:0,file:`scene_${sceneIndex}/shots/0/shot_description.json`}))};
+    const path='production/vimax/scene_0/shots/0/';
+    const reordered={...plan,scenes:[...plan.scenes].reverse()};
+    expect(productionShotForBoardPath(reordered,path,manifest,'ready')).toBe(plan.scenes[0].shots[0].id);
+    expect(productionShotForBoardPath(reordered,path,manifest,'stale')).toBeUndefined();
+    expect(productionShotForBoardPath(plan,path,undefined,'ready')).toBeUndefined();
+    expect(productionShotForBoardPath(plan,path,{shots:[{...manifest.shots[0],sceneId:'different'}]},'ready')).toBeUndefined();
+    expect(productionShotForBoardPath({...plan,scenes:plan.scenes.slice(1)},path,manifest,'ready')).toBeUndefined();
+    expect(productionShotForBoardPath(plan,path,{shots:[...manifest.shots,manifest.shots[0]]},'ready')).toBeUndefined();
   });
 
   it('reads every scene and camera link of production boards in the shot graph', () => {

@@ -108,6 +108,7 @@ export default function App() {
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [assetRequest,queueAsset]=useState<AssetRequest>();
   const [directEdit,setDirectEdit]=useState<string>();
+  const [directPoint,setDirectPoint]=useState<{projectId:string;point:import('./shotGraphTrace').CutPoint}>();
   const [hasOverview,reportOverview]=useState(false);
   const openLibrary=(tab:LibraryTab)=>{
     setLibraryRequest(current=>({tab,n:(current?.n??0)+1}));
@@ -116,6 +117,7 @@ export default function App() {
   };
   useEffect(()=>{setDirectEdit(undefined);queueAsset(undefined)},[selectedSessionId,workspaceView,mode]);
   const [plannerTab, setPlannerTab] = useState<PlannerTab>('shot');
+  const [plannerGeneration, setPlannerGeneration] = useState(false);
   const [plannerShot, setPlannerShot] = useState<string>();
   // The selected project's saved production plan, fetched from the server.
   const [projectPlan, setProjectPlan] = useState<PlanState>({sessionId: '', status: 'idle', production: null});
@@ -430,9 +432,10 @@ export default function App() {
     if (selectedRef.current === sessionId) setProjectPlan({sessionId, status: 'ready', production});
   }
 
-  function openPlanner(tab: PlannerTab, shotId?: string) {
+  function openPlanner(tab: PlannerTab, shotId?: string, generation = false) {
     setPlannerTab(tab);
     setPlannerShot(shotId);
+    setPlannerGeneration(generation);
     setPlannerOpen(true);
   }
 
@@ -468,6 +471,16 @@ export default function App() {
   const showPlan = !!plan && (!!plan.production || plan.status === 'error');
   const planLoading = plan?.status === 'loading' && !hasConversation;
   const overview = !!selectedSessionId && !experimental && (plan?.status==='ready'||plan?.status==='error') && !plan.production;
+  useEffect(()=>{
+    if(!overview||workspaceView!=='workspace')return;
+    function open(event:Event){
+      const {id,point}=(event as CustomEvent).detail;
+      if(id===selectedSessionId&&point){setDirectPoint({projectId:id,point});setDirectEdit(id);}
+    }
+    window.addEventListener('neko-open-cut',open);
+    return()=>window.removeEventListener('neko-open-cut',open);
+  },[overview,selectedSessionId,workspaceView]);
+  const directEntry=useMemo(()=>directPoint?.projectId===selectedSessionId?{point:directPoint.point}:undefined,[directPoint,selectedSessionId]);
   const projectFiles=useMemo(()=>new Map<string,File>(),[selectedSessionId,mode]);
   const brief=usePlanningBrief(overview?selectedSessionId:'',panelOpen,accountChat?pd.busy:chat.busy);
   const welcome = !hasConversation && !showPlan && !planLoading && !(overview && hasOverview);
@@ -607,7 +620,7 @@ export default function App() {
               files={artifacts} sessionFiles={projectFiles} active reviewOnly startAt={0} onPosition={()=>{}}
               overview={{brief,projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
               refresh={()=>void refreshArtifacts(selectedSessionId)}/>}
-            {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} sessionFiles={projectFiles} active startAt={0} onPosition={()=>{}} onClose={()=>setDirectEdit(undefined)} refresh={()=>void refreshArtifacts(directEdit)}/>}
+            {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} sessionFiles={projectFiles} active startAt={0} entry={directEntry} onPosition={()=>{}} onClose={()=>{setDirectPoint(undefined);setDirectEdit(undefined)}} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
               <ProjectPlan
                 key={plan.sessionId}
@@ -749,7 +762,7 @@ export default function App() {
         onClose={() => setPanelPreference(false)}
         request={libraryRequest}
         production={plan?.production}
-        onEditPlanShot={plan?.production ? (shotId) => openPlanner('shot', shotId) : undefined}
+        onEditPlanShot={plan?.production ? (shotId, generation) => openPlanner('shot', shotId, generation) : undefined}
       /></ShotActions.Provider>
       {plannerOpen && (
         <ShotPlanner
@@ -757,6 +770,7 @@ export default function App() {
           projectId={selectedSessionId}
           initialTab={plannerTab}
           initialShotId={plannerShot}
+          initialGeneration={plannerGeneration}
           projectName={selectedSessionId ? selectedTitle : undefined}
           serverProduction={plan?.production}
           onSaveProduction={(production) => saveProjectProduction(selectedSessionId, production)}

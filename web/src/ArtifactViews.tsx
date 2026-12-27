@@ -2,7 +2,7 @@ import {initPreviewVolume} from './previewVolume';
 import {VisualBoard} from './VisualBoard';
 import {LayoutGrid} from 'lucide-react';
 import {CompareCuts} from './CompareCuts';
-import {useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import {ChevronRight, FileCode2, FileText, Film, FolderOpen, GalleryHorizontalEnd, GitFork, Image as ImageIcon, Maximize2, Minimize2, Pencil, Play, X} from 'lucide-react';
 import {castGroups, castMembers} from './characters';
@@ -13,8 +13,9 @@ import {mediaUrl, useArtifactDocuments} from './useArtifactDocuments';
 import {ResizablePanel} from './ResizablePanel';
 import {RegenerateButton, ShotEditor} from './ShotControls';
 import {narrativeLabel, narrativeSections} from './narrative';
+import {getProductionProject,getProductionStoryboard} from './api';
 import {PlanningBrief} from './PlanningBrief';
-import {useSheet, type Sheet} from './IdeaSheet';
+import {IdeaSheet,useSheetState, type Sheet} from './IdeaSheet';
 import {CutBoard, type Board} from './CutBoard';
 import {BookOpen} from 'lucide-react';
 import {extractStoryboardPreviews, formatStructuredValue, friendlyArtifactTitle, friendlyFieldLabel,
@@ -22,7 +23,7 @@ import {extractStoryboardPreviews, formatStructuredValue, friendlyArtifactTitle,
   relatedVisualArtifacts, structuredRecordTitle} from './artifactPresentation';
 import type {Artifact, JsonValue} from './types';
 import type {Production} from './production';
-import {isProductionBoardPath, preferProductionBoards, productionShotForBoardPath} from './studioBoard';
+import {isProductionBoardPath, preferProductionBoards, productionBoardShots, productionShotForBoardPath} from './studioBoard';
 
 type Preview = (artifact: Artifact) => void;
 const sourceFile = /\.(py|cpp|h|glsl|sh|svg)$/i;
@@ -37,7 +38,7 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
   request?: {tab: LibraryTab; n: number};
   /** The saved production its read-only production/vimax/ boards were built from. */
   production?: Production | null;
-  onEditPlanShot?: (shotId: string) => void;
+  onEditPlanShot?: (shotId: string, generation?: boolean) => void;
 }) {
   const {t,locale} = useI18n();
   const [tab, setPreferred] = useState<LibraryTab>(experimental ? 'storyboard' : 'story');
@@ -60,7 +61,6 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
   // A production's own board replaces, never interleaves with, other boards.
   const boardFiles = useMemo(() => experimental ? files : preferProductionBoards(files), [files, experimental]);
   const graphFiles = useMemo(()=>boardFiles===files ? files : [...boardFiles,...files.filter(f=>f.path.startsWith('uploads/'))],[boardFiles,files]);
-  const mapPlanShot = useCallback((dir:string)=>productionShotForBoardPath(production,dir),[production]);
   const planBoards = boardFiles.some(f => isProductionBoardPath(f.path));
   const boards = boardFiles.filter(isStoryboardArtifact);
   const cast = useMemo(() => castGroups(files), [files]);
@@ -70,11 +70,43 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
     (tab==='files'&&!allFiles.length)||
     (tab==='storyboard'&&!boards.length&&!cast.length)||
     (tab==='graph'&&!boards.length));
-  // Generated storyboards stay as they are; the cut in edit order goes above them when there is one.
-  const saved=useSheet(open&&(tab==='storyboard'||bare&&tab==='story')&&projectId||'');
-  const useBrief=bare&&(brief||saved);
-  const {docs, errors, retry, loading} = useArtifactDocuments(!open || tab === 'assets' || tab === 'visual' || tab === 'thumbnail' || tab === 'files' || tab === 'story' || (tab === 'graph' && !showGraph) ? [] : tab === 'graph'
-    ? boardFiles.filter(f => isStoryboardArtifact(f) || /\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards);
+  const {sheet:saved,status:sheetStatus}=useSheetState(open&&['story','storyboard','graph'].includes(tab)&&projectId||'');
+  const useBrief=tab!=='graph'&&tab!=='storyboard'&&bare&&brief&&!saved;
+  const manifestFile=planBoards&&boardFiles.find(f=>f.path==='production/vimax/manifest.json');
+  const boardDocFiles = !open || tab!=='graph'&&tab!=='storyboard' || tab==='graph'&&!showGraph ? [] : tab==='graph'
+    ? boardFiles.filter(f=>isStoryboardArtifact(f)||/\/(camera_tree|first_frame_selector_output|last_frame_selector_output)\.json$/.test(f.path)) : boards;
+  const {docs, errors, retry, loading}=useArtifactDocuments(manifestFile&&open&&(tab==='graph'||tab==='storyboard')?[...boardDocFiles,manifestFile]:boardDocFiles);
+  const manifest = !loading&&manifestFile?docs?.[manifestFile.path]:undefined;
+  const shotIds=useMemo(()=>productionBoardShots(production,manifest),[production,manifest]);
+  const [boardCheck,setBoardCheck]=useState<{manifest:JsonValue;production:Production}>();
+  const [navigationError,setNavigationError]=useState(false);
+  const navigation=useRef<AbortController>();
+  const boardVerified=!!boardCheck&&boardCheck.manifest===manifest&&boardCheck.production===production;
+  useEffect(()=>{
+    if(!manifest||!projectId||!production)return;
+    const controller=new AbortController();
+    void getProductionStoryboard(projectId,controller.signal).then(state=>{
+      if(!controller.signal.aborted)setBoardCheck(state.state==='ready'?{manifest,production}:undefined);
+    }).catch(()=>{if(!controller.signal.aborted)setBoardCheck(undefined);});
+    return()=>{controller.abort();navigation.current?.abort();};
+  },[manifest,projectId,production]);
+  const mapPlanShot=useMemo(()=>(dir:string)=>boardVerified?shotIds.get(dir):undefined,[boardVerified,shotIds]);
+  async function openBoardShot(dir:string,id:string){
+    if(!projectId||!manifestFile||!boardVerified||!onEditPlanShot||navigation.current)return;
+    const controller=new AbortController();
+    navigation.current=controller;
+    setNavigationError(false);
+    try{
+      const [state, latest, response]=await Promise.all([getProductionStoryboard(projectId,controller.signal),
+        getProductionProject(projectId,controller.signal),fetch(manifestFile.url,{signal:controller.signal,cache:'no-store'})]);
+      const current=response.ok?await response.json() as JsonValue:undefined;
+      if(controller.signal.aborted)return;
+      if(productionShotForBoardPath(latest,dir,current,state.state)===id&&JSON.stringify(manifest)===JSON.stringify(current)){
+        onEditPlanShot(id);
+      }else{setBoardCheck(undefined);setNavigationError(true);}
+    }catch{if(!controller.signal.aborted){setBoardCheck(undefined);setNavigationError(true);}}
+    finally{if(navigation.current===controller)navigation.current=undefined;}
+  }
   const scenes = useMemo(() => boardFiles.filter(isStoryboardArtifact).map(board => ({
     board, shots: extractStoryboardPreviews(docs?.[board.path] ?? null, board.path).map(shot => {
       const dir = board.path.slice(0, -board.name.length) + 'shots/' + shot.shotIndex + '/';
@@ -128,15 +160,21 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
             <Icon size={15}/><span>{label}</span>
           </button>)}
       </div>
+      {navigationError&&<p role="alert" className="library-note">{locale==='ko'?'최신 보드와 샷 연결을 확인하지 못했습니다.':'Could not verify the current board-to-shot link.'}</p>}
       {planBoards && tab === 'graph' && <p className="library-note board-readonly-note">{t('board.readOnly')}</p>}
       {errors.length > 0 && (tab === 'graph' || tab === 'storyboard') && <div className="graph-summary" role="alert">{t('artifacts.readError')} <button onClick={retry}>{t('common.retry')}</button></div>}
       {tab === 'assets' || tab === 'visual' || tab === 'thumbnail' ? null : useBrief ? <div className="library-scroll" key={tab}><PlanningBrief plan={brief} sheet={saved} projectId={projectId} tab={tab} files={allFiles}/></div> : tab === 'graph' && showGraph ? <Suspense fallback={<p className="library-note">{t('graph.loading')}</p>}>
-        <ShotGraph production={planBoards ? production : undefined} projectId={projectId}
-          files={graphFiles} docs={docs} loading={loading} onPreview={setPreview}
-          planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot}/>
+        <ShotGraph production={production} projectId={projectId} sheet={saved} sheetStatus={sheetStatus} allFiles={allFiles}
+          files={graphFiles} docs={loading ? undefined : docs} loading={loading} onPreview={setPreview}
+          planShotId={production ? mapPlanShot : undefined} onEditPlanShot={onEditPlanShot} onEditBoardShot={openBoardShot}/>
       </Suspense> : <div className="library-scroll" key={tab}>
-        {tab === 'story' ? <StoryLibrary files={files} experimental={experimental}/> : tab === 'storyboard' ? <>
-          {saved?.board?.segments.length ? <CutBoard id={projectId || ''} sheet={saved as Sheet & {board: Board}} files={allFiles}/> : null}
+        {tab === 'story' ? <>{saved&&<IdeaSheet id={projectId||''} sheet={saved}/>}
+          {(!saved||files.some(file=>narrativeLabel(file)))&&<StoryLibrary files={files} experimental={experimental}/>}</> :
+          tab === 'storyboard' && saved?.board?.segments.length ? <CutBoard id={projectId||''} sheet={saved as Sheet&{board:Board}} files={allFiles}/> : tab === 'storyboard' ? <>
+          {projectId&&<p className="library-note">{sheetStatus==='loading'
+            ? (locale==='ko'?'최신 편집 순서 확인 중':'Checking latest edit order') : sheetStatus==='error'
+              ? (locale==='ko'?'최신 편집 순서를 확인할 수 없습니다.':'Could not verify the latest edit order.')
+              : (locale==='ko'?'서버에 저장된 편집 컷 없음':'No saved cut on the server')}</p>}
           {scenes.some(s => s.shots.length) && <nav className="contact-sheet" aria-label={t('storyboard.overview')}>
             <h2>{t('storyboard.overview')}</h2><div className="contact-tiles">
               {scenes.flatMap(({board, shots}) => shots.map(shot => {
@@ -158,9 +196,9 @@ export function ProjectArtifactsPanel({brief,projectId, open, artifacts, generat
           {scenes.filter(({shots}) => !experimental || loading || shots.length).map(({board, shots}) => <section className="library-scene" key={board.url}>
             <h2>{boardSceneTitle(board.path, production, t)}</h2>
             {shots.length ? <ShotList shots={shots} generating={generating} highlighted={highlighted} onPreview={setPreview}
-              onEditPlanShot={onEditPlanShot && production ? (dir) => {
-                const id = productionShotForBoardPath(production, dir);
-                if (id) onEditPlanShot(id);
+              canEditPlanShot={dir=>!!mapPlanShot(dir)} onEditPlanShot={onEditPlanShot && production ? (dir) => {
+                const id = mapPlanShot(dir);
+                if (id) void openBoardShot(dir,id);
               } : undefined}/> :
               <p className="library-note">{t(loading ? 'storyboard.loading' : 'storyboard.noShots')}</p>}
           </section>)}
@@ -258,8 +296,8 @@ function Placeholder({video, active}: {video?: boolean; active: boolean}) {
 }
 
 type Shot = ReturnType<typeof extractStoryboardPreviews>[number] & {dir: string; still?: Artifact; clips: Artifact[]; rest: Artifact[]};
-function ShotList({shots, generating, highlighted, onPreview, onEditPlanShot}: {
-  shots: Shot[]; generating: string[]; highlighted: string; onPreview: Preview; onEditPlanShot?: (dir: string) => void;
+function ShotList({shots, generating, highlighted, onPreview, onEditPlanShot, canEditPlanShot}: {
+  shots: Shot[]; generating: string[]; highlighted: string; onPreview: Preview; onEditPlanShot?: (dir: string) => void; canEditPlanShot?:(dir:string)=>boolean;
 }) {
   const {t} = useI18n();
   return <ol className="library-shots">{shots.map((shot) => {
@@ -269,7 +307,7 @@ function ShotList({shots, generating, highlighted, onPreview, onEditPlanShot}: {
       className={'plan-board-shot' + (highlighted === shot.id ? ' shot-highlight' : '')}>
       <h3>{t('label.shot', {n: shotNumber(shot.shotIndex)})}</h3>
       <p>{shot.description}</p>
-      {onEditPlanShot && <button type="button" className="shot-edit-button" onClick={() => onEditPlanShot(dir)}>
+      {onEditPlanShot && canEditPlanShot?.(dir) && <button type="button" className="shot-edit-button" onClick={() => onEditPlanShot(dir)}>
         <Pencil size={13}/>{t('board.editShot')}</button>}
       {rest.some(f => f.kind === 'document') && <div className="shot-files">
         {rest.filter(f => f.kind === 'document').map(file => <FileItem key={file.url} file={file} compact onPreview={onPreview}/>)}

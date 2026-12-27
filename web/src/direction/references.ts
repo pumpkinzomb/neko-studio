@@ -1,5 +1,4 @@
-// Project reference tray and per-shot reference bindings. Both live only in
-// this browser's localStorage; the shot plan and production stay untouched.
+// Shared reference operations and v1 browser storage for migration and standalone drafts.
 // Pure: no React, no DOM, no network.
 import type {Locale} from '../i18n';
 import type {Artifact} from '../types';
@@ -150,7 +149,9 @@ export function readBinding(storage: RefStorage | undefined, projectId: string, 
 export function mutateTray(storage: RefStorage | undefined, projectId: string, change: (tray: ReferenceTray) => ReferenceTray): boolean {
   if (!storage || !hasReferenceScope(projectId)) return false;
   try {
-    const next = change(readTray(storage, projectId));
+    const current = readReferenceSnapshot(storage, projectId, []);
+    if (!current) return false;
+    const next = change(current.tray);
     if (next.assets.length) storage.setItem(trayKey(projectId), JSON.stringify(next));
     else storage.removeItem(trayKey(projectId));
     return true;
@@ -162,7 +163,9 @@ export function mutateTray(storage: RefStorage | undefined, projectId: string, c
 export function mutateBinding(storage: RefStorage | undefined, projectId: string, shotId: string | undefined, change: (binding: string[]) => string[]): boolean {
   if (!storage || !hasReferenceScope(projectId)) return false;
   try {
-    const next = change(readBinding(storage, projectId, shotId));
+    const current = readReferenceSnapshot(storage,projectId,[shotId]);
+    if (!current) return false;
+    const next = change(current.bindings.get(shotId??DRAFT_SHOT) ?? []);
     if (next.length) storage.setItem(bindingKey(projectId, shotId), JSON.stringify(next));
     else storage.removeItem(bindingKey(projectId, shotId));
     return true;
@@ -197,6 +200,11 @@ export function resolveReferences(binding: readonly string[], tray: ReferenceTra
     const status: ReferenceStatus = !asset ? 'untracked' : !images ? 'unknown' : thumbnail ? 'ok' : 'missing';
     return {path, name: fileName(path), asset, thumbnail, status};
   });
+}
+
+/** Media accepted by the existing motion reference-to-keyframe workflow. */
+export function supportsMotionReferences(references: readonly ResolvedReference[]) {
+  return references.length <= MAX_SHOT_REFERENCES && references.every(r => r.status === 'ok' && r.asset && /\.(png|webp|jpe?g)$/i.test(r.path));
 }
 
 type BlockLabels = {heading: string; image: string; file: string; kinds: Record<ReferenceKind, string>};
@@ -234,4 +242,41 @@ export function referenceBlock(references: readonly ResolvedReference[], locale:
 
 export function withReferences(prompt: string, block: string) {
   return block ? `${prompt}\n\n${block}` : prompt;
+}
+
+export type ReferenceSnapshot = {tray:ReferenceTray; bindings:Map<string,string[]>};
+export function readReferenceSnapshot(storage:RefStorage | undefined, projectId:string, ids:readonly (string|undefined)[]): ReferenceSnapshot | undefined {
+  if(!storage||!hasReferenceScope(projectId))return undefined;
+  try {
+    const raw=storage.getItem(trayKey(projectId));
+    if(raw!==null&&!Array.isArray((JSON.parse(raw) as ReferenceTray | null)?.assets))return undefined;
+    const bindings=new Map<string,string[]>();
+    for(const id of ids){
+      const value=storage.getItem(bindingKey(projectId,id));
+      if(value!==null){
+        const parsed:unknown=JSON.parse(value);
+        if(!Array.isArray(parsed)||!parsed.every(isReferenceImagePath)||parsed.length>MAX_SHOT_REFERENCES||new Set(parsed).size!==parsed.length)return undefined;
+      }
+      bindings.set(id??DRAFT_SHOT,parseBinding(value));
+    }
+    return {tray:parseTray(raw),bindings};
+  }catch{return undefined;}
+}
+
+/** Each shot is its own local write. Failed or stale shots can be selected again after re-reading. */
+export function replaceReferenceBindings(storage:RefStorage | undefined, projectId:string, ids:readonly string[], from:string,to:string, expected:ReadonlyMap<string,string[]>) {
+  const changed:string[]=[];
+  if(!storage)return changed;
+  for(const id of new Set(ids)){
+    const snapshot=readReferenceSnapshot(storage,projectId,[id]);
+    const previous=snapshot?.bindings.get(id);
+    if(!previous||JSON.stringify(previous)!==JSON.stringify(expected.get(id))||!snapshot?.tray.assets.some(asset=>asset.path===to))continue;
+    const next=bindingReplace(previous,from,to);
+    if(next===previous)continue;
+    try{
+      storage.setItem(bindingKey(projectId,id),JSON.stringify(next));
+      changed.push(id);
+    }catch{/* The old binding remains available for a deliberate retry. */}
+  }
+  return changed;
 }

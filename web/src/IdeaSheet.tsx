@@ -20,32 +20,49 @@ type Words=[string,string]
 
 /** The sheet of a project, or undefined while there is none. A failed read changes nothing on the page. */
 export function useSheet(id:string,version=0){
- const [record,set]=useState<{id:string;sheet:Sheet|undefined}>()
+ return useSheetState(id,version,false).sheet;
+}
+
+export function useSheetState(id:string,version=0,strict=true){
+ const [record,set]=useState<{id:string;sheet?:Sheet;status:'loading'|'ready'|'error'}>()
  useEffect(()=>{
   if(!id)return
-  let current:AbortController|undefined
+  let current:AbortController|undefined,minTimeline=0,minSheet=0
+  function accept(sheet:Sheet){
+   if((sheet.board && sheet.board.timeline_revision<minTimeline)||(sheet.revision??0)<minSheet)return false
+   minSheet=Math.max(minSheet,sheet.revision??0)
+   minTimeline=Math.max(minTimeline,sheet.board?.timeline_revision??0)
+   set({id,status:'ready',sheet:sheet.design?sheet:undefined})
+   return true
+  }
   function read(){
    current?.abort()
    const c=current=new AbortController()
+   if(strict)set({id,status:'loading'})
    void fetch('/api/sheet?session='+encodeURIComponent(id),{signal:c.signal,cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(Error()))
-    .then((d:Sheet)=>{if(!c.signal.aborted)set({id,sheet:d.design?d:undefined})}).catch(()=>{/* What was shown stays. */})
+    .then((d:Sheet)=>{if(!c.signal.aborted&&!accept(d)&&strict)set({id,status:'error'})})
+    .catch(()=>{if(!c.signal.aborted&&strict)set({id,status:'error'})})
   }
   function changed(e:Event){
    const d=(e as CustomEvent).detail
    if(d?.id!==id)return
-   if(d.sheet){current?.abort();set({id,sheet:d.sheet})}else read()
+   if(e.type==='studio-timeline-change'&&Number.isSafeInteger(d.revision)){
+    minTimeline=Math.max(minTimeline,d.revision)
+   }
+   if(d.sheet){current?.abort();if(accept(d.sheet))return}
+   read()
   }
   read()
   window.addEventListener('focus',read);window.addEventListener('studio-timeline-change',changed);window.addEventListener('studio-sheet-change',changed)
   return()=>{current?.abort();window.removeEventListener('focus',read);window.removeEventListener('studio-timeline-change',changed);window.removeEventListener('studio-sheet-change',changed)}
- },[id,version])
- return record?.id===id?record.sheet:undefined
+ },[id,version,strict])
+ return record?.id===id?record:{status:'loading' as const,sheet:undefined}
 }
 
 const clock=(ms:number)=>{const s=Math.round(ms/1000),h=Math.floor(s/3600);return (h?h+':'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0')}
 const POLICY:Record<string,Words>={every_line:['전부','Every line'],where_needed:['필요한 곳만','Only where needed'],none:['없음','None']}
 const OPENING:Record<string,Words>={cold_open:['뒤의 장면을 먼저','A later moment first'],title_card:['제목부터','Title first'],straight:['바로 시작','Straight in']}
-const DEVICE:Record<string,Words>={replay:['다시 보기','Replay'],arrow:['화살표','Arrow'],punch_in:['확대','Close-up'],notice:['예고','Heads-up'],title_card:['제목','Title'],cold_open:['먼저 보여주기','Shown first'],
+export const DEVICE:Record<string,Words>={replay:['다시 보기','Replay'],arrow:['화살표','Arrow'],punch_in:['확대','Close-up'],notice:['예고','Heads-up'],title_card:['제목','Title'],cold_open:['먼저 보여주기','Shown first'],
  emphasis:['강조 자막','Emphasis'],hold:['여운','Hold'],counter:['횟수','Counter'],reaction_insert:['상황 짤','Reaction insert'],sound_cue:['효과음','Sound']}
 const length=(s:number,ko:boolean)=>[s>=60&&Math.floor(s/60)+(ko?'분':' min'),s%60>0&&s%60+(ko?'초':' s')].filter(Boolean).join(' ')
 

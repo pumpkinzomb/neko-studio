@@ -1,3 +1,4 @@
+import {getProductionProject} from './api';
 import {ShotMotion} from './ShotMotion';
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {AlertCircle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Plus, RotateCcw, Save, Trash2, X} from 'lucide-react';
@@ -7,7 +8,7 @@ import {ProductionPanel} from './ProductionPanel';
 import {DirectionPicker} from './direction/DirectionPicker';
 import {ReferenceTray} from './direction/ReferenceTray';
 import {useShotReferences} from './direction/useShotReferences';
-import {readBinding, referenceBlock, withReferences} from './direction/references';
+import {referenceBlock, withReferences} from './direction/references';
 import {applyDirection} from './direction/cameraDirection';
 import {directionText} from './direction/messages';
 import {
@@ -73,12 +74,13 @@ function browserStorage(): DraftStorage | undefined {
  * Mount only while open and key it by project: unmounting is how interrupted
  * edits get parked in the project's `unsaved` slot.
  */
-export function ShotPlanner({projectId, projectName, initialTab = 'shot', initialShotId, serverProduction, onSaveProduction, onCreateProject, onClose}: {
+export function ShotPlanner({projectId, projectName, initialTab = 'shot', initialShotId, initialGeneration, serverProduction, onSaveProduction, onCreateProject, onClose}: {
   projectId: string;
   projectName?: string;
   initialTab?: PlannerTab;
   /** A shot of the production to open in the editor. */
   initialShotId?: string;
+  initialGeneration?: boolean;
   /** The project's saved plan on the server; null or undefined when it has none (yet). */
   serverProduction?: Production | null;
   /** Persists shot edits of the server plan. Rejects with a readable error. */
@@ -116,8 +118,8 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const issues = useMemo(() => validatePlan(plan), [plan]);
   const blocked = hasErrors(issues);
   const basePrompt = useMemo(() => buildPrompt(target, plan, locale), [target, plan, locale]);
-  // Browser-local references of the open shot (or the draft), numbered after the plan's own prompt.
-  const references = useShotReferences(projectId, editing);
+  const productionIds=serverProduction?.scenes.flatMap(scene=>scene.shots.map(shot=>shot.id))??[];
+  const references = useShotReferences(projectId,editing,productionIds);
   const prompt = useMemo(() => withReferences(basePrompt, referenceBlock(references.resolved, locale)), [basePrompt, references.resolved, locale]);
 
   const dialogRef = useRef<HTMLElement>(null);
@@ -125,6 +127,14 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const latest = useRef<{plan: ShotPlan; dirty: boolean; editing?: string}>({plan, dirty, editing});
   latest.current = {plan, dirty, editing};
   const editingEntry = editing ? findShot(production, editing) : undefined;
+  const missingShot = (!!initialShotId && !initial.editing) || (!!editing && !editingEntry);
+  async function verifyGenerationTarget() {
+    if (missingShot || !references.isCurrent()) return false;
+    if (!editing || !remote) return true;
+    const expected = findShot(serverProduction,editing)?.shot.plan;
+    const latest = findShot(await getProductionProject(projectId),editing)?.shot.plan;
+    return !!expected && !!latest && samePlan(expected,latest);
+  }
   const timeline = useMemo(() => production ? shotTimeline(production) : [], [production]);
   // Read on each relevant change; parking happens outside React state.
   const parkedShotIds = useMemo(() => new Set(Object.keys(readShotEdits(storage, projectId))), [storage, projectId, tab, editing, production]);
@@ -155,7 +165,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    dialogRef.current?.querySelector<HTMLElement>(missingShot ? '[data-missing-shot]' : initialGeneration && initial.editing ? '.motion-box' : '[data-autofocus]')?.focus();
     const onPageHide = () => park();
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       park();
@@ -370,8 +380,9 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const statusText = dirty ? t('planner.unsaved') : hasSaved ? t('planner.upToDate') : t('planner.notSavedYet');
   const usedIn=useMemo(()=>{
     const usage=new Map<string,number[]>();
+    const bindings=references.readShots(timeline.map(row=>row.shot.id));
     timeline.forEach(({shot},i)=>{
-      for(const p of readBinding(storage,projectId,shot.id))usage.set(p,[...(usage.get(p)??[]),i+1]);
+      for(const p of bindings.get(shot.id)??[])usage.set(p,[...(usage.get(p)??[]),i+1]);
     });
     return usage;
   },[timeline,storage,projectId,references.binding,references.tray]);
@@ -381,6 +392,15 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const neighbor = (offset: -1 | 1) => editingEntry ? timeline[editingEntry.number - 1 + offset]?.shot.id : undefined;
   const previousShot = neighbor(-1);
   const nextShot = neighbor(1);
+
+  if (missingShot) return <div className="planner-backdrop" role="presentation">
+    <section ref={dialogRef} className="shot-planner" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+      <div className="planner-banner" role="alert">
+        <h2 id={titleId}>{locale==='ko'?'요청한 샷을 찾을 수 없습니다.':'The requested shot is unavailable.'}</h2>
+        <button data-missing-shot type="button" className="planner-button" onClick={onClose}>{t('planner.close')}</button>
+      </div>
+    </section>
+  </div>;
 
   return (
     <div className="planner-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
@@ -602,8 +622,11 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
                 <Copy size={14} aria-hidden="true" /><span>{t('planner.copy')}</span>
               </button>
             </div>
-            <ShotMotion key={projectId} session={projectId} shot={editing} provider={target} prompt={basePrompt}
-              duration={plan.duration} blocked={blocked} ko={locale==='ko'} references={references.resolved}/>
+            <ShotMotion key={JSON.stringify([projectId,editing])} entryFocus={initialGeneration && !!editing && editing===initialShotId} session={projectId} shot={editing} provider={target} prompt={basePrompt}
+              duration={plan.duration} blocked={blocked} ko={locale==='ko'} references={references.resolved}
+              referenceVersion={references.referenceVersion} referencesReady={references.storageReady && !references.busy && !references.noteEdit && !references.uploading && !references.missing.length && (!editing||productionIds.includes(editing)) && (!references.binding.length || references.files.status==='ready')}
+              inputVersion={references.revision} inputsCurrent={references.isCurrent} verifyTarget={verifyGenerationTarget}
+              onRecheckReferences={()=>{references.recheckStorage();void references.refresh();}}/>
             {blocked && <p id={titleId + '-blocked'} className="planner-blocked">{t('planner.copyBlocked')}</p>}
           </aside>
         </div>

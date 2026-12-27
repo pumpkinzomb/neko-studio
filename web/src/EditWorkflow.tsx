@@ -1,4 +1,5 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useMemo,useState} from 'react';
+import {useMotionLineage} from './useMotionLineage';
 import {WorkflowLinks} from './WorkflowLinks';
 import type {Artifact} from './types';
 import type {Live} from './LiveCut';
@@ -9,18 +10,9 @@ import {EditAlternatives} from './EditAlternatives';
 import './editWorkflow.css';
 
 export function EditWorkflow({owner,clips,index,ko,pick,files,live,said}:{said?:string;files:Artifact[];live?:Live;owner:string;clips:Clip[];index:number;ko:boolean;pick:(i:number)=>void}){
- const [versions,set]=useState<unknown[]>(),[failed,fail]=useState(false);
+ const {versions,failed,retry}=useMotionLineage(owner,files);
  const [focus,choose]=useState('');
- const [retry,reload]=useState(0);
  const t=(k:string,e:string)=>ko?k:e;
- useEffect(()=>{
-   const c=new AbortController();
-   fail(false);
-   fetch('/api/motion',{method:'POST',signal:c.signal,headers:{'Content-Type':'application/json','x-neko-billing':'byok'},body:JSON.stringify({session:owner,action:'lineage'})})
-    .then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!Array.isArray(v.versions))throw Error();if(!c.signal.aborted)set(v.versions)})
-    .catch(()=>{if(!c.signal.aborted)fail(true)});
-   return()=>c.abort();
- },[owner,retry]);
  const graph=useMemo(()=>editWorkflow(clips,versions),[clips,versions]);
  const active=clips[index]??clips[0];
  const ancestors=new Set(['clip:'+active.id]);
@@ -56,7 +48,7 @@ export function EditWorkflow({owner,clips,index,ko,pick,files,live,said}:{said?:
    <label>{t('편집 컷','Cut')}<select value={active.id} onChange={e=>{choose('');pick(e.target.selectedIndex)}}>
     {clips.map((c,i)=><option key={c.id} value={c.id}>#{i+1} · {c.name}</option>)}
    </select></label>
-   {failed&&<button onClick={()=>reload(retry+1)}>{t('생성 이력 다시 불러오기','Retry generation history')}</button>}
+   {failed&&<button onClick={retry}>{t('생성 이력 다시 불러오기','Retry generation history')}</button>}
    <WorkflowLinks graph={graph} ids={ancestors} current={'clip:'+active.id} candidate={candidate} ko={ko} select={choose} connect={live?.rewire&&!busy?propose:undefined}/>
    {live?.rewire?<><label>{t('원본 교체','Replace source')}<select disabled={busy} value={candidate?.path??''} onChange={e=>propose(e.target.value)}>
      <option value="">{t('연결할 소재 선택','Choose an asset')}</option>

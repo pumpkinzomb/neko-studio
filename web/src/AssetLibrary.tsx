@@ -3,7 +3,9 @@ import {FileAudio,Film,ImagePlus,Search} from 'lucide-react';
 import {useI18n} from './LocaleContext';
 import {AssetUse,editableAsset} from './assetUse';
 import {mediaUrl} from './useArtifactDocuments';
-import {isReferenceImagePath,mutateTray,readTray,trayAdd,type ReferenceKind} from './direction/references';
+import {projectReferences} from './direction/projectReferences';
+import {REFERENCE_CHANGE} from './direction/useProjectReferences';
+import {isReferenceImagePath,trayAdd,type ReferenceKind} from './direction/references';
 import type {Artifact} from './types';
 
 export type Usage={clip:number;layer:number;thumbnail:number};
@@ -20,7 +22,7 @@ export function AssetLibrary({files,projectId,uses,focusFile,onPreview,onFile,on
  const all=files.filter(f=>f.kind!=='document');
  const visible=all.filter(f=>(!focusFile||focusFile===f.path)&&(!kind||f.kind===kind)&&f.path.toLowerCase().includes(query.trim().toLowerCase()));
  const upload=t('소재 추가','Upload media');
- function use(file:Artifact,action:string){
+ async function use(file:Artifact,action:string){
    report('');
    if(action==='clip'||action==='layer')open?.(file,action);
    if(action==='thumbnail')onThumbnail(file);
@@ -30,10 +32,17 @@ export function AssetLibrary({files,projectId,uses,focusFile,onPreview,onFile,on
      const c=category(file);
      const role:ReferenceKind=c==='character'||c==='location'?c:'prop';
      try{
-       if(!mutateTray(localStorage,projectId,tray=>trayAdd(tray,file.path,role))||
-         !readTray(localStorage,projectId).assets.some(a=>a.path===file.path))throw Error();
-       report(t('이 브라우저의 샷 플래너 참조함에 추가했어요.','Added to the Shot planner reference tray in this browser.'));
-     }catch{report(t('참조함 용량과 브라우저 저장 설정을 확인하세요.','Check tray capacity and browser storage.'))}
+       const current=await projectReferences(projectId);
+       const {assets}=trayAdd(current,file.path,role);
+       const next=assets===current.assets?current:await projectReferences(projectId,undefined,{action:'save',version:current.version,assets});
+       if(!next.assets.some(asset=>asset.path===file.path))throw Error();
+       window.dispatchEvent(new CustomEvent(REFERENCE_CHANGE,{detail:{id:projectId}}));
+       report(t('프로젝트 샷 참조함에 추가했어요.','Added to project shot references.'));
+     }catch{
+       const latest=await projectReferences(projectId).catch(()=>undefined);
+       report(latest?.assets.some(asset=>asset.path===file.path)?t('프로젝트 참조함에 있습니다.','Already in the project tray.'):
+         t('추가를 확인하지 못했어요. 최신 참조함을 확인하세요.','Could not confirm the addition. Check the latest project tray.'));
+     }
    }
  }
  return <div className="library-scroll vb-assets asset-library">

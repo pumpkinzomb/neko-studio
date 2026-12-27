@@ -35,6 +35,7 @@ import {
 } from './server-lib.mjs';
 import {serveBuiltAsset} from './static-assets.mjs';
 
+import {createShotReferences} from './shot-references.mjs';
 import {createMotion} from './motion.mjs';
 import {renderedRevision} from './render-origin.mjs';
 import {validateCut, renderCut, localAllowed, localRecorder, createLocalRenderer} from './cut-route.mjs';
@@ -139,8 +140,10 @@ const storyboards = createProductionStoryboardRoute({
 let studioTools;
 let sheetRoute;
 let generatingCover=false;
-const motion=createMotion({root:repoRoot,readBody:readBinaryBody,send:sendJson,
-  exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id),
+const projectAccess = {root:repoRoot,readBody:readBinaryBody,send:sendJson,
+  exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)};
+const shotReferences = createShotReferences(projectAccess);
+const motion=createMotion({...projectAccess,
   busy:()=>Boolean(savingConfig),notify:id=>broadcast({type:'generated_media'},id)});
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || '/', `${process.env.NEKO_SOCKET&&process.env.NEKO_DOMAIN?'https':'http'}://${request.headers.host || `${host}:${port}`}`);
@@ -192,6 +195,7 @@ const server = createServer(async (request, response) => {
       if(result.status==='saved')broadcast({type:'generated_media'},id);
       return sendJson(response,result.status==='saved'?200:result.status==='conflict'?409:400,result);
     }
+    if(url.pathname==='/api/shot-references')return await shotReferences(request,response,url);
     if(url.pathname==='/api/motion')return await motion.handle(request,response,url.origin);
     if(url.pathname==='/api/pd-chat'||url.pathname==='/api/pd-chat/restore')return await pdChat.handle(request,response,url);
     if(url.pathname==='/api/sheet'){

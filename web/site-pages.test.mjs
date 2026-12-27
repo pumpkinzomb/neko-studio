@@ -545,7 +545,7 @@ it('introduces shot generation where it really is, with its key, approval, cost 
   const {providers}=await import('./motion-providers.mjs'),{buildMotion}=await import('./motion.mjs');
   // The entry point: Shot planner > Shot editor > Generate shot, on an open project.
   expect(app).toContain("onClick={() => openPlanner('shot')}");
-  expect(planner).toContain('<ShotMotion key={projectId} session={projectId}');
+  expect(planner).toMatch(/<ShotMotion key=\{JSON\.stringify\(\[projectId,editing\]\)\}[^>]*session=\{projectId\} shot=\{editing\}/);
   for(const pair of ["'planner.open': 'Shot planner'","'planner.open': '샷 기획'","'production.tab.shot': 'Shot editor'","'production.tab.shot': '샷 편집'","'production.planEdit': 'Edit plan'","'production.planEdit': '기획 수정'"])expect(i18n).toContain(pair);
   expect(motion).toContain("t('샷 영상 생성','Generate shot')");
   expect(motion).toContain("t('요청 검토 · 무료','Review request · free')");

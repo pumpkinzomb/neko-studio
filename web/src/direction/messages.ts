@@ -23,8 +23,8 @@ const en = {
   'picker.applied': 'Added to beat {n} camera',
 
   'refs.title': 'References',
-  'refs.local': 'Browser-local',
-  'refs.localHint': 'Tray and shot links are kept in this browser only. Only linked images are sent when you approve keyframe generation.',
+  'refs.local': 'Project',
+  'refs.localHint': 'Tray and production shot links are saved in the project. Only linked images are sent when you approve keyframe generation.',
   'refs.noProject': 'Open a project to use reference images.',
   'refs.upload': 'Upload image',
   'refs.uploading': 'Uploading…',
@@ -84,8 +84,8 @@ const ko: Record<DirectionKey, string> = {
   'picker.applied': '비트 {n} 카메라에 추가했습니다',
 
   'refs.title': '레퍼런스',
-  'refs.local': '이 브라우저 전용',
-  'refs.localHint': '트레이와 샷 연결은 이 브라우저에만 저장됩니다. 키프레임 생성 승인 시 연결한 이미지만 전송됩니다.',
+  'refs.local': '프로젝트 저장',
+  'refs.localHint': '참조함과 제작 샷 연결은 프로젝트에 저장됩니다. 키프레임 생성 승인 시 연결한 이미지만 전송됩니다.',
   'refs.noProject': '레퍼런스 이미지는 프로젝트를 연 뒤 쓸 수 있습니다.',
   'refs.upload': '이미지 업로드',
   'refs.uploading': '업로드 중…',

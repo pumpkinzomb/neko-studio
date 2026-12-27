@@ -6,8 +6,34 @@ import {directionText, type DirectionKey} from './messages';
 import type {ShotReferences} from './useShotReferences';
 import './direction.css';
 
+export function ReferenceStatus({refs}:{refs:ShotReferences}){
+  const ko=useI18n().locale==='ko';
+  if(refs.busy)return <p role="status">{ko?'프로젝트 참조 동기화 중…':'Syncing project references…'}</p>;
+  if(refs.noteEdit&&(refs.noteEdit.version!==refs.referenceVersion||refs.tray.assets.find(a=>a.path===refs.noteEdit?.path)?.note!==refs.noteEdit.original)){
+    return <div role="alert" className="dir-migration">
+      <p>{ko?'다른 변경이 있어 메모를 저장하지 않았습니다. 작성한 내용':'The project changed. Unsaved note'} · {refs.noteEdit.value}</p>
+      <button type="button" className="dir-pill" onClick={refs.cancelNote}>{ko?'작성한 메모 버리기':'Discard unsaved note'}</button>
+    </div>;
+  }
+  if(!refs.storageReady){
+    const message=refs.error==='conflict' ? (ko?'다른 변경이 있어 최신 참조를 다시 읽었습니다. 변경 내용을 확인하세요.':'References changed elsewhere. Check the latest version before editing.')
+      : refs.error==='invalid' ? (ko?'참조 이미지와 샷 연결을 확인하세요.':'Check the image files and shot bindings.')
+      : refs.error==='project' ? (ko?'프로젝트를 찾을 수 없습니다.':'Project unavailable.')
+      : (ko?'참조를 확인하지 못해 영향 범위와 생성 승인을 보류했습니다.':'References unavailable. Impact is unknown and generation approval is blocked.');
+    return <p role="alert">{message} <button type="button" className="dir-pill" onClick={refs.recheckStorage}>{ko?'다시 확인':'Recheck'}</button></p>;
+  }
+  if(!refs.missing.length)return null;
+  const bindings=refs.readShots(refs.missing);
+  return <div role="alert" className="dir-migration">
+    <p>{ko?'이 브라우저의 기존 연결과 다릅니다. 아래 프로젝트 연결을 확인한 뒤 생성하세요.':
+      'These project bindings differ from the browser copy. Confirm them before generation.'}</p>
+    {refs.missing.map(id=><p key={id}>{id} · {refs.legacy?.bindings[id]?.map(fileName).join(', ')} → {bindings.get(id)?.map(fileName).join(', ')||(ko?'이미지 없음 · 텍스트만 사용':'No images · text only')}</p>)}
+    <button type="button" className="dir-pill" onClick={refs.accept}>{ko?'표시된 프로젝트 연결 사용':'Use the displayed project bindings'}</button>
+  </div>;
+}
+
 /** Project reference tray plus the ordered references of the open shot. */
-export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inShot: boolean; usedIn?:Map<string,number[]>}) {
+export function ReferenceTray({refs, inShot, usedIn, registrationOnly = false}: {refs: ShotReferences; inShot: boolean; registrationOnly?: boolean; usedIn?:Map<string,number[]>}) {
   const {locale} = useI18n();
   const t = useMemo(() => directionText(locale), [locale]);
   const id = useId();
@@ -24,9 +50,11 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
     );
   }
 
+  if(!refs.hasData)return registrationOnly?null:<ReferenceStatus refs={refs}/>;
   const {tray, binding, resolved, files} = refs;
   const images = files.images;
   const untrackedUploads = images ? [...images.keys()].filter((path) => !tray.assets.some((asset) => asset.path === path)).sort() : [];
+  const missingFiles=files.status==='ready'?tray.assets.filter(asset=>!images?.has(asset.path)):[];
   const full = binding.length >= MAX_SHOT_REFERENCES;
   // Same numbering as the prompt block: only confirmed references get a number.
   let counter = 0;
@@ -35,9 +63,11 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
 
   return (
     <section className="planner-section dir-refs" aria-labelledby={id}>
+      {!registrationOnly&&<ReferenceStatus refs={refs}/>}
+      <fieldset disabled={!refs.storageReady||refs.uploading||(refs.busy&&!refs.noteEdit)} style={{margin:0,padding:0,border:0,minWidth:0}}>
       <div className="dir-refs-head">
         <h3 id={id}><Images size={14} aria-hidden="true" />{t('refs.title')}</h3>
-        <span className="dir-badge" title={t('refs.localHint')}>{t('refs.local')}</span>
+        <span className="dir-badge" title={refs.localTray?undefined:t('refs.localHint')}>{refs.localTray?(locale==='ko'?'이 브라우저 전용':'Browser-local'):t('refs.local')}</span>
         <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" multiple hidden
           onChange={(event) => { const list = event.target.files; if (list?.length) void refs.upload(Array.from(list)); event.target.value = ''; }} />
         <button type="button" className="planner-button dir-upload" disabled={refs.uploading} aria-busy={refs.uploading || undefined}
@@ -55,7 +85,8 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
         </p>
       )}
 
-      <div className="dir-shot">
+      {!registrationOnly && <div className="dir-shot">
+        {!inShot&&<small>{locale==='ko'?'독립 초안 연결은 이 브라우저에 저장됩니다.':'Standalone draft bindings stay in this browser.'}</small>}
         <div className="dir-sub">
           <strong>{t(inShot ? 'refs.shot' : 'refs.draft')}</strong>
           {counter > 0 && <small>{t('refs.inPrompt')}</small>}
@@ -92,8 +123,16 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
             ))}
           </ol>
         )}
-      </div>
+      </div>}
 
+      {!refs.localTray&&missingFiles.length>0&&<details className="dir-migration">
+        <summary>{locale==='ko'?'누락 파일 정리':'Review missing files'} · {missingFiles.length}</summary>
+        <p>{locale==='ko'?'파일을 복구하거나 누락 항목을 함께 정리하세요. 기존 샷 연결은 미등록으로 표시됩니다.':
+          'Restore the files or remove these tray entries together. Existing shot bindings will show as untracked.'}</p>
+        {missingFiles.map(asset=><p key={asset.path}>{asset.path}</p>)}
+        <button type="button" className="dir-pill" disabled={refs.busy} onClick={()=>refs.removeMissing(missingFiles.map(asset=>asset.path))}>
+          {locale==='ko'?'표시된 누락 항목만 참조함에서 제거':'Remove listed missing entries from tray'}</button>
+      </details>}
       <details className="dir-tray" open={trayOpen} onToggle={(event) => setTrayOpen(event.currentTarget.open)}>
         <summary>{t('refs.tray')} <small>{tray.assets.length}</small></summary>
         {tray.assets.length === 0 && <p className="dir-muted">{t('refs.trayEmpty')}</p>}
@@ -110,14 +149,16 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
                       onChange={(event) => refs.updateAsset(asset.path, {kind: event.target.value as ReferenceKind})}>
                       {REFERENCE_KINDS.map((kind) => <option key={kind} value={kind}>{t(`refs.kind.${kind}` as DirectionKey)}</option>)}
                     </select>
-                    <button type="button" className="dir-icon" onClick={() => refs.removeFromTray(asset.path)}
-                      aria-label={t('refs.removeTray') + ' · ' + fileName(asset.path)} title={t('refs.removeTray')}><Trash2 size={13} /></button>
+                    {!registrationOnly && <button type="button" className="dir-icon" onClick={() => refs.removeFromTray(asset.path)}
+                      aria-label={t('refs.removeTray') + ' · ' + fileName(asset.path)} title={t('refs.removeTray')}><Trash2 size={13} /></button>}
                   </div>
-                  <input className="dir-note" value={asset.note} maxLength={280} placeholder={t('refs.notePlaceholder')}
-                    aria-label={t('refs.note') + ' · ' + fileName(asset.path)} onChange={(event) => refs.updateAsset(asset.path, {note: event.target.value})} />
+                  <input className="dir-note" value={refs.noteEdit?.path===asset.path?refs.noteEdit.value:asset.note} readOnly={!!refs.noteEdit&&refs.noteEdit.path!==asset.path} maxLength={280} placeholder={t('refs.notePlaceholder')}
+                    aria-label={t('refs.note') + ' · ' + fileName(asset.path)} onChange={event=>refs.editNote(asset,event.target.value)} onBlur={()=>{if(refs.noteEdit?.path===asset.path)void refs.saveNote();}} />
+                  {refs.noteEdit?.path===asset.path&&<button type="button" disabled={refs.busy} className="dir-pill"
+                    onMouseDown={event=>event.preventDefault()} onClick={()=>void refs.saveNote()}>{locale==='ko'?'메모 저장':'Save note'}</button>}
                   <div className="dir-card-foot">
                     <small title={asset.path}>{missing ? t('refs.status.missing') : fileName(asset.path)}</small>
-                    {attached ? (
+                    {registrationOnly ? null : attached ? (
                       <button type="button" className="dir-pill is-on" onClick={() => refs.detach(asset.path)} title={t('refs.detach')}>
                         <Check size={12} aria-hidden="true" />{t('refs.attached')}
                       </button>
@@ -149,6 +190,7 @@ export function ReferenceTray({refs, inShot, usedIn}: {refs: ShotReferences; inS
         )}
       </details>
 
+      </fieldset>
       {files.status === 'loading' && <p className="dir-muted" role="status">{t('refs.loading')}</p>}
       {files.status === 'error' && (
         <p className="dir-problem">

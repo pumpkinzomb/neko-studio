@@ -4,7 +4,8 @@
 // the Shot editor, and nothing here generates media.
 import type {MessageKey, MessageParams} from './i18n';
 import type {Production} from './production';
-import type {Artifact} from './types';
+import type {Artifact,JsonValue} from './types';
+import {isJsonObject} from './artifactPresentation';
 
 export const BOARD_ROOT = 'production/vimax/';
 
@@ -48,11 +49,30 @@ export function preferProductionBoards(files: Artifact[]): Artifact[] {
   return own.some((f) => f.name.toLowerCase() === 'storyboard.json') ? own : files;
 }
 
-/** The production shot a board shot folder was built from (zero-based scene_i/shots/j). */
-export function productionShotForBoardPath(production: Production | null | undefined, path: string): string | undefined {
-  const match = path.match(/^production\/vimax\/scene_(\d+)\/shots\/(\d+)(?:\/|$)/);
-  if (!production || !match) return undefined;
-  return production.scenes[Number(match[1])]?.shots[Number(match[2])]?.id;
+/** Resolve recorded identities, even when the current production array has been reordered. */
+export function productionBoardShots(production: Production | null | undefined, manifest:JsonValue | undefined) {
+  const result = new Map<string,string>();
+  if (!production || manifest===undefined || !isJsonObject(manifest) || !Array.isArray(manifest.shots)) return result;
+  const ids = new Map(production.scenes.flatMap(scene=>scene.shots.map(shot=>[shot.id,scene.id] as const)));
+  const seen = new Set<string>();
+  for (const shot of manifest.shots) {
+    if (!isJsonObject(shot) || typeof shot.file !== 'string') continue;
+    const match = shot.file.match(/^(scene_(\d+)\/shots\/(\d+)\/)shot_description\.json$/);
+    if (!match) continue;
+    const dir = BOARD_ROOT+match[1];
+    const repeated = seen.has(dir);
+    seen.add(dir);
+    if(repeated){result.delete(dir);continue;}
+    if (typeof shot.id !== 'string' || typeof shot.sceneId !== 'string' || ids.get(shot.id)!==shot.sceneId
+      || shot.sceneIndex!==Number(match[2]) || shot.shotIndex!==Number(match[3])) continue;
+    result.set(dir,shot.id);
+  }
+  return result;
+}
+
+export function productionShotForBoardPath(production: Production | null | undefined, path:string, manifest?:JsonValue, state?:BoardState['state']) {
+  if(state!=='ready')return undefined;
+  return productionBoardShots(production,manifest).get(path.endsWith('/')?path:path+'/');
 }
 
 export type BoardPhase =

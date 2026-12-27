@@ -3,10 +3,11 @@ import {ChevronDown,ChevronLeft,ChevronRight,Film,ImageOff,Play} from 'lucide-re
 import {useI18n} from './LocaleContext'
 import {useBoardThumbs,type Shot,type Thumb} from './boardThumbs'
 import type {Artifact} from './types'
+import type {CutPoint} from './shotGraphTrace'
 import type {Sheet} from './IdeaSheet'
 import './cutBoard.css'
 
-type Place={clip_id:string;out_ms:number}
+export type Place={clip_id:string;out_ms:number}
 type Role='space'|'event'|'reaction'|'talk'
 /** One clip of the cut. out_ms and ms are the cut; source is the original footage. */
 export type Segment={clip_id:string;name?:string;index:number;out_ms:number;ms:number;shown_ms?:number;rate?:number;
@@ -30,9 +31,9 @@ const WHY:Record<Reaction['state'],[string,string]>={ok:['',''],no_cause:['원�
  cause_not_in_cut:['원인 화면이 편집본에 없어요','Its cause is not in the cut'],cause_after:['원인 화면이 반응보다 뒤에 나와요','Its cause comes after it']}
 
 /** Shows a place of the cut in the editor when it is open, and opens the cut there when it is not. */
-export function seekCut(id:string,clip_id:string,at_ms:number,source_ms?:number){
- const open=window.dispatchEvent(new CustomEvent('studio-seek',{cancelable:true,detail:{id,clip_id,source_ms,at_ms}}))
- if(open)window.dispatchEvent(new CustomEvent('neko-open-cut',{detail:{id,at:at_ms/1000}}))
+export function seekCut(id:string,clip_id:string,at_ms:number,source_ms?:number,path?:string){
+ const open=window.dispatchEvent(new CustomEvent('studio-seek',{cancelable:true,detail:{id,clip_id,source_ms,at_ms,...(path?{path}:{})}}))
+ if(open)window.dispatchEvent(new CustomEvent('neko-open-cut',{detail:{id,at:at_ms/1000,...(path&&source_ms!==undefined?{point:{clip_id,source_ms,path} satisfies CutPoint}:{})}}))
 }
 /** Moves among the buttons of one group with the arrow keys, as in a toolbar. Returns the one to go to. */
 export function step(key:string,at:number,n:number,keys:[string,string]){

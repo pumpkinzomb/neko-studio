@@ -2,6 +2,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,writeFile,realpath,rename,lstat} from 'node:fs/promises';
 import path from 'node:path';
+import {approvalRevision,withProductionLock} from './shot-references.mjs';
 import {shotInputs,makeFrame,checkedFrame,savedFrames} from './shot-frame.mjs';
 import {resolveModelCall,readMotionKey} from './config-store.mjs';
 import {storeWorkspaceUpload} from './server-lib.mjs';
@@ -93,6 +94,14 @@ async function journal(root,id){
 }
 export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>false,fetcher=fetch,readKey=readMotionKey,resolveImage=resolveModelCall,limits=imageLimits}){
  const tickets=new Map(),running=new Set();
+ // The durable uncertain entry is the commit point. Release the project lock
+ // before waiting on a provider, never before revalidating the reviewed input.
+ async function commitApproval(state,input,revision,entry){
+   await withProductionLock(root,input.session,async()=>{
+     if(await approvalRevision(root,input)!==revision)throw problem(409,'stale');
+     await state.save(entry);
+   });
+ }
  async function run(data){
    const {session,action,provider}=data;
    if(typeof session!=='string'||!/^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/.test(session)||!await exists(session))throw problem(404,'project');
@@ -140,13 +149,14 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
      }
      if(action==='prepare'||action==='frame'||action==='reviewFrame'){
        const body=buildMotion(data);
+       const revision=await approvalRevision(root,data);
        const linked=data.references!==undefined&&(!Array.isArray(data.references)||data.references.length>0);
        if(action==='frame'||action==='reviewFrame'){
          if(action==='frame'&&data.confirmed!==true)throw problem(400,'consent');
          const inputs=await shotInputs(root,data);
          const {endpoint}=await resolveImage(root,'image','byok');
          if(!endpoint.apiKey||!endpoint.model||!/^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(endpoint.baseUrl))throw problem(409,'image_config');
-         const fingerprint=hash(JSON.stringify([inputs.stamp,endpoint.model,keyId(endpoint.apiKey)]));
+         const fingerprint=hash(JSON.stringify([revision,inputs.stamp,endpoint.model,keyId(endpoint.apiKey)]));
          if(action==='reviewFrame'){
            const {min:minimum,max:maximum}=await limits(endpoint.model).catch(()=>{throw problem(409,'capabilities')});
            if(inputs.urls.length<minimum||inputs.urls.length>maximum)throw problem(400,'reference_limit');
@@ -160,7 +170,7 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
          if(!approval||approval.session!==session||approval.expires<Date.now()||approval.fingerprint!==fingerprint)throw problem(409,'stale');
          tickets.delete(data.ticket);
          const entry={kind:'frame',token:data.ticket,provider:'openrouter',host:'openrouter.ai',model:endpoint.model,shot:data.shot||'draft',prompt:data.prompt,ratio:data.ratio,references:data.references,status:'uncertain',created:Date.now()};
-         await state.save(entry);
+         await commitApproval(state,data,revision,entry);
          try{
            entry.file=await makeFrame(root,data,inputs,endpoint,fetcher,cost=>entry.cost=cost);
          }catch(e){
@@ -183,7 +193,8 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        const ticket=randomUUID(),expires=Date.now()+300000;
        for(const [k,v] of tickets)if(v.expires<Date.now()||v.session===session)tickets.delete(k);
        if(tickets.size>100)throw problem(409,'busy');
-       tickets.set(ticket,{body,source,expires,session,key:keyId(key),provider,ratio:data.ratio,shot:data.shot||'draft'});
+       const reviewed={session,shot:data.shot,referenceVersion:data.referenceVersion,references:data.references};
+       tickets.set(ticket,{body,source,reviewed,revision,expires,session,key:keyId(key),provider,ratio:data.ratio,shot:data.shot||'draft'});
        const {host,resolution}=providers[provider],model=body.model;
        return {ticket,host,model,resolution,ratio:body.ratio,duration:body.duration,audio:body.generate_audio,expires};
      }
@@ -196,7 +207,7 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
      if(t.provider==='seedance'&&t.body.model!==((await readSeedEndpoint(root))||p.model))throw problem(409,'stale');
      if(t.source)t.body.content.push({type:'image_url',role:'first_frame',image_url:{url:await checkedFrame(root,t.source)}});
      const next={token:randomUUID(),kind:'video',key:t.key,host:p.host,model:t.body.model,prompt:t.body.content[0].text,references:t.source?.references,frame:t.source?.frame,provider:t.provider,shot:t.shot,ratio:t.ratio,duration:t.body.duration,status:'uncertain',created:Date.now()};
-     await state.save(next);
+     await commitApproval(state,t.reviewed,t.revision,next);
      try{
        const res=await fetcher('https://'+p.host+p.route,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(t.body),signal:AbortSignal.timeout(45000),redirect:'error'});
        if([400,401,403,404,422,429].includes(res.status))next.status='failed';

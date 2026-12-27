@@ -55,5 +55,5 @@ export function ProductionProgress({id}:{id:string}){
     </div>;
    })}</dl>}
   </>}
- </section>{open&&sheet&&<div id={cardId} hidden={!card}>{card&&<IdeaSheet id={id} sheet={sheet}/>}</div>}</>;
+ </section>{open&&sheet&&<div className="production-progress-sheet" id={cardId} hidden={!card}>{card&&<IdeaSheet id={id} sheet={sheet}/>}</div>}</>;
 }

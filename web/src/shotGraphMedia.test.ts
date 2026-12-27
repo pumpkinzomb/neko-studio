@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {cutOccurrences, shotMediaIndex, shotThumbnail} from './shotGraphMedia';
+import {cutOccurrences, shotMediaIndex, shotResultOwners, shotThumbnail, verifiedCutShot} from './shotGraphMedia';
 import type {Artifact} from './types';
 
 function file(path: string, kind: Artifact['kind'], extra: Partial<Artifact> = {}): Artifact {
@@ -14,9 +14,26 @@ describe('shot graph media', () => {
     const clips=[clip('dup',path),clip('plan','uploads/full.mp4'),clip('other','uploads/full.mp4'),clip('tail',path)];
     const media={clip:file(path,'video')};
     expect(cutOccurrences(clips,'plan',media).map(r=>[r.i,r.at,r.direct])).toEqual([
-      [0,0,true],[1,2500,true],[2,5000,false],[3,7500,true]]);
+      [0,0,false],[1,2500,false],[2,5000,false],[3,7500,false]]);
     expect(cutOccurrences([...clips].reverse(),undefined,media).map(r=>r.clip.id)).toEqual(['tail','dup']);
     expect(cutOccurrences(clips,'missing')).toEqual([]);
+  });
+  it('connects both split uses of a ready result, and leaves same-ID or rewired clips unverified',()=>{
+    const result='production/videos/result.mp4';
+    const other='uploads/unrelated.mp4';
+    const artifacts=[file(result,'video'),file(other,'video')];
+    const owners=shotResultOwners(new Set(['s1','s2']),artifacts,[],[{file:result,shot:'s1',kind:'video',status:'ready'}]);
+    const clip=(id:string,path:string)=>({id,path,name:id,startMs:100,durationMs:2500,fit:true,focusX:.5,cues:[]});
+    const unrelated=clip('s1',other),first=clip('original-cut',result),split=clip('split-cut',result);
+    expect(cutOccurrences([unrelated,first,split],'s1',undefined,owners).map(row=>[row.clip.id,row.direct])).toEqual([
+      ['s1',false],['original-cut',true],['split-cut',true],
+    ]);
+    expect(verifiedCutShot(first,result,owners)).toBe('s1');
+    expect(verifiedCutShot(split,result,owners)).toBe('s1');
+    expect(verifiedCutShot({...first,path:other},result,owners)).toBeUndefined();
+    expect(verifiedCutShot(unrelated,other,owners)).toBeUndefined();
+    const conflict=shotResultOwners(new Set(['s1','s2']),artifacts,[[result,'s2']],[{file:result,shot:'s1',kind:'video',status:'ready'}]);
+    expect(verifiedCutShot(first,result,conflict)).toBeUndefined();
   });
   const root = 'idea2video/scene_0/shots/';
   it('matches only files directly inside the exact shot directory', () => {

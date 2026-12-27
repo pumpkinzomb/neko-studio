@@ -1,0 +1,143 @@
+/* Plan beside the cut (PlanningGraph.tsx). Blue is only what is chosen and what joins it; amber is only what needs a look.
+   Bars on the map keep the marks of the edit-order rail (cutBoard.css): full linked, low unlinked, amber reused. */
+.shot-graph:has(.plan-graph) { overflow: hidden; }
+.plan-graph { --pg-soft: color-mix(in srgb, var(--ink) 72%, var(--surface)); --pg-low: color-mix(in srgb, var(--ink) 42%, var(--surface));
+  --pg-warn: color-mix(in srgb, var(--amber) 82%, var(--ink)); --pg-fill: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; container-type: inline-size; box-sizing: border-box; padding: 12px;
+  color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
+.plan-graph > * { max-width: 1080px; }
+.plan-graph :is(h2,h3,h4,p,ol,dl,dd) { margin: 0; padding: 0; }
+.plan-graph small { font-size: 12px; font-weight: 400; color: var(--pg-soft); font-variant-numeric: tabular-nums; }
+.plan-graph button { margin: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.plan-graph :is(button,h3):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.plan-graph .pg-flag { color: var(--pg-warn); }
+.pg-empty, .pg-none, .pg-gap { color: var(--pg-soft); }
+.pg-empty { padding: 20px 0; }
+
+.pg-promise h2 { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--pg-soft); }
+.pg-promise p { margin-top: 2px; font-size: 14px; font-weight: 600; text-wrap: pretty; }
+
+.pg-map { margin-top: 12px; }
+.pg-lane-name { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--pg-soft); font-variant-numeric: tabular-nums; }
+.pg-map svg { display: block; width: 100%; overflow: visible; }
+.pg-arcs { height: 20px; margin-top: 2px; }
+.pg-threads { height: 30px; }
+.pg-map path { fill: none; stroke: color-mix(in srgb, var(--ink) 26%, var(--surface)); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pg-map path[data-on] { stroke: var(--blue); stroke-width: 2; }
+.pg-scenes { display: flex; height: 24px; }
+.plan-graph .pg-scenes button { position: relative; flex: 1 1 0; min-width: 0; padding: 0; text-align: center; border-radius: 3px; }
+.pg-scenes button::before { content: ''; position: absolute; inset: 0 2px; border: 1px solid transparent; border-radius: 3px; background: color-mix(in srgb, var(--ink) 16%, var(--surface)); }
+.pg-scenes[data-many] button::before { inset: 0 1px; }
+.pg-scenes[data-crowd] button::before { inset: 0 .5px; }
+.pg-scenes button:is([data-state=out],[data-state=no_footage],[data-state=unsaved])::before { background: none; border-color: var(--pg-low); }
+.pg-scenes button:is([data-state=no_footage],[data-state=unsaved])::before { border-style: dashed; }
+.pg-scenes button[data-state=partial]::before { background: linear-gradient(color-mix(in srgb, var(--ink) 16%, var(--surface)) 0 0) bottom / 100% 50% no-repeat; border-color: var(--line-strong); }
+.pg-scenes button[data-near]::before { border: 2px solid var(--blue); }
+.pg-scenes button[aria-current]::before { background: var(--blue); border-color: var(--blue); }
+.pg-scenes button[data-check]::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 1px var(--surface); }
+.pg-scenes i { position: relative; font-size: 11px; font-style: normal; line-height: 22px; font-variant-numeric: tabular-nums; }
+.pg-scenes button[data-check] i { line-height: 16px; vertical-align: top; }
+.pg-scenes button[aria-current] i { color: var(--surface); font-weight: 700; }
+.pg-scenes[data-many] i { display: none; }
+.pg-cuts { position: relative; height: 24px; margin-bottom: 2px; }
+.plan-graph .pg-cuts button { position: absolute; top: 0; height: 24px; min-width: 2px; padding: 0; border-radius: 2px; }
+.pg-cuts button::before { content: ''; position: absolute; inset: 0 1px 0 0; border-radius: 2px; background: color-mix(in srgb, var(--ink) 26%, var(--surface)); }
+.pg-cuts button[data-state=partial]::before { background: linear-gradient(color-mix(in srgb, var(--ink) 26%, var(--surface)) 0 0) left / 55% 100% no-repeat, linear-gradient(var(--pg-low) 0 0) bottom / 100% 6px no-repeat; }
+.pg-cuts button[data-state=unlinked]::before { top: 16px; background: var(--pg-low); }
+.pg-cuts button[data-reuse]::after { content: ''; position: absolute; inset: auto 1px 0 0; height: 5px; border-radius: 0 0 2px 2px; background: var(--amber); }
+.pg-cuts button[data-near]::before { background: color-mix(in srgb, var(--blue) 62%, var(--surface)); }
+.pg-cuts button[aria-current]::before { top: 0; background: var(--blue); }
+.pg-map button:hover::before { filter: brightness(1.18); }
+.plan-graph .pg-map > .pg-none { margin-top: 8px; }
+.pg-issues { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; }
+.plan-graph .pg-issues button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0; font-size: 12px; }
+.plan-graph .pg-issues button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pg-issues button::before { content: ''; box-sizing: border-box; width: 9px; height: 12px; border-radius: 2px; border: 1px solid var(--pg-low); }
+.pg-issues [data-kind=cause]::before { width: 7px; height: 7px; border: 0; border-radius: 50%; background: var(--amber); }
+.pg-issues [data-kind=partial]::before { background: linear-gradient(var(--pg-low) 0 0) bottom / 100% 50% no-repeat; }
+.pg-issues [data-kind=unlinked]::before { height: 5px; border: 0; background: var(--pg-low); }
+.pg-issues [data-kind=reused]::before { height: 5px; border: 0; background: var(--amber); }
+
+.pg-flow { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 10px; scroll-margin: 8px; }
+.pg-side { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.plan-graph h4 { font-size: 12px; font-weight: 600; color: var(--pg-soft); }
+.pg-join { display: grid; place-items: center; height: 20px; color: var(--blue); }
+.pg-join svg { transform: rotate(90deg); }
+.pg-join[data-off] { visibility: hidden; height: 8px; }
+.pg-join[data-plain] svg { visibility: hidden; }
+.pg-main { display: grid; align-self: start; gap: 8px; min-width: 0; padding: 10px 12px 12px; border-radius: 8px; background: var(--pg-fill); }
+.pg-kicker { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--blue); }
+.pg-steps { display: flex; flex: none; margin: -4px -6px -4px 0; }
+.plan-graph .pg-steps button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; color: var(--pg-soft); }
+.plan-graph .pg-steps button:hover { background: var(--line); color: var(--ink); }
+.plan-graph .pg-steps button[aria-disabled=true] { opacity: .35; cursor: default; background: none; }
+.plan-graph h3 { font-size: 16px; font-weight: 700; line-height: 1.4; border-radius: 3px; text-wrap: pretty; }
+.pg-main dl { display: grid; gap: 4px; }
+.pg-main dl:empty { display: none; }
+.pg-main dl > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; }
+.pg-main dt { color: var(--pg-soft); }
+.pg-linked { display: grid; gap: 6px; }
+.pg-linked h4 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; color: var(--ink); }
+.plan-graph .pg-gap { padding: 10px; border: 1px dashed var(--pg-low); border-radius: 6px; }
+.pg-alarm { display: flex; gap: 6px; color: var(--pg-warn); font-size: 12px; font-weight: 600; }
+.pg-alarm svg { flex: none; margin-top: 2px; }
+
+.pg-pic { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 5px; background: color-mix(in srgb, var(--ink) 11%, var(--surface)); }
+.pg-pic img { display: block; width: 100%; height: 100%; object-fit: contain; background: #0b0c0e; }
+.pg-pic[data-state=none] { box-sizing: border-box; border: 1px dashed var(--pg-low); background: none; }
+.pg-pic[data-state=waiting] { animation: pg-wait 1.4s ease-in-out infinite; }
+@keyframes pg-wait { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .pg-pic[data-state=waiting] { animation: none; } }
+.pg-blank { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 2px;
+  color: var(--pg-soft); font-size: 11px; line-height: 1.25; text-align: center; }
+.plan-graph .pg-scene, .pg-index li > button { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 9px; align-items: start; width: 100%; min-width: 0; padding: 0; }
+.pg-card-text { display: grid; min-width: 0; }
+.pg-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pg-title b { font-variant-numeric: tabular-nums; }
+:is(.pg-scene,.pg-index li > button):hover .pg-title, .plan-graph .pg-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pg-film { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px 8px; }
+.pg-film[data-one] { grid-template-columns: minmax(0, 1fr); }
+.pg-cut { display: grid; align-content: start; min-width: 0; }
+.pg-shot { position: relative; display: block; width: 100%; }
+.plan-graph button.pg-shot { padding: 0; }
+.pg-time { position: absolute; left: 5px; bottom: 5px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px;
+  color: #fff; background: rgb(8 10 13 / .82); font-size: 12px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
+button.pg-shot:hover .pg-time { background: var(--blue); color: var(--surface); }
+.pg-shot:has(.pg-time) .pg-blank { bottom: 26px; }
+.plan-graph .pg-name { min-height: 26px; padding: 4px 0 0; font-weight: 600; justify-self: start; max-width: 100%;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.plan-graph .pg-more { min-height: 30px; padding: 0; color: var(--blue); font-weight: 600; justify-self: start; }
+.plan-graph .pg-action { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 0; color: var(--blue); font-weight: 600; justify-self: start; }
+.pg-action svg { flex: none; }
+
+.pg-index { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.pg-switch { display: flex; gap: 16px; }
+.plan-graph .pg-switch button { min-height: 32px; padding: 0; border-radius: 3px; color: var(--pg-soft); font-weight: 600; }
+.plan-graph .pg-switch button[aria-pressed=true] { color: var(--ink); box-shadow: inset 0 -2px var(--ink); }
+.pg-index ol { display: grid; gap: 10px; list-style: none; margin-top: 10px; }
+.pg-index li > button[aria-current] .pg-pic { box-shadow: 0 0 0 2px var(--blue); }
+.pg-index li > button[aria-current] .pg-title { color: var(--blue); font-weight: 600; }
+
+@container (min-width: 560px) {
+  .pg-scenes[data-many]:not([data-crowd]) i { display: inline; font-size: 10px; }
+  .pg-flow { grid-template-columns: minmax(0, 4fr) 22px minmax(0, 9fr) 22px minmax(0, 4fr); margin-top: 14px; }
+  .pg-join, .pg-join[data-off] { height: auto; align-self: start; margin-top: 62px; }
+  .pg-join svg { transform: none; }
+  .pg-side { padding-top: 10px; }
+  .pg-side .pg-scene { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .pg-side .pg-title { -webkit-line-clamp: 3; }
+  .pg-side .pg-film { grid-template-columns: minmax(0, 1fr); }
+  .pg-film { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .pg-index ol { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 10px; }
+  .pg-index li > button { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+}
+
+/* Views of the graph: words on one line, not a row of boxes. */
+.shot-graph > .trace-modes.mx-modes { gap: 0 14px; padding: 0 12px; }
+.shot-graph > .trace-modes.mx-modes button { min-height: 36px; padding: 0; border: 0; border-radius: 3px; background: none; color: color-mix(in srgb, var(--ink) 72%, var(--surface)); }
+.shot-graph > .trace-modes.mx-modes button:hover { color: var(--ink); }
+.shot-graph > .trace-modes.mx-modes button[aria-pressed=true] { color: var(--ink); font-weight: 700; box-shadow: inset 0 -2px var(--ink); }
+@media (pointer: coarse) {
+  .shot-graph > .trace-modes.mx-modes button, .plan-graph :is(.pg-steps,.pg-issues,.pg-switch) button { min-height: 44px; }
+  .plan-graph .pg-steps button { width: 44px; }
+}

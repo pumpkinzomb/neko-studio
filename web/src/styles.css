@@ -315,6 +315,7 @@ a:focus-visible {
 }
 
 .workspace-main {
+  --studio-review-gutter: 12px;
   position: relative;
   isolation: isolate;
   display: flex;
@@ -377,7 +378,16 @@ html[data-theme='dark'] .workspace-main:has(.composer.is-busy) .chat-dot-field {
 }
 
 .workspace-utility-bar.is-pd {
+  margin-inline: var(--studio-review-gutter);
   grid-template-columns: auto minmax(0, 1fr) auto;
+}
+/* The hidden mobile menu otherwise leaves a grid gap in front of the project title. */
+@media (min-width: 761px) {
+  .workspace-utility-bar.is-pd:not(:has(.workspace-utility-nav .desktop-only)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .workspace-utility-bar.is-pd:not(:has(.workspace-utility-nav .desktop-only)) .workspace-utility-nav { display: none; }
+  .workspace-utility-bar.is-pd:not(:has(.workspace-utility-nav .desktop-only)) .workspace-utility-actions { grid-column: 2; }
 }
 .pd-project-title {
   display: flex;
@@ -3221,7 +3231,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   .workspace-header {
     min-height: 60px;
     gap: 8px;
-    padding: 0 10px;
+    padding: 0 var(--studio-review-gutter, 12px);
   }
 
   .workspace-title-copy span,
@@ -3236,6 +3246,9 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   .workspace-title-copy strong {
     max-width: 48vw;
   }
+
+  .split-chat .message-stream { width: calc(100% - 2 * var(--studio-review-gutter)); }
+  .split-chat + .composer-zone { --composer-gutter: var(--studio-review-gutter); }
 
   .message-stream {
     width: calc(100% - 28px);
