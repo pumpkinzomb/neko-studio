@@ -1,0 +1,169 @@
+/* AI connections and per-request models. Layout only: the fields, buttons, type sizes and
+   tokens are the ones Settings and the composer already use. */
+.connection-list{display:grid;min-width:0;align-content:start}
+.connection{min-width:0;border-bottom:1px solid var(--line)}
+.connection:first-child .connection-row{padding-top:0}
+.connection:last-child{border-bottom:0}
+.connection:last-child>:last-child{padding-bottom:0}
+.connection-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px 14px;padding:12px 0}
+.connection-row>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.connection-row strong{font-size:13px;font-weight:650;line-height:1.4}
+.connection-row :is(small,span),.default-model>p,.default-model>div>small,.connection-actions small{color:var(--muted);font-size:11px;line-height:1.5}
+.settings-view .connection-list .is-configured,.settings-view .connection-actions .is-configured{color:var(--green)}
+.connection-empty{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.connection-form{padding:4px 0 18px}
+.connection-list>.connection-form{margin-bottom:18px;padding-top:0;border-bottom:1px solid var(--line)}
+.connection-list>.connection-form:last-child{margin-bottom:0;padding-bottom:0;border-bottom:0}
+.connection-address{margin:0;color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.connection-remove{display:grid;gap:10px;min-width:0}
+.connection-remove p{margin:0;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.config-fields label>span i.is-missing{color:var(--red)}
+.connection-roles{display:flex;flex-wrap:wrap;gap:6px 18px;min-width:0;margin:0;padding:0;border:0}
+.connection-roles legend{margin-bottom:6px;padding:0;color:#626a74;font-size:10px;font-weight:620}
+html[data-theme='dark'] .connection-roles legend{color:#aab0b8}
+.config-fields .connection-roles label{flex-direction:row;align-items:center;gap:7px;font-size:12px;cursor:pointer}
+.config-fields .connection-roles input{width:14px;height:14px;margin:0;padding:0;accent-color:var(--blue)}
+.connection-roles small,.default-model p>small{color:var(--muted);font-size:11px;line-height:1.5}
+.connection-roles small{flex-basis:100%}
+.connection-error{margin:0;color:var(--red);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.connection-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+.connection-actions>:is(.is-danger,small:first-child,span:first-child){margin-right:auto}
+.connection-actions>:is(small,span):first-child{flex:1 1 150px;min-width:0}
+button.studio-secondary:is(.is-danger,.is-confirm){color:var(--red)}
+button.studio-secondary:is(.is-danger,.is-confirm):hover:not(:disabled){border-color:var(--red)}
+:is(.connection-actions,.request-model-actions,.connection-row,.settings-subheader) button:disabled{cursor:default;opacity:.5}
+
+.default-models{display:grid;min-width:0;gap:15px}
+.default-model{display:grid;grid-template-columns:112px minmax(0,1fr);gap:6px 12px;align-items:start}
+.default-model>label{color:var(--ink);font-size:12px;line-height:1.5;padding-top:8px}
+.default-model p{margin:0;padding:8px 0;overflow-wrap:anywhere;outline:none}
+.default-model>div>small{display:block;margin-top:5px;overflow-wrap:anywhere}
+.request-model-head button,.request-model p button,.model-options small button{padding:0;color:var(--blue);font:inherit;background:none;border:0;cursor:pointer}
+:is(.request-model-head,.request-model p,.model-options small) button:hover{text-decoration:underline;text-underline-offset:3px}
+
+/* One picker for Settings, the composer and keyframes. Names wrap; nothing in it is cut. */
+.model-picker{display:grid;gap:6px;min-width:0;width:100%;color:var(--ink);font-size:12px;line-height:1.45}
+.model-picker :is(button,input){box-sizing:border-box;min-width:0;color:inherit;font:inherit}
+.model-picker button{text-align:left;cursor:pointer}
+.model-picker small{color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.model-picker-now{display:flex;align-items:center;gap:8px;width:100%;min-height:35px;padding:7px 10px;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px}
+.model-picker-now:disabled{cursor:default;opacity:.55}
+.model-picker-now>span:first-child{display:grid;flex:1;min-width:0;overflow-wrap:anywhere}
+.model-picker-now svg{flex:none;color:var(--muted)}
+.model-picker-now[aria-expanded=true] svg{transform:rotate(180deg)}
+.model-picker-tag{flex:none;color:var(--muted);font-size:11px;white-space:nowrap}
+.model-picker-tag.is-changed{color:var(--blue)}
+.model-picker-panel{display:grid;gap:8px;min-width:0;padding:8px;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px}
+.model-picker-search{display:flex;align-items:center;gap:7px;min-width:0;padding:0 9px;color:var(--muted);border:1px solid var(--line-strong);border-radius:6px}
+.model-picker-search:focus-within{border-color:#9eb7cf;box-shadow:0 0 0 2px rgba(23,105,210,.08)}
+.model-picker-search svg{flex:none}
+.model-picker-search input{flex:1;width:100%;height:33px;padding:0;color:var(--ink);background:none;border:0;outline:none}
+.model-picker-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.model-picker-title strong{font-size:13px;font-weight:650}
+.model-picker-title button{display:grid;place-items:center;width:28px;height:28px;padding:0;color:var(--muted);background:none;border:0;border-radius:6px}
+.model-picker-title button:hover{color:var(--ink);background:var(--surface-soft)}
+.model-picker .settings-select{position:relative;display:block;min-width:0}
+.model-picker .settings-select select{text-overflow:ellipsis}
+.model-picker-list{max-height:min(260px,calc(var(--picker-room,100dvh)*.42));overflow:auto;overscroll-behavior:contain}
+.model-picker-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:8px 8px 4px;overflow-wrap:anywhere}
+.model-picker-head strong{min-width:0;font-weight:620}
+.model-picker-option{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;cursor:pointer}
+.model-picker-option>span:first-child{display:grid;flex:1;min-width:0;overflow-wrap:anywhere}
+.model-picker-option svg{flex:none;color:var(--blue)}
+.model-picker-option:is(:hover,.is-active){background:var(--surface-soft)}
+.model-picker-option.is-active{box-shadow:inset 0 0 0 1px var(--line-strong)}
+.model-picker-option.is-more{color:var(--blue)}
+.model-picker-option[aria-disabled=true]{cursor:default;opacity:.6}
+.model-picker-note{display:block;padding:4px 8px}
+.model-picker-out{display:grid;margin-top:8px;padding:8px 8px 4px;border-top:1px solid var(--line)}
+.model-picker :is(.model-picker-note,.model-picker-head) button{padding:0;color:var(--blue);background:none;border:0}
+html[data-theme='dark'] .model-picker :is(.model-picker-now,.model-picker-search){background:#14171b}
+html[data-theme='dark'] .model-picker .model-picker-option:is(:hover,.is-active){background:#22262c}
+
+/* The composer: the popover opens over the whole composer, so its trigger is not its frame. */
+.composer-picker{display:flex;min-width:0}
+.request-model-trigger{min-width:0;max-width:100%}
+.request-model-trigger svg{flex:none}
+.request-model-trigger>span{white-space:nowrap}
+.request-model-now{overflow:hidden;max-width:330px;color:var(--faint);text-overflow:ellipsis}
+.request-model-now b{margin-right:6px;color:var(--muted);font-weight:560}
+.request-model-default{display:none;padding:2px 14px 0;color:var(--muted);font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.composer-zone,.nle-chat-composer{container:request-composer / inline-size}
+.request-model-default.is-long{display:block}
+@container request-composer (max-width:660px){.request-model-now{display:none}.request-model-default{display:block}}
+#composer-model-options.model-options{gap:12px;width:min(440px,calc(100% - 20px))}
+.request-model-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.request-model-head strong{font-size:13px;font-weight:650}
+.request-model-fields{display:grid;gap:12px;min-width:0}
+.request-model{display:grid;gap:6px;min-width:0}
+.request-model>label{display:flex;align-items:center;gap:6px;color:var(--ink)}
+.request-model>label svg{color:var(--muted)}
+.request-model p{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.model-options>small{color:var(--muted);line-height:1.5}
+.request-model-actions{position:sticky;bottom:-14px;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:-2px -14px -14px;padding:10px 14px 14px;background:var(--surface);border-top:1px solid var(--line)}
+/* An open list stands in for the form around it, so only the list itself scrolls. */
+#composer-model-options:has(.model-picker-panel){display:flex;max-height:min(540px,var(--picker-room,66dvh));padding:10px;overflow:hidden}
+#composer-model-options:has(.model-picker-panel) :is(.request-model-fields,.request-model,.model-picker){display:flex;flex:1;min-width:0;min-height:0}
+#composer-model-options:has(.model-picker-panel) :is(.request-model-head,.request-model-actions,.request-model:not(:has(.model-picker-panel)),.request-model>label,.model-picker-now),#composer-model-options:has(.model-picker-panel)>small{display:none}
+#composer-model-options .model-picker-panel{display:flex;flex:1;flex-direction:column;min-height:0;padding:0;border:0}
+#composer-model-options .model-picker-panel>*{flex:none}
+#composer-model-options .model-picker-list{flex:1;min-height:0;max-height:none}
+.request-models>span:first-child{color:var(--muted);font-size:11px}
+.composer-attachment.request-model-note{height:auto;min-height:29px;max-width:100%;padding-block:4px}
+.composer-attachment.request-model-note>svg{flex:none}
+.composer-attachment.request-model-note>span{overflow:visible;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.composer-attachment.request-model-note.is-blocked{color:var(--red)}
+
+.motion-box .frame-model{gap:8px}
+.frame-model>label{color:var(--muted);font-size:12px}
+.frame-model>.model-picker{flex:1 1 100%}
+/* The shot keys next to the connections: same helper text and quiet button as the rest. */
+.settings-view .config-fields label>small{color:var(--muted);font-size:11px;line-height:1.5}
+.settings-view .config-fields label>button{align-self:flex-start;padding:2px 0;color:var(--muted);font:inherit;font-size:11px;background:none;border:0;cursor:pointer}
+.settings-view .config-fields label>button:hover{color:var(--red)}
+.settings-view .config-fields label>select{font-size:12px}
+.older-settings>summary{padding:16px 0;color:var(--muted);font-size:12px;cursor:pointer}
+.older-settings[open]>summary{border-bottom:1px solid var(--line)}
+.older-settings>.config-section:last-child{border-bottom:0}
+
+@container (max-width:620px){
+ .connection-row{grid-template-columns:minmax(0,1fr) auto}
+ .connection-row>span{grid-column:1;grid-row:2}
+ .connection-row>button{grid-column:2;grid-row:1/3}
+ .default-model{grid-template-columns:minmax(0,1fr)}
+ .default-model>label{padding-top:0}
+ .default-model p{padding:0}
+}
+@media (max-width:760px){.settings-save-group>span.is-error{display:block;white-space:normal}}
+@media (pointer:coarse){
+ :is(.connection-row,.connection-actions,.request-model-actions,.settings-subheader) button,.connection-form :is(input:not([type=checkbox]),select),.model-picker :is(.model-picker-now,.model-picker-option,.model-picker-search input){min-height:44px}
+ .model-picker .settings-select select{height:44px}
+ .model-picker-title button{width:44px;height:44px;margin:-6px -6px -6px 0}
+ .model-picker :is(.model-picker-note,.model-picker-head) button{min-height:36px}
+ /* Below 16px a phone zooms the page into the field. */
+ .model-picker-search input{font-size:16px}
+ .config-fields .connection-roles label,.request-model-head button,.older-settings>summary{min-height:44px}
+ .settings-view .config-fields label>button{min-height:44px}
+ .request-model-head{align-items:center}
+ .request-model-note button{min-width:36px;min-height:36px}
+}
+
+/* Leave the same breathing room as the section header when opened from a composer. */
+#ai-connections { scroll-margin-top: 20px; }
+
+.request-model .shot-model-link{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;width:100%;height:auto;min-height:36px;padding:8px 10px;font-size:12px;text-align:left}
+.request-model .shot-model-link span:last-child{color:var(--muted);font-size:11px}
+
+.default-model>label small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.default-model>div{min-width:0}
+.model-provider-line,.search-consent{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px;margin-top:5px;min-width:0}
+.model-provider-line>span:first-child{flex:none}
+.default-model .model-provider-line .settings-select{min-width:0;max-width:100%;width:158px}
+.default-model .model-provider-line select{font-size:12px;min-height:28px;height:28px;border:0;background:transparent;padding:2px 24px 2px 3px;max-width:100%;color:var(--ink)}
+.default-model .settings-select{display:block;position:relative}
+.default-model .settings-select svg{pointer-events:none;position:absolute;right:8px;top:50%;transform:translateY(-50%)}
+.default-model .settings-select select{appearance:none;width:100%;text-overflow:ellipsis}
+.search-model-select select{height:36px;padding:0 28px 0 10px;font-size:12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}
+.search-disclosure,.default-note{border-top:1px solid var(--line);padding-top:12px;font-size:12px;line-height:1.55;color:var(--muted)}
+.default-note{border-top:0;padding-top:0}
+.search-consent input{margin:0;width:14px;height:14px;accent-color:var(--blue)}

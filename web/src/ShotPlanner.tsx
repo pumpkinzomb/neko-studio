@@ -74,10 +74,11 @@ function browserStorage(): DraftStorage | undefined {
  * Mount only while open and key it by project: unmounting is how interrupted
  * edits get parked in the project's `unsaved` slot.
  */
-export function ShotPlanner({projectId, projectName, initialTab = 'shot', initialShotId, initialGeneration, serverProduction, onSaveProduction, onCreateProject, onClose}: {
+export function ShotPlanner({projectId, projectName, initialTab = 'shot', initialTarget, initialShotId, initialGeneration, serverProduction, onSaveProduction, onCreateProject, onClose}: {
   projectId: string;
   projectName?: string;
   initialTab?: PlannerTab;
+  initialTarget?: PromptTarget;
   /** A shot of the production to open in the editor. */
   initialShotId?: string;
   initialGeneration?: boolean;
@@ -109,7 +110,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   const [baseline, setBaseline] = useState<ShotPlan>(initial.baseline);
   const [hasSaved, setHasSaved] = useState(initial.hasSaved);
   const [restored, setRestored] = useState(initial.restored);
-  const [target, setTarget] = useState<PromptTarget>(() => readTarget(storage));
+  const [target, setTarget] = useState<PromptTarget>(() => initialTarget ?? readTarget(storage));
   const [confirm, setConfirm] = useState<Confirm>();
   const [notice, setNotice] = useState<{text: string; tone: 'ok' | 'error'}>();
   // The editor content before the last AI plan was applied, for one-step undo.

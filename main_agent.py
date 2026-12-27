@@ -130,6 +130,7 @@ async def web_repl(runtime, readline, emit):
     steering = []
     steerable = False
     config_version = 0
+    transient_models = False
 
     def publish(event):
         nonlocal turn_id
@@ -148,9 +149,10 @@ async def web_repl(runtime, readline, emit):
             emit({"type": "steer_ack", "id": frame["id"], "accepted": accepted})
         elif frame["kind"] == "prompt" and (active is None or active.done()):
             version = frame.get("configVersion", 0)
-            if version != config_version:
-                from agent_runtime.config import load_agent_config
-                load_agent_config.cache_clear()
+            if version != config_version or transient_models or frame.get("turnModelChoices"):
+                from agent_runtime.config import select_turn_models
+                transient_models = True
+                select_turn_models(frame.get("turnModelChoices"))
                 try:
                     refreshed = load_runtime()
                 except Exception as exc:
@@ -161,6 +163,7 @@ async def web_repl(runtime, readline, emit):
                 await runtime.llm.client.close()
                 runtime = refreshed
                 config_version = version
+                transient_models = bool(frame.get("turnModelChoices"))
             if "aspectRatio" in frame:
                 try:
                     runtime.session_index.set_aspect_ratio(frame["sessionId"], frame["aspectRatio"])

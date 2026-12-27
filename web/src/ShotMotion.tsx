@@ -1,6 +1,10 @@
 import {useEffect,useState,useRef} from 'react';
 import {getAgentConfig} from './api';
 import type {PromptTarget} from './shotPlan';
+import type {AgentConfig,ModelChoice} from './types';
+import {choiceProblem,compatible,connectionLabel,overrides,problemText,serviceOf} from './connections';
+import {ModelPicker} from './ModelPicker';
+import './connections.css';
 import {initPreviewVolume} from './previewVolume';
 import {supportsMotionReferences} from './direction/references';
 import {shotModel} from '../shot-models.mjs';
@@ -16,13 +20,16 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
  const [filter,findUses]=useState('');
  const [reviewError,setReviewError]=useState('');
  const [versions,listVersions]=useState<Version[]>();
- const [review,reviewImage]=useState<{ticket:string;model:string;maximum:number;revision:number}>();
+ const [review,reviewImage]=useState<{ticket:string;model:string;connectionName?:string;maximum:number;revision:number}>();
  const [ratio,aspect]=useState('16:9'),[audio,sound]=useState(true);
  const [ticket,prepare]=useState<Ticket>(),[job,record]=useState<Job>(),[error,fail]=useState('');
  const [busy,wait]=useState(false),lock=useRef(false);
  const [statusReady,setStatusReady]=useState(false);
  const [check,recheck]=useState(0);
  const [endpoint,routeTo]=useState('');
+ const [config,setConfig]=useState<AgentConfig>();
+ // One keyframe request only. The saved default never changes here.
+ const [frameModel,chooseFrameModel]=useState<ModelChoice>();
  const [keyState,keyStatus]=useState<'checking'|'missing'|'ready'|'offline'>('checking');
  useEffect(()=>{
    if(!session)return;
@@ -30,6 +37,7 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
    keyStatus('checking');
    getAgentConfig().then(config=>{
      if(!current)return;
+     setConfig(config);
      routeTo(config.motion?.seedance?.endpoint??'');
      keyStatus(config.motion?.[provider]?.configured===true?'ready':config.motion?.[provider]?.configured===false?'missing':'offline');
    }).catch(()=>{if(current)keyStatus('offline')});
@@ -45,7 +53,7 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
  const [compare,pair]=useState('');
  const paths=history?.scene===scene?history.paths:[];
  const frame=history?.scene===scene?history.selected:undefined;
- const inputs=JSON.stringify([scene,duration,audio,frame,supported,inputVersion,referenceVersion,referencesReady,blocked]);
+ const inputs=JSON.stringify([scene,duration,audio,frame,supported,inputVersion,referenceVersion,referencesReady,blocked,frameModel]);
  const [approval,setApproval]=useState({inputs,revision:0});
  const revision=approval.inputs===inputs?approval.revision:approval.revision+1;
  if(approval.inputs!==inputs)setApproval({inputs,revision});
@@ -54,6 +62,10 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
  latest.current={revision,ready,inputsCurrent};
  const mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
+ const frameDefault=config?.defaults?.image,frameChoice=frameModel??frameDefault;
+ const frameLinks=config?compatible(config,'image',true):[];
+ const frameProblem=config&&frameChoice?choiceProblem(config,'image',frameChoice,true):undefined;
+ const frameLink=config?.connections?.find(c=>c.id===frameChoice?.connectionId);
  const readyFrame=!linked||!!(supported&&frame);
  const src=(path:string)=>'/api/artifact?session='+encodeURIComponent(session)+'&path='+encodeURIComponent(path);
  const quote=ticket?.revision===revision?ticket:undefined;
@@ -82,7 +94,8 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
          return;
        }
      }
-     const data=action==='reviewTake'?{token:restore,...draft}:['prepare','frame','frames','reviewFrame'].includes(action)?{provider,prompt,duration,ratio,audio,shot,referenceVersion:shot&&action!=='frames'?referenceVersion:undefined,references:refs,frame,ticket:action==='frame'?review?.ticket:undefined,confirmed:action==='frame'}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
+     const imageSelection=action==='frame'||action==='reviewFrame'?overrides(config,{image:frameModel},['image'])?.image:undefined;
+     const data=action==='reviewTake'?{token:restore,...draft}:['prepare','frame','frames','reviewFrame'].includes(action)?{provider,prompt,duration,ratio,audio,shot,referenceVersion:shot&&action!=='frames'?referenceVersion:undefined,references:refs,frame,imageSelection,ticket:action==='frame'?review?.ticket:undefined,confirmed:action==='frame'}:action==='submit'?{ticket:quote?.ticket,confirmed:true}:{token:job?.token,acknowledge:action==='dismiss'};
      const res=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json','x-neko-billing':'byok'},body:JSON.stringify({session,action,...data})});
      if(!res.headers.get('content-type')?.includes('application/json'))throw Error('restart');
      const result=await res.json();
@@ -94,7 +107,7 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
      if(action==='history'){listVersions(result.versions);return}
      if((action==='reviewFrame'||action==='prepare')&&(!mounted.current||latest.current.revision!==revision||!latest.current.inputsCurrent()))return;
      if(action==='reviewFrame'){reviewImage({...result,revision});prepare(undefined);return}
-     if(action==='frame'){reviewImage(undefined);listVersions(undefined);if(result.job){record(result.job);return}}
+     if(action==='frame'){chooseFrameModel(undefined);reviewImage(undefined);listVersions(undefined);if(result.job){record(result.job);return}}
      if(action==='frame'||action==='frames'){
        const list:string[]=action==='frames'?result.frames:[...new Set([result.frame,...paths])];
        if(restore&&!list.includes(restore)){fail(t('현재 샷 설정이나 소재가 달라 이 시안은 미리보기만 가능해요.','This version does not match the current inputs.'));return}
@@ -118,7 +131,7 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
        reference_limit:t('선택한 이미지 모델의 참조 한도를 초과했어요.','Too many references for this image model.'),
        reference:t('참조 파일이나 시안이 변경됐어요. 연결과 이미지 크기(각 7MB 이하)를 확인하세요.','Check references and keyframe. Images must be at most 7 MB each.'),
        image_config:t('설정에서 OpenRouter 이미지 모델과 키를 확인하세요.','Check the OpenRouter image model and key.'),
-       missing_key:t('설정 → 샷 영상 생성에서 해당 키를 저장하세요.','Add the matching key under Settings → Shot generation.'),
+       missing_key:t('설정 → AI 연결에서 해당 키를 저장하세요.','Add the matching key under Settings → AI connections.'),
        changed_key:t('작업에 사용한 키를 확인하세요.','Check the original provider key.'),
        invalid:t('길이와 프롬프트를 확인하세요.','Check duration and prompt.'),
        restart:t('생성 기능을 사용하려면 서버를 다시 시작하세요.','Restart Studio to enable generation.'),
@@ -146,10 +159,18 @@ function ProjectMotion({session,shot,provider,prompt,duration,blocked,ko,referen
     <button type="button" className="planner-button" onClick={onRecheckReferences}>{t('참조 다시 확인','Recheck references')}</button></div>}
    {linked&&(!supported?<small role="status">{t('PNG·JPEG·WebP 참조 연결을 확인하세요.','Check linked PNG, JPEG or WebP files.')}</small>:<>
     <div>{references.map(r=><img key={r.path} src={r.thumbnail||src(r.path)} alt={r.name} title={r.path} width={52} height={42} style={{objectFit:'contain'}}/>)}</div>
+    {!!config?.connections&&<div className="frame-model">
+      <label htmlFor="frame-model">{t('시안 모델','Keyframe model')}</label>
+      {frameLinks.length?<ModelPicker id="frame-model" role="image" mode="request" openRouterOnly label={t('시안 모델','Keyframe model')} config={config} value={frameChoice} onChange={chooseFrameModel} disabled={busy} ko={ko}
+        emptyLabel={frameDefault?undefined:config.models.image.current}/>
+        :<small>{t('설정 → AI 연결에서 이미지용 OpenRouter 연결을 추가하세요.','Add an OpenRouter connection for images under Settings → AI connections.')}</small>}
+      {frameModel&&<button type="button" className="planner-button" disabled={busy} onClick={()=>chooseFrameModel(undefined)}>{t('기본값으로','Use default')}</button>}
+      {frameProblem&&<small role="alert">{frameProblem==='role'&&frameLink&&serviceOf(frameLink.base_url)!=='openrouter'?t('키프레임은 OpenRouter 연결로만 만들 수 있어요. 모델을 변경하세요.','Keyframes need an OpenRouter connection. Change the model.'):problemText(frameProblem,ko)}</small>}
+    </div>}
     <div>
-      <button type="button" className="planner-button" disabled={busy||!ready}
+      <button type="button" className="planner-button" disabled={busy||!ready||!!frameProblem}
        onClick={()=>void call('reviewFrame')}>{t('키프레임 요청 검토','Review keyframe')}</button>
-      {review?.revision===revision&&<><small>OpenRouter · {review.model} · {refs.length}/{review.maximum} · {t('샷 설명과 연결 이미지를 전송합니다. 비용 미확정.','Sends prompt and images. Price unknown.')}</small>
+      {review?.revision===revision&&<><small>{frameLink?connectionLabel(frameLink,config?.connections):review.connectionName||'OpenRouter'} · {review.model} · {refs.length}/{review.maximum} · {t('샷 설명과 연결 이미지를 전송합니다. 비용 미확정.','Sends prompt and images. Price unknown.')}</small>
         <button type="button" className="planner-button is-primary" disabled={busy||!ready} onClick={()=>void call('frame')}>{t('유료 시안 1장 승인','Approve one paid still')}</button></>}
       <button type="button" className="planner-button" disabled={busy||pending||uncertain} onClick={()=>void call('frames')}>{t('저장된 시안 보기','Load saved frames')}</button>
     </div>

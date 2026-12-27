@@ -8,7 +8,7 @@ import path from 'node:path';
 import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {readAgentConfig, readKnowledgeEndpoints, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
+import {turnModels, readAgentConfig, readKnowledgeEndpoints, readLlmEndpoint, saveAgentConfig} from './config-store.mjs';
 import {createEmbedder, createKnowledge, createReranker, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TYPES} from './knowledge.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
 import {createPublishingRoute} from './publishing/index.mjs';
@@ -119,7 +119,7 @@ const compareReference=async(...args)=>{
   return referenceMatcher(repoRoot,...args);
 };
 const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,
-  onReview:(id,roles)=>broadcast({type:"pd_review",roles},id),loadEndpoint:()=>readLlmEndpoint(repoRoot),
+  onReview:(id,roles)=>broadcast({type:"pd_review",roles},id),loadEndpoint:selection=>readLlmEndpoint(repoRoot,process.env,selection),
   services:{compareExport,inspectMedia,compareReference,readSettings:()=>readAgentConfig(repoRoot),
     storyboardStatus:(id)=>productions.serialize(()=>runStoryboard({repoRoot,pythonCommand,env:storyboardEnv(process.env,pythonPath),sessionId:id,operation:'status'}))},
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
@@ -311,7 +311,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/config' && request.method === 'PUT') {
       const body = await readJsonBody(request);
-      if(body.motion&&request.headers.origin!==url.origin)return sendJson(response,403,{error:'Expected same-origin settings.'});
+      if((body.motion||body.connectionEdit||body.defaults)&&request.headers.origin!==url.origin)return sendJson(response,403,{error:'Expected same-origin settings.'});
       if (motion.active() || savingConfig || pending || opening || shotAction || productions.busy()) return sendJson(response, 409, {error: 'Wait for the active project before changing settings'});
       savingConfig = true;
       try {
@@ -421,6 +421,8 @@ const server = createServer(async (request, response) => {
       const text = String(body.text || '').trim();
       if (!text) return sendJson(response, 400, {error: 'Message text is required'});
       if (/[\r\n]/.test(text)) return sendJson(response, 400, {error: 'Expected a single prompt line'});
+      if(body.modelSelections!==undefined && (body.steerTurnId||request.headers.origin!==url.origin))
+        return sendJson(response,400,{error:'Cannot override models on this request.'});
       if (body.steerTurnId) {
         if (!pending || pending.sessionId !== body.sessionId || pending.turnId !== body.steerTurnId || !agentProcess?.stdin.writable) {
           return sendJson(response, 409, {error: 'That turn has ended. Send your message as a new turn.'});
@@ -432,13 +434,18 @@ const server = createServer(async (request, response) => {
         return sendJson(response, 202, {ok: true});
       }
       const skills = await skillsEnabled();
+      const versionBeforeSelection=configVersion;
+      const chosenMedia=body.modelSelections?.image||body.modelSelections?.video;
+      const ratio=chosenMedia?(body.aspectRatio||(await readSessionState(repoRoot)).sessions.find(s=>s.sessionId===body.sessionId)?.aspectRatio||'16:9'):undefined;
+      const turnModelChoices=await turnModels(repoRoot,body.modelSelections,activeMode==='experimental'?['llm','image']:['llm','image','video'],ratio);
+      if(versionBeforeSelection!==configVersion)return sendJson(response,409,{error:'Settings changed. Select the model again.'});
       if (!body.sessionId || body.sessionId !== activeSessionId || savingConfig || opening || shotAction || productions.busy() || !agentProcess?.stdin.writable || pending) {
         return sendJson(response, 409, {error: 'The project is busy or not connected'});
       }
       pending = {sessionId: activeSessionId, mode: activeMode, text: String(body.displayText || text), events: []};
       turnVersion++;
       broadcast({type: 'user_message', message: pending.text});
-      agentProcess.stdin.write(JSON.stringify({kind: 'prompt', text, configVersion, sessionId: activeSessionId, aspectRatio: body.aspectRatio, skills}) + '\n');
+      agentProcess.stdin.write(JSON.stringify({kind: 'prompt', text, configVersion, turnModelChoices, sessionId: activeSessionId, aspectRatio: body.aspectRatio, skills}) + '\n');
       return sendJson(response, 202, {ok: true});
     }
     if (url.pathname === '/api/agent/stop' && request.method === 'POST') {
@@ -464,7 +471,7 @@ const server = createServer(async (request, response) => {
     if (response.destroyed) return;
     if (response.headersSent) return response.destroy();
     const status = Number(error?.statusCode) || 500;
-    sendJson(response, status, {error: error instanceof Error ? error.message : String(error)});
+    sendJson(response, status, {...(error?.code==='stale_config'?{code:'stale_config'}:{}),error: error instanceof Error ? error.message : String(error)});
   }
 });
 

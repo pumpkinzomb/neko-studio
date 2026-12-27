@@ -7,11 +7,17 @@ import {ArrowUp, FilePenLine, MessageSquareText, Pause, RotateCcw, X} from 'luci
 import {WorkTrace, type Trace} from './PdWorkTrace';
 import {useI18n} from './LocaleContext';
 import type {MessageKey} from './i18n';
+import type {ModelKind} from './types';
 import {SheetNote} from './IdeaSheet';
+import {RequestModelNotes, RequestModelPicker} from './ComposerModels';
+import {useRequestModels} from './connections';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
   meta?: {/** On a proposal: the revision of the sheet it points at. On the creator's own line: what they did to a row. */sheet?:number|{revision:number;beat:string;what:string};stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;trace?:Trace;reviews?:{role:string;revision?:number;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+
+/** The AI PD conversation runs on the LLM alone. */
+const LLM: ModelKind[] = ['llm'];
 
 const errorKey = (status: number, code: string | undefined): MessageKey =>
   code === 'notConfigured' ? 'pdChat.error.notConfigured' : code === 'funding' ? 'pdChat.error.funding' : status === 409 ? 'pdChat.error.busy'
@@ -68,6 +74,10 @@ export function usePdChat(projectId: string) {
   const [error, setError] = useState('');
   // Project pictures go to the creator's model provider only while this is on. Never remembered.
   const [frames, setFrames] = useState(false);
+  // Kept here, so opening Settings to add a connection does not lose the message being written.
+  const [draft, setDraft] = useState('');
+  useEffect(() => { setDraft(''); }, [projectId]);
+  const models = useRequestModels(projectId);
   const history = (id: string, signal?: AbortSignal) => fetch('/api/pd-chat?session=' + encodeURIComponent(id), {signal, cache: 'no-store'})
     .then(r => r.ok ? r.json() : Promise.reject(Error()));
 
@@ -82,23 +92,26 @@ export function usePdChat(projectId: string) {
 
   /** Resolves false when the text should stay in the composer. */
   async function send(text: string) {
-    if (!text || busy || !projectId) return false;
+    if (!text || busy || !projectId || models.blocked(LLM)) return false;
+    const modelSelections = models.selections(LLM);
     setBusy(true); setError(''); setPendingText(text);
     const abort = request.current = new AbortController(), seen = front.current;
     try {
       const revision=await baseRevision();
       if(revision===null){setError(mismatch);return false}
       const r = await fetch('/api/pd-chat', {method: 'POST', signal: abort.signal, headers: {'Content-Type': 'application/json', 'x-neko-billing': 'byok', 'x-neko-project': projectId},
-        body: JSON.stringify({session: projectId, text, revision, ...(frames ? {frames: true} : {}), ...(seen ? {seen} : {})})});
+        body: JSON.stringify({session: projectId, text, revision, ...(frames ? {frames: true} : {}), ...(seen ? {seen} : {}), ...(modelSelections ? {modelSelections} : {})})});
       const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         if(data.code==='timeline_changed'){setError(mismatch);return false}
+        if(data.code==='model_selection'){void models.reload();setError(locale==='ko'?'선택한 모델을 쓸 수 없어 보내지 않았어요. 모델을 다시 골라 주세요.':'The chosen model cannot be used, so nothing was sent. Choose again.');return false}
         setError(t(errorKey(r.status, data.code)));
         // The user message is stored even when the model failed.
         const fresh = await history(projectId).catch(() => null);
         if (fresh?.messages) setMessages(fresh.messages);
         return true;
       }
+      if (modelSelections) models.clear();
       setMessages(cur => [...cur, ...data.messages]);
       // The turn may have changed the sheet without a word about it.
       window.dispatchEvent(new CustomEvent('studio-sheet-change',{detail:{id:projectId}}));
@@ -130,10 +143,10 @@ export function usePdChat(projectId: string) {
     } catch { setError(t('pdChat.restore.failed')); }
     finally { setBusy(false); }
   }
-  return {projectId, front, messages, revision, busy, stop: () => request.current?.abort(), pendingText, reviewing, frames, setFrames, error, clearError: () => setError(''), send, restore,
+  return {draft, setDraft, models, projectId, front, messages, revision, busy, stop: () => request.current?.abort(), pendingText, reviewing, frames, setFrames, error, clearError: () => setError(''), send, restore,
     hasConversation: messages.length > 0 || !!pendingText};
 }
-export type PdChat = ReturnType<typeof usePdChat>;
+export type PdChat = ReturnType<typeof usePdChat> & {/** Opens the AI connections in Settings. */ openConnections?: () => void};
 /** The project's AI PD chat (account mode), so the full-screen editor can show it in its side panel. */
 export const PdChatContext = createContext<PdChat | null>(null);
 
@@ -224,15 +237,14 @@ export function PdChatStream({chat}: {chat: PdChat}) {
 /** The standard composer, sending to the AI PD. */
 export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string; n: number}}) {
   const {t} = useI18n();
-  const [draft, setDraft] = useState('');
+  const {draft = '', setDraft, models} = chat;
   const input = useRef<HTMLTextAreaElement>(null);
   const knowledge = useProjectKnowledge(chat.projectId);
-  useEffect(() => { setDraft(''); }, [chat.projectId]);
   // A scene reference from the editor ("Discuss scene") is appended to the draft.
   useEffect(() => { if (seed?.text) { setDraft(d => d + (d ? '\n' : '') + seed.text + ' '); input.current?.focus({preventScroll: true}); } }, [seed?.n]);
   async function submit() {
     const text = draft.trim();
-    if (!text || text.length>2000 || chat.busy) return;
+    if (!text || text.length>2000 || chat.busy || models?.blocked(LLM)) return;
     setDraft('');
     if (!await chat.send(text)) setDraft(text);
     input.current?.focus();
@@ -252,15 +264,17 @@ export function PdChatComposer({chat, seed}: {chat: PdChat; seed?: {text: string
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
         }}/>
       <KnowledgeFiles knowledge={knowledge}/>
+      {models && <RequestModelNotes models={models} roles={LLM} busy={chat.busy}/>}
       <div className="composer-controls">
         <KnowledgeAdd knowledge={knowledge} disabled={!chat.projectId}/>
+        {models && <RequestModelPicker models={models} roles={LLM} busy={chat.busy || !chat.projectId} onSettings={chat.openConnections}/>}
         <label className="pd-frames" title={t('pdChat.frames.hint')}><input type="checkbox" checked={chat.frames} disabled={chat.busy || !chat.projectId}
           aria-label={t('pdChat.frames') + '. ' + t('pdChat.frames.hint')} onChange={e => chat.setFrames(e.target.checked)}/>{t('pdChat.frames')}</label>
         {chat.frames && <small className="pd-frames-note" role="status">{t('pdChat.frames.on')}</small>}
         <div className="composer-spacer"/>
         {chat.busy && chat.pendingText
           ? <button type="button" className="send-button stop" onClick={chat.stop} aria-label={t('composer.stop')} title={t('composer.stop')}><Pause size={17}/></button>
-          : <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId}
+          : <button className="send-button" onClick={() => void submit()} disabled={chat.busy || !draft.trim() || draft.trim().length>2000 || !chat.projectId || models?.blocked(LLM)}
             aria-label={t('pdChat.send')} title={t('pdChat.send')}><ArrowUp size={19}/></button>}
       </div>
     </div>

@@ -169,7 +169,9 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
   const running = new Set();
 
   /** frames: the creator allowed project pictures to go to their model provider for this message. */
-  async function runTurn(projectId, text, {signal, revision:expectedRevision, frames:shareFrames = false, seen, startingPoint} = {}) {
+  async function runTurn(projectId, text, {signal, revision:expectedRevision, frames:shareFrames = false, seen, startingPoint, modelSelections} = {}) {
+    if(modelSelections!==undefined && (!modelSelections||Array.isArray(modelSelections)||typeof modelSelections!=='object'||Object.keys(modelSelections).some(key=>key!=='llm'))) throw Object.assign(Error('Invalid chat model'),{code:'invalid_selection'});
+    const endpoint = await loadEndpoint(modelSelections?.llm);
     const earlier = await tools.conversation(async (db) => ({recent: await db.recent(projectId, RECENT_TURNS), summary: (await db.summary(projectId)).text}));
     // Older than the recent window: found by knowledge_search (and the automatic recall below).
     const loop = createLoop({limits}), repairs = createRepairs(), evidence = createEvidence();
@@ -227,7 +229,6 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     let preview,workflowTurn=false;
 
     const userMessage = await tools.conversation((db) => db.append(projectId, {role: 'user', author: USER_AUTHOR, text, meta: inFront(seen, timeline)}));
-    const endpoint = await loadEndpoint();
     const reports=[];
     const edits = [], proposed = [];
     const used = [];
@@ -757,9 +758,10 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     const onClose = () => { if (!res.writableEnded) disconnected.abort(); };
     res.on('close', onClose);
     try {
-      const result=await runTurn(id, text, {signal: disconnected.signal,revision:body.revision,frames:body.frames===true,seen:body.seen,startingPoint:body.starting_point});
+      const result=await runTurn(id, text, {signal: disconnected.signal,revision:body.revision,frames:body.frames===true,seen:body.seen,startingPoint:body.starting_point,modelSelections:body.modelSelections});
       return send(res,result.code==='timeline_changed'?409:200,result);
     } catch (error) {
+      if(error?.code==='invalid_selection')return send(res,400,{error:'Choose a connected chat model.',code:'model_selection'});
       if (error instanceof DirectorError) return send(res, error.status, {error: error.message, code: error.code});
       return send(res, 500, {error: 'The AI PD failed.', code: 'internal'});
     } finally {

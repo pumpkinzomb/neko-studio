@@ -126,6 +126,24 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect(enc).not.toContain(marker);
     expect((await A('/api/director','POST',{billing:'credits'})).status).toBe(409);
     expect((await B('/api/director')).json().configured).toBe(false);
+    const otherMarker=randomUUID();
+    const start=(await B('/api/config')).json();
+    const create={connectionRevision:start.connectionRevision,connectionEdit:{action:'add',name:'Studio B',
+      base_url:'https://openrouter.ai/api/v1',api_key:otherMarker,roles:['llm','image','video']}};
+    const newConfig=await B('/api/config','PUT',create);
+    expect(newConfig.status).toBe(200);
+    expect(newConfig.text).not.toContain(otherMarker);
+    expect((await B('/api/config','PUT',create)).json().code).toBe('stale_config');
+    const {connectionRevision,connections}=newConfig.json();
+    const choice={connectionId:connections[0].id,model:'test-default'};
+    const assigned=await B('/api/config','PUT',{connectionRevision,defaults:{image:choice}});
+    expect(assigned.json().sections.image.has_api_key).toBe(true);
+    expect((await A('/api/config')).text).not.toContain(choice.connectionId);
+    expect((await readFile(path.join(cwd,'.vimax/accounts/bobby/work/configs/providers.enc'),'utf8'))).not.toContain(otherMarker);
+    const removed=await B('/api/config','PUT',{connectionRevision:assigned.json().connectionRevision,
+      connectionEdit:{action:'remove',id:choice.connectionId,clearDefaults:true}});
+    expect(removed.json().connections).toEqual([]);
+    expect(removed.json().sections.image.has_api_key).toBe(false);
     // A worker that was ready but can no longer be reached (crashed, socket gone) is replaced
     // on the next request instead of answering 502, and the old worker's late exit keeps the new one.
     const aliceWork=path.join(cwd,'.vimax/accounts/alice/work');

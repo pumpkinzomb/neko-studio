@@ -20,7 +20,32 @@ export type ConfigSection = {
   remove_key?: string;
 };
 
+export type SearchRole = 'embedding' | 'reranker';
+export type SearchChoices = Partial<Record<SearchRole, ModelChoice | null>>;
+export type AIConnection = {
+  id: string;
+  name: string;
+  base_url: string;
+  roles: ModelKind[];
+  searchModels?: Partial<Record<SearchRole,string[]>>;
+  has_api_key: boolean;
+  /** Models the server suggests for a direct service. OpenRouter also has its public list. */
+  models?: Partial<Record<ModelKind, string[]>>;
+};
+export type ModelChoice = {connectionId: string; model: string};
+export type ModelSelections = Partial<Record<ModelKind, ModelChoice>>;
+/**
+ * `api_key` is only ever sent, never read back. Left out on update, the saved key stays. An address never
+ * changes. `clearDefaults` is the creator's word that the defaults on a removed connection end with it.
+ */
+export type ConnectionEdit = {action: 'add' | 'update' | 'remove'; id?: string; name?: string; base_url?: string; api_key?: string; roles?: ModelKind[]; clearDefaults?: true};
+
 export type AgentConfig = {
+  connections?: AIConnection[];
+  defaults?: ModelSelections;
+  searchDefaults?: SearchChoices;
+  searchLocked?: Partial<Record<SearchRole,boolean>>;
+  connectionRevision?: string;
   motion?:Record<'magi'|'seedance',{configured:boolean;key?:string;remove?:boolean;endpoint?:string}>;
   aspectRatios: string[];
   sections: Record<'llm' | 'image' | 'video' | 'embedding' | 'reranker', ConfigSection>;

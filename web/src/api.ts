@@ -1,7 +1,7 @@
 import {productionFromServer, type Production} from './production';
 import {checkBoardState, type BoardState} from './studioBoard';
 import {checkSession} from './session';
-import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, WorkspaceUpload} from './types';
+import type {AgentConfig, AgentEvent, Artifact, ConnectionEdit, JsonValue, Message, ModelSelections, SessionSummary, WorkspaceUpload} from './types';
 
 export async function getSessions() {
   return request<{activeSessionId: string; sessions: SessionSummary[]}>('/api/sessions');
@@ -23,7 +23,12 @@ export function setSkillsEnabled(enabled: boolean) {
   return request<{enabled: boolean}>('/api/skills', {method: 'PUT', body: JSON.stringify({enabled})});
 }
 
-export async function saveAgentConfig(config: {sections: Partial<Record<keyof AgentConfig['sections'], Partial<AgentConfig['sections']['llm']>>>}) {
+/** Connections and defaults are saved on their own, against the revision they were read at. */
+export function saveConnections(change: {connectionRevision?: string} & ({connectionEdit: ConnectionEdit} | {defaults: ModelSelections; searchDefaults?: AgentConfig['searchDefaults']; searchConsent?: Partial<Record<'embedding'|'reranker',boolean>>} | {motion: Partial<NonNullable<AgentConfig['motion']>>; sections: {}})) {
+  return request<AgentConfig>('/api/config', {method: 'PUT', body: JSON.stringify(change)});
+}
+
+export async function saveAgentConfig(config: {motion?: AgentConfig['motion']; sections: Partial<Record<keyof AgentConfig['sections'], Partial<AgentConfig['sections']['llm']>>>}) {
   return request<AgentConfig>('/api/config', {method: 'PUT', body: JSON.stringify(config)});
 }
 
@@ -71,8 +76,8 @@ export async function startAgent(options: {sessionId?: string; newSession?: bool
   return request<{ok: boolean; sessionId: string}>('/api/agent/start', {method: 'POST', body: JSON.stringify(options)});
 }
 
-export async function sendMessage(sessionId: string, text: string, displayText: string, steerTurnId?: string, aspectRatio?: string, mode: CreationMode = 'chat') {
-  return request<{ok: boolean}>('/api/messages', {method: 'POST', body: JSON.stringify({sessionId, text, displayText, steerTurnId, aspectRatio, mode})});
+export async function sendMessage(sessionId: string, text: string, displayText: string, steerTurnId?: string, aspectRatio?: string, mode: CreationMode = 'chat', modelSelections?: ModelSelections) {
+  return request<{ok: boolean}>('/api/messages', {method: 'POST', body: JSON.stringify({sessionId, text, displayText, steerTurnId, aspectRatio, mode, modelSelections})});
 }
 
 export async function stopAgent(sessionId: string, turnId?: string) {
@@ -113,7 +118,7 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
     headers: {'Content-Type': 'application/json', ...(init.headers || {})},
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Request failed with HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(payload.error || `Request failed with HTTP ${response.status}`), {code: payload.code as string | undefined});
   return payload as T;
 }
 

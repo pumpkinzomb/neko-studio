@@ -4,7 +4,23 @@
 
 The runtime and production build support Node.js 18 or newer. For the Web test suite (`npm test`), use Node.js 22 LTS or newer supported by Vitest.
 
-New workspaces use OpenRouter for chat, images, video, embeddings and reranking. Set your keys in Settings or the environment. An existing private configuration is not migrated.
+New workspaces use OpenRouter for chat, images, video, embeddings and reranking. Set your keys in Settings or the environment. Existing role settings remain readable. In **AI connections**, save a provider key once,
+give each connection a distinct name, then select a connection and model for each role.
+The same provider can have more than one named account. Changing the provider address
+requires a separate connection; model choices never move credentials between endpoints.
+
+Legacy roles with the same exact key and normalized HTTPS endpoint are grouped only
+when the connection list or a default is first saved. Other keys stay separate.
+The server returns labels, model IDs and key presence, not credentials. Defaults and
+connection edits are revision-checked. Removing a connection used by defaults needs
+explicit confirmation; those roles are cleared, not switched to another payer.
+Keep environment-managed endpoints and dedicated shot-video credentials separate.
+
+A request selection is temporary: Studio chat uses the selected LLM, local chat can
+also select image/video models, Code to Video uses chat and image, and shot keyframes
+use compatible OpenRouter image connections only. A changed frame choice requires
+a fresh approval. Other tools continue using saved defaults. No paid request is needed
+to save a connection; saving alone does not verify provider access.
 
 ## Code to Video
 

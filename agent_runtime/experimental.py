@@ -250,6 +250,8 @@ async def dispatch(index, request):
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
+    from agent_runtime.config import select_turn_models
+    select_turn_models(request.pop("turnModelChoices", None))
     try:
         with redirect_stdout(sys.stderr):
             response = asyncio.run(dispatch(SessionIndex(Path.cwd()), request))

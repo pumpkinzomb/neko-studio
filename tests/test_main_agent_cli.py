@@ -52,6 +52,41 @@ class FakeRuntime:
 
 
 class MainAgentCliTests(unittest.IsolatedAsyncioTestCase):
+    async def test_web_model_override_is_reset_on_next_prompt(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from agent_runtime.config import select_turn_models, llm_model
+        from pathlib import Path
+        import os
+        self.addCleanup(select_turn_models)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            folder = Path(tmp) / "configs"
+            folder.mkdir()
+            (folder / "agent.local.yaml").write_text("llm: {model: normal, api_key: fake, base_url: 'https://example.test/v1'}")
+            built = []
+
+            def make_runtime():
+                built.append(llm_model(tmp))
+                runtime = FakeRuntime()
+                runtime.history = []
+                runtime.llm = SimpleNamespace(client=SimpleNamespace(close=AsyncMock()))
+                return runtime
+
+            frame = {"kind": "prompt", "text": "/compact"}
+            model = {"connectionId": "legacy-llm", "model": "override", "revision": "initial"}
+            lines = iter([json.dumps({**frame, "turnModelChoices": {"llm": model}}), json.dumps(frame), ""])
+
+            async def readline():
+                await asyncio.sleep(0)
+                return next(lines)
+
+            events = []
+            with patch.object(main_agent, "load_runtime", side_effect=make_runtime):
+                await main_agent.web_repl(make_runtime(), readline, events.append)
+            self.assertEqual(built, ["normal", "override", "normal"])
+            self.assertNotIn("fake", json.dumps(events))
+
     async def test_web_frame_saves_ratio_before_running_the_turn(self):
         from agent_runtime.session_index import SessionIndex
         with tempfile.TemporaryDirectory() as tmp:

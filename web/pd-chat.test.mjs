@@ -486,3 +486,20 @@ it('keeps recalled observations separate from production instructions',async()=>
     expect(prompt).toMatch(/<DATA editing memory by skill[^>]*>[^<]*previous-cut-evidence/);
   }finally{await stores.close?.()}
 });
+
+it('sends a one-time selection to the PD only for that request',async()=>{
+  const home=await project();
+  const model=scriptedModel([{reply:'first',actions:[]},{reply:'second',actions:[]}]);
+  const seen=[];
+  const chat=createPdChat({home,loadEndpoint:async choice=>{
+    seen.push(choice);
+    return {...endpoint,model:choice?.model??endpoint.model};
+  },fetchImpl:model.fetchImpl});
+  const llm={connectionId:'personal',model:'one-off'};
+  await chat.runTurn('p1','첫 질문',{modelSelections:{llm}});
+  await chat.runTurn('p1','두 번째 질문');
+  expect(seen).toEqual([llm,undefined]);
+  expect(model.requests[0].body.model).toBe('one-off');
+  expect(model.requests.at(-1).body.model).toBe(endpoint.model);
+  await expect(chat.runTurn('p1','no',{modelSelections:{video:llm}})).rejects.toMatchObject({code:'invalid_selection'});
+});

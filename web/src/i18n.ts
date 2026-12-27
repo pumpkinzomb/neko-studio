@@ -204,9 +204,6 @@ const en = {
   'graph.reason.sharedCamera': 'Shared camera reference',
   'graph.reason.selectedKeyframe': 'Selected keyframe',
 
-  'models.llm': 'LLM',
-  'models.image': 'Image Model',
-  'models.video': 'Video Model',
   'models.trigger': 'Models',
   'models.choose': 'Choose workspace models',
   'models.busy': 'Models can be changed between turns',
@@ -778,9 +775,6 @@ const ko: Dictionary = {
   'graph.reason.sharedCamera': '공유 카메라 참조',
   'graph.reason.selectedKeyframe': '선택된 키프레임',
 
-  'models.llm': 'LLM',
-  'models.image': '이미지 모델',
-  'models.video': '영상 모델',
   'models.trigger': '모델',
   'models.choose': '작업 공간 모델 선택',
   'models.busy': '모델은 작업 사이에 변경할 수 있습니다',

@@ -1,3 +1,4 @@
+import {connectionView,editRegistry,envLocked,materialize,registry,selections} from './ai-connections.mjs';
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 let vaultKey;
 export function unlockAccount(key){
@@ -55,10 +56,14 @@ export function fundingPlan(role, source) {
   return {role, source, billedBy:'provider', studioCredits:0, estimatedProviderCost:null};
 }
 
-export async function resolveModelCall(repoRoot, role, source, env=process.env) {
+export async function resolveModelCall(repoRoot, role, source, env=process.env, selection) {
   const funding = fundingPlan(role,source);
   const {payload} = await loadConfig(repoRoot);
-  const section = payload[role] || {};
+  if(selection!==undefined){
+    const c=selections(payload,{[role]:selection},[role],vaultKey?{}:env)[role];
+    return {funding,endpoint:{baseUrl:c.baseUrl,model:c.model,apiKey:c.apiKey},connectionId:c.id,connectionName:c.name};
+  }
+  const section = materialize(payload)[role] || {};
   const prefix='VIMAX_'+role.toUpperCase()+'_';
   // The single-user app keeps its legacy LLM env override. Account workers never inherit it.
   const variables = vaultKey ? {} : env;
@@ -71,7 +76,9 @@ export async function resolveModelCall(repoRoot, role, source, env=process.env) 
     apiKey:variables[prefix+'API_KEY'] || (role==='llm' && variables.VIMAX_API_KEY) || section.api_key || '',
   };
   if (vaultKey && endpoint.apiKey && !/^https:\/\//i.test(endpoint.baseUrl)) throw new Error('Configure a secure provider endpoint');
-  return {funding, endpoint};
+  const defaultLink=registry(payload).defaults[role];
+  const connection=defaultLink&&!envLocked(role,variables)&&registry(payload).entries.find(c=>c.id===defaultLink.connectionId);
+  return {funding,endpoint,...(connection?{connectionId:connection.id,connectionName:connection.name}:{})};
 }
 
 /**
@@ -82,8 +89,9 @@ export async function resolveModelCall(repoRoot, role, source, env=process.env) 
 export async function readKnowledgeEndpoints(repoRoot, env=process.env) {
   const {payload} = await loadConfig(repoRoot);
   const variables = vaultKey ? {} : env;
+  const resolved=materialize(payload);
   const read = (role) => {
-    const section = payload[role] && typeof payload[role] === 'object' ? payload[role] : {};
+    const section = (envLocked(role,variables)?payload:resolved)[role]??{};
     const prefix = 'VIMAX_' + role.toUpperCase() + '_';
     const pick = (name, field) => variables[prefix + name] || (typeof section[field] === 'string' ? section[field].trim() : '');
     const endpoint = {baseUrl: pick('BASE_URL', 'base_url'), model: pick('MODEL', 'model'), apiKey: pick('API_KEY', 'api_key')};
@@ -95,8 +103,25 @@ export async function readKnowledgeEndpoints(repoRoot, env=process.env) {
   return {embedding: read('embedding'), reranker: read('reranker')};
 }
 
-export async function readLlmEndpoint(repoRoot, env=process.env) {
-  return (await resolveModelCall(repoRoot,'llm','byok',env)).endpoint;
+export async function readLlmEndpoint(repoRoot, env=process.env, selection) {
+  return (await resolveModelCall(repoRoot,'llm','byok',env,selection)).endpoint;
+}
+
+// Only validated metadata crosses the local worker boundary, never credentials.
+export async function turnModels(root,input,allowed,ratio){
+  if(input===undefined)return;
+  const {payload}=await loadConfig(root);
+  const picked=selections(payload,input,allowed,vaultKey?{}:process.env);
+  for(const kind of ['image','video']){
+    const choice=picked[kind];
+    if(!choice||!ratio)continue;
+    const profile=formats[kind][new URL(choice.baseUrl).hostname+'/'+choice.model];
+    if(!(formats.profiles[profile]??['16:9']).includes(ratio))
+      throw Object.assign(Error('Selected model does not support the current aspect ratio.'),{statusCode:400,code:'invalid_selection'});
+  }
+  return Object.fromEntries(Object.entries(picked).map(([role,c])=>[role,{
+    connectionId:c.id,model:c.model,revision:registry(payload).revision,
+  }]));
 }
 
 const motionProviders=['magi','seedance'];
@@ -115,14 +140,36 @@ export async function legacySandKey(root){
   return (await loadConfig(root)).payload.studio_motion?.magi||'';
 }
 
-export async function saveAgentConfig(repoRoot, input) {
+const writes=new Map();
+export async function saveAgentConfig(repoRoot,input){
+  const key=path.resolve(repoRoot);
+  const next=(writes.get(key)??Promise.resolve()).catch(()=>{}).then(()=>saveUnlocked(repoRoot,input));
+  writes.set(key,next);
+  try{return await next}finally{if(writes.get(key)===next)writes.delete(key)}
+}
+async function saveUnlocked(repoRoot,input) {
+  const managed=input&&typeof input==='object'&&('connectionEdit' in input||'defaults' in input);
+  if(managed){
+    if(input.sections && Object.keys(input.sections).length||input.motion)throw Object.assign(Error('Save connection changes separately'),{statusCode:400});
+    input={...input,sections:{}};
+  }
   if (!input || typeof input !== 'object' || !input.sections || typeof input.sections !== 'object') {
     throw new Error('Configuration sections are required');
   }
   const {configPath, payload} = await loadConfig(repoRoot);
+  if(input.motion && input.connectionRevision!==undefined && input.connectionRevision!==registry(payload).revision)
+    throw Object.assign(Error('Reload the connection list before saving.'),{statusCode:409,code:'stale_config'});
+  if(input.motion && payload.studio_connections)payload.studio_connections.revision=randomBytes(16).toString('hex');
+  if(managed)editRegistry(payload,input,vaultKey?{}:process.env);
+  else if(!payload.studio_connections)payload.studio_connection_revision=randomBytes(16).toString('hex');
   for (const [section, fields] of Object.entries(SECTION_FIELDS)) {
     const update = input.sections[section];
     if (!update || typeof update !== 'object') continue;
+    if(payload.studio_connections?.defaults?.[section]){
+      if(update.api_key||update.remove_key==='yes'||fields.some(f=>f in update&&update[f]!==payload[section]?.[f]))
+        throw Object.assign(Error('Change this role in Default models.'),{statusCode:409,code:'stale_config'});
+      continue;
+    }
     const current = payload[section] && typeof payload[section] === 'object' ? payload[section] : {};
     if (vaultKey && update.remove_key==='yes') current.api_key='';
     if (vaultKey && update.base_url && !/^https:\/\//i.test(update.base_url.trim()))throw Error('BYOK requires HTTPS');
@@ -141,6 +188,7 @@ export async function saveAgentConfig(repoRoot, input) {
       current[field] = validatedValue(update[field], `${section}.${field}`, 2_048);
     }
     if (typeof update.api_key === 'string' && update.api_key.trim()) {
+      delete current.disconnected;
       current.api_key = validatedValue(update.api_key, `${section}.api_key`, 8_192);
     }
     payload[section] = current;
@@ -187,17 +235,18 @@ async function loadConfig(repoRoot) {
   return {configPath, payload};
 }
 
-function publicConfig(payload) {
+function publicConfig(raw) {
+  const payload=materialize(raw);
   const sections = {};
   for (const [section, fields] of Object.entries(SECTION_FIELDS)) {
-    const source = payload[section] && typeof payload[section] === 'object' ? payload[section] : {};
+    const source = ['embedding','reranker'].includes(section) ? raw[section]??{} : payload[section] && typeof payload[section] === 'object' ? payload[section] : {};
     const result = {};
     for (const field of fields) result[field] = typeof source[field] === 'string' ? source[field] : '';
     result.api_key = '';
     result.has_api_key = Boolean(typeof source.api_key === 'string' && source.api_key.trim());
     sections[section] = result;
   }
-  const models = composerModels(sections);
+  const models = composerModels(sections,payload);
   const choices = (kind) => {
     const base = (!vaultKey && process.env['VIMAX_' + kind.toUpperCase() + '_BASE_URL']) || sections[kind].base_url || MODEL_DEFAULTS[kind][1];
     let host;
@@ -206,19 +255,20 @@ function publicConfig(payload) {
   };
   const video = choices('video');
   const motion=Object.fromEntries(motionProviders.map(name=>[name,{configured:Boolean(payload.studio_motion?.[name==='magi'?'sandDirect':name]),...(name==='seedance'?{endpoint:payload.studio_motion?.seedEndpoint||''}:{})}]));
-  return {sections, models, motion, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
+  return {...connectionView(raw,MODEL_PRESETS),searchLocked:Object.fromEntries(['embedding','reranker'].map(r=>[r,envLocked(r,vaultKey?{}:process.env)])),sections, models, motion, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
 }
 
 // Presets are scoped to the existing endpoint; selecting a model never moves a key.
 const MODEL_PRESETS = {
   'yunwu.ai': {llm: ['gpt-5.5', 'gpt-4o'], image: ['gemini-3.1-flash-image-preview', 'gemini-2.5-flash-image'], video: ['veo3.1-fast']},
   'openrouter.ai': {
+    embedding:['openai/text-embedding-3-small','google/gemini-embedding-2'],reranker:['cohere/rerank-4-fast','cohere/rerank-4-pro'],
     llm: ['google/gemini-3.5-flash', 'openai/gpt-4o', 'google/gemini-2.5-flash', 'minimax/minimax-m4', 'deepseek/deepseek-v4.1-flash-1214'],
     image: ['openai/gpt-image-2', 'google/gemini-nano-banana-3', 'black-forest-labs/flux.2-klein-4b'],
     video: ['google/veo-3.1-lite', 'bytedance/seedance-2.0-fast', 'minimax/hailuo-3-max', 'alibaba/happywan'],
   },
-  'generativelanguage.googleapis.com': {llm: ['gemini-2.5-flash', 'gemini-2.5-pro'], image: ['gemini-2.5-flash-image'], video: ['gemini-omni-1.2-flash', 'veo-3.1-fast-generate-preview']},
-  'api.openai.com': {llm: ['gpt-5.5', 'gpt-4o']},
+  'generativelanguage.googleapis.com': {embedding:['gemini-embedding-001','gemini-embedding-2'],llm: ['gemini-2.5-flash', 'gemini-2.5-pro'], image: ['gemini-2.5-flash-image'], video: ['gemini-omni-1.2-flash', 'veo-3.1-fast-generate-preview']},
+  'api.openai.com': {embedding:['text-embedding-3-small','text-embedding-3-large'],llm: ['gpt-5.5', 'gpt-4o']},
   'api.minimax.io': {llm: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed']},
 };
 const MODEL_DEFAULTS = {
@@ -227,7 +277,7 @@ const MODEL_DEFAULTS = {
   video: ['veo3.1-fast', 'https://openrouter.ai/api/v1'],
 };
 
-function composerModels(sections) {
+function composerModels(sections,payload) {
   const models = {};
   const env=vaultKey?{}:process.env;
   for (const [kind, [fallbackModel, fallbackUrl]] of Object.entries(MODEL_DEFAULTS)) {
@@ -238,10 +288,10 @@ function composerModels(sections) {
     let host;
     try { host = new URL(base).hostname; } catch { /* custom endpoint without presets */ }
     const own=env[prefix+'_API_KEY']||(kind==='llm'&&env.VIMAX_API_KEY);
-    const same=!vaultKey&&kind!=='llm'&&base.replace(/\/+$/,'')===(env.VIMAX_LLM_BASE_URL||sections.llm.base_url||LLM_DEFAULTS.base_url).replace(/\/+$/,'');
+    const same=!payload[kind]?.disconnected&&!vaultKey&&kind!=='llm'&&base.replace(/\/+$/,'')===(env.VIMAX_LLM_BASE_URL||sections.llm.base_url||LLM_DEFAULTS.base_url).replace(/\/+$/,'');
     const keySource=own?'environment':sections[kind].has_api_key?'saved':
       same&&(env.VIMAX_LLM_API_KEY||env.VIMAX_API_KEY||sections.llm.has_api_key)?'runtimeShared':'missing';
-    models[kind] = {current,keySource,host:host||'', openRouter: /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base), locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
+    models[kind] = {current,keySource,host:host||'', openRouter: /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(base), locked: envLocked(kind,env), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
   }
   return models;
 }
@@ -261,17 +311,17 @@ let catalogPromise, catalogExpires=0;
 export function openRouterCatalog(){
   if(catalogPromise && Date.now()<catalogExpires)return catalogPromise;
   catalogExpires=Date.now()+600000;
-  catalogPromise=Promise.all(['models','models?output_modalities=image','videos/models'].map(async (suffix,i)=>{
+  catalogPromise=Promise.all(['models','models?output_modalities=image','videos/models','embeddings/models','rerank/models'].map(async (suffix,i)=>{
     try{
       const r=await fetch('https://openrouter.ai/api/v1/'+suffix,{redirect:'error',signal:AbortSignal.timeout(9000)});
       if(!r.ok)return [];
       const {data}=await r.json();
-      return [...new Set(data.filter(m=>i===2||m.architecture?.output_modalities?.includes(i===0?'text':'image'))
+      return [...new Set(data.filter(m=>i>=2||m.architecture?.output_modalities?.includes(i===0?'text':'image'))
         .map(m=>m.id).filter(id=>typeof id==='string'&&/^[\w.-]+\/[\w.:-]+$/.test(id)))].sort();
     }catch{return []}
-  })).then(([llm,image,video])=>{
+  })).then(([llm,image,video,embedding,reranker])=>{
     if(!llm.length||!image.length||!video.length)catalogExpires=0;
-    return {llm,image,video};
+    return {llm,image,video,embedding,reranker};
   });
   return catalogPromise;
 }

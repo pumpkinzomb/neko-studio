@@ -196,9 +196,10 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
        if(action==='frame'||action==='reviewFrame'){
          if(action==='frame'&&data.confirmed!==true)throw problem(400,'consent');
          const inputs=await shotInputs(root,data);
-         const {endpoint}=await resolveImage(root,'image','byok');
+         const {endpoint,connectionName,connectionId}=await resolveImage(root,'image','byok',process.env,data.imageSelection)
+           .catch(e=>{if(e?.code==='invalid_selection')throw problem(400,'image_config');throw e});
          if(!endpoint.apiKey||!endpoint.model||!/^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(endpoint.baseUrl))throw problem(409,'image_config');
-         const fingerprint=hash(JSON.stringify([revision,inputs.stamp,endpoint.model,keyId(endpoint.apiKey)]));
+         const fingerprint=hash(JSON.stringify([revision,inputs.stamp,connectionId,endpoint.model,keyId(endpoint.apiKey)]));
          if(action==='reviewFrame'){
            const {min:minimum,max:maximum}=await limits(endpoint.model).catch(()=>{throw problem(409,'capabilities')});
            if(inputs.urls.length<minimum||inputs.urls.length>maximum)throw problem(400,'reference_limit');
@@ -206,12 +207,12 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
            if(tickets.size>100)throw problem(409,'busy');
            const ticket=randomUUID();
            tickets.set(ticket,{session,fingerprint,expires:Date.now()+300000});
-           return {ticket,model:endpoint.model,maximum};
+           return {ticket,model:endpoint.model,maximum,...(connectionName?{connectionName}:{})};
          }
          const approval=tickets.get(data.ticket);
          if(!approval||approval.session!==session||approval.expires<Date.now()||approval.fingerprint!==fingerprint)throw problem(409,'stale');
          tickets.delete(data.ticket);
-         const entry={kind:'frame',token:data.ticket,provider:'openrouter',host:'openrouter.ai',model:endpoint.model,shot:data.shot||'draft',prompt:data.prompt,ratio:data.ratio,references:data.references,status:'uncertain',created:Date.now()};
+         const entry={kind:'frame',token:data.ticket,provider:'openrouter',host:'openrouter.ai',model:endpoint.model,...(connectionId?{connectionId,connectionName}:{}),shot:data.shot||'draft',prompt:data.prompt,ratio:data.ratio,references:data.references,status:'uncertain',created:Date.now()};
          await commitApproval(state,data,revision,entry);
          try{
            entry.file=await makeFrame(root,data,inputs,endpoint,fetcher,cost=>entry.cost=cost);

@@ -45,7 +45,9 @@ import {readProduction, type Production} from './production';
 import {ShotPlanner, type PlannerTab} from './ShotPlanner';
 import {ShotActions} from './ShotControls';
 import {runShotAction, type CreationMode} from './api';
-import {ComposerModels} from './ComposerModels';
+import {ComposerModels, RequestModelNotes} from './ComposerModels';
+import {ConnectionSettings} from './ConnectionSettings';
+import {ROLES, useRequestModels} from './connections';
 import {ComposerSkills} from './ComposerSkills';
 import {ResizablePanel} from './ResizablePanel';
 import {DotField} from './DotField';
@@ -60,7 +62,7 @@ import {PdChatComposer, PdChatContext, PdChatStream, usePdChat} from './PdChat';
 import {shotModel} from '../shot-models.mjs';
 import type {MessageKey, Translate} from './i18n';
 import {useI18n} from './LocaleContext';
-import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
+import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, ModelKind, SessionSummary, WorkspaceUpload} from './types';
 
 const CONTEXT_TARGET = 160_000;
 const EMPTY_ARTIFACTS = {artifacts: [] as Artifact[], ratioLocked: false};
@@ -73,7 +75,8 @@ export default function App() {
   const accountChat=location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
-  const pd = usePdChat(accountChat ? selectedSessionId : '');
+  const pd = {...usePdChat(accountChat ? selectedSessionId : ''), openConnections: () => openConnections('llm')};
+  const requestModels = useRequestModels(selectedSessionId);
   const [chat, setChat] = useState<ChatState>(() => createChatState());
   const [renderStage,setRenderStage]=useState<{id:string;value:import('./types').AgentEvent['stage']}>();
   const [{artifacts, ratioLocked}, setArtifacts] = useState(EMPTY_ARTIFACTS);
@@ -84,6 +87,8 @@ export default function App() {
   // Account projects always use AI PD, including older projects with a saved local mode.
   const mode: CreationMode = accountChat ? 'chat' : localMode;
   const experimental = mode === 'experimental';
+  const requestRoles = experimental ? ROLES.filter((role) => role !== 'video') : ROLES;
+  const openConnections = (role?: string) => { focusProvider(role); setWorkspaceView('settings'); };
   const [connecting, setConnecting] = useState(false);
   const selectedRef = useRef('');
   const submitting = useRef(false);
@@ -106,6 +111,7 @@ export default function App() {
   const [creatingProject, setCreatingProject] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<SessionSummary>();
   const [deleting, setDeleting] = useState(false);
+  const [shotTarget, setShotTarget] = useState<'magi' | 'seedance'>();
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [assetRequest,queueAsset]=useState<AssetRequest>();
   const [directEdit,setDirectEdit]=useState<string>();
@@ -346,6 +352,9 @@ export default function App() {
   async function submit() {
     const text = draft.trim();
     if (!text || (chat.busy && !chat.turnId) || uploadingFiles || submitting.current) return;
+    // A turn already running keeps the models it started with.
+    if (!chat.busy && requestModels.blocked(requestRoles)) return;
+    const modelSelections = chat.busy ? undefined : requestModels.selections(requestRoles);
     submitting.current = true;
     setConnecting(true);
     const before = selectedRef.current;
@@ -361,7 +370,8 @@ export default function App() {
         await refreshSessions();
       }
       const outbound = composeAgentPrompt(text, workspaceUploads.map((file) => file.path));
-      await sendMessage(sessionId, outbound, text, chat.busy ? chat.turnId : undefined, chat.busy || ratioLocked ? undefined : draftRatio, mode);
+      await sendMessage(sessionId, outbound, text, chat.busy ? chat.turnId : undefined, chat.busy || ratioLocked ? undefined : draftRatio, mode, modelSelections);
+      if (modelSelections) requestModels.clear();
       if (!before && selectedRef.current === target) setDraftRatio(draftRatio);
       if (selectedRef.current === target) {
         setDraft((current) => current.trim() === text ? '' : current);
@@ -433,7 +443,8 @@ export default function App() {
     if (selectedRef.current === sessionId) setProjectPlan({sessionId, status: 'ready', production});
   }
 
-  function openPlanner(tab: PlannerTab, shotId?: string, generation = false) {
+  function openPlanner(tab: PlannerTab, shotId?: string, generation = false, provider?: 'magi' | 'seedance') {
+    setShotTarget(provider);
     setPlannerTab(tab);
     setPlannerShot(shotId);
     setPlannerGeneration(generation);
@@ -704,6 +715,7 @@ export default function App() {
               aria-label={t('composer.label')}
               rows={1}
             />
+            {!chat.busy && <RequestModelNotes models={requestModels} roles={requestRoles} busy={connecting}/>}
             {(workspaceUploads.length > 0 || uploadingFiles) && (
               <div className="composer-attachments" aria-live="polite">
                 {workspaceUploads.map((file) => (
@@ -746,7 +758,7 @@ export default function App() {
               >
                 <Plus size={20} />
               </button>
-              <ComposerModels onSettings={role=>{focusProvider(role);setWorkspaceView('settings')}} experimental={experimental} key={mode} busy={chat.busy} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
+              <ComposerModels onShot={provider=>openPlanner('shot',undefined,true,provider)} models={requestModels} roles={requestRoles} onSettings={openConnections} key={mode} busy={chat.busy || connecting} ratio={draftRatio ?? storedRatio} ratioLocked={ratioLocked}
                 onRatio={setDraftRatio} onNewProject={openNewProjectDialog} />
               {!experimental && <ComposerSkills busy={chat.busy}/>}
               <div className="composer-spacer" />
@@ -754,7 +766,7 @@ export default function App() {
                 <button className="send-button stop" onClick={() => void stop()} aria-label={t('composer.stop')} title={t('composer.stop')}><Pause size={17} /></button>
               )}
               {(!chat.busy || draft.trim()) && (
-                <button className="send-button" onClick={() => void submit()} disabled={!draft.trim() || uploadingFiles || (chat.busy && !chat.turnId)} aria-label={t(chat.busy ? 'composer.steer' : 'composer.send')} title={t(chat.busy ? 'composer.steer' : 'composer.send')}><ArrowUp size={19} /></button>
+                <button className="send-button" onClick={() => void submit()} disabled={!draft.trim() || uploadingFiles || (chat.busy ? !chat.turnId : requestModels.blocked(requestRoles))} aria-label={t(chat.busy ? 'composer.steer' : 'composer.send')} title={t(chat.busy ? 'composer.steer' : 'composer.send')}><ArrowUp size={19} /></button>
               )}
             </div>
           </div>}
@@ -779,7 +791,7 @@ export default function App() {
         <ShotPlanner
           key={selectedSessionId}
           projectId={selectedSessionId}
-          initialTab={plannerTab}
+          initialTarget={shotTarget} initialTab={plannerTab}
           initialShotId={plannerShot}
           initialGeneration={plannerGeneration}
           projectName={selectedSessionId ? selectedTitle : undefined}
@@ -997,6 +1009,11 @@ const CONFIG_SECTIONS: Array<{key: keyof AgentConfig['sections']; title: Message
   {key: 'reranker', title: 'settings.reranker', description: 'settings.reranker.description'},
 ];
 
+const isModelRole = (key: string) => ROLES.some((role) => role === key);
+/** Older per-role settings keep their form only while the role still runs on them. */
+const hasForm = (config: AgentConfig, key: string) => !config.connections || (!isModelRole(key) ? !config.searchDefaults?.[key as 'embedding'|'reranker'] :
+  !config.defaults?.[key as ModelKind] && config.models[key as ModelKind].keySource !== 'missing');
+
 function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {projectId:string;projectTitle:string;providerFocus?:string;theme: Theme; onTheme: (theme: Theme) => void}) {
   const {t,locale} = useI18n();
   const ko=locale==='ko';
@@ -1018,7 +1035,10 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
   }, []);
 
   useEffect(()=>{
-    if(!loading&&providerFocus)document.getElementById('provider-key-'+providerFocus)?.focus();
+    if(loading||!providerFocus)return;
+    const id=!config?.connections?'provider-key-'+providerFocus:config.connections.some(c=>c.roles.some(role=>role===providerFocus))?'default-'+providerFocus:'connection-add';
+    document.getElementById(id)?.focus({preventScroll:true});
+    document.getElementById(config?.connections?'ai-connections':id)?.scrollIntoView({block:'start'});
   },[loading,providerFocus]);
   function update(section: keyof AgentConfig['sections'], field: keyof ConfigSection, value: string) {
     setStatus('');
@@ -1038,7 +1058,9 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
     setStatus('');
     setSaved(false);
     try {
-      setConfig(await saveAgentConfig(config));
+      const {sections, motion} = config;
+      // Only forms on screen are saved. A role with a default belongs to its connection.
+      setConfig(await saveAgentConfig({motion: config.connections ? undefined : motion, sections: Object.fromEntries(Object.entries(sections).filter(([key]) => hasForm(config, key)))}));
       setSaved(true);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -1047,8 +1069,17 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
     }
   }
 
+  const byok=signedIn&&<p className="settings-byok">{ko?'AI 감독은 계정에 저장한 LLM 키를 사용하며 제공사가 요금을 청구합니다. 크레딧으로 자동 전환되지 않아요. 샷 생성에는 전용 키와 별도 승인이 필요합니다.':'AI Director uses your own key. Your provider bills usage; there is no Studio credit fallback. Shot generation needs separate keys and explicit approval.'}</p>;
+  const editor=(definition:typeof CONFIG_SECTIONS[number])=>config&&<ConfigSectionEditor key={definition.key} definition={definition} value={config.sections[definition.key]}
+    onChange={(field, value) => update(definition.key, field, value)}/>;
+  const connected=!!config?.connections;
+  const older=config&&connected?CONFIG_SECTIONS.filter(({key})=>isModelRole(key)&&hasForm(config,key)):[];
   return (
     <section className="settings-view">
+      {config?.connections&&<div id="ai-connections"><ConnectionSettings config={config} note={byok}
+        onConfig={next=>setConfig(current=>current?{...next,
+          // Unsaved edits in the forms below stay.
+          sections:Object.fromEntries(Object.entries(next.sections).map(([key,value])=>[key,hasForm(current,key)?current.sections[key as keyof AgentConfig['sections']]:value])) as AgentConfig['sections']}:next)}/></div>}
       <div className="settings-sections">
         <AccountSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
@@ -1056,8 +1087,10 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
       </div>
       {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       {signedIn&&<McpSettings/>}
+      <details className="older-settings" open={!connected}>
+      <summary>{ko?'고급 설정 · 직접 입력 및 기존 연결':'Advanced · manual and legacy settings'}</summary>
       <div className="settings-subheader">
-        <h2>{t('settings.providers')}</h2>
+        <h2>{connected?(ko?'검색 모델 및 고급 설정':'Search models and advanced settings'):t('settings.providers')}</h2>
         {config && (
           <div className="settings-save-group">
             {saved && <span className="is-saved" role="status">{t('common.saved')}</span>}
@@ -1068,22 +1101,17 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
           </div>
         )}
       </div>
-      {signedIn&&<p className="settings-byok">{ko?'AI 감독은 계정에 저장한 LLM 키를 사용하며 제공사가 요금을 청구합니다. 크레딧으로 자동 전환되지 않아요. 샷 생성에는 전용 키와 별도 승인이 필요합니다.':'AI Director uses your own key. Your provider bills usage; there is no Studio credit fallback. Shot generation needs separate keys and explicit approval.'}</p>}
+      {!connected&&byok}
       {loading ? <div className="settings-loading" role="status">{t('settings.loading')}</div>
         : !config ? <div className="settings-loading is-error" role="alert">{status || t('settings.unavailable')}</div>
         : (
           <div className="settings-sections">
-            <MotionKeys config={config} update={next=>{setConfig(next);setSaved(false)}}/>
-            {CONFIG_SECTIONS.map((definition) => (
-              <ConfigSectionEditor
-                key={definition.key}
-                definition={definition}
-                value={config.sections[definition.key]}
-                onChange={(field, value) => update(definition.key, field, value)}
-              />
-            ))}
+            {!connected && <MotionKeys config={config} update={next=>{setConfig(next);setSaved(false)}}/>}
+            {CONFIG_SECTIONS.filter(({key})=>!connected||(!isModelRole(key)&&hasForm(config,key))).map(editor)}
+            {!!older.length&&<details className="older-settings"><summary>{ko?'고급 · 기존 설정':'Advanced · earlier settings'}</summary>{older.map(editor)}</details>}
           </div>
         )}
+      </details>
         <nav className="studio-info" aria-label="Neko Studio">
           {['index','privacy','terms','data-deletion','contact'].map((slug,i)=><a key={slug} href={'/site/'+slug+'.html'} target="_blank" rel="noreferrer">{(ko?['서비스 소개','개인정보처리방침','이용약관','데이터 삭제','문의']:['About','Privacy','Terms','Data deletion','Contact'])[i]}</a>)}
         </nav>

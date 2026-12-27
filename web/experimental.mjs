@@ -28,7 +28,7 @@ function call(name, args = {}, signal) {
       });
     jobs.add(child);
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify({name, sessionId, args}));
+    child.stdin.end(JSON.stringify({name, sessionId, args, turnModelChoices:active?.turnModelChoices}));
   });
 }
 
@@ -93,7 +93,7 @@ const instructions = [
 async function run(msg) {
   const turn_id = randomUUID();
   const record = {turn_id, raw_user_input: msg.text, steering_inputs: [], tool_rounds: [], status: 'completed'};
-  const turn = active = {turn_id, record};
+  const turn = active = {turn_id, record, turnModelChoices:msg.turnModelChoices};
   const send = event => emit({turn_id, ...event});
   send({type: 'turn'});
   let temp;

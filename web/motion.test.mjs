@@ -217,3 +217,18 @@ for(const provider of ['magi','seedance']){
    expect(fetcher).not.toHaveBeenCalled();
  }));
 }
+
+it('binds frame approval to a connection, even when model and credentials match',()=>fixture(async deps=>{
+  const fetcher=vi.fn();
+  const {run}=createMotion({...deps,fetcher,limits:async()=>({min:0,max:4}),resolveImage:async(_,role,source,env,selection)=>({
+    connectionId:selection.connectionId,connectionName:'Selected',endpoint:{baseUrl:'https://openrouter.ai/api/v1',model:'same',apiKey:'fixture'},
+  })});
+  const dir=path.join(deps.root,'.working_dir',input.session,'uploads');
+  await mkdir(dir);
+  await writeFile(path.join(dir,'actor.jpg'),Buffer.from('ffd8ff'+'11'.repeat(50)+'ffd9','hex'));
+  const data={...input,action:'reviewFrame',references:[{kind:'character',path:'uploads/actor.jpg',note:''}],imageSelection:{connectionId:'a',model:'same'}};
+  const quote=await run(data);
+  expect(quote.connectionName).toBe('Selected');
+  await expect(run({...data,action:'frame',confirmed:true,ticket:quote.ticket,imageSelection:{...data.imageSelection,connectionId:'b'}})).rejects.toThrow('stale');
+  expect(fetcher).not.toHaveBeenCalled();
+}));

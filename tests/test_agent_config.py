@@ -33,6 +33,46 @@ from agent_runtime.config import (
 
 
 class AgentConfigTests(unittest.TestCase):
+    def test_gemini_uses_compatible_chat_and_search_routes_only(self):
+        from agent_runtime.config import _resolve_connections
+        base = "https://generativelanguage.googleapis.com/v1beta"
+        entry = {"id": "g", "api_key": "fixture", "base_url": base, "roles": ["image", "video"]}
+        choice = {"model": "model", "connectionId": "g"}
+        with patch.dict(os.environ, {}, clear=True):
+            data = _resolve_connections({"studio_connections": {
+                "entries": [entry], "defaults": {"llm": choice, "video": choice},
+                "search": {"embedding": choice}, "revision": "r"}})
+        self.assertEqual(data["llm"]["base_url"], base + "/openai")
+        self.assertEqual(data["embedding"]["base_url"], base + "/openai")
+        self.assertEqual(data["video"]["base_url"], base)
+        self.assertEqual(data["embedding"]["api_key"], "fixture")
+
+    def test_one_turn_models_preserve_default_payer_and_reject_stale_revision(self):
+        from agent_runtime.config import select_turn_models
+        self.addCleanup(select_turn_models)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            base = "https://openrouter.ai/api/v1"
+            entries = [{"id": name, "base_url": base, "api_key": name + "-key",
+                        "roles": ["llm", "image", "video"]} for name in ("home", "work")]
+            payload = {"image": {"base_url": base}, "video": {"base_url": base},
+                       "studio_connections": {"entries": entries, "revision": "r1", "defaults": {
+                           "llm": {"connectionId": "home", "model": "normal"}}}}
+            folder = Path(tmp) / "configs"
+            folder.mkdir()
+            (folder / "agent.local.yaml").write_text(yaml.safe_dump(payload))
+            choice = {"connectionId": "work", "model": "temporary", "revision": "r1"}
+            select_turn_models({"llm": choice})
+            self.assertEqual((llm_model(tmp), llm_api_key(tmp)), ("temporary", "work-key"))
+            self.assertEqual((image_api_key(tmp), video_api_key(tmp)), ("home-key", "home-key"))
+            select_turn_models({"image": choice})
+            self.assertEqual((image_model(tmp), image_api_key(tmp)), ("temporary", "work-key"))
+            self.assertEqual(llm_model(tmp), "normal")
+            select_turn_models()
+            self.assertEqual((llm_model(tmp), llm_api_key(tmp)), ("normal", "home-key"))
+            select_turn_models({"llm": {**choice, "revision": "stale"}})
+            with self.assertRaises(ValueError):
+                llm_model(tmp)
+
     def test_new_workspace_uses_openrouter_template(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             for base in [llm_base_url, image_base_url, video_base_url, embedding_base_url, reranker_base_url]:
