@@ -1,7 +1,7 @@
 import {AssetUse,type AssetRequest} from './assetUse';
 import {AccountEntry} from './AccountEntry';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
-import {PublishPanel} from './publishing/PublishPanel';
+import {ChannelSection} from './publishing/ChannelSection';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
   ArrowUp,
@@ -25,6 +25,7 @@ import {
   Save,
   Search,
   Settings,
+  Link2,
   ListChecks,
   Terminal,
   Trash2,
@@ -537,6 +538,16 @@ export default function App() {
           setWorkspaceView('workspace');
           setMobileSidebarOpen(false);
         }}
+        onChannels={() => {
+          focusProvider(undefined);
+          setWorkspaceView('settings');
+          setMobileSidebarOpen(false);
+          requestAnimationFrame(() => {
+            const area = document.getElementById('studio-channels');
+            area?.focus({preventScroll:true});
+            area?.scrollIntoView({block:'start'});
+          });
+        }}
         onSettings={() => {
           focusProvider(undefined);
           setWorkspaceView('settings');
@@ -807,7 +818,7 @@ export default function App() {
   );
 }
 
-function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onSettings, onDelete}: {
+function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onChannels, onSettings, onDelete}: {
   open: boolean;
   mobileOpen: boolean;
   sessions: SessionSummary[];
@@ -818,10 +829,12 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
   onNew: () => void;
   onSelect: (sessionId: string) => void;
   onWorkspace: () => void;
+  onChannels: () => void;
   onSettings: () => void;
   onDelete: (session: SessionSummary) => void;
 }) {
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
+  const channelsTitle = locale==='ko'?'채널 연결':'Connect channels';
   return (
     <>
       {mobileOpen && <button className="sidebar-scrim" onClick={onMobileClose} aria-label={t('nav.close')} />}
@@ -836,6 +849,7 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
         <nav className="primary-nav" aria-label={t('nav.primary')}>
           <button onClick={onNew} title={t('nav.newProject')} aria-label={t('nav.newProject')}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
           <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace} title={t('nav.workspace')} aria-label={t('nav.workspace')}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
+          <button onClick={onChannels} title={channelsTitle} aria-label={channelsTitle}><Link2 size={17} /><span>{channelsTitle}</span></button>
           <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings} title={t('nav.settings')} aria-label={t('nav.settings')}><Settings size={17} /><span>{t('nav.settings')}</span></button>
         </nav>
         <div className="session-section">
@@ -1038,12 +1052,7 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
       <div className="settings-sections">
         <AccountSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
-        <section className="config-section channel-settings">
-          <header><h2>{ko?'채널 연결':'Connected channels'}</h2>
-            <p>{ko?'게시할 계정을 플랫폼별로 관리하세요.':'Manage publishing accounts by platform.'}</p>
-          </header>
-          <PublishPanel title="" settings/>
-        </section>
+        <ChannelSection/>
       </div>
       {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       {signedIn&&<McpSettings/>}

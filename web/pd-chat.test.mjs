@@ -288,9 +288,10 @@ it('runs a chat turn that edits through the shared tools, bumps the revision, pe
 
 it('serves the chat over HTTP with origin, funding and busy checks', async () => {
   const home = await project();
-  let release;
+  let release,prompt;
   const gate = new Promise((r) => { release = r; });
-  const fetchImpl = async () => {
+  const fetchImpl = async (_,init) => {
+    prompt=JSON.stringify(JSON.parse(init.body).messages);
     await gate;
     return new Response(JSON.stringify({choices: [{message: {content: '{"reply":"ok","actions":[]}'}}]}));
   };
@@ -313,12 +314,17 @@ it('serves the chat over HTTP with origin, funding and busy checks', async () =>
   expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {origin: 'http://evil.localhost'})).status).toBe(403);
   expect((await post('/api/pd-chat', {session: 'p1', text: 'hi'}, {'x-neko-billing': ''})).status).toBe(409);
   expect((await post('/api/pd-chat', {session: 'p1', text: ''})).status).toBe(400);
-  const first = post('/api/pd-chat', {session: 'p1', text: 'hi'});
+  const text='샷 타이밍과 시간별 동작을 보여줘';
+  const invalid=await post('/api/pd-chat',{session:'p1',text,starting_point:'unknown'});
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toEqual({error:'starting_point'});
+  const first = post('/api/pd-chat', {session: 'p1', text, starting_point:'script'});
   await new Promise((r) => setTimeout(r, 50));
   expect((await post('/api/pd-chat', {session: 'p1', text: 'again'})).status).toBe(409);
   release();
   const done = await (await first).json();
-  expect(done.messages.map((m) => m.text)).toEqual(['hi', 'ok']);
+  expect(done.messages.map((m) => m.text)).toEqual([text, 'ok']);
+  expect(prompt).toContain('새 샷의 시간 구간마다');
   expect((await (await fetch(base + '/api/pd-chat?session=p1')).json()).messages).toHaveLength(2);
 });
 
@@ -353,15 +359,56 @@ it('parses model answers defensively', () => {
   expect(parsePdAnswer('```json\n{"reply":"a","actions":[{"tool":"x","arguments":[]},{"tool":"y"}]}\n```').actions).toEqual([{tool: 'y'}]);
 });
 
+it('gives the PD and only the relevant informed reviewer criteria for the current cut',async()=>{
+ const home=await project();
+ const model=scriptedModel([
+   {reply:'',actions:[{tool:'consult',arguments:{roles:['editor','sound']}}]},
+   {reply:'Check the join',used:[]},{reply:'No sound finding',used:[]},{reply:'done',actions:[]}
+ ]);
+ const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ const turn=await chat.runTurn('p1','기존 편집의 단일 결함 수정과 장면 연속성 재검증',{revision:1});
+ const [pd,editor,sound]=model.requests.map(r=>JSON.stringify(r.body.messages));
+ expect(pd).toContain('실패·채택 근거');
+ for(const prompt of [pd,editor]){
+  expect(prompt).toContain('손·소품·시선·빛·소리');
+  expect(prompt).not.toMatch(/Higgsfield|Keep a ledger/);
+ }
+ expect(sound).not.toContain('winners-cut');
+ expect(turn.revision).toBe(1);
+});
+
+it.each([
+ [undefined,'샷 타이밍과 시간별 동작·카메라·대사를 검토해 줘','현재 컷의 출력 시간으로','새 샷의 시간 구간마다'],
+ [undefined,'새 샷 생성용 영상 프롬프트의 샷 타이밍과 시간별 동작·카메라·대사','새 샷의 시간 구간마다','현재 컷의 출력 시간으로'],
+ ['partial_edit','영상 프롬프트의 샷 타이밍과 시간별 동작·카메라·대사','현재 컷의 출력 시간으로','새 샷의 시간 구간마다'],
+ ['script','샷 타이밍과 시간별 동작·카메라·대사를 검토해 줘','새 샷의 시간 구간마다','현재 컷의 출력 시간으로']
+])('shares the timing mode with the director at starting point %s for %s',async(startingPoint,intent,want,exclude)=>{
+ const home=await project();
+ const model=scriptedModel([
+   {reply:'',actions:[{tool:'consult',arguments:{roles:['director']}}]},
+   {reply:'샷 시간표를 확인했습니다.',used:[]},{reply:'샷 시간표를 제안할게요.',actions:[]}
+ ]);
+ const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ const turn=await chat.runTurn('p1',intent,{revision:1,startingPoint});
+ for(const request of model.requests.slice(0,2)){
+  const prompt=JSON.stringify(request.body.messages);
+  expect(prompt).toContain(want);
+  expect(prompt).not.toContain(exclude);
+ }
+ expect(model.requests).toHaveLength(3);
+ expect(turn.revision).toBe(1);
+});
+
 it('keeps first impressions isolated from the prompt, project, source IDs and lesson memory',async()=>{
  const home=await project();
  const model=scriptedModel([{reply:'',actions:[{tool:'consult',arguments:{roles:['viewer']}}]},
    {reply:'0ms: opening unclear',used:['invented']},{reply:'done',actions:[]}]);
  const chat=createPdChat({home,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
- const turn=await chat.runTurn('p1','secret pitch',{revision:1});
+ const turn=await chat.runTurn('p1','secret pitch: 장면 연속성',{revision:1});
+ expect(JSON.stringify(model.requests[0].body.messages)).toContain('winners-cut');
  const sent=JSON.stringify(model.requests[1].body.messages);
  expect(sent).toContain('hello');
- for(const needle of ['First cut','secret pitch','uploads/a.mp4','production strategy','approved lessons','c1'])
+ for(const needle of ['First cut','secret pitch','uploads/a.mp4','production strategy','approved lessons','c1','winners-cut'])
    expect(sent).not.toContain(needle);
  expect(turn.messages[1].meta.reviews[0]).toMatchObject({role:'viewer',used:[]});
  expect(turn.revision).toBe(1);

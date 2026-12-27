@@ -41,12 +41,25 @@ function postJson<T>(path: string, body: unknown): Promise<T> {
   return send<T>(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
 }
 
-export function startConnect(channel: Channel): Promise<{authorizeUrl: string}> {
-  return postJson('/api/publishing/connect', {channel});
+/** Add an account, or renew exactly the account behind `binding`. Servers with a single connection take neither. */
+export type ConnectMode = {mode?: undefined} | {mode: 'add'} | {mode: 'reconnect'; binding: string};
+
+// Analytics is a separate choice: a regular connection must never request it.
+export function startConnect(channel: Channel, mode: ConnectMode = {}, analytics = false): Promise<{authorizeUrl: string}> {
+  return postJson('/api/publishing/connect', {channel, ...mode, ...(analytics && channel !== 'instagram' ? {analytics: true} : {})});
 }
 
-export function disconnectChannel(channel: Channel): Promise<{connected: false; revoked: boolean}> {
-  return postJson('/api/publishing/disconnect', {channel});
+export type RetentionReport = {
+  videoId:string; startDate:string; endDate:string; duration?:string;
+  status:'available'|'noData'; segments:{bin:number; audienceWatchRatio:number}[];
+};
+
+export function getYoutubeRetention(binding:string, videoId:string, startDate:string, endDate:string): Promise<RetentionReport> {
+  return postJson('/api/publishing/youtube/retention', {channel:'youtube', binding, videoId, startDate, endDate});
+}
+
+export function disconnectChannel(channel: Channel, binding?: string): Promise<{connected: false; revoked: boolean}> {
+  return postJson('/api/publishing/disconnect', {channel, binding});
 }
 
 export async function uploadVideo(channel: Channel, title: string, file: File,binding?:string): Promise<PublishResult> {
@@ -71,6 +84,11 @@ export function releaseRequest(file:File,title:string,binding:string,release:Rel
 export async function releaseYoutube(file:File,title:string,binding:string,release:Release){
   return (await send<{result:PublishResult}>('/api/publishing/upload',releaseRequest(file,title,binding,release))).result;
 }
-export function verifyChannel(channel:Channel){
- return postJson<{binding:string;label:string}>('/api/publishing/verify',{channel});
+export function verifyChannel(channel:Channel,binding?:string){
+ return postJson<{binding:string;label:string}>('/api/publishing/verify',{channel,binding});
+}
+
+export type ChannelVideo = {id:string; title:string; views:string|null; likes:string|null; comments:string|null; shares?:string|null};
+export function recentChannelVideos(channel:Channel,binding:string):Promise<{videos:ChannelVideo[]}> {
+  return postJson(`/api/publishing/${channel}/recent`, {channel, binding});
 }

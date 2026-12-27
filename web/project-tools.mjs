@@ -593,7 +593,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     // The ways to point at something, one line each: for a director, beside a sheet, or when the request speaks of it.
     const devices=role==='director'||directed(args.intent)||await Promise.resolve().then(()=>stores.edits('design').read(id)).then(d=>!!d.data?.beats,()=>false);
     const {experience,...found}=await remember(id,ctx,{request:args.intent,situation:args.situation,recent:args.recent,findings:args.regression?.open?.map(f=>f.note),plan,role,skills,leftOut,tool:args.tool??'skills_resolve'});
-    return {...(experience?{experience}:{}),strategy:plan,...skillBrief(skills),...libraryBrief(args.intent,skills,clips),...motionBrief(skills,args),...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
+    return {...(experience?{experience}:{}),strategy:plan,...skillBrief(skills),...libraryBrief(args.intent,skills,clips,{startingPoint:start}),...motionBrief(skills,args),...(leftOut.length?{left_out:{ids:leftOut,note:'Not shown in full to keep this short. Pass ids to read one.'}}:{}),...(devices?{devices:deviceLines()}:{}),skillTrace:selection(chosen,args.revision),...found,missing:(args.ids??[]).filter(k=>!chosen.some(s=>s.id===k)),
       revisions:Object.fromEntries(Object.entries(layers).filter(([k])=>k!=='learned').map(([k,v])=>[k,v.revision]))};
   }
   /**
@@ -1287,7 +1287,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
           const plan=strategy(args.review_query,undefined,creatorContext(recent,data.heading||projectName),data.clips);
           const {skills,leftOut}=fitSkills(composeSkills(await skillLayers(id),{role:args.review_role,intent:args.review_query},plan),16_000);
           const {lessons,experience}=await remember(id,ctx,{request:args.review_query,recent,plan,role:args.review_role,skills,leftOut,tool:'timeline_read'});
-          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...(experience?{experience}:{}),captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...libraryBrief(args.review_query,skills,data.clips),...motionBrief(skills,{intent:args.review_query}),...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
+          return {status:'ok',note:DATA_NOTE,revision,...view,review_brief:{...(experience?{experience}:{}),captionAudit:captionAudit(data),...reviewBrief(args.review_role,lessons),continuity:await continuity(id,{role:args.review_role,cut:{revision,data},recent}),strategy:plan,skills,...libraryBrief(args.review_query,skills,data.clips,{startingPoint:'partial_edit'}),...motionBrief(skills,{intent:args.review_query}),...(leftOut.length?{left_out:leftOut}:{}),revision,execution:'client_only',read_only:true}};
         }
         return {status: 'ok', note: DATA_NOTE, revision, ...view};
       });

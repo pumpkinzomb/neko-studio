@@ -11,7 +11,7 @@ export function UploadAllowance({quota,ko,refresh}:{quota:NonNullable<ChannelSta
   {'unavailable' in quota?<span>{ko?'업로드 한도를 확인할 수 없어요.':'Upload allowance unavailable.'}</span>:<>
    <strong>{ko?'오늘 직접 업로드 가능':'Direct uploads left today'} · {quota.remaining}</strong>
    <small>{ko?'공용':'Shared'} {quota.used}/{quota.limit}
-    {quota.personal<quota.limit&&<> · {ko?'내 계정':'My account'} {quota.mine}/{quota.personal}</>}</small>
+    {quota.personal<quota.limit&&<> · {ko?'내 Studio 계정':'My Studio account'} {quota.mine}/{quota.personal}</>}</small>
    <small>{ko?'Studio 요청 기준 추정치 · 미국 서부 자정 초기화':'Estimated from Studio requests · resets at midnight Pacific'}</small>
   </>}
   <button type="button" className="publish-button" onClick={refresh}>{ko?'새로고침':'Refresh'}</button>

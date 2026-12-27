@@ -1,3 +1,4 @@
+import {ANALYTICS_SCOPE} from './retention.mjs';
 // YouTube Data API v3 adapter: OAuth 2.0 web server flow with PKCE, then one
 // resumable upload. Private by default; the release route checks explicit visibility. Endpoints are fixed constants.
 import {discardBody, isLoopbackHost, PublishError, providerFetch, readProviderJson} from './shared.mjs';
@@ -39,6 +40,7 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
         headers:{Authorization:'Bearer '+accessToken}
       },TOKEN_TIMEOUT_MS,'tokenFailed');
       const data=await readProviderJson(identity);
+      if(identity.status===401)throw new PublishError(401,'expired','Reconnect YouTube.');
       const channel=data?.items?.length===1?data.items[0]:null;
       if(!identity.ok || !channel?.id || !channel?.snippet?.title)
         throw new PublishError(409,'tokenFailed','Choose a single YouTube channel.');
@@ -50,13 +52,13 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
     origin: config.origin,
     callbackPath: YOUTUBE_CALLBACK_PATH,
 
-    authorizeUrl({state, codeChallenge}) {
+    authorizeUrl({state, codeChallenge, analytics}) {
       const url = new URL(YOUTUBE_AUTH_URL);
       url.search = new URLSearchParams({
         client_id: config.clientId,
         redirect_uri: config.redirectUri,
         response_type: 'code',
-        scope: YOUTUBE_SCOPE,
+        scope: analytics ? YOUTUBE_SCOPE+' '+ANALYTICS_SCOPE : YOUTUBE_SCOPE,
         access_type: 'online', prompt: 'select_account',
         state,
         code_challenge: codeChallenge,
@@ -92,6 +94,7 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
       const seconds = Number(token.expires_in);
       return {
         accountId:channel.id,label:channel.snippet.title+' · '+(channel.snippet.customUrl||channel.id),
+        analytics: scopes.includes(ANALYTICS_SCOPE),
         accessToken: token.access_token,
         expiresAt: now() + (Number.isFinite(seconds) && seconds > 60 ? seconds - 60 : 60) * 1000,
       };

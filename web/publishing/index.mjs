@@ -1,3 +1,5 @@
+import {destinations} from './destinations.mjs';
+import {readRetention, recentVideos} from './retention.mjs';
 import {uploadQuota} from './uploadQuota.mjs';
 import {createInstagramAdapter,readInstagramConfig} from './instagram.mjs';
 // Opt-in channel upload for the local Studio: YouTube (private by default) and TikTok
@@ -47,7 +49,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     youtube: configs.youtube.available ? createYoutubeAdapter(configs.youtube, {fetchImpl, now}) : null,
     tiktok: configs.tiktok.available ? createTiktokAdapter(configs.tiktok, {fetchImpl, now}) : null,
   };
-  /** sessionId -> {tokens: {channel: {accessToken, expiresAt}}, pending: {channel: {state, verifier, expiresAt}}, seen} */
+  // Session tokens may be a legacy single grant or an explicit list. See destinations.mjs.
   const sessions = new Map();
   let uploading = false;
 
@@ -73,23 +75,14 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     return session;
   }
 
-  function liveToken(session, channel) {
-    const token = session?.tokens[channel];
-    if (!token) return null;
-    if (token.expiresAt <= now()) {
-      delete session.tokens[channel];
-      return null;
-    }
-    return token;
-  }
+  const links=destinations({account,now});
 
   function channelStatus(channel, session, url) {
     const config = configs[channel];
     const limit = channel === 'tiktok' ? Math.min(maxBytes, TIKTOK_MAX_BYTES) : maxBytes;
     if (!config.available) return {available: false, reason: config.reason, connected: false, maxBytes: limit};
     if (!sameHost(url, account?.origin||config.origin)) return {available: false, reason: 'originMismatch', openAt: config.origin, connected: false, maxBytes: limit};
-    const token = liveToken(session, channel);
-    return {available: true, connected: Boolean(token), ...(token ? {expiresAt: token.expiresAt, binding:token.binding,label:token.label} : {}), maxBytes: limit};
+    return {available:true,...links.status(session,channel),maxBytes:limit};
   }
 
   async function status(request, response, url) {
@@ -101,7 +94,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
   }
 
   /** Same-origin JSON with a known channel whose adapter is configured. */
-  async function readChannelRequest(request) {
+  async function readChannelRequest(request, details = false) {
     if (!String(request.headers['content-type'] || '').startsWith('application/json')) {
       request.resume();
       throw new PublishError(415, 'request', 'Expected JSON.');
@@ -112,7 +105,8 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       if (error instanceof PublishError) throw error;
       throw new PublishError(400, 'request', 'Expected a JSON body.');
     }
-    return adapterFor(request, body?.channel);
+    const adapter = adapterFor(request, body?.channel);
+    return details ? {adapter, body} : adapter;
   }
 
   function adapterFor(request, channel) {
@@ -127,16 +121,19 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
   }
 
   async function connect(request, response) {
-    const adapter = await readChannelRequest(request);
+    const {adapter, body} = await readChannelRequest(request, true);
+    const analytics = adapter.id !== 'instagram' && body.analytics === true;
     const existing = sessionFor(request);
     const session = existing ?? createSession();
+    const selection=links.prepare(session,adapter.id,body);
     const state = randomBytes(32).toString('base64url');
     const verifier = randomBytes(48).toString('base64url');
     const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
-    session.pending[adapter.id] = {state, verifier, expiresAt: now() + PENDING_TTL_MS};
+    if (session.exchanges) delete session.exchanges[adapter.id];
+    session.pending[adapter.id] = {...selection, state, verifier, analytics, sid:request.studioSession, expiresAt: now() + PENDING_TTL_MS};
     if(account)account.onState(state,configs[adapter.id].redirectUri,request.studioSession);
     const headers = existing ? {} : {'Set-Cookie': sessionCookie(session.id, adapter.origin)};
-    sendJson(response, 200, {authorizeUrl: adapter.authorizeUrl({state, codeChallenge})}, headers);
+    sendJson(response, 200, {authorizeUrl: adapter.authorizeUrl({state, codeChallenge, analytics})}, headers);
   }
 
   async function callback(request, response, url, channel) {
@@ -145,45 +142,58 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     if (!adapter || !sameHost(url, account?.origin||adapter.origin)) return sendPage(response, 404, locale, false);
     const session = sessionFor(request);
     const pending = session?.pending[channel];
-    if(session)delete session.pending[channel];
-
     const state = url.searchParams.get('state') || '';
     const code = url.searchParams.get('code') || '';
+    // A delayed callback from a superseded window must not consume the newer flow.
+    if(pending && pending.mode!=='legacy' && !sameSecret(state,pending.state))
+      return sendPage(response,400,locale,false);
+    if(session)delete session.pending[channel];
     if (!pending || pending.expiresAt <= now() || !sameSecret(state, pending.state) ||
         url.searchParams.has('error') || !code || code.length > 2_048) {
       return sendPage(response, 400, locale, false);
     }
+    const exchanges = session.exchanges ??= {};
+    exchanges[channel] = pending;
     try {
       const token=await adapter.exchangeCode(code, pending.verifier);
+      if (exchanges[channel] !== pending || pending.expiresAt <= now() || sessionFor(request)!==session)
+        return sendPage(response, 409, locale, false);
+      if (!pending.analytics) delete token.analytics;
       token.binding=randomBytes(16).toString('hex');
-      session.tokens[channel]=token;
-      try{account?.save()}catch{delete session.tokens[channel];throw Error('store')}
+      links.attach(session,channel,pending,token);
     } catch {
       return sendPage(response, 502, locale, false);
+    } finally {
+      if(exchanges[channel]===pending) delete exchanges[channel];
     }
     sendPage(response, 200, locale, true);
   }
 
   async function verify(request,response){
-    const adapter=await readChannelRequest(request);
+    const {adapter,body}=await readChannelRequest(request,true);
     const session=sessionFor(request);
-    const token=liveToken(session,adapter.id);
+    const token=links.live(session,adapter.id,body.binding);
     if(!token)throw new PublishError(401,'notConnected','Connect first.');
-    if(!await adapter.verify(token)||liveToken(session,adapter.id)!==token)
-      throw new PublishError(409,'connectionChanged','Reconnect the account.');
+    try {
+      if(!await adapter.verify(token)||links.live(session,adapter.id,token.binding)!==token)
+        throw new PublishError(409,'connectionChanged','Reconnect the account.');
+    } catch(error) {
+      if(error instanceof PublishError && error.code==='expired')
+        links.expire(session,adapter.id,token);
+      throw error;
+    }
     sendJson(response,200,{binding:token.binding,label:token.label});
   }
 
   async function disconnect(request, response) {
-    const adapter = await readChannelRequest(request);
-    const session = sessionFor(request);
-    const token = session?.tokens[adapter.id];
-    if (session) {
-      delete session.tokens[adapter.id];
+    const {adapter,body}=await readChannelRequest(request,true);
+    const session=sessionFor(request);
+    const {token,revoke}=links.detach(session,adapter.id,body.binding);
+    if(session){
       delete session.pending[adapter.id];
-      account?.save();
+      if(session.exchanges)delete session.exchanges[adapter.id];
     }
-    const revoked = token ? await adapter.revoke(token.accessToken) : false;
+    const revoked=revoke?await adapter.revoke(token.accessToken):false;
     sendJson(response, 200, {connected: false, revoked});
   }
 
@@ -231,7 +241,9 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       throw new PublishError(400, 'title', 'Enter a title of up to 100 characters without < or >.');
     }
     const session = sessionFor(request);
-    const token = liveToken(session, adapter.id);
+    let token;
+    try { token=links.live(session,adapter.id,meta.binding); }
+    catch(error){request.resume();throw error;}
     if (!token) {
       request.resume();
       throw new PublishError(401, 'notConnected', 'Connect the channel first.');
@@ -256,15 +268,16 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       const title = meta.title.trim();
       let result;
       try {
-        if (liveToken(session,adapter.id)!==token)throw new PublishError(409,'connectionChanged','Review the channel again.');
+        if (links.live(session,adapter.id,token.binding)!==token)throw new PublishError(409,'connectionChanged','Review the channel again.');
         // Reserve only after consent, binding, metadata and file checks. A lost
         // response may still have consumed Google's request; never refund it blindly.
         if(adapter.id==='youtube')quota.reserve(actor);
         result = await adapter.upload({accessToken: token.accessToken,accountId:token.accountId,title,video,release});
       } catch (error) {
-        if (error instanceof PublishError && error.code === 'expired'&&session.tokens[adapter.id]===token){delete session.tokens[adapter.id]; account?.save()}
+        if (error instanceof PublishError && error.code === 'expired'){links.expire(session,adapter.id,token)}
         throw error;
       }
+      if (adapter.id === 'youtube' && v2) result.exportHash = createHash('sha256').update(video).digest('hex');
       sendJson(response, 201, {result: {...result, title}});
     } finally {
       uploading = false;
@@ -280,6 +293,29 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
       else if (route === 'connect' && method === 'POST') await connect(request, response);
       else if (route === 'verify' && method === 'POST') await verify(request,response);
       else if (route === 'disconnect' && method === 'POST') await disconnect(request, response);
+      else if (['youtube/retention','youtube/recent','instagram/recent','tiktok/recent'].includes(route) && method === 'POST') {
+        const {adapter, body} = await readChannelRequest(request, true);
+        const session = sessionFor(request);
+        const token = links.live(session,adapter.id,body.binding);
+        if (adapter.id !== route.split('/')[0] || !token?.binding || body.binding !== token.binding)
+          throw new PublishError(409,'connectionChanged','Review the current channel again.');
+        let report;
+        try {
+          report = route === 'youtube/retention' ? await readRetention(fetchImpl, token, body)
+            : adapter.id === 'youtube' ? await recentVideos(fetchImpl, token) : await adapter.recent(token);
+        } catch (error) {
+          if (error instanceof PublishError && error.status===401) {
+            links.expire(session,adapter.id,token);
+            throw new PublishError(401,'expired','Reconnect your channel.');
+          }
+          if (error instanceof PublishError && error.status===429)
+            throw new PublishError(429,'rateLimited','Try again later.');
+          throw error;
+        }
+        if (links.live(sessionFor(request),adapter.id,body.binding) !== token)
+          throw new PublishError(409,'connectionChanged','Review the current channel again.');
+        sendJson(response, 200, report);
+      }
       else if (route === 'upload' && method === 'POST') await upload(request, response);
       else if (route === 'youtube/callback' && method === 'GET') await callback(request, response, url, 'youtube');
       else if (route === 'instagram/callback' && method === 'GET') await callback(request,response,url,'instagram');
@@ -295,7 +331,15 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
     return true;
   }
 
-  return {handle};
+  function endSession(sid) {
+    if (!account) return;
+    for (const group of [account.pending,account.exchanges]) {
+      if (!group) continue;
+      for (const [channel,entry] of Object.entries(group))
+        if (entry.sid===sid) delete group[channel];
+    }
+  }
+  return {handle,endSession};
 }
 
 /**

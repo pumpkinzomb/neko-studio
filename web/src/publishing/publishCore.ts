@@ -11,19 +11,60 @@ export const DESTINATIONS: Record<Channel, string> = {youtube: 'youtube:private'
 const AUTHORIZE_ORIGINS: Record<Channel, string> = {youtube: 'https://accounts.google.com', tiktok: 'https://www.tiktok.com', instagram:'https://www.facebook.com'};
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,32}$/;
 
+/** One signed-in account. A new `binding` is issued on every sign-in, also for the same account. */
+export type ChannelAccount = {
+  binding: string;
+  label: string;
+  connected: boolean;
+  analytics?: boolean;
+  reconnect?: boolean;
+  expiresAt?: number;
+};
+
 export type ChannelStatus = {
   quota?:{day:string;used:number;limit:number;mine:number;personal:number;remaining:number}|{unavailable:true;remaining:0};
   available: boolean;
   connected: boolean;
+  /** Set only when a saved sign-in expired, so the user must sign in again. */
+  reconnect?: boolean;
+  analytics?: boolean;
   maxBytes: number;
   reason?: string;
   openAt?: string;
   expiresAt?: number;
   binding?:string; label?:string;
+  /** The provider's test environment, offered by the server to designated testers only. */
+  sandbox?: boolean;
+  /** Every account of the channel. Absent on servers that keep a single connection. */
+  accounts?: ChannelAccount[];
 };
+export type ChannelView = 'connected' | 'reconnect' | 'ready' | 'moved' | 'unavailable';
+/** One state per channel. `lapsed` is evidence seen in this page; a channel never connected is not asked to reconnect. */
+export function channelView(status: ChannelStatus, lapsed = false): ChannelView {
+  if (!status.available) return status.reason === 'originMismatch' && trustedStudioUrl(status.openAt) ? 'moved' : 'unavailable';
+  if (status.connected && status.binding && status.label && !lapsed) return 'connected';
+  return status.connected || lapsed || status.reconnect === true ? 'reconnect' : 'ready';
+}
+
+/** The registered Studio address from the server, only as a plain http(s) origin. */
+export function trustedStudioUrl(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Operator help names server settings, so it stays off public addresses. */
+export function isLocalStudio(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) || hostname.endsWith('.localhost');
+}
+
 export type PublishStatus = {channels: Record<Channel, ChannelStatus>};
 export type PublishResult =
-  | {channel: 'youtube'; videoId: string; requested?:string;cover?:'none'|'saved'|'failed'; privacy: string; uploadStatus: string; title: string}
+  | {channel: 'youtube'; videoId: string; exportHash?:string; requested?:string;cover?:'none'|'saved'|'failed'; privacy: string; uploadStatus: string; title: string}
   | {channel:'instagram';mediaId:string;title:string}
   | {channel: 'tiktok'; publishId: string; destination: 'inbox'; title: string};
 
@@ -101,11 +142,11 @@ const en = {
   'channel.disconnect': 'Disconnect',
   'channel.connecting': 'Finish signing in in the window that opened, then return here.',
   'channel.popupBlocked': 'The sign-in window was blocked. Allow pop-ups for this page and try again.',
-  'channel.memoryOnly': 'Sign-in is kept in server memory for this browser only. Restarting the Studio signs you out.',
-  'reason.notConfigured': 'Not set up. Add the channel’s OAuth client to the server environment; see web/publishing/README.md.',
-  'reason.redirectInvalid': 'The configured redirect address is not valid for this Studio. See web/publishing/README.md.',
+  'channel.memoryOnly': 'You stay signed in only in this browser. Restarting the Studio signs you out.',
+  'reason.notConfigured': 'Sign-in for this channel is not open yet. For now, save the MP4 and upload it yourself.',
+  'reason.redirectInvalid': 'Sign-in for this channel is not open yet. For now, save the MP4 and upload it yourself.',
   'reason.originMismatch': 'Open the Studio at {origin} to use this channel.',
-  'reason.httpsRedirectRequired': 'TikTok only signs in to a registered HTTPS address, which a local Studio does not have. Upload manually instead.',
+  'reason.httpsRedirectRequired': 'TikTok sign-in is not available in this Studio. For now, save the MP4 and upload it yourself.',
   'manual.title': 'Upload to TikTok manually',
   'manual.step1': 'Keep the MP4 you selected here; it stays on your computer.',
   'manual.step2': 'Open TikTok on your phone or in a browser and start a new upload.',
@@ -179,11 +220,11 @@ const ko: Record<PublishKey, string> = {
   'channel.disconnect': '연결 해제',
   'channel.connecting': '열린 창에서 로그인을 마친 뒤 여기로 돌아오세요.',
   'channel.popupBlocked': '로그인 창이 차단되었습니다. 이 페이지의 팝업을 허용하고 다시 시도하세요.',
-  'channel.memoryOnly': '로그인 정보는 이 브라우저용으로 서버 메모리에만 보관됩니다. Studio를 다시 시작하면 로그아웃됩니다.',
-  'reason.notConfigured': '설정되지 않았습니다. 서버 환경에 채널 OAuth 클라이언트를 추가하세요. web/publishing/README.md를 참고하세요.',
-  'reason.redirectInvalid': '설정된 리디렉션 주소가 이 Studio에 맞지 않습니다. web/publishing/README.md를 참고하세요.',
+  'channel.memoryOnly': '이 브라우저에서만 로그인이 유지돼요. Studio를 다시 시작하면 다시 로그인해야 해요.',
+  'reason.notConfigured': '이 채널 로그인은 아직 열리지 않았어요. 지금은 MP4를 저장해 직접 올려 주세요.',
+  'reason.redirectInvalid': '이 채널 로그인은 아직 열리지 않았어요. 지금은 MP4를 저장해 직접 올려 주세요.',
   'reason.originMismatch': '이 채널을 쓰려면 Studio를 {origin}에서 여세요.',
-  'reason.httpsRedirectRequired': '틱톡은 등록된 HTTPS 주소로만 로그인을 돌려보내는데, 로컬 Studio에는 그런 주소가 없습니다. 직접 업로드하세요.',
+  'reason.httpsRedirectRequired': '이 Studio에서는 틱톡 로그인을 쓸 수 없어요. 지금은 MP4를 저장해 직접 올려 주세요.',
   'manual.title': '틱톡에 직접 업로드',
   'manual.step1': '여기서 고른 MP4를 그대로 쓰세요. 파일은 내 컴퓨터에 있습니다.',
   'manual.step2': '휴대폰이나 브라우저에서 틱톡을 열고 새 업로드를 시작하세요.',

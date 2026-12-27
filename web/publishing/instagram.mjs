@@ -51,6 +51,38 @@ export function createInstagramAdapter(cfg,{fetchImpl=fetch,now=Date.now,sleep=w
       const profiles=pages.data?.map(p=>p.instagram_business_account).filter(p=>id(p?.id))||[];
       return profiles.length===1&&!pages.paging?.next&&profiles[0].id===token.accountId;
     },
+    async recent(token){
+      if(!id(token.accountId)||!await this.verify(token))
+        throw new PublishError(409,'connectionChanged','Check Instagram account.');
+      const fields='id,caption,media_type,media_product_type,like_count,comments_count';
+      const read=async expanded=>{
+        const url=graph+token.accountId+'/media?'+new URLSearchParams({
+          fields:fields+(expanded?',insights.metric(views,shares)':''),
+          limit:'10',
+        });
+        const response=await providerFetch(fetchImpl,url,{headers:auth(token.accessToken)},20000,'analyticsUnavailable');
+        const body=await readProviderJson(response,256000);
+        if(response.status===401||body?.error?.code===190)throw new PublishError(401,'expired','Reconnect Instagram.');
+        if(response.status===429||[4,17,32,613].includes(body?.error?.code))
+          throw new PublishError(429,'rateLimited','Instagram rate limit.');
+        // Some accounts allow media reads but not insights. Never retry a publish.
+        if(expanded && [400,403].includes(response.status) && [10,100,200].includes(body?.error?.code))
+          return read(false);
+        if(!response.ok||body?.error||!Array.isArray(body?.data))
+          throw new PublishError(response.status===403?403:502,'analyticsUnavailable','Instagram report unavailable.');
+        return body.data;
+      };
+      const items=await read(true);
+      const count=n=>Number.isSafeInteger(n)&&n>=0?String(n):null;
+      const videos=items.slice(0,10).filter(m=>m?.media_type==='VIDEO'||m?.media_product_type==='REELS').map(m=>{
+        if(!id(m.id))throw new PublishError(502,'invalidReport','Invalid Instagram media.');
+        const metric=name=>count(Array.isArray(m.insights?.data)
+          ?m.insights.data.find(row=>row?.name===name)?.values?.[0]?.value:undefined);
+        return {id:m.id,title:typeof m.caption==='string'?Array.from(m.caption).slice(0,120).join(''):'',
+          views:metric('views'),shares:metric('shares'),likes:count(m.like_count),comments:count(m.comments_count)};
+      });
+      return {videos};
+    },
     async upload({accessToken,accountId,title,video}){
       if(!id(accountId))throw fail('notConnected');
       const headers=auth(accessToken);

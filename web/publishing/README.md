@@ -8,7 +8,7 @@
 | YouTube | Private by default. Review the connected channel, title, description, optional thumbnail and visibility before sending. | Yes |
 | TikTok | Sends the video to the creator's TikTok **inbox** as a draft. You finish and post it in the TikTok app. Direct post is not implemented. | Only when the Studio is opened at a registered HTTPS address |
 
-In personal mode (4173), sign-in uses each provider's OAuth web flow. The client secret stays in the server environment. Access tokens stay in the Web server's memory, bound to the browser that signed in by an HttpOnly cookie. They are never written to disk or sent to the browser. Restarting the server signs you out. **Disconnect** forgets the token and requests revocation for YouTube/TikTok. Remove Meta permissions separately.
+In personal mode (4173), sign-in uses each provider's OAuth web flow. The client secret stays in the server environment. Access tokens stay in the Web server's memory, bound to the browser that signed in by an HttpOnly cookie. They are never written to disk or sent to the browser. Restarting the server signs you out. **Disconnect** forgets the selected token. It requests provider revocation for the last YouTube/TikTok grant only, to avoid revoking sibling accounts. Remove Meta permissions separately.
 
 Uploads are limited to `VIMAX_PUBLISH_MAX_BYTES` (default 256 MB, clamped to 1 MB–2 GB) and buffered in memory. TikTok uploads go as one chunk and are limited to 64 MB. One upload runs at a time.
 
@@ -65,9 +65,64 @@ Your TLS front end must pass the original `Host` header through. TikTok limits p
 
 `publishing.test.mjs` and `src/publishing/publishCore.test.ts` run offline against a fake provider. They never call Google or TikTok.
 
+## Production connection checklist (nekostudio.app)
+
+Register separate publishing OAuth apps. Studio sign-in alone does not grant access
+to the creator's channel. Use exact Web redirect URIs (no trailing slash):
+
+| Provider | Redirect URI | Operator console |
+| --- | --- | --- |
+| Google | `https://nekostudio.app/api/publishing/youtube/callback` | [Google Auth Platform](https://console.cloud.google.com/auth/clients?project=neko-studio-518202) |
+| Facebook Login for Business | `https://nekostudio.app/api/publishing/instagram/callback` | [Meta](https://developers.facebook.com/apps/) |
+| TikTok Login Kit | `https://nekostudio.app/api/publishing/tiktok/callback` | [TikTok](https://developers.tiktok.com/apps/) |
+
+1. Enable YouTube Data API v3 and YouTube Analytics API. Use only test accounts
+   while provider approval is pending. For Meta and TikTok see scopes below.
+2. Install the channel configuration outside the source tree as a private
+   regular file owned by the Studio account (UID 10001 in the VM container).
+   Preserve existing unrelated channel settings. Do not send keys in chat or
+   expose them to the frontend, source control, logs or model tools.
+3. Inside the Studio container run `node /app/web/publishing/preflight.mjs`
+   or append one platform, e.g. `youtube`. Output is limited to platform names,
+   status, expected callback paths and missing setting names. Exit 0: configuration
+   present, 1: missing or invalid, 2: file/argument error. This local check does not
+   contact providers or prove app approval, token validity or working login.
+4. Restart through the normal release path after configuration changes. A callback
+   without a matching state must be refused; it is not a sign-in test. Check
+   offered channels, connect a tester with the provider, verify the destination,
+   fetch a report and disconnect. Do not publish as part of this check.
+   If a grant expires, the access token is removed and the account is marked for reconnection.
+   Explicit disconnect or successful reauthorization clears it.
+
 ## Account service (4174)
 
-Settings → Connected channels links one destination per provider per Studio account.
+Settings → Connected channels can link multiple destinations per platform per Studio account.
+The account service encrypts the grant list per Studio account. Old single entries
+remain readable. Explicit add and reconnect use the provider's immutable account ID
+to deduplicate and rotate that grant's binding; reconnect refuses a different identity.
+Never select by label, array position or a global active account. Send the selected
+binding for verify, disconnect, metrics and upload. Multiple accounts have no implicit
+destination. After changing accounts review the destination again. Uploaded media is
+not deleted when a connection is removed. An expired grant loses its access token;
+its account ID, display label and opaque binding identify the entry until reconnect or removal.
+
+### TikTok Sandbox isolation
+
+Only in account mode, set these **separate** names in the operator's private
+channels.env for a single test user (never put test credentials in production slots):
+
+    NEKO_TIKTOK_SANDBOX_ACCOUNT=<exact Studio account name from the signed-in /api/account response>
+    NEKO_TIKTOK_SANDBOX_KEY=<Sandbox client key>
+    NEKO_TIKTOK_SANDBOX_SECRET=<Sandbox client secret>
+    NEKO_TIKTOK_SANDBOX_REDIRECT_URI=https://nekostudio.app/api/publishing/tiktok/callback
+
+Run `node /app/web/publishing/preflight.mjs tiktok-sandbox` to check only these settings.
+The tester must also be in TikTok's Sandbox target list. All other Studio
+accounts use only the production settings, if configured. Sandbox grants are
+stored separately; unlink them while in test mode before disabling the override.
+Restart the gateway after operator changes. Never paste credentials into chat.
+
+### Production credentials
 Production → Upload uses that connection. Each transfer requires a separate confirmation.
 The app owner configures OAuth apps; users authenticate with the provider, not with a model API key.
 Keep secrets outside Git. Use process environment or copy the example below to
@@ -130,3 +185,54 @@ midnight America/Los_Angeles. It is not a live Google quota reading. Other apps,
 per-channel restrictions and rate limits can cause earlier failures.
 At the limit, save the MP4, optional thumbnail and title/description locally for
 manual use in YouTube Studio. Never automatically retry a possibly accepted upload.
+
+## Channel connections and YouTube reports
+
+Open Connect channels in the sidebar or Settings. Select a platform, review
+the requested access and sign in at the provider. Returning to Studio refreshes
+the status; Check again retries a failed check. No login publishes a video.
+A channel without server settings shows creators how to upload the MP4 themselves.
+Operators: open Studio on localhost and expand **Connection check for Studio
+operators** to see each channel's readiness, setting names and callback address.
+It never shows values and stays hidden on public addresses.
+All three channels support on-demand recent video metrics. The server only
+reads the account attached to the current session and binding. OAuth login,
+report reads and upload confirmation are separate actions.
+
+- TikTok: enable Display API and request approval for video.list. Select the
+  optional public video stats checkbox when connecting. Only public posts are
+  listed (up to 10), never inbox drafts. This does not enable direct posting.
+- Instagram: add instagram_manage_insights to the Facebook Login for Business
+  configuration for views and shares. The list covers videos in the latest 10
+  media items. If Meta denies expanded metrics, basic media counts are requested
+  separately. Missing counts are never treated as zero.
+- POST /api/publishing/{youtube,instagram,tiktok}/recent with JSON channel and
+  binding. Check the connection after account changes. Responses are not cached.
+  Verify with a test account for each enabled provider before release: grant,
+  deny optional access, view posts, disconnect, then confirm stale bindings fail.
+  Do not send real uploads during a read-only check.
+
+View recent videos requests the connected channel's uploads playlist (up to 10
+entries) and current lifetime views, likes and comments via YouTube Data API v3.
+Missing counts are not zero. The optional retention control queries each selected
+video for the prior 28 date labels (yesterday UTC as end date). The API may lag.
+No dashboard data is persisted or used for learning.
+
+### Optional YouTube retention API
+
+Enable YouTube Analytics API separately. Only an explicit connect request with
+`{channel:"youtube", analytics:true}` adds yt-analytics.readonly. Check
+`channels.youtube.analytics` and the current binding after the callback.
+POST same-origin JSON to `/api/publishing/youtube/retention` with channel
+youtube, binding, videoId, startDate and endDate (YYYY-MM-DD, ≤366 days inclusive).
+No report is stored or sent to a model. Empty rows mean no data, not zero.
+Each bin ends at bin/100 of playback, exclusive. Repeat views can exceed 1.
+https://developers.google.com/youtube/analytics/dimensions#elapsedVideoTimeRatio
+
+V2 upload responses include exportHash (SHA-256 of MP4 bytes only). To use
+matchCuts, pair the returned videoId and hash with the original project's
+immutable export manifest (projectId, revision, exportHash, durationMs and
+cuts with id/startMs/endMs in output time). Do not infer this from a file name,
+title or current draft. No automatic manifest association yet. A YouTube-side
+recut can invalidate the mapping even at the same duration. Check the published
+edit before interpreting overlaps; they are not causal evidence.

@@ -1190,5 +1190,43 @@
         "4d23c7faeb2025c939fe698737168fdd7f4e38aefc03a01d36a26b846bc15092"
       ]
     ]
+  },
+  {
+    "repo": "Liamrjohnston/winners-cut",
+    "commit": "2a601a05b97c06f8ab76778ce59a6624857c1339",
+    "source": "https://github.com/Liamrjohnston/winners-cut/tree/2a601a05b97c06f8ab76778ce59a6624857c1339",
+    "author": "Liam Johnston",
+    "stars": 1,
+    "license": "MIT",
+    "files": [
+      [
+        "LICENSE",
+        "a55dc0a0328c6bd785ed3104282735b08f2f51d9025cff2446ac5f51e590b904"
+      ],
+      [
+        "SKILL.md",
+        "8d037b0a8ebdda910e4ad62711fe76f056aa01a5b17f9fc14b63781c7a9bbf31"
+      ],
+      [
+        "templates/image-prompt.md",
+        "c1bee567b2b2ba557fe08e00fd573f51a4d6b77cfbc353bba3befc0e318fbfc7"
+      ],
+      [
+        "templates/reference-sheets.md",
+        "4769283e52c4ed960bfcc13e6eeee9b2b6e4659f1f0258bb90549cb048e7f17e"
+      ],
+      [
+        "templates/scene-map.md",
+        "1a7e5394484bf899eda882d4a31580ecd99366f9f50d23dbc2be79dfd3a4c1dc"
+      ],
+      [
+        "templates/story-brief.md",
+        "46e27883bf0e423800b8550816e4e1a92bbf69771619c55f40df8f3f1472060f"
+      ],
+      [
+        "templates/video-prompt.md",
+        "42a33d9c0b25f82bb37713157dfb8749a8aee8f24557e2e4cf7e169bdf92f6f0"
+      ]
+    ]
   }
 ]

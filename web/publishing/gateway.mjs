@@ -28,6 +28,17 @@ function tokenStore(session){
   return {tokens,save,pending:{}};
 }
 
+// Sandbox credentials are never mapped into the global TikTok configuration.
+// Only the exact Studio account selected by the operator can use test grants.
+export function publishingEnv(env,name){
+  if(!name || env.NEKO_TIKTOK_SANDBOX_ACCOUNT!==name)return env;
+  return {...env,
+    VIMAX_TIKTOK_CLIENT_KEY:env.NEKO_TIKTOK_SANDBOX_KEY,
+    VIMAX_TIKTOK_CLIENT_SECRET:env.NEKO_TIKTOK_SANDBOX_SECRET,
+    VIMAX_TIKTOK_REDIRECT_URI:env.NEKO_TIKTOK_SANDBOX_REDIRECT_URI,
+  };
+}
+
 // Shared registered callbacks never accept account names or destinations from the provider.
 // Only a short-lived opaque ticket returns to the initiating account origin.
 export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quota=uploadQuota({env,now})}={}){
@@ -39,6 +50,7 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quo
   }
   function clear(name,sid,last){
     for(const map of [pending,tickets])for(const [k,v] of map)if(v.sid===sid)map.delete(k);
+    routes.get(name)?.endSession(sid);
     if(last)routes.delete(name);
   }
   async function handle(req,res,url,session,sid){
@@ -64,9 +76,11 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quo
     }
     if(!routes.has(session.name)){
       const account=tokenStore(session);
+      const selected=publishingEnv(env,session.name);
+      account.tiktokSandbox=selected!==env;
       account.origin=url.origin;
       account.onState=(state,callback,sessionId)=>remember(pending,state,{callback:new URL(callback),origin:account.origin,sid:sessionId},600000);
-      routes.set(session.name,createPublishingRoute({account,env,fetchImpl,now,quota,actor:session.name}));
+      routes.set(session.name,createPublishingRoute({account,env:selected,fetchImpl,now,quota,actor:session.name}));
     }
     req.studioSession=sid;
     return routes.get(session.name).handle(req,res,url);
@@ -75,7 +89,7 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quo
   function overview(name){
     const youtube=readYoutubeConfig(env).available;
     return {channels:{youtube:{available:youtube,...(youtube?{quota:quota.status(name)}:{})},
-      tiktok:{available:readTiktokConfig(env).available},instagram:{available:readInstagramConfig(env).available}}};
+      tiktok:{available:readTiktokConfig(publishingEnv(env,name)).available},instagram:{available:readInstagramConfig(env).available}}};
   }
   return {handle,clear,overview};
 }

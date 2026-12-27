@@ -45,7 +45,10 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
   async function profile(accessToken){
     const response=await providerFetch(fetchImpl,'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name',
       {headers:{Authorization:'Bearer '+accessToken}},30000,'tokenFailed');
-    const user=(await readProviderJson(response))?.data?.user;
+    const data=await readProviderJson(response);
+    if(response.status===401||data?.error?.code==='access_token_invalid')
+      throw new PublishError(401,'expired','Reconnect TikTok.');
+    const user=data?.data?.user;
     if(!response.ok||!user?.open_id||!user.display_name)throw new PublishError(409,'tokenFailed','Check TikTok account.');
     return user;
   }
@@ -56,11 +59,13 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
     callbackPath: TIKTOK_CALLBACK_PATH,
     maxBytes: TIKTOK_MAX_BYTES,
 
-    authorizeUrl({state}) {
+    authorizeUrl({state, analytics}) {
       const url = new URL(TIKTOK_AUTH_URL);
       url.search = new URLSearchParams({
         client_key: config.clientKey,
-        scope: TIKTOK_SCOPE,
+        // Show the grant screen even when a browser already has a TikTok session.
+        disable_auto_auth: '1',
+        scope: analytics ? TIKTOK_SCOPE+',video.list' : TIKTOK_SCOPE,
         response_type: 'code',
         redirect_uri: config.redirectUri,
         state,
@@ -94,9 +99,35 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
       if(user.open_id!==token.open_id)throw new PublishError(409,'connectionChanged','Check TikTok account.');
       const seconds = Number(token.expires_in);
       return {
+        analytics:scopes.includes('video.list'),
         accessToken: token.access_token,accountId:user.open_id,label:user.display_name,
         expiresAt: now() + (Number.isFinite(seconds) && seconds > 60 ? seconds - 60 : 60) * 1000,
       };
+    },
+
+    async recent(token) {
+      if (!token.analytics) throw new PublishError(403,'analyticsConsent','Connect with video.list first.');
+      if (!await this.verify(token)) throw new PublishError(409,'connectionChanged','Check TikTok account.');
+      const response = await providerFetch(fetchImpl,
+        'https://open.tiktokapis.com/v2/video/list/?fields=id,title,view_count,like_count,comment_count,share_count', {
+          method:'POST',headers:{Authorization:'Bearer '+token.accessToken,'Content-Type':'application/json'},
+          body:JSON.stringify({max_count:10}),
+        },20000,'analyticsUnavailable');
+      const payload=await readProviderJson(response);
+      if(response.status===401 || payload?.error?.code==='access_token_invalid')
+        throw new PublishError(401,'expired','Reconnect TikTok.');
+      if(response.status===403 || payload?.error?.code==='scope_not_authorized')
+        throw new PublishError(403,'analyticsConsent','Grant video.list to view videos.');
+      if(!response.ok || (payload?.error?.code && payload.error.code!=='ok') || !Array.isArray(payload?.data?.videos))
+        throw new PublishError(response.status===429?429:502,'analyticsUnavailable','TikTok report unavailable.');
+      const count=n=>Number.isSafeInteger(n)&&n>=0?String(n):null;
+      const videos=payload.data.videos.slice(0,10).map(v=>{
+        if(typeof v?.id!=='string'||!/^\d{1,30}$/.test(v.id))
+          throw new PublishError(502,'invalidReport','Invalid TikTok video.');
+        return {id:v.id,title:typeof v.title==='string'?v.title:'',views:count(v.view_count),
+          likes:count(v.like_count),comments:count(v.comment_count),shares:count(v.share_count)};
+      });
+      return {videos};
     },
 
     /** Inbox upload: init with the exact size, then one PUT of the whole file. */

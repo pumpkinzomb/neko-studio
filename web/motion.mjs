@@ -1,6 +1,6 @@
 // One pending BYOK video per project. Only the explicit, single-use confirmation may POST upstream.
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,realpath,rename,lstat} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,realpath,rename,lstat,unlink} from 'node:fs/promises';
 import path from 'node:path';
 import {approvalRevision,withProductionLock} from './shot-references.mjs';
 import {shotInputs,makeFrame,checkedFrame,savedFrames} from './shot-frame.mjs';
@@ -70,16 +70,57 @@ async function journal(root,id){
  const versions=file+'.versions';
  await mkdir(versions,{recursive:true,mode:0o700});
  if(await realpath(versions)!==versions)throw problem(409,'workspace');
+ // Producer decisions are independent of the resumable job and generation snapshots.
+ const validReview=({decision,reason})=>['accepted','held','excluded','unrated'].includes(decision)&&
+   typeof reason==='string'&&reason.length<=500;
+ const reviewFile=token=>path.join(versions,token+'.producer');
+ async function readReview(token,snapshot){
+   const location=reviewFile(token);
+   const st=await lstat(location).catch(e=>{if(e.code!=='ENOENT')throw e});
+   if(!st)return {decision:'unrated',reason:'',revision:snapshot};
+   if(!st.isFile()||st.nlink!==1||st.size>8192)throw problem(409,'review_storage');
+   const saved=JSON.parse(await readFile(location,'utf8'));
+   if(saved.snapshot!==snapshot||!validReview(saved)||!Number.isSafeInteger(saved.updatedAt)||
+      typeof saved.revision!=='string'||!/^[a-f0-9-]{36}$/.test(saved.revision))throw problem(409,'review_storage');
+   const {decision,reason,revision,updatedAt}=saved;
+   return {decision,reason,revision,updatedAt};
+ }
+ async function version(name){
+   const location=path.join(versions,name),st=await lstat(location);
+   if(!st.isFile()||st.nlink!==1||st.size>131072)return;
+   const raw=await readFile(location,'utf8');
+   const {token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost,usage}=JSON.parse(raw);
+   const row={token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost:cost??null,usage};
+   if(status==='ready'&&typeof file==='string'&&file&&name===token+'.json'){
+     const snapshot=hash(JSON.stringify([id,name,raw]));
+     row.review=await readReview(token,snapshot).catch(()=>null);
+     return {row,snapshot};
+   }
+   return {row};
+ }
  async function history(){
    const rows=[];
    for(const name of await readdir(versions)){
      if(!/^[a-f0-9-]{36}\.json$/.test(name))continue;
-     const location=path.join(versions,name),st=await lstat(location);
-     if(!st.isFile()||st.nlink!==1||st.size>131072)continue;
-     const {token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost,usage}=JSON.parse(await readFile(location,'utf8'));
-     rows.push({token,shot,model,prompt,ratio,references,frame,file,created,status,kind,host,cost:cost??null,usage});
+     const item=await version(name);
+     if(item)rows.push(item.row);
    }
    return rows.sort((a,b)=>b.created-a.created);
+ }
+ async function review(data){
+   const {token,decision,reason,revision}=data;
+   if(typeof token!=='string'||!/^[a-f0-9-]{36}$/.test(token)||!validReview(data)||typeof revision!=='string')
+     throw problem(400,'invalid');
+   return withProductionLock(root,id,async()=>{
+     const item=await version(token+'.json').catch(e=>{if(e.code!=='ENOENT')throw e});
+     if(!item)throw problem(404,'version');
+     if(!item.row.review||item.row.review.revision!==revision)throw problem(409,'review_conflict');
+     const next={decision,reason:reason.trim(),revision:randomUUID(),updatedAt:Date.now()};
+     const target=reviewFile(token),tmp=target+'.'+randomUUID();
+     await writeFile(tmp,JSON.stringify({...next,snapshot:item.snapshot}),{mode:0o600,flag:'wx'});
+     try{await rename(tmp,target)}finally{await unlink(tmp).catch(()=>{})}
+     return {review:next};
+   });
  }
  async function save(job){
    if(!/^[a-f0-9-]{36}$/.test(job.token))throw problem(409,'journal');
@@ -90,7 +131,7 @@ async function journal(root,id){
    await writeFile(tmp,JSON.stringify(job),{mode:0o600,flag:'wx'});
    await rename(tmp,snapshot);
  }
- return {read,save,history};
+ return {read,save,history,review};
 }
 export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>false,fetcher=fetch,readKey=readMotionKey,resolveImage=resolveModelCall,limits=imageLimits}){
  const tickets=new Map(),running=new Set();
@@ -110,6 +151,7 @@ export function createMotion({root,exists,readBody,send,notify=()=>{},busy=()=>f
    try{
      if(action==='lineage')return {versions:await readLineage(root,session)};
      const state=await journal(root,session);
+     if(action==='reviewTake')return await state.review(data);
      const job=await state.read();
      if(action==='history')return {versions:await state.history()};
      const info=j=>j&&({kind:j.kind,status:j.status,provider:j.provider,duration:j.duration,ratio:j.ratio,shot:j.shot,file:j.file,token:j.token});

@@ -15,6 +15,8 @@ wheels/
 .test/
 
 # Local environment files
+channels.env
+channels.env.*
 .env
 .env.*
 !.env.example

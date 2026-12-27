@@ -1,0 +1,1 @@
+{"name":"neko-local-graphics","private":true,"engines":{"node":">=22.19.0"},"dependencies":{"hyperframes":"0.10.77"}}

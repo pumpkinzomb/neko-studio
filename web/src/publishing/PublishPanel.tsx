@@ -1,19 +1,24 @@
+import {AdminSetup,ChannelManager,YoutubeConsent} from './ChannelManager';
+import {AccountPicker,SandboxNote,useKeepFocus} from './AccountPicker';
+import {accountName,accountsOf,expireStatus,listsAccounts,nextExpiry,overallView,reconcileTargets,signedIn,targetStatus,type Targets} from './channelAccounts';
 import {ManualYoutube,UploadAllowance} from './UploadAllowance';
 import {getArtifacts} from '../api';
 import type {Artifact} from '../types';
 import {releaseYoutube,verifyChannel,type Release} from './publishApi';
 import {ReleaseFields,visibilityName,validCopy} from './ReleaseFields';
 import {initPreviewVolume} from '../previewVolume';
-import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
-import {AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Link2, Link2Off, Loader2, Upload} from 'lucide-react';
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {AlertCircle, CheckCircle2, ChevronDown, ExternalLink, Link2, Link2Off, Loader2, Plus, Upload} from 'lucide-react';
 import {useI18n} from '../LocaleContext';
 import {disconnectChannel, getPublishStatus, PublishRequestError, startConnect, uploadVideo} from './publishApi';
 import {
   CHANNELS,
+  channelView,
   cleanTitle,
   errorMessage,
   fileIssue,
   formatBytes,
+  isLocalStudio,
   publishTranslator,
   reasonMessage,
   titleIssue,
@@ -68,7 +73,8 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   const [previewUrl, setPreviewUrl] = useState('');
   const [videoTitle, setVideoTitle] = useState(() => cleanTitle(title));
   const [titleEdited, setTitleEdited] = useState(false);
-  const [reviewed,setReviewed]=useState<string>();
+  const [reviewed,setReviewed]=useState<{channel:Channel;binding:string;name:string}>();
+  const [sentTo,setSentTo]=useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -90,13 +96,42 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  const [analytics,enableAnalytics]=useState(false);
+  const sequence=useRef(0);
+  const pending=useRef<{channel:Channel;before:string[];replaces?:string;popup:Window;analytics:boolean}>();
+  // The account each channel acts on, chosen in this panel only.
+  const targets=useRef<Targets>({});
+  const [chosen,choose]=useState<Targets>({});
+  const retarget=useCallback((next:Targets)=>{targets.current=next;choose(next)},[]);
   const refresh = useCallback(async () => {
+    const request=++sequence.current;
     try {
-      setStatus(await getPublishStatus());
+      const next=await getPublishStatus();
+      if(request!==sequence.current)return;
+      setStatus(next);
+      retarget(reconcileTargets(targets.current,next.channels));
+      const attempt=pending.current;
+      if(attempt){
+        const state=next.channels[attempt.channel];
+        const dest=signedIn(state,attempt);
+        if(dest){
+          pending.current=undefined;
+          enableAnalytics(false);
+          setNotice(attempt.analytics&&!dest.analytics?(attempt.channel==='tiktok'
+            ?(ko?'연결했어요. 공개 영상 실적은 허용하지 않아 볼 수 없지만 초안은 보낼 수 있어요.':'Connected. Public video stats were not allowed, but you can still send drafts.')
+            :(ko?'연결했어요. 시청 유지율은 허용하지 않았지만 업로드와 기본 실적은 쓸 수 있어요.':'Connected. Retention was not allowed, but uploads and basic stats still work.')):!listsAccounts(state)?(ko?'채널을 연결했어요.':'Channel connected.')
+            :(name=>(attempt.replaces?(ko?`${name} 계정에 다시 로그인했어요.`:`Signed in to ${name} again.`):(ko?`${name} 계정을 연결했어요.`:`${name} is connected.`))
+              +(targets.current[attempt.channel]?.binding?'':ko?' 사용할 계정을 선택하세요.':' Choose the account to use.'))(accountName(dest,accountsOf(state),ko)));
+        }else if(attempt.popup.closed){
+          pending.current=undefined;
+          setNotice(attempt.replaces?(ko?'로그인을 마치지 않았거나 다른 계정을 골라 바뀐 것은 없어요. 같은 계정으로 다시 시도해 주세요.':'Sign-in was not finished, or a different account was picked. Nothing changed. Try again with the same account.')
+            :(ko?'로그인을 마치지 않아 바뀐 것은 없어요. 다시 시도해 주세요.':'Sign-in was not finished, so nothing changed. Try again.'));
+        }
+      }
     } catch {
-      setStatus('error');
+      if(request===sequence.current)setStatus('error');
     }
-  }, []);
+  }, [ko,retarget]);
 
   // The sign-in finishes in another window; re-read the status when the user
   // comes back to this one.
@@ -115,7 +150,57 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     };
   }, [open, refresh]);
 
-  const channelStatus = typeof status === 'object' ? status.channels[channel] : undefined;
+  // Everything below acts on this one account; without a choice it is simply not connected.
+  const whole = typeof status === 'object' ? status.channels[channel] : undefined;
+  const channelStatus = useMemo(() => whole && targetStatus(whole, chosen[channel]), [whole, chosen, channel]);
+  const listed=listsAccounts(whole);
+  const accounts=listed?accountsOf(whole!):[];
+  const account=accounts.find(a=>a.binding===channelStatus?.binding);
+  const targetName=account?accountName(account,accounts,ko):channelStatus?.label??'';
+  // Replies and confirmations belong to one target. This counts every change of it, including away and back.
+  const generation=useRef(0);
+  const targetKey=channel+'|'+(channelStatus?.binding??'');
+  // The message of a failed account check, which leaves together with that account.
+  const checkError=useRef('');
+  useLayoutEffect(()=>{
+    generation.current++;verified('');
+    setError(shown=>shown&&shown===checkError.current?'':shown);
+  },[targetKey]);
+  const accountField=useRef<HTMLDivElement>(null);
+  useKeepFocus(accountField,accounts.map(a=>a.binding).join()+targetKey);
+  const confirmed=phase==='confirm'&&!!reviewed&&!!channelStatus?.connected&&reviewed.channel===channel&&reviewed.binding===channelStatus.binding;
+  useEffect(()=>{
+    if(phase!=='confirm'||confirmed)return;
+    setPhase('idle');setReviewed(undefined);setError(t('error.connectionChanged'));
+  },[phase,confirmed,t]);
+  // Ask to reconnect only after a connection was seen to end here. An explicit
+  // disconnect is not a lapse; expiry before this page loaded comes from the server.
+  const live=useRef<Partial<Record<Channel,boolean>>>({});
+  const [lapsed,setLapsed]=useState<Channel[]>([]);
+  const picked=useRef(!settings);
+  useEffect(()=>{
+    if(typeof status!=='object')return;
+    // Servers that list accounts mark expiry themselves, account by account.
+    const single=CHANNELS.filter(c=>!listsAccounts(status.channels[c]));
+    const ended=single.filter(c=>live.current[c]&&!status.channels[c].connected);
+    for(const c of CHANNELS)live.current[c]=single.includes(c)&&status.channels[c].connected;
+    setLapsed(prev=>single.filter(c=>!status.channels[c].connected&&(prev.includes(c)||ended.includes(c))));
+    // Open Settings on a channel the user can act on, once, before they choose a tab.
+    if(!picked.current){
+      picked.current=true;
+      if(!status.channels.youtube.available)setChannel(CHANNELS.find(c=>status.channels[c].available)??'youtube');
+    }
+  },[status]);
+  // Clear visible metrics on expiry, even if this tab stays in the foreground.
+  useEffect(()=>{
+    if(typeof status!=='object')return;
+    const expires=nextExpiry(status);
+    if(!expires||expires-Date.now()>2147483647)return;
+    const timer=window.setTimeout(()=>{
+      setStatus(prev=>prev===status?expireStatus(status,expires):prev);
+    },Math.max(0,expires-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[status]);
   const problem = file && channelStatus ? fileIssue(file, channelStatus.maxBytes) : '';
   const badTitle = titleIssue(videoTitle);
   const releaseIssue=channel!=='youtube'?'':new TextEncoder().encode(release.description).length>5000||/[<>\0]/.test(release.description)
@@ -167,68 +252,106 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   }
 
   async function verify(){
+    const binding=channelStatus?.binding;
+    if(!binding)return;
+    const asked=generation.current;
+    let failed='';
     setBusy(true);verified('');setPhase('idle');setError('');setNotice('');
     try{
-      const info=await verifyChannel(channel);
-      if(!info.binding||info.binding!==channelStatus?.binding)throw Error();
-      verified(info.binding);setFailedChecks(prev=>prev.filter(b=>b!==info.binding));
-    }catch{if(channelStatus?.binding)setFailedChecks(prev=>[...new Set([...prev,channelStatus.binding!])]);setError(ko?'계정을 확인할 수 없어요. 다시 연결하세요.':'Cannot verify account. Please reconnect.')}
-    finally{await refresh();setBusy(false)}
+      const info=await verifyChannel(channel,binding);
+      if(info.binding!==binding)throw Error();
+      setFailedChecks(prev=>prev.filter(b=>b!==binding));
+      if(asked===generation.current)verified(binding);
+    }catch(failure){
+      setFailedChecks(prev=>[...new Set([...prev,binding])]);
+      failed=(codeOf(failure)==='network'?(ko?'Studio 서버에 연결하지 못했어요. 잠시 후 다시 확인하세요.':'Could not reach the Studio server. Check again in a moment.')
+        :(ko?'계정을 확인할 수 없어요. 다시 연결하세요.':'Cannot verify account. Please reconnect.'));
+    }
+    // Read the state first: if this account is gone by now, its error is about nothing on screen.
+    await refresh();
+    await new Promise(resolve=>setTimeout(resolve));
+    if(failed&&asked===generation.current){checkError.current=failed;setError(failed)}
+    setBusy(false);
+  }
+
+  function chooseAccount(binding:string){
+    if(uploading||busy)return;
+    retarget({...targets.current,[channel]:{binding,ask:!!targets.current[channel]?.ask}});
+    enableAnalytics(false);setReviewed(undefined);setPhase('idle');setResult(null);setError('');setNotice('');
   }
 
   function chooseChannel(next: Channel) {
     if (uploading || busy) return;
-    setResult(null);setChannel(next);
+    picked.current=true;
+    pending.current=undefined;enableAnalytics(false);
+    setResult(null);setReviewed(undefined);setChannel(next);
     setPhase('idle');
     setError('');
     setNotice('');
   }
 
-  async function connect() {
+  async function connect(mode:'add'|'reconnect'='add') {
     if(channel==='youtube'&&!agreed)return;
+    const replaces=listed&&mode==='reconnect'?channelStatus?.binding:undefined;
+    if(listed&&mode==='reconnect'&&!replaces)return;
+    setPhase('idle');setReviewed(undefined);
     setError('');
     setNotice('');
     setBusy(true);
     const popup = window.open('about:blank', '_blank', 'popup,width=520,height=720');
     if(!popup){setNotice(t('channel.popupBlocked'));setBusy(false);return}
     try {
-      const {authorizeUrl} = await startConnect(channel);
+      // Outside Settings nothing asks for more access, but renewing an account keeps what it already allowed.
+      const withAnalytics=channel!=='instagram'&&(settings?analytics:!!replaces&&!!channelStatus?.analytics);
+      const {authorizeUrl} = await startConnect(channel,!listed?{}:replaces?{mode:'reconnect',binding:replaces}:{mode:'add'},withAnalytics);
       const target = trustedAuthorizeUrl(channel, authorizeUrl);
       if (!target) throw new PublishRequestError('uploadFailed');
       popup.location.replace(target);
+      pending.current={channel,before:whole?accountsOf(whole).map(a=>a.binding):[],replaces,popup,analytics:withAnalytics};
       setNotice(t('channel.connecting'));
     } catch (failure) {
       popup.close();
-      setError(errorMessage(t, codeOf(failure)));
+      setError(connectionError(codeOf(failure)));
     } finally {
       setBusy(false);
     }
   }
 
+  function connectionError(code:string){
+    const known=errorMessage(t,code);
+    return known===t('error.generic',{code})?(ko?`연결을 바꾸지 못했어요 (${code}).`:`Could not change the connection (${code}).`):known;
+  }
+
   async function disconnect() {
+    const binding=channelStatus?.binding;
+    if(listed&&!binding)return;
+    setPhase('idle');setReviewed(undefined);setResult(null);
+    pending.current=undefined;enableAnalytics(false);
     setError('');
     setNotice('');
     setBusy(true);
     try {
-      const {revoked}=await disconnectChannel(channel);
+      const {revoked}=await disconnectChannel(channel,binding);
+      if(listed)retarget({...targets.current,[channel]:{ask:true}});
+      live.current[channel]=false;setLapsed(prev=>prev.filter(c=>c!==channel));
       if(!revoked)setNotice(locale==='ko'?'Studio 연결을 해제했어요. 앱 권한 취소는 해당 서비스의 설정에서 확인하세요.':'Disconnected locally. Check app permissions with the provider.');
     } catch (failure) {
-      setError(errorMessage(t, codeOf(failure)));
+      setError(connectionError(codeOf(failure)));
     } finally {
+      await refresh();
       setBusy(false);
-      setPhase('idle');
-      void refresh();
     }
   }
 
   async function submit() {
-    if (sending.current||phase!=='confirm'||!file||!ready||!reviewed||reviewed!==channelStatus?.binding)return;
+    if (sending.current||!confirmed||!file||!ready||!reviewed)return;
     sending.current=true;
+    setSentTo(reviewed.name);
     setPhase('uploading');
     setError('');
     setNotice('');
     try {
-      setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed,release):await uploadVideo(channel, videoTitle, file,reviewed));
+      setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed.binding,release):await uploadVideo(channel, videoTitle, file,reviewed.binding));
       setPhase('idle');
     } catch (failure) {
       const code = codeOf(failure);
@@ -238,17 +361,40 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     } finally {sending.current=false;if(channel==='youtube')void refresh()}
   }
 
+  const local=isLocalStudio(location.hostname);
+  const checkFailed=!!channelStatus?.binding&&failedChecks.includes(channelStatus.binding);
+  const view=channelStatus&&channelView(channelStatus,checkFailed||lapsed.includes(channel));
+  const storageNote=(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))
+    ?(ko?'로그인 정보는 이 계정에 암호화해 보관해요. 만료되면 다시 로그인하세요.':'Your sign-in is stored encrypted for this account. Sign in again after it expires.'):t('channel.memoryOnly');
+  const tabNote=(option:Channel,{channels}:PublishStatus)=>{
+    const state=overallView(channels[option],lapsed.includes(option));
+    const list=accountsOf(channels[option]);
+    return state==='connected'?(list.length>1?(ko?`계정 ${list.length}개`:`${list.length} accounts`):list[0]?.label):state==='reconnect'?(ko?'재연결':'Reconnect')
+      :state==='ready'?(ko?'미연결':'Connect'):(ko?'직접 올리기':'Manual upload');
+  };
+
+  if(settings)return <ChannelManager ko={ko} status={status} channel={channel} onChannel={chooseChannel} current={channelStatus} onSelect={chooseAccount} failed={failedChecks} lapsed={lapsed} checkFailed={checkFailed}
+    checked={!!checked&&checked===channelStatus?.binding} busy={busy} agreed={agreed} onAgree={agree} analytics={analytics} onAnalytics={enableAnalytics}
+    onConnect={mode=>void connect(mode)} onVerify={()=>void verify()} onDisconnect={()=>void disconnect()}
+    onRefresh={()=>{setBusy(true);setError('');setNotice('');void refresh().finally(()=>setBusy(false))}}
+    onInvalid={()=>{setNotice(ko?'채널을 다시 확인하고 연결해 주세요.':'Check your channel and reconnect.');void refresh()}}
+    storageNote={storageNote} local={local}
+    feedback={(notice||error)&&<>
+      {notice&&<p className="publish-note channel-notice" role="status">{notice}</p>}
+      {error&&<p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true"/>{error}</p>}
+    </>}/>;
+
   return (
-    <section className={'publish-panel' + (open ? ' is-open' : '')} aria-labelledby={settings?undefined:bodyId + '-title'}>
-      {!settings&&<button type="button" className="publish-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+    <section className={'publish-panel' + (open ? ' is-open' : '')} aria-labelledby={bodyId + '-title'}>
+      <button type="button" className="publish-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
         <Upload size={15} aria-hidden="true" />
         <span id={bodyId + '-title'}>{t('panel.title')}</span>
         <small>{t('panel.summary')}</small>
         <ChevronDown size={15} aria-hidden="true" className="publish-chevron" />
-      </button>}
+      </button>
       {open && (
         <div id={bodyId} className="publish-body">
-          {!settings&&<div className="publish-field">
+          <div className="publish-field">
             {files.some(f=>/^exports\/.*\.mp4$/i.test(f.path))&&<select className="publish-input" aria-label={ko?'프로젝트 완성본':'Project export'} disabled={busy||uploading} value="" onChange={e=>void loadCut(e.target.value)}>
               <option value="">{ko?'프로젝트 완성본 선택':'Select project export'}</option>
               {files.filter(f=>/^exports\/.*\.mp4$/i.test(f.path)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(f=><option key={f.path} value={f.path}>{f.name} · {formatBytes(f.size)}</option>)}
@@ -267,35 +413,48 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             )}
             {problem && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />
               {t(`file.${problem}` as PublishKey, {limit: formatBytes(channelStatus?.maxBytes ?? 0)})}</p>}
-          </div>}
+          </div>
 
-          <div className="publish-field" role="radiogroup"  aria-label={t('channel.label')}>
-            {!settings&&<span className="publish-label">{t('channel.label')}</span>}
-            <div className="publish-channels">
+          <div className="publish-field" >
+            <span className="publish-label">{t('channel.label')}</span>
+            <div className="publish-channels" role="radiogroup" aria-label={t('channel.label')}>
               {CHANNELS.map((option) => (
                 <button key={option} type="button" role="radio" aria-checked={channel === option} disabled={uploading||busy}
                   className={'publish-channel' + (channel === option ? ' is-selected' : '')} onClick={() => chooseChannel(option)}>
                   {t(`channel.${option}` as PublishKey)}
-                  {typeof status==='object'&&<small>{status.channels[option].connected?status.channels[option].label||(ko?'재연결':'Reconnect'):status.channels[option].available?(ko?'미연결':'Connect'):(ko?'설정 필요':'Setup')}</small>}
+                  {typeof status==='object'&&<small>{tabNote(option,status)}</small>}
                 </button>
               ))}
             </div>
-          {channel==='youtube'&&(!settings||channelStatus?.available)&&<div className="studio-info">
-            <a href="/site/privacy.html" target="_blank" rel="noreferrer">{ko?'개인정보처리방침':'Privacy policy'}</a>
-            <a href="/site/terms.html" target="_blank" rel="noreferrer">{ko?'이용약관':'Studio terms'}</a>
-            <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">{ko?'YouTube 약관':'YouTube terms'}</a>
-            <label><input type="checkbox" checked={agreed} disabled={busy||uploading} onChange={e=>{agree(e.target.checked);setPhase('idle')}}/> {ko?'개인정보처리방침 및 위 약관에 동의합니다.':'I agree to the privacy policy and both terms.'}</label>
-          </div>}
+          {channel==='youtube'&&<YoutubeConsent ko={ko} agreed={agreed} disabled={busy||uploading} onChange={next=>{agree(next);setPhase('idle')}}/>}
             {quota&&<UploadAllowance quota={quota} ko={ko} refresh={refresh}/>}
             {status === 'loading' && <p className="publish-note" role="status">{t('channel.loading')}</p>}
             {status === 'error' && <p className="publish-note">{t('channel.statusError')}</p>}
-            {channelStatus && (channelStatus.available ? (
+            <SandboxNote ko={ko} channel={channel} status={whole}/>
+            {channelStatus && (listed && accounts.length ? (
+              <div ref={accountField} tabIndex={-1} role="group" aria-label={ko?'게시할 계정':'Account to post to'} className="publish-accounts">
+                <AccountPicker ko={ko} legend={ko?'게시할 계정':'Account to post to'} accounts={accounts} selected={account?.binding} failed={failedChecks} disabled={busy||uploading} onSelect={chooseAccount}
+                  hint={ko?'영상을 올릴 계정을 직접 선택하세요.':'Choose the account to upload to.'}/>
+                <div className="publish-row">
+                  {account&&<>
+                    {account.connected&&<button type="button" className="publish-button" disabled={busy||uploading} onClick={()=>void verify()}>{ko?'계정 확인':'Verify account'}</button>}
+                    {view==='reconnect'&&<button type="button" className="publish-button" disabled={busy||uploading||(channel==='youtube'&&!agreed)} onClick={()=>void connect('reconnect')}>
+                      <Link2 size={14} aria-hidden="true"/><span>{ko?'다시 로그인':'Sign in again'}</span></button>}
+                    <button type="button" className="publish-button" disabled={busy||uploading} onClick={()=>void disconnect()}>
+                      <Link2Off size={14} aria-hidden="true"/><span>{t('channel.disconnect')}</span></button>
+                  </>}
+                  <button type="button" className="publish-button" disabled={busy||uploading||(channel==='youtube'&&!agreed)} onClick={()=>void connect('add')}>
+                    <Plus size={14} aria-hidden="true"/><span>{ko?'계정 추가':'Add account'}</span></button>
+                  {checked&&checked===account?.binding&&<small role="status">{ko?'확인 완료':'Verified'}</small>}
+                </div>
+              </div>
+            ) : channelStatus.available ? (
               <div className="publish-row">
                 <span className={'publish-badge' + (channelStatus.connected ? ' is-connected' : '')}>
-                  {channelStatus.connected ? t('channel.connected') : t('channel.disconnected')} {channelStatus.label}
+                  {channelStatus.connected ? t('channel.connected') : view==='reconnect'?(ko?'다시 로그인 필요':'Sign in again'):t('channel.disconnected')} {channelStatus.label}
                 </span>
                 {channelStatus.connected&&<>
-                  <button type="button" className="publish-button" disabled={busy||uploading} onClick={verify}>{ko?'계정 확인':'Verify account'}</button>
+                  <button type="button" className="publish-button" disabled={busy||uploading} onClick={()=>void verify()}>{ko?'계정 확인':'Verify account'}</button>
                   <button type="button" className="publish-button" disabled={busy||uploading||(channel==='youtube'&&!agreed)} onClick={()=>{setPhase('idle');void connect()}}>{ko?'계정 변경':'Switch account'}</button>
                   {checked&&checked===channelStatus.binding&&<small>{ko?'확인 완료':'Verified'}</small>}
                 </>}
@@ -304,24 +463,18 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                     <Link2Off size={14} aria-hidden="true" /><span>{t('channel.disconnect')}</span>
                   </button>
                 ) : (
-                  <button type="button" className="publish-button" disabled={busy||(channel==='youtube'&&!agreed)} onClick={() => void connect()}>
+                  <button type="button" className="publish-button is-primary" disabled={busy||(channel==='youtube'&&!agreed)} onClick={() => void connect()}>
                     <Link2 size={14} aria-hidden="true" /><span>{t('channel.connect')}</span>
                   </button>
                 )}
               </div>
             ) : (
-              <div className="publish-note">{settings&&channelStatus.reason==='notConfigured'?(ko?'연결하려면 서버에 앱 정보를 등록하세요.':'Register the app on the server to enable linking.'):reasonMessage(t, channelStatus)}
-               {channelStatus.reason==='notConfigured'&&<details>
-                <summary>{ko?'계정 연동 준비':'Set up account linking'}</summary>
-                <p>{ko?'서버에 아래 항목을 설정하고 재시작한 뒤 연결을 눌러 주세요.':'Configure these server variables, restart Studio, then select Connect.'}</p>
-                <code style={{overflowWrap:'anywhere'}}>{channel==='youtube'?'VIMAX_YOUTUBE_CLIENT_ID · VIMAX_YOUTUBE_CLIENT_SECRET · VIMAX_YOUTUBE_REDIRECT_URI':channel==='tiktok'?'VIMAX_TIKTOK_CLIENT_KEY · VIMAX_TIKTOK_CLIENT_SECRET · VIMAX_TIKTOK_REDIRECT_URI':'NEKO_META_APP_ID · NEKO_META_APP_SECRET · NEKO_META_CONFIG_ID · NEKO_INSTAGRAM_REDIRECT_URI'}</code>
-                <p style={{overflowWrap:'anywhere'}}>Callback: {channel==='youtube'||location.protocol==='https:'?location.origin:'https://your-domain.example'}/api/publishing/{channel}/callback</p>
-               </details>}</div>
+              <><p className="publish-note">{reasonMessage(t, channelStatus)}</p>
+                {local&&typeof status==='object'&&<AdminSetup ko={ko} channel={channel} channels={status.channels}/>}</>
             ))}
-            {reviewed&&phase==='confirm'&&reviewed!==channelStatus?.binding&&<p role="alert">{t('error.connectionChanged')}</p>}
-            {channel==='instagram'&&<p className="publish-note">{locale==='ko'?'Facebook 페이지에 연결된 프로페셔널 계정 한 개를 선택하세요.':'Select one professional account linked to a Facebook Page.'}</p>}
-            {channelStatus?.available && <p className="publish-note">{(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))?(locale==='ko'?'이 계정에 암호화해 저장합니다. 만료되면 다시 연결하세요.':'Encrypted for this account. Reconnect after expiry.'):t('channel.memoryOnly')}</p>}
-            {!settings && channel === 'tiktok' && channelStatus && !channelStatus.available && (
+            {channel==='instagram'&&channelStatus?.available&&!channelStatus.connected&&!accounts.length&&<p className="publish-note">{locale==='ko'?'Facebook 페이지에 연결된 프로페셔널 계정 한 개를 선택하세요.':'Select one professional account linked to a Facebook Page.'}</p>}
+            {channelStatus?.available && <p className="publish-note">{storageNote}</p>}
+            {channel === 'tiktok' && channelStatus && !channelStatus.available && (
               <div className="publish-manual">
                 <strong>{t('manual.title')}</strong>
                 <ol>
@@ -333,7 +486,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             )}
           </div>
 
-          {!settings&&<> <div className="publish-field">
+          <div className="publish-field">
             <label className="publish-label" htmlFor={titleInputId}>{t('title.label')}</label>
             <input id={titleInputId} className="publish-input" value={videoTitle} maxLength={TITLE_MAX} disabled={uploading||busy}
               aria-invalid={badTitle}
@@ -348,12 +501,14 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
            <ManualYoutube ko={ko} file={file} title={videoTitle} description={release.description} cover={release.cover} blocked={quota?.remaining===0}/>
            {releaseIssue&&<p role="alert">{releaseIssue}</p>}
           </>}
-          {phase === 'confirm' && file ? (
+          {confirmed && file ? (
             <div className="publish-confirm" role="group" aria-labelledby={bodyId + '-confirm'}>
               <strong id={bodyId + '-confirm'}>{t('confirm.title')}</strong>
               <dl>
                 <dt>{t('confirm.destination')}</dt>
-                <dd>{channel==='instagram'?t('confirm.instagram'):channel === 'youtube' ? 'YouTube · '+visible+' · ' : t('confirm.tiktok')} {channelStatus?.label}</dd>
+                <dd>{channel==='instagram'?t('confirm.instagram'):channel === 'youtube' ? 'YouTube · '+visible : t('confirm.tiktok')}</dd>
+                <dt>{ko?'계정':'Account'}</dt>
+                <dd><strong>{targetName}</strong></dd>
                 <dt>{t('confirm.videoTitle')}</dt>
                 <dd>{videoTitle.trim()}</dd>
                 {channel==='youtube'&&<><dt>{ko?'설명':'Description'}</dt><dd>{release.description||'—'}</dd>
@@ -364,7 +519,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
               <p className="publish-note">{channel==='instagram'?t('confirm.instagramNote'):channel === 'youtube' ? (release.visibility==='private'?t('confirm.youtubeNote'):ko?'즉시 공유될 수 있어요. 처리 후 실제 공개 범위와 저작권 제한을 확인하세요.':'May be shared immediately. Check visibility and restrictions after processing.') : t('confirm.tiktokTitle')}</p>
               <div className="publish-actions">
                 <button type="button" className="publish-button" onClick={() => setPhase('idle')}>{t('cancel')}</button>
-                <button type="button" className="publish-button is-primary" disabled={!ready||reviewed!==channelStatus?.binding} onClick={() => void submit()}>
+                <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => void submit()}>
                   <Upload size={14} aria-hidden="true" /><span>{channel==='instagram'?t('confirm.instagram'):channel==='youtube'?visible+(ko?'로 업로드':' · Upload'):t('confirm.send')}</span>
                 </button>
               </div>
@@ -374,29 +529,29 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
               {t('uploading', {size: formatBytes(file.size)})}</p>
           ) : !result && (
             <div className="publish-actions">
-              <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => { setError(''); setReviewed(channelStatus?.binding); setPhase('confirm'); }}>
+              <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => { setError(''); setReviewed({channel,binding:channelStatus!.binding!,name:targetName}); setPhase('confirm'); }}>
                 {t('review')}
               </button>
             </div>
           )}
 
-          </>}
           {notice && <p className="publish-note" role="status">{notice}</p>}
           {error && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
-          {result && <PublishOutcome result={result} t={t} onAgain={() => chooseFile(null)} />}
+          {result && <PublishOutcome result={result} account={sentTo} t={t} onAgain={() => chooseFile(null)} />}
         </div>
       )}
     </section>
   );
 }
 
-function PublishOutcome({result, t, onAgain}: {result: PublishResult; t: PublishTranslate; onAgain: () => void}) {
+function PublishOutcome({result, account, t, onAgain}: {result: PublishResult; account: string; t: PublishTranslate; onAgain: () => void}) {
   const {locale}=useI18n();
-  if(result.channel==='instagram')return <div role="status">{t('result.instagram',{id:result.mediaId})} <button type="button" onClick={onAgain}>{t('result.again')}</button></div>;
+  if(result.channel==='instagram')return <div role="status">{t('result.instagram',{id:result.mediaId})}{account&&` · ${account}`} <button type="button" onClick={onAgain}>{t('result.again')}</button></div>;
   const studio = result.channel === 'youtube' ? youtubeStudioUrl(result.videoId) : '';
   return (
     <div className="publish-result" role="status">
       <strong><CheckCircle2 size={14} aria-hidden="true" />{result.channel === 'youtube' ? t('result.youtube') : t('result.tiktok')}</strong>
+      {account&&<p>{locale==='ko'?'계정':'Account'} · {account}</p>}
       {result.channel === 'youtube' ? (
         <>
           <p>{t('result.youtubeId', {id: result.videoId})}</p>

@@ -20,6 +20,15 @@ async function database(){const pg=await freshDatabase({migrated:false});cleanup
 it('separates accounts, provider settings, media, edits and project access via HTTP',async()=>{
   const cwd=await mkdtemp(path.join(tmpdir(),'studio-account-'));
   const pg=await database();
+  // Isolated fixture: test the actual account server up to, but not through, provider login.
+  await writeFile(path.join(cwd,'channels.env'),[
+    'VIMAX_YOUTUBE_CLIENT_ID=fixture.apps.googleusercontent.com','VIMAX_YOUTUBE_CLIENT_SECRET=fixture-private',
+    'VIMAX_YOUTUBE_REDIRECT_URI=http://localhost:4174/api/publishing/youtube/callback',
+    'NEKO_META_APP_ID=123','NEKO_META_CONFIG_ID=456','NEKO_META_APP_SECRET=fixture-private',
+    'NEKO_INSTAGRAM_REDIRECT_URI=https://studio.example.org/api/publishing/instagram/callback',
+    'VIMAX_TIKTOK_CLIENT_KEY=fixture','VIMAX_TIKTOK_CLIENT_SECRET=fixture-private',
+    'VIMAX_TIKTOK_REDIRECT_URI=https://studio.example.org/api/publishing/tiktok/callback',
+  ].join('\n'),{mode:0o600});
   const child=spawn(process.execPath,[fileURLToPath(new URL('./accounts.mjs',import.meta.url))],{
     cwd,env:{NEKO_ACCOUNT_HOME:cwd,NEKO_DATABASE_URL:pg.url,NEKO_LOGIN_MODE:'password',PATH:process.env.PATH,NEKO_ACCOUNT_PORT:'0',NEKO_MEDIA_PORT:'0',VIMAX_PYTHON_CMD:process.env.VIMAX_PYTHON_CMD||'python3',VIMAX_API_KEY:'not-for-accounts'},stdio:['ignore','pipe','inherit']});
   try{
@@ -87,7 +96,23 @@ it('separates accounts, provider settings, media, edits and project access via H
     expect((await call('alice','/api/config')).status).toBe(401);
     const A=(...args)=>call('alice',args[0],a,...args.slice(1));
     const B=(...args)=>call('bobby',args[0],b,...args.slice(1));
-    expect(Object.keys((await A('/api/publishing/status')).json().channels).sort()).toEqual(['instagram','tiktok','youtube']);
+    const channelResponse=await A('/api/publishing/status');
+    expect(channelResponse.text).not.toContain('fixture-private');
+    const {channels}=channelResponse.json();
+    expect(Object.keys(channels).sort()).toEqual(['instagram','tiktok','youtube']);
+    for(const channel of Object.keys(channels)){
+      expect(channels[channel]).toMatchObject({available:true,connected:false});
+      const login=await A('/api/publishing/connect','POST',{channel,analytics:true});
+      expect(login.status).toBe(200);
+      expect(login.text).not.toContain('fixture-private');
+      const dest=new URL(login.json().authorizeUrl);
+      expect(dest.hostname).toBe({instagram:'www.facebook.com',youtube:'accounts.google.com',tiktok:'www.tiktok.com'}[channel]);
+      expect(new URL(dest.searchParams.get('redirect_uri')).pathname).toBe('/api/publishing/'+channel+'/callback');
+      expect(dest.searchParams.get('state')).toBeTruthy();
+      if(channel==='youtube')expect(dest.searchParams.get('scope')).toContain('yt-analytics.readonly');
+      if(channel==='tiktok')expect(dest.searchParams.get('scope')).toContain('video.list');
+      expect((await B('/api/publishing/status')).json().channels[channel].connected).toBe(false);
+    }
     expect((await B('/api/model-check','POST',{role:'llm'})).json()).toEqual({status:'missing'});
     expect((await B('/api/model-check','POST',{role:'invalid'})).status).toBe(400);
     expect((await call('alice','/api/model-check',a,'POST',{role:'llm'},'http://evil.localhost:'+port)).status).toBe(403);

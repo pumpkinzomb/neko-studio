@@ -5,6 +5,7 @@ import {loginSite,devLoginEnabled} from './login-site.mjs';
 import {canonicalRedirect,crawlerFile,isIndexable,landingFile,noindex,withSiteOrigin} from './site-pages.mjs';
 import {appleLogin,socialLogin} from './social-login.mjs';
 import {persistentQuota} from './publishing/uploadQuota.mjs';
+import {channelFile} from './publishing/preflight.mjs';
 import {channelGateway} from './publishing/gateway.mjs';
 import {databaseConfig,migrate,openDatabase} from './db/database.mjs';
 import {createPgStores} from './db/stores.mjs';
@@ -65,12 +66,7 @@ const vault=process.env.NEKO_ACCOUNT_HOME||path.join(homedir(),'.neko-studio');
 await directory(vault);
 process.chdir(vault);
 // Only the gateway reads this opt-in file. Never pass channel secrets to project workers.
-const channelEnv={};
-try{
-  const file=await lstat('channels.env');
-  if(!file.isFile() || (file.mode & 0o077)!==0)throw Error('channels.env must be a private regular file (chmod 600)');
-  Object.assign(channelEnv,parseEnv(await readFile('channels.env','utf8')));
-}catch(e){if(e.code!=='ENOENT')throw e}
+const channelEnv=await channelFile('channels.env');
 const loginEnv={};
 const loginFile=process.env.NEKO_LOGIN_FILE||(!domain&&await lstat(localLoginFile).then(()=>localLoginFile,()=>''));
 if(loginFile){

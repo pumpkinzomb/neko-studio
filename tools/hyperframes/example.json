@@ -1,0 +1,7 @@
+{
+  "frames": 96,
+  "cues": [
+    {"kind": "title", "start": 6, "end": 46, "text": "비가 그친 자리", "size": 76, "color": "#fff7e4", "accent": "#f5ad73"},
+    {"kind": "caption", "start": 48, "end": 90, "text": "젖은 골목에 빛이 돌아왔다.", "size": 42, "color": "#ffffff", "accent": "#f5ad73"}
+  ]
+}
