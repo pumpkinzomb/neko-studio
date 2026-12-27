@@ -50,6 +50,7 @@ export function startConnect(channel: Channel, mode: ConnectMode = {}, analytics
 }
 
 export type RetentionReport = {
+  cut?:{project:string;revision:number;segments:number[][]};
   videoId:string; startDate:string; endDate:string; duration?:string;
   status:'available'|'noData'; segments:{bin:number; audienceWatchRatio:number}[];
 };
@@ -73,16 +74,16 @@ export async function uploadVideo(channel: Channel, title: string, file: File,bi
 
 export type Visibility='private'|'unlisted'|'public';
 export type Release={visibility:Visibility;description:string;cover:File|null};
-export function releaseRequest(file:File,title:string,binding:string,release:Release){
+export function releaseRequest(file:File,title:string,binding:string,release:Release,origin?:{projectId:string;exportName:string}){
   const text=new TextEncoder().encode(release.description);
   const type='application/x-neko-youtube-v2';
-  const meta={channel:'youtube',title:title.trim(),binding,confirmed:true,visibilityConfirmed:true,
+  const meta={...(origin?{projectId:origin.projectId,exportName:origin.exportName}:{}),channel:'youtube',title:title.trim(),binding,confirmed:true,visibilityConfirmed:true,
     destination:'youtube:'+release.visibility,visibility:release.visibility,textBytes:text.length,imageBytes:release.cover?.size??0};
   return {method:'POST',headers:{'Content-Type':type,'X-Publish-Request':encodeURIComponent(JSON.stringify(meta))},
     body:new Blob([text,...(release.cover?[release.cover]:[]),file],{type})};
 }
-export async function releaseYoutube(file:File,title:string,binding:string,release:Release){
-  return (await send<{result:PublishResult}>('/api/publishing/upload',releaseRequest(file,title,binding,release))).result;
+export async function releaseYoutube(file:File,title:string,binding:string,release:Release,origin?:{projectId:string;exportName:string}){
+  return (await send<{result:PublishResult}>('/api/publishing/upload',releaseRequest(file,title,binding,release,origin))).result;
 }
 export function verifyChannel(channel:Channel,binding?:string){
  return postJson<{binding:string;label:string}>('/api/publishing/verify',{channel,binding});

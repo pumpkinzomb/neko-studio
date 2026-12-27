@@ -44,7 +44,7 @@ describe.skipIf(!testDatabaseUrl)('PostgreSQL stores', () => {
     const versions = async (table) => (await db.query(`SELECT version FROM ${table} ORDER BY version`)).rows.map((r) => r.version);
     // An older server compares schema_migrations with its own newest file, 012, and knows no other table.
     expect(Math.max(...await versions('schema_migrations'))).toBe(12);
-    expect(await versions('schema_additions')).toEqual([13,14,15,16,17,18,19]);
+    expect(await versions('schema_additions')).toEqual([13,14,15,16,17,18,19,20]);
     expect((await migrationStatus(db)).applied.map((r) => r.version)).toEqual(migrationFiles().map((f) => f.version));
     // Back and forward again changes nothing, also where 013 was recorded the old way.
     expect(await migrate(db)).toEqual([]);

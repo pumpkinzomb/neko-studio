@@ -50,6 +50,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   const bodyId = useId();
   const fileInputId = useId();
   const titleInputId = useId();
+  const origin=useRef<{projectId:string;exportName:string}>();
   const fileInput = useRef<HTMLInputElement>(null);
 
   const ko=locale==='ko';
@@ -215,6 +216,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
 
   function chooseFile(next: File | null) {
     if (!next && fileInput.current) fileInput.current.value = '';
+    origin.current=undefined;
     setFile(next);
     setRelease(r=>({...r,cover:null,visibility:'private'}));
     setResult(null);
@@ -232,6 +234,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
       const blob=await response.blob();
       if(blob.size!==cut.size)throw Error();
       chooseFile(new File([blob],cut.name,{type:'video/mp4'}));
+      if(projectId)origin.current={projectId,exportName:cut.name};
       setHeadline('');setTitleEdited(false);setVideoTitle(cleanTitle(title));
       setRelease({visibility:'private',description:'',cover:null});
       const pack=files.find(f=>f.path===path.replace(/\.mp4$/,'.youtube.json')&&f.size<15000);
@@ -351,7 +354,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     setError('');
     setNotice('');
     try {
-      setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed.binding,release):await uploadVideo(channel, videoTitle, file,reviewed.binding));
+      setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed.binding,release,origin.current):await uploadVideo(channel, videoTitle, file,reviewed.binding));
       setPhase('idle');
     } catch (failure) {
       const code = codeOf(failure);

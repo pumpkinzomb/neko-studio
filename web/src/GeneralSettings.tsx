@@ -1,5 +1,6 @@
+import {StudioSelect} from './StudioSelect';
 import {useId} from 'react';
-import {ChevronDown, Moon, Sun, type LucideIcon} from 'lucide-react';
+import {Moon, Sun, type LucideIcon} from 'lucide-react';
 import {isLocale, LOCALE_NAMES, LOCALES} from './i18n';
 import {useI18n} from './LocaleContext';
 import type {Theme} from './theme';
@@ -27,12 +28,9 @@ export function GeneralSettings({theme, onTheme}: {theme: Theme; onTheme: (theme
       <div className="config-fields">
         <label htmlFor={languageId}>
           <span>{t('language.label')}</span>
-          <span className="settings-select">
-            <select id={languageId} value={locale} onChange={(event) => isLocale(event.target.value) && setLocale(event.target.value)}>
+          <StudioSelect id={languageId} value={locale} onChange={(event) => isLocale(event.target.value) && setLocale(event.target.value)}>
               {LOCALES.map((option) => <option key={option} value={option} lang={option}>{LOCALE_NAMES[option].name}</option>)}
-            </select>
-            <ChevronDown size={14} aria-hidden="true" />
-          </span>
+            </StudioSelect>
         </label>
         <fieldset className="settings-segmented">
           <legend>{t('theme.label')}</legend>

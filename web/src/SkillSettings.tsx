@@ -1,3 +1,4 @@
+import {StudioSelect} from './StudioSelect';
 import {ChevronDown} from 'lucide-react'
 import {useEffect,useState} from 'react'
 import './skillSettings.css'
@@ -17,10 +18,10 @@ export function SkillSettings({id,title,ko}:{id:string;title:string;ko:boolean})
   <summary><ChevronDown size={14} aria-hidden="true"/>{t('제작 스타일 및 스킬','Production style & skills')}</summary>
   {open&&<div className="config-section"><header>
     <p>{t('AI PD와 연결한 에이전트가 참고할 편집 기준이에요. 프로젝트 설정이 개인 설정보다 우선해요.','Tell AI PD and connected agents how to edit. Project settings take priority.')}</p>
-    </header><div className="skill-controls"><label>{t('적용 범위','Scope')}<span className="settings-select"><select aria-label={t('적용 범위','Scope')} value={scope} onChange={e=>{if(discard()){setDirty(false);setScope(e.target.value)}}}>
+    </header><div className="skill-controls"><label>{t('적용 범위','Scope')}<StudioSelect aria-label={t('적용 범위','Scope')} value={scope} onChange={e=>{if(discard()){setDirty(false);setScope(e.target.value)}}}>
       <option value="personal">{t('내 계정 전체','My account')}</option>
       {id&&<option value="project">{t('프로젝트 · ','Project · ')}{title}</option>}
-    </select><ChevronDown size={14}/></span></label>
+    </StudioSelect></label>
     <SkillEditor discard={discard} setDirty={setDirty} dirty={dirty} key={scope+':'+id} scope={scope} id={id} ko={ko}/>
   </div></div>}
  </details>
@@ -62,13 +63,13 @@ function SkillEditor({id,ko,scope,discard,dirty,setDirty}:{discard:()=>boolean;d
  }
  return <>
   <fieldset disabled={busy||!layer} onChange={e=>{if((e.target as HTMLElement).id!=='style-skill')setDirty(true)}}>
-   <label>{t('스킬','Skill')}<span className="settings-select"><select id="style-skill" aria-label={t('스킬','Skill')} value={skill?key:'new'} onChange={e=>discard()&&select(e.target.value==='new'?'custom-'+crypto.randomUUID():e.target.value)}>
+   <label>{t('스킬','Skill')}<StudioSelect id="style-skill" aria-label={t('스킬','Skill')} value={skill?key:'new'} onChange={e=>discard()&&select(e.target.value==='new'?'custom-'+crypto.randomUUID():e.target.value)}>
     {data?.skills.filter(s=>scope!=='project'||!s.id.startsWith('custom-')||layer?.rules[s.id]).map(s=><option key={s.id} value={s.id}>{s.enabled?'':'○ '}{ko||s.id.startsWith('custom-')?s.name:s.id==='dialogue'?'Dialogue & captions':s.id.replaceAll('_',' ')} · {s.role}</option>)}
     <option value="new">{t('＋ 새 스킬','+ New skill')}</option>
-   </select><ChevronDown size={14}/></span></label>
+   </StudioSelect></label>
    {custom&&<>
     <input aria-label={t('스킬 이름','Name')} placeholder={t('스킬 이름','Name')} maxLength={60} value={draft.name??''} onChange={e=>edit({...draft,name:e.target.value})}/>
-    <label>{t('역할','Role')}<span className="settings-select"><select aria-label={t('역할','Role')} value={draft.role} onChange={e=>edit({...draft,role:e.target.value})}>{['pd','editor','designer','writer','sound','art_director','researcher','director'].map(v=><option key={v}>{v}</option>)}</select><ChevronDown size={14}/></span></label>
+    <label>{t('역할','Role')}<StudioSelect aria-label={t('역할','Role')} value={draft.role} onChange={e=>edit({...draft,role:e.target.value})}>{['pd','editor','designer','writer','sound','art_director','researcher','director'].map(v=><option key={v}>{v}</option>)}</StudioSelect></label>
     <input aria-label={t('키워드','Keywords')} placeholder={t('호출 키워드 · 쉼표로 구분','Keywords, separated by commas')} maxLength={160} value={draft.triggers??''} onChange={e=>edit({...draft,triggers:e.target.value})}/>
    </>}
    {skill?.steps&&<details><summary><ChevronDown size={13}/>{t('기본 제작 기준','Base guidance')} · v{skill.version}</summary><p>{skill.steps}</p><p>{skill.check}</p></details>}

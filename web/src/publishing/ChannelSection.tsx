@@ -1,13 +1,31 @@
+import {useState} from 'react';
 import {useI18n} from '../LocaleContext';
+import {StudioSelect} from '../StudioSelect';
 import {PublishPanel} from './PublishPanel';
 
-/** Settings → Connected channels. App focuses this section by its id. */
-export function ChannelSection() {
+export function ChannelSection({projects,initial}:{projects:{id:string;title:string}[];initial:string}){
   const ko=useI18n().locale==='ko';
-  return <section id="studio-channels" tabIndex={-1} aria-labelledby="studio-channels-title" className="config-section channel-settings">
-    <header><h2 id="studio-channels-title">{ko?'채널 연결':'Connected channels'}</h2>
-      <p>{ko?'내 채널로 로그인해 영상을 올리고 실적을 확인하세요. 자동으로 게시되는 일은 없어요.':'Sign in to upload videos and check their stats. Nothing is ever posted automatically.'}</p>
-    </header>
-    <PublishPanel title="" settings/>
-  </section>;
+  const [upload,setUpload]=useState(false);
+  const [selected,select]=useState(initial);
+  const project=projects.find(p=>p.id===selected);
+  return <div className="social-view">
+    <div className="social-content">
+      <div className="social-tabs" role="group" aria-label={ko?'소셜 채널':'Social channels'}>
+        <button aria-pressed={!upload} onClick={()=>setUpload(false)}>{ko?'채널과 실적':'Channels & insights'}</button>
+        <button aria-pressed={upload} onClick={()=>setUpload(true)}>{ko?'프로젝트 업로드':'Upload a project'}</button>
+      </div>
+      {!upload?<section className="channel-settings">
+        <p>{ko?'채널을 연결하고 최근 영상의 실적을 확인하세요. 연결만으로 게시되지는 않아요.':'Connect a channel and review recent videos. Connecting never publishes anything.'}</p>
+        <PublishPanel title="" settings/>
+      </section>:<section>
+        <label className="social-project">{ko?'프로젝트':'Project'}
+          <StudioSelect value={project?.id??''} onChange={e=>select(e.target.value)}>
+            <option value="">{ko?'프로젝트 선택':'Choose a project'}</option>
+            {projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
+          </StudioSelect>
+        </label>
+        {project&&<PublishPanel key={project.id} projectId={project.id} title={project.title}/>}
+      </section>}
+    </div>
+  </div>
 }

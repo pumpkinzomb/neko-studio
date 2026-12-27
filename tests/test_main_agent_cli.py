@@ -21,7 +21,8 @@ class FakeSessionIndex:
             raise KeyError(session_id)
         self.activated = session_id
 
-    def create(self, project_name=""):
+    def create(self, project_name="", video_type=""):
+        self.video_type = video_type
         self.created += 1
         self.project_name = project_name
         self.activated = f"new-{self.created}"
@@ -167,11 +168,21 @@ class MainAgentCliTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(runtime.inputs, [])
 
 
+    async def test_new_session_requires_specific_type(self):
+        for value in ("", "  ", "미분류", "other"):
+            index = FakeSessionIndex()
+            code, _, stderr, _ = await self.run_cli(
+                ["--new-session", "--video-type", value, "--once", "hello"],
+                session_index=index, load_runtime_side_effect=AssertionError("runtime should not load"))
+            self.assertEqual(code, 2)
+            self.assertIn("--video-type", stderr)
+            self.assertEqual(index.created, 0)
+
     async def test_new_session_is_created_before_runtime_load(self):
         runtime = FakeRuntime()
         session_index = FakeSessionIndex()
         code, stdout, stderr, runtime = await self.run_cli(
-            ["--new-session", "--jsonl", "--once", "hello"],
+            ["--new-session", "--video-type", "film", "--jsonl", "--once", "hello"],
             runtime=runtime,
             session_index=session_index,
         )
@@ -185,13 +196,14 @@ class MainAgentCliTests(unittest.IsolatedAsyncioTestCase):
         runtime = FakeRuntime()
         session_index = FakeSessionIndex()
         code, stdout, stderr, runtime = await self.run_cli(
-            ["--new-session", "--new-session-name", "Ocean campaign", "--jsonl", "--once", "hello"],
+            ["--new-session", "--video-type", "공연 실황", "--new-session-name", "Ocean campaign", "--jsonl", "--once", "hello"],
             runtime=runtime,
             session_index=session_index,
         )
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertEqual(session_index.project_name, "Ocean campaign")
+        self.assertEqual(session_index.video_type, "공연 실황")
         self.assertEqual(runtime.inputs, ["hello"])
 
     async def test_new_session_and_session_are_mutually_exclusive(self):

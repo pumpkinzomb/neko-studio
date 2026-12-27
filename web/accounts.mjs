@@ -1,3 +1,4 @@
+import {cutReceipts} from './publishing/cut-receipt.mjs';
 import {readdirSync} from 'node:fs';
 import {createStudioMcp,accountPaths,isPublicMcpPath} from './studio-mcp.mjs';
 import {googleEntry,DEV_ACCOUNT} from './google-entry.mjs';
@@ -90,13 +91,16 @@ const legacyHost=/^[a-z][a-z0-9-]{2,29}\./;
 const underLegacy=host=>legacyDomains.some(d=>host===d||host.endsWith('.'+d));
 const social=domain&&!google?socialLogin(domain,loginSettings):null;
 const channelSettings={...channelEnv,...process.env,NEKO_ACCOUNT_HOME:process.cwd()};
-const publishingGateway=channelGateway({env:channelSettings,quota:persistentQuota(channelSettings)});
+const publishingGateway=channelGateway({receiptsFor:(name,home)=>cutReceipts(home,()=>stores.forAccount(name).edits('timeline')),env:channelSettings,quota:persistentQuota(channelSettings)});
 await directory('.vimax');await directory(base);
 // Accounts, edit history, conversations, usage and MCP grants live in PostgreSQL.
 // Only this process holds the credentials; workers use worker-stores.mjs over IPC.
 const db=openDatabase(databaseConfig());
 await migrate(db);
-const stores=createPgStores(db,{onSources(account,sessionId){
+const stores=createPgStores(db,{onHistory(account){
+  const child=workers.get(account)?.child;
+  if(child?.connected)child.send({type:'history_changed'},()=>{});
+},onSources(account,sessionId){
   const child=workers.get(account)?.child;
   if(child?.connected)child.send({type:'sources_changed',sessionId},()=>{});
 },onTimeline(account,sessionId,revision){

@@ -378,6 +378,7 @@ function sanitizeSession(record) {
   return {
     sessionId: String(record.session_id ?? ''),
     projectName: String(record.project_name ?? ''),
+    ...(record.video_type ? {videoType:String(record.video_type)} : {}),
     aspectRatio: String(record.aspect_ratio ?? '16:9'),
     workingDir: String(record.working_dir ?? ''),
     stage: String(record.stage ?? 'created'),

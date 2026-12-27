@@ -50,7 +50,7 @@ afterAll(async () => {
 it('keeps a live turn across reconnect, project inspection and interrupted media requests', async () => {
   const a = {sessionId: 'alpha'};
   expect((await post('/api/agent/start', a)).status).toBe(200);
-  expect((await post('/api/messages', {...a, text: 'plan a film'})).status).toBe(202);
+  expect((await post('/api/messages', {...a, text: 'plan a film offline'})).status).toBe(202);
   await expect.poll(async () => (await snapshot('alpha')).live?.events.at(-1)?.type).toBe('tool_progress');
   expect(await readFile(path.join(root,'.working_dir/alpha/skills-flag'),'utf8')).toBe('false');
   const other = await snapshot('beta');
@@ -77,7 +77,7 @@ it('keeps a live turn across reconnect, project inspection and interrupted media
   expect((await fetch(url.replace('clip.mp4', 'missing.mp4'))).status).toBe(404);
 
   const live = (await snapshot('alpha')).live;
-  expect(live.text).toBe('plan a film');
+  expect(live.text).toBe('plan a film offline');
   expect(live.events.at(-1).progress.stage).toBe('storyboard');
   const guidance = {...a, steerTurnId: live.turnId, text: 'Use a wide shot'};
   expect((await post('/api/messages', {...guidance, sessionId: 'beta'})).status).toBe(409);
@@ -87,7 +87,7 @@ it('keeps a live turn across reconnect, project inspection and interrupted media
   expect((await (await fetch(base + '/api/artifacts?session=alpha')).json()).artifacts.map(x => x.name)).toContain('storyboard.json');
   await writeFile(path.join(root, 'finish-turn'), 'ok');
   await expect.poll(async () => (await snapshot('alpha')).live).toBeNull();
-  expect((await snapshot('alpha')).messages.map(m => m.text)).toEqual(['plan a film', guidance.text, 'planned']);
+  expect((await snapshot('alpha')).messages.map(m => m.text)).toEqual(['plan a film offline', guidance.text, 'planned']);
   expect((await post('/api/messages', guidance)).status).toBe(409);
   expect((await post('/api/agent/start', {sessionId: 'beta'})).status).toBe(200);
 });
@@ -119,3 +119,22 @@ it('applies the shared skills preference to the next prompt, not to the precedin
   expect(await readFile(path.join(root,'.working_dir/alpha/skills-flag'),'utf8')).toBe('false');
   expect((await set(false)).status).toBe(200);
 });
+
+it('streams external saves to history without sending chat content; reconnect reads the current state',async()=>{
+  const {createLocalStores}=await import('./local-stores.mjs');
+  const stores=createLocalStores(root);
+  const feed=await fetch(base+'/api/work-history/events',{signal:AbortSignal.timeout(8000)});
+  const reader=feed.body.getReader(),decoder=new TextDecoder();
+  try{
+    expect(decoder.decode((await reader.read()).value)).toContain('data: ready');
+    const db=stores.conversations();
+    db.append('beta',{role:'user',author:'Creator',text:'Private conversation'});
+    const m=db.append('beta',{role:'note',author:'Editor',text:'Revised plan',meta:{kind:'proposal'}});
+    const event=decoder.decode((await reader.read()).value);
+    expect(event).toContain('data: changed');
+    expect(event).not.toContain('Private');
+    const data=await (await fetch(base+'/api/work-history?project=beta')).json();
+    expect(data.events.filter(e=>e.id==='msg-'+m.id)).toHaveLength(1);
+    expect(JSON.stringify(data.events)).not.toContain('Private conversation');
+  }finally{await reader.cancel();stores.close()}
+},12000);

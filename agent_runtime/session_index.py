@@ -117,9 +117,11 @@ class SessionIndex:
         style: str = "",
         session_id: str | None = None,
         project_name: str = "",
+        video_type: str = "",
     ) -> dict[str, Any]:
         data = self.load()
         sessions = data.setdefault("sessions", {})
+        video_type = video_type or os.environ.get("NEKO_VIDEO_TYPE", "")
         clean_project_name = str(project_name or "").strip()[:64]
         final_id = self._normalize_session_id(session_id) if session_id else self._new_session_id(clean_project_name or idea or user_requirement or "vimax", sessions)
         if final_id in sessions:
@@ -131,6 +133,7 @@ class SessionIndex:
         record = {
             "session_id": final_id,
             "project_name": clean_project_name,
+            **({"video_type": video_type} if video_type else {}),
             "working_dir": str(working_dir.relative_to(self.workspace_root)),
             "idea": idea,
             "user_requirement": user_requirement,

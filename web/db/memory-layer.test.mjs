@@ -483,7 +483,7 @@ it.skipIf(!testDatabaseUrl)('carries approved lessons over with their text, and 
   await add('늦은 컷 → 맞는 컷','candidate','project',{...e,scene:'s2',proof:'render_check'});
   await pg.db.query("INSERT INTO pd_vectors VALUES('alice','p1',$1,'m','[1,0,0,0,0,0,0,0]')",[kept]);
   await pg.db.query("INSERT INTO pd_skill_sets(account_id,project_id,revision,rules) VALUES('alice','',1,$1)",[{cuts:{guidance:'내가 쓴 지침'}}]);
-  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql','013_alternative_cuts.sql','014_reactions.sql','015_engine_records.sql','016_edit_log.sql','017_experiences.sql','018_memories.sql','019_memory_lead.sql']);
+  expect(await migrate(pg.db)).toEqual(['012_memory_layer.sql','013_alternative_cuts.sql','014_reactions.sql','015_engine_records.sql','016_edit_log.sql','017_experiences.sql','018_memories.sql','019_memory_lead.sql','020_workflow.sql']);
   const stores=pg.stores.forAccount('alice'),m=stores.pdMemory();
   const check=async()=>{
    expect(await m.recall('p9','리액션 컷',null,null,{genres:['streamer']})).toMatchObject([{id:kept,seen:{for:1,against:0},from:expect.arrayContaining(['taught'])}]);

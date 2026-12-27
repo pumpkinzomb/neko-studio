@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import unicodedata
 import sys
 from typing import Any, Iterable
 from uuid import uuid4
@@ -20,6 +22,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the ViMax agent loop.")
     parser.add_argument("--session", default="", help="Existing session id to activate before the run starts.")
     parser.add_argument("--new-session", action="store_true", help="Create and activate a new empty session before the run starts.")
+    parser.add_argument("--video-type", default="", help="Required for new projects. Use an existing format or a specific new name.")
     parser.add_argument("--new-session-name", default="", help="Display name for a newly created session.")
     parser.add_argument("--jsonl", action="store_true", help="Print one JSON event per line.")
     parser.add_argument("--skills", action="store_true", help="Discover optional workspace prompt skills for this run.")
@@ -32,6 +35,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def load_runtime():
     from agent_runtime import build_runtime
 
+    if not load_session_index().active():
+        raise ValueError("Create a project first with --new-session --video-type FORMAT")
     return build_runtime(".")
 
 
@@ -101,7 +106,7 @@ def prompt_inputs(args: argparse.Namespace) -> Iterable[str]:
             yield user_input.strip()
 
 
-async def run_prompt(runtime, text, emit, *, steering=None, skills=False):
+async def run_prompt(runtime, text, emit, *, steering=None, skills=False, planning_context=None):
     turn_id = f"turn-{uuid4().hex[:12]}"
     try:
         if text == "/compact":
@@ -115,6 +120,8 @@ async def run_prompt(runtime, text, emit, *, steering=None, skills=False):
         options = {} if steering is None else {"steering": steering}
         if skills:
             options["skills"] = True
+        if planning_context:
+            options["planning_context"] = planning_context
         async for event in runtime.stream_events(text, **options):
             turn_id = event.get("turn_id", turn_id)
             emit(event)
@@ -173,7 +180,7 @@ async def web_repl(runtime, readline, emit):
                     continue
             steerable = frame["text"] != "/compact"
             steering = []
-            active = asyncio.create_task(run_prompt(runtime, frame["text"], publish, steering=steering, skills=frame.get("skills") is True))
+            active = asyncio.create_task(run_prompt(runtime, frame["text"], publish, steering=steering, skills=frame.get("skills") is True, planning_context=frame.get("planningContext")))
     if active is not None:
         await active
 
@@ -186,14 +193,22 @@ async def amain(argv: list[str] | None = None) -> int:
     if args.new_session_name and not args.new_session:
         print("error: --new-session-name requires --new-session", file=sys.stderr)
         return 2
+    if args.video_type and not args.new_session:
+        print("error: --video-type requires --new-session", file=sys.stderr)
+        return 2
+    if args.new_session:
+        raw = args.video_type or (os.environ.get("NEKO_VIDEO_TYPE", "") if args.web_bridge else "")
+        video_type = " ".join(unicodedata.normalize("NFKC", raw).split())
+        if (not any(c.isalnum() for c in video_type) or len(video_type) > 40
+                or any(ord(c) < 32 or ord(c) == 127 for c in raw)
+                or video_type.casefold() in {"기타", "미분류", "없음", "other", "unknown", "unclassified", "none", "null", "undefined", "n/a", "constructor", "prototype", "__proto__"}):
+            print("error: --new-session requires a specific --video-type", file=sys.stderr)
+            return 2
     if args.session or args.new_session:
         try:
             session_index = load_session_index()
             if args.new_session:
-                if args.new_session_name:
-                    session_index.create(project_name=args.new_session_name)
-                else:
-                    session_index.create()
+                session_index.create(project_name=args.new_session_name, video_type=video_type)
             else:
                 session_index.set_active(args.session)
         except KeyError:
@@ -204,7 +219,11 @@ async def amain(argv: list[str] | None = None) -> int:
             return 2
     if args.web_bridge and (args.session or args.new_session):
         print_event({"type": "workspace_opened", "sessionId": session_index.active()["session_id"]}, jsonl=True)
-    runtime = load_runtime()
+    try:
+        runtime = load_runtime()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     interactive = sys.stdin.isatty() and not args.once
     if interactive and not args.jsonl:
         print("ViMax agent ready. Ctrl+C to exit.")

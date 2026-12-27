@@ -1,3 +1,7 @@
+import {cutReceipts} from './publishing/cut-receipt.mjs';
+import {createPlanningSearch,gatherPlanning,planningIntent,planningGuidance} from './planning-research.mjs';
+import {historyStream} from './history-stream.mjs';
+import {catalog as workflowCatalog,history,profile,classify,prepare,initialize} from './work-history.mjs';
 import {createReadStream, existsSync} from 'node:fs';
 import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
@@ -60,6 +64,7 @@ const uploadMaxBytes = Number.isFinite(configuredUploadLimit) && configuredUploa
   ? configuredUploadLimit
   : 100 * 1024 * 1024;
 const subscribers = new Set();
+const historyFeed=historyStream(process.env.NEKO_SOCKET?null:repoRoot);
 const renderStages=new Map();
 let agentProcess = null;
 let activeSessionId = '';
@@ -74,7 +79,7 @@ let shotWorker = null;
 const steerReplies = new Map();
 
 let vite = null;
-const publishing = createPublishingRoute({quota:persistentQuota()});
+const publishing = createPublishingRoute({receipts:cutReceipts(repoRoot,()=>stores.edits('timeline')),quota:persistentQuota()});
 const searchTrends = createTrendSearch();
 const searchReleases = createReleaseSearch();
 // Account workers have no database access of their own: stores go over IPC to
@@ -96,7 +101,14 @@ if(stores.pdMemory){
 const knowledge = stores.knowledge ? createKnowledge({store: stores.knowledge(),
   embedder: async () => createEmbedder((await readKnowledgeEndpoints(repoRoot)).embedding),
   reranker: async () => createReranker((await readKnowledgeEndpoints(repoRoot)).reranker)}) : null;
-const director = createDirectorRoute({usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
+const planningSearch=createPlanningSearch();
+async function studioPlan(id,intent,preset){
+  const {sessions}=await readSessionState(repoRoot);
+  const found=sessions.find(s=>s.sessionId===id);
+  const workflow=found?await profile(stores,id,found.videoType||preset):{type:preset||''};
+  return gatherPlanning(stores,sessions,found?.sessionId,workflow,intent,planningSearch,repoRoot);
+}
+const director = createDirectorRoute({planning:studioPlan,usageStore:pdUsage,loadEndpoint: () => readLlmEndpoint(repoRoot)});
 // Same payer rule as /api/director: account workers need an explicit BYOK opt-in per request.
 // The chat reads model settings (redacted in project-tools.mjs) and the storyboard state in this process.
 // One scan at a time for this process, shared by the workflow view and the AI PD.
@@ -120,7 +132,7 @@ const compareReference=async(...args)=>{
 };
 const pdChat = createPdChat({home:repoRoot,stores,knowledge,usageStore:pdUsage,
   onReview:(id,roles)=>broadcast({type:"pd_review",roles},id),loadEndpoint:selection=>readLlmEndpoint(repoRoot,process.env,selection),
-  services:{compareExport,inspectMedia,compareReference,readSettings:()=>readAgentConfig(repoRoot),
+  services:{planningSearch,compareExport,inspectMedia,compareReference,readSettings:()=>readAgentConfig(repoRoot),
     storyboardStatus:(id)=>productions.serialize(()=>runStoryboard({repoRoot,pythonCommand,env:storyboardEnv(process.env,pythonPath),sessionId:id,operation:'status'}))},
   checkFunding:req=>fundingPlan('llm',req.headers['x-neko-billing'] ?? (process.env.NEKO_SOCKET ? undefined : 'byok'))});
 const productions = createProductionProjectsRoute({
@@ -205,6 +217,20 @@ const server = createServer(async (request, response) => {
     }
     if(url.pathname==='/api/pd-skills')return await handlePdSkills(request,response,url);
     if(url.pathname==='/api/edit-review')return await handleEditReview(request,response,url);
+    if(url.pathname==='/api/work-history/events'&&request.method==='GET')return historyFeed.open(response);
+    if(url.pathname==='/api/work-history'){
+      const {sessions}=await readSessionState(repoRoot);
+      const id=url.searchParams.get('project');
+      if(request.method==='GET'&&!id)return sendJson(response,200,await workflowCatalog(stores,sessions));
+      if(!sessions.some(s=>s.sessionId===id))return sendJson(response,404,{error:'Unknown project'});
+      if(request.method==='GET'){
+        return sendJson(response,200,{...await profile(stores,id,sessions.find(s=>s.sessionId===id)?.videoType),events:await history(stores,id)});
+      }
+      const {sameOriginJson}=await import('./director.mjs');
+      if(request.method!=='POST'||!sameOriginJson(request.headers,url.origin))return sendJson(response,403,{error:'Expected same-origin JSON'});
+      const {type,revision}=await readJsonBody(request);
+      return sendJson(response,200,await classify(stores,id,type,revision));
+    }
     if(url.pathname==='/api/pd-memory')return await handlePdMemory(request,response,url);
     if(url.pathname==='/api/knowledge')return await handleKnowledge(request,response,url);
     if(url.pathname==='/api/director/usage' && request.method==='GET'){
@@ -222,6 +248,15 @@ const server = createServer(async (request, response) => {
       studioTools??=createStudioTools({root:repoRoot,appRoot,stores,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),
         readBody:readBinaryBody,send:sendJson,exists:async id=>(await readSessionState(repoRoot)).sessions.some(s=>s.sessionId===id)});
       return await studioTools(request,response,url);
+    }
+    if(url.pathname==='/api/planning-research'&&request.method==='POST'){
+      if(request.headers.origin!==url.origin||request.headers['content-type']?.split(';')[0]!=='application/json')
+        return sendJson(response,403,{error:'origin'});
+      const body=await readJsonBody(request);
+      if(typeof body.idea!=='string'||body.idea.length>1000||!body.idea.trim()||!['film','ad','anime'].includes(body.preset))
+        return sendJson(response,400,{error:'Invalid planning request'});
+      const packet=await studioPlan(body.projectId,body.idea,body.preset);
+      return sendJson(response,200,{packet,guidance:planningGuidance});
     }
     if (['/api/trends','/api/release-research'].includes(url.pathname) && request.method === 'POST') {
       if (request.headers.origin !== url.origin || request.headers['content-type']?.split(';')[0] !== 'application/json')
@@ -383,15 +418,17 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/agent/start' && request.method === 'POST') {
       const body = await readJsonBody(request);
+      const draft=async()=>prepare(stores,(await readSessionState(repoRoot)).sessions,body.videoType,body.workflowFrom);
       if (process.env.NEKO_SOCKET) {
         const label = typeof body.projectName==='string' ? body.projectName.trim() : '';
         if(body.newSession!==true || !label || label.length>64 || body.sessionId || body.mode==='experimental')
           return sendJson(response,403,{error:'Account mode: use the production planner, not the local shell agent.'});
+        const workflow=await draft();
         return await productions.serialize(async()=>{
-          const sessionId=await createEmptyProject({root:repoRoot,python:pythonCommand,env:storyboardEnv(process.env,pythonPath),name:label});
+          const sessionId=await createEmptyProject({root:repoRoot,python:pythonCommand,env:{...storyboardEnv(process.env,pythonPath),NEKO_VIDEO_TYPE:workflow.type},name:label});
           const state=await readSessionState(repoRoot);
           broadcast({type:'sessions_changed',...state});
-          return sendJson(response,200,{ok:true,sessionId});
+          return sendJson(response,200,{ok:true,sessionId,...await initialize(stores,sessionId,workflow)});
         });
       }
       const mode = body.mode ?? 'chat';
@@ -410,8 +447,9 @@ const server = createServer(async (request, response) => {
       if (projectName.length > 64) {
         return sendJson(response, 400, {error: 'Project name must be 64 characters or fewer'});
       }
-      const id = await startAgent({newSession: body.newSession === true, sessionId, projectName, mode});
-      return sendJson(response, 200, {ok: true, sessionId: id});
+      const workflow=body.newSession===true?await draft():null;
+      const id = await startAgent({newSession: body.newSession === true, sessionId, projectName, mode,videoType:workflow?.type});
+      return sendJson(response, 200, {ok: true, sessionId: id,...await initialize(stores,id,workflow)});
     }
     if (url.pathname === '/api/messages' && request.method === 'POST') {
       const body = await readJsonBody(request);
@@ -442,10 +480,19 @@ const server = createServer(async (request, response) => {
       if (!body.sessionId || body.sessionId !== activeSessionId || savingConfig || opening || shotAction || productions.busy() || !agentProcess?.stdin.writable || pending) {
         return sendJson(response, 409, {error: 'The project is busy or not connected'});
       }
+      let planningContext;
+      const creatorText=String(body.displayText||text);
+      if(planningIntent(creatorText)&&activeMode==='chat'){
+        const source=agentProcess;
+        const evidence=await studioPlan(body.sessionId,creatorText);
+        if(source!==agentProcess||body.sessionId!==activeSessionId||pending||!agentProcess?.stdin.writable||versionBeforeSelection!==configVersion)
+          return sendJson(response,409,{error:'The project changed during research.'});
+        if(evidence.status!=='blind')planningContext={guidance:planningGuidance,evidence};
+      }
       pending = {sessionId: activeSessionId, mode: activeMode, text: String(body.displayText || text), events: []};
       turnVersion++;
       broadcast({type: 'user_message', message: pending.text});
-      agentProcess.stdin.write(JSON.stringify({kind: 'prompt', text, configVersion, turnModelChoices, sessionId: activeSessionId, aspectRatio: body.aspectRatio, skills}) + '\n');
+      agentProcess.stdin.write(JSON.stringify({kind: 'prompt', text, planningContext, configVersion, turnModelChoices, sessionId: activeSessionId, aspectRatio: body.aspectRatio, skills}) + '\n');
       return sendJson(response, 202, {ok: true});
     }
     if (url.pathname === '/api/agent/stop' && request.method === 'POST') {
@@ -495,6 +542,7 @@ if (process.env.NEKO_SOCKET && process.send) {
   };
   process.on('message',unlock);
   process.on('message',msg=>{
+    if(msg?.type==='history_changed')historyFeed.changed();
     if(msg?.type==='projects_changed')void readSessionState(repoRoot).then(state=>broadcast({type:'sessions_changed',...state}));
     if(msg?.type==='sources_changed'&&typeof msg.sessionId==='string')broadcast({type:'sources_changed'},msg.sessionId);
     if(msg?.type==='sheet_changed'&&typeof msg.sessionId==='string')notifySheet(msg.sessionId);
@@ -508,7 +556,7 @@ if (process.env.NEKO_SOCKET && process.send) {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-async function startAgent({newSession, sessionId, projectName = '', mode}) {
+async function startAgent({newSession, sessionId, projectName = '', mode,videoType}) {
   if (shotAction) throw Object.assign(new Error('Wait for the shot action to finish.'), {statusCode: 409});
   if (savingConfig) throw Object.assign(new Error('Settings are being saved'), {statusCode: 409});
   if (productions.busy()) throw Object.assign(new Error('Wait for the project to finish saving.'), {statusCode: 409});
@@ -535,7 +583,7 @@ async function startAgent({newSession, sessionId, projectName = '', mode}) {
     : [...args, agentEntry, '--jsonl', '--stdin-repl', '--web-bridge', ...sessionArgs];
   const child = spawn(experiment ? process.execPath : command, workerArgs, {
     cwd: repoRoot,
-    env: experiment ? {...process.env, PYTHONPATH: pythonPath} : process.env,
+    env: {...process.env,...(experiment?{PYTHONPATH:pythonPath}:{}),NEKO_VIDEO_TYPE:videoType},
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   agentProcess = child;
@@ -684,6 +732,7 @@ async function openEventStream(request, response, sessionId) {
 }
 
 function broadcast(event, targetSession = activeSessionId) {
+  if(['sessions_changed','timeline_changed','sheet_changed','done'].includes(event.type))historyFeed.changed();
   const payload = `data: ${JSON.stringify(event)}\n\n`;
   for (const {sessionId, response} of subscribers) {
     if (event.type === 'sessions_changed' || sessionId === targetSession) response.write(payload);

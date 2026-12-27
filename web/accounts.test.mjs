@@ -155,7 +155,7 @@ it('separates accounts, provider settings, media, edits and project access via H
     await new Promise(r=>setTimeout(r,300));
     expect((await A('/api/director')).status).toBe(200);
     expect((await sockets()).length).toBe(1);
-    const created=await A('/api/agent/start','POST',{projectName:'Test film',newSession:true});
+    const created=await A('/api/agent/start','POST',{projectName:'Test film',videoType:'film',newSession:true});
     expect(created.status,created.text).toBe(200);
     const id=created.json().sessionId;
     expect((await A('/api/sessions')).text).toContain(id);
@@ -511,7 +511,7 @@ it('official public mode: new accounts reach no other account, host key, shared 
     return (route,options)=>call(route,{cookie:'__Host-neko_session='+token,...options});
   };
   const A=await enter('id-'+'a'.repeat(26)),B=await enter('id-'+'b'.repeat(26));
-  const made=await A('/api/agent/start',{method:'POST',body:{projectName:'Mine',newSession:true}});
+  const made=await A('/api/agent/start',{method:'POST',body:{projectName:'Mine',videoType:'film',newSession:true}});
   expect(made.status,made.text).toBe(200);
   const id=JSON.parse(made.text).sessionId;
   expect((await A('/api/uploads?session='+id+'&name=a.txt',{method:'POST',body:'only A'})).status).toBe(201);

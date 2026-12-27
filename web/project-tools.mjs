@@ -1,3 +1,6 @@
+import {planningIntent,privatePlan,planningGuidance,previousWork,gatherPlanning,researchRecord} from './planning-research.mjs';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {profile,prepare,initialize,videoType,history as workHistory,decisionBrief,sequence} from './work-history.mjs';
 import {compareHistory} from './project-history.mjs';
 import {libraryBrief,libraryPage} from './video-library.mjs';
 import {specialists,specialistBrief} from './pd-specialists.mjs';
@@ -217,7 +220,7 @@ const DEFINITIONS = [
     inputSchema: schema({candidate:{...schema({title:{type:'string',minLength:1,maxLength:160},contentId:SOURCE.contentId}),minProperties:1}})},
   {name: 'project_create', title: 'Create project', hints: WRITE, needs: 'createProject',
     description: 'Create a new empty project, like New project in Studio. Returns its id for the other tools and, when there are earlier videos, a short experience: what happened on earlier videos like it and what the last job left open. Every call makes another project, so check projects_list before repeating one. Needs a connection to all projects.',
-    inputSchema: schema({name: {type: 'string', minLength: 1, maxLength: 64, description: 'Project name shown in Studio.'}}, ['name'])},
+    inputSchema: schema({video_type:{type:'string',minLength:1,maxLength:40,description:'Required. Reuse the creator’s own video_type from projects_list when it fits. Otherwise name a new specific format in their language. No catch-all.'},workflow_from:{type:'string',pattern:PROJECT_ID.source,description:'Copy only recorded stage order from a visible project of this video_type.'},name: {type: 'string', minLength: 1, maxLength: 64, description: 'Project name shown in Studio.'}}, ['name','video_type'])},
   {name: 'project_read', title: 'Read project', hints: READ,
     description: 'Read one project: name, stage, aspect ratio and saved timeline revision. Revision 0 means no timeline was saved to the server yet. experience follows work_state: what happened before on this creator\'s videos and how the last job ended. A record, not a rule. Pass intent to pick up where any earlier agent left off: continuity (agreed idea, decisions with reasons, open notes, next step; role narrows it), selected skills and what Studio learned from this creator\'s past work. Set include_progress for independent project evidence, never prerequisites.',
     inputSchema: schema({...projectArg,intent:skillIntent,role:skillRole,production_modes:productionModes,starting_point:startingPoint,include_progress:{type:'boolean'},
@@ -374,7 +377,7 @@ const DEFINITIONS = [
       patch:schema({enabled:{type:'boolean'},guidance:{type:'string',maxLength:800},name:{type:'string',maxLength:60},role:skillRole,triggers:{type:'string',maxLength:160}})},['project_id','scope','key','revision','action'])},
   {name: 'conversation_append', title: 'Add conversation note', hints: WRITE,
     description: 'Leave a note, decision or proposed concept and scene structure in chat. For proposal supply the current revision. Does not approve or edit the timeline.',
-    inputSchema: schema({...projectArg, text: {type: 'string', minLength: 1, maxLength: 2000}, revision:{type:'integer',minimum:0}, kind: {type: 'string', enum: ['note', 'decision','proposal']}},
+    inputSchema: schema({...projectArg, text: {type: 'string', minLength: 1, maxLength: 2000}, revision:{type:'integer',minimum:0}, kind: {type: 'string', enum: ['note', 'decision','proposal','withdrawn','rejected']}},
       ['project_id', 'text'])},
 ];
 
@@ -402,7 +405,12 @@ const looks=new Map();
 /** Which answers a connection has been told, so that each is said once. Forgotten with the process: said twice does no harm. */
 const told=new Map();
 const RECORDED=new Set(['timeline_edit','timeline_import','timeline_restore','edit_review','screening_record','conversation_append','design_save','source_record','production_save']);
-for(const tool of DEFINITIONS)if(['timeline_edit','timeline_import','edit_review','screening_record','conversation_append','design_save'].includes(tool.name))tool.inputSchema={...tool.inputSchema,properties:{...tool.inputSchema.properties,work:workNotes}};
+for(const tool of DEFINITIONS)if(['timeline_edit','timeline_import','timeline_restore','edit_review','screening_record','conversation_append','design_save'].includes(tool.name)){
+  const work={...workNotes,properties:{...workNotes.properties,
+    request:{type:'string',maxLength:500,description:'Specific creator feedback that led to this choice, reported by the agent. Do not invent a request.'},
+    proposal_id:{type:'integer',minimum:1,description:'Existing proposal message id being revised, decided on, applied or rolled back in this project.'}}};
+  tool.inputSchema={...tool.inputSchema,properties:{...tool.inputSchema.properties,work}};
+}
 
 export const TOOL_DEFINITIONS = DEFINITIONS.map(({hints, title, ...tool}) => ({...tool, title, annotations: {title, ...hints}}));
 
@@ -548,7 +556,15 @@ export const reviewBrief=specialistBrief;
 
 export function createProjectTools({home, stores = createLocalStores(home), readProjects = () => readSessionState(home),
   knowledge = stores.knowledge ? createKeywordKnowledge(stores.knowledge()) : null, services = {}}) {
-  const timeline = async (work) => work(stores.edits('timeline'));
+  // Concurrent tool calls must never attribute one creator's request to another save.
+  const contextOf=new AsyncLocalStorage();
+  const timeline = async work=>{
+    const db=stores.edits('timeline'),decision=contextOf.getStore();
+    if(!decision)return work(db);
+    return work({...db,
+      save:(id,revision,data,by)=>db.save(id,revision,data,{...by,decision}),
+      saveWith:(id,revision,data,also)=>db.saveWith(id,revision,data,also,{decision})});
+  };
   const conversation = async (work) => work(stores.conversations());
   async function project(id) {
     if (typeof id !== 'string' || !PROJECT_ID.test(id)) return null;
@@ -637,7 +653,22 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const brief=continuityBrief({cut,ledger:ledger??[],messages:messages??recent??[],summary:summary?.text,doc:review?.doc,book,design:design?.data?.design??design?.data,production:saved?.production,role,budget,
       media:mediaOf(id)});
     const planning=planningBrief(design?.data,cut,mediaOf(id));
-    return {...brief,...(planning?{planning}:{}),...(work_state?{work_state}:{})};
+    const workflow=await quiet(async()=>{
+      const saved=await profile(stores,id);
+      if(!saved.type)saved.type=(await project(id))?.videoType;
+      return saved;
+    });
+    const prior=workflow?.from&&role!=='viewer'&&await quiet(async()=>
+      (await previousWork(stores,(await readProjects()).sessions,id,workflow)).find(x=>x.selected));
+    return {...brief,...(workflow?.type?{workflow:{type:workflow.type,suggested_order:workflow.steps,...(prior?{prior}:{} )}}:{}),...(planning?{planning}:{}),...(work_state?{work_state}:{})};
+  }
+  async function planning(id,intent){
+    if(privatePlan(intent))return {status:'blind'};
+    const {sessions}=await readProjects();
+    const current=sessions.find(s=>s.sessionId===id);
+    if(!current)return {status:'unavailable'};
+    const format=await profile(stores,id,current.videoType);
+    return gatherPlanning(stores,sessions,id,format,intent,services.planningSearch,home);
   }
   /** The reply already says where the work stands; once is enough. */
   const onlyRecord=async brief=>{const {work_state,...rest}=await brief;return rest};
@@ -925,6 +956,10 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         const clues=sourceClues(found.challenge,notes?.data?.items);
         if(clues.length)found.challenge.source_notes=clues;
       }
+      if(args.draft&&found.challenge){
+        const evidence=ctx?.planning??await planning(id,args.draft.promise??args.draft.purpose??'');
+        if(evidence?.public_research)found.challenge.comparison={...evidence,guidance:planningGuidance};
+      }
       if(!found.design||args.draft)return {note:DATA_NOTE,...found};
       const cut=await timeline(db=>db.read(id)),facts=sheetFacts(found.design,cut,mediaOf(id));
       const result=found.decision&&checkResult(found.design,found.decision,cut,mediaOf(id));
@@ -942,7 +977,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     },
     async design_save(args,ctx,{sessionId:id}){
       const {design}=DEFINITIONS.find(t=>t.name==='design_save').inputSchema.properties;
-      const saved=await saveDesign(stores.edits('design'),id,args,{known:x=>designMedia(id,x),issue:x=>checkValue(design,x,'design'),by:ctx.source==='studio'?'creator':'told',actor:ctx.source==='pd'?'pd':'agent',timelineRevision:()=>timeline(db=>db.version(id))});
+      const dossier=ctx?.planning??(args.design&&services.planningSearch?await planning(id,args.design.promise??args.design.purpose??''):null);
+      const store=stores.edits('design');
+      const annotated={...store,save:(key,revision,data)=>store.save(key,revision,data,{decision:{
+        requestId:ctx.requestId,proposalId:ctx.proposalId,
+        planning:researchRecord(dossier),review:data._trial?.design_revision===revision+1?{
+          choice:data._trial.choice,counter:data._trial.counter,alternative:data._trial.alternative,reason:data._trial.reason,test:data._trial.test}:undefined}})};
+      const saved=await saveDesign(annotated,id,args,{known:x=>designMedia(id,x),issue:x=>checkValue(design,x,'design'),by:ctx.source==='studio'?'creator':'told',actor:ctx.source==='pd'?'pd':'agent',timelineRevision:()=>timeline(db=>db.version(id))});
       if(saved.status!=='saved'||!args.say)return saved;
       // The sheet is saved by now, so words that could not be posted are said and not raised.
       try{
@@ -1010,6 +1051,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       });
     },
     async work_trace(args,ctx,{sessionId:id}){
+      if(args.decisions){
+        const all=await workHistory(stores,id);
+        const end=args.before_event?all.findIndex(e=>e.id===args.before_event):all.length;
+        if(end<0)return {status:'not_found'};
+        const events=all.slice(Math.max(0,end-20),end);
+        return {status:'ok',note:DATA_NOTE,events,...(end>20?{before_event:events[0].id}:{})};
+      }
       if(args.role||args.trace_ids){
         const cut=await timeline(db=>db.read(id)),ledger=stores.pdMemory?.().ledger;
         const all=ledger?await ledger(id,{limit:120}):[],want=args.trace_ids&&new Set(args.trace_ids);
@@ -1167,6 +1215,7 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       // The chat already holds the screening, timeline and collaboration state of this turn.
       if(ctx.source==='pd')return {status:'ok',note:DATA_NOTE,...await brief({...args,revision,context:''},ctx,id,data?.clips)};
       const context={screening:await screeningView(stores.pdMemory?.(),id,data,revision)};
+      if(args.role!=='viewer'&&planningIntent(args.intent)&&!privatePlan(args.intent))context.planning_research=await planning(id,args.intent);
       if(args.clip_ids){
         if(!revision)return {status:'not_shared',revision};
         const want=new Set(args.clip_ids),{starts}=arrangeTimeline(data.clips);
@@ -1205,15 +1254,20 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const {sessions} = await readProjects();
       return timeline(async db => {
         const projects = await Promise.all(sessions.map(async s => ({id:s.sessionId, name:s.projectName,
-          updatedAt:s.updatedAt, revision:await db.version(s.sessionId)})));
+          updatedAt:s.updatedAt, revision:await db.version(s.sessionId),
+          ...(!args.blind_source?await profile(stores,s.sessionId,s.videoType).then(p=>p.type?{video_type:p.type}:{}):{})})));
         return {status:'ok', note:DATA_NOTE, projects,
           ...(args.candidate ? {history:await compareHistory(projects,db,args.candidate)} : {})};
       });
     },
-    async project_create({name}) {
+    async project_create({name,video_type,workflow_from}) {
+      if(!videoType(video_type)||!name.trim())return {status:'invalid',reason:'A name and specific video_type are required'};
+      let draft;
+      try{draft=await prepare(stores,(await readProjects()).sessions,video_type,workflow_from)}
+      catch(e){if(e.statusCode)return {status:'invalid',reason:e.message};throw e}
       const label = name.trim();
-      const id = await services.createProject(label);
-      return {status: 'saved', id, name: label, revision: 0, ...await pastOf(id)};
+      const id = await services.createProject(label,draft.type);
+      return {status: 'saved', id, name: label, revision: 0, ...await initialize(stores,id,draft), ...await pastOf(id)};
     },
     async project_read(args, ctx, found) {
       if(args.blind_source){
@@ -1225,12 +1279,18 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       const progress=args.include_progress?await readProgress(home,found.sessionId,stores,undefined,edit):undefined;
       // The record first: the brief leaves a line in it.
       const record=args.intent?await onlyRecord(continuity(found.sessionId,{role:args.role,cut:edit})):undefined;
+      const format=record?.workflow?.type||(await profile(stores,found.sessionId,found.videoType)).type;
+      if(record&&args.role!=='viewer'&&planningIntent(args.intent)&&!privatePlan(args.intent)){
+        record.planning_research=await planning(found.sessionId,args.intent);
+        if(record.planning_research.prior?.some(x=>x.selected)&&record.workflow)delete record.workflow.prior;
+      }
+      if(record?.workflow)record.workflow.recorded_order=sequence(await workHistory(stores,found.sessionId)).slice(-60);
       const told=args.intent?await brief({...args,recent:stores.conversations?await conversation(db=>db.recent(found.sessionId,12)):[],revision,context:found.projectName,tool:'project_read'},ctx,found.sessionId,edit.data?.clips):undefined;
       const {experience,...rest}=told??await pastOf(found.sessionId);
       // The material of a merge this connection was pointed to, when it asks for it. A read that fails is left out.
       const merge=args.memory==='merge'&&ctx?.source==='mcp'&&ctx.grant?await Promise.resolve().then(()=>stores.pdMemory?.().readMerge?.(ctx.grant,found.sessionId)).catch(()=>null):null;
       return {status: 'ok', note: DATA_NOTE, id: found.sessionId, name: found.projectName, stage: found.stage, aspectRatio: found.aspectRatio,...(merge?{memory_merge:merge}:{}),
-        updatedAt: found.updatedAt, revision,...await stateOf(found.sessionId,{offers:args.include_progress,cut:edit}),...(args.intent?{continuity:record}:{}),...(experience?{experience}:{}),...(progress?{progress}:{}),...(args.intent?{brief:rest}:{})};
+        updatedAt: found.updatedAt, revision,...(format?{video_type:format}:{}),...await stateOf(found.sessionId,{offers:args.include_progress,cut:edit}),...(args.intent?{continuity:record}:{}),...(experience?{experience}:{}),...(progress?{progress}:{}),...(args.intent?{brief:rest}:{})};
     },
     async timeline_read(args, ctx, {sessionId: id,projectName}) {
       return onCut(id,args,async (db,cut) => {
@@ -1478,8 +1538,9 @@ export function createProjectTools({home, stores = createLocalStores(home), read
         if(args.revision!==revision)return {status:'conflict',revision};
         if(!args.text.trim())return {status:'invalid',reason:'Empty proposal'};
       }
+      const research=label==='proposal'&&services.planningSearch?researchRecord(ctx.planning??await planning(id,args.text)):undefined;
       const message = await conversation((db) => db.append(id, {role: 'note', author: ctx.author, text: args.text.trim().slice(0, CONVERSATION_MAX_TEXT),
-        meta: {source: ctx.source, kind: label,...(label==='proposal'?{stage:'proposal',baseRevision:args.revision}:{})}}));
+        meta: {source: ctx.source, kind: label,...(research?{research}:{}),...(ctx.workflowNote?{workflow:ctx.workflowNote}:{}),...(label==='proposal'?{stage:'proposal',baseRevision:args.revision}:{})}}));
       return {status: 'saved', id: message.id};
     },
     async timeline_edit(args, ctx, {sessionId: id}) {
@@ -1877,7 +1938,18 @@ export function createProjectTools({home, stores = createLocalStores(home), read
     const found = await project(args.project_id);
     if (!found) return {status: 'not_found'};
     const {work, ...asked} = args;
-    const result = await handlers[name](asked, ctx, found);
+    if(work?.proposal_id){
+      if(blind)return {status:'forbidden'};
+      const prior=await conversation(db=>db.get(found.sessionId,work.proposal_id));
+      if(prior?.meta?.stage!=='proposal'&&prior?.meta?.kind!=='proposal')return {status:'invalid',reason:'Unknown proposal in this project'};
+    }
+    if(name==='conversation_append'&&['withdrawn','rejected'].includes(asked.kind)&&!work?.proposal_id)
+      return {status:'invalid',reason:'Identify the proposal in work.proposal_id'};
+    const evidence={requestId:ctx?.requestId,proposalId:ctx?.proposalId??work?.proposal_id,request:work?.request,
+      why:work?.why,next:work?.next,rejected:work?.rejected};
+    const context=name==='conversation_append'&&work?{...ctx,workflowNote:evidence}:ctx;
+    const decision=!blind&&RECORDED.has(name)?{...evidence,actor:ctx?.author,tool:name,operation:asked.operation??asked.action}:undefined;
+    const result = await contextOf.run(decision,()=>handlers[name](asked, context, found));
     if (RECORDED.has(name) && result?.status === 'saved') await record(found.sessionId, name, asked, work, ctx, result);
     else if (VIEWED.has(name) && !blind && result?.status === 'ok') looked(found.sessionId, name, ctx);
     return shown(once(result));
@@ -1934,11 +2006,13 @@ export function createProjectTools({home, stores = createLocalStores(home), read
       if (expectedCurrent !== undefined && expectedCurrent !== current) return {status: 'conflict', revision: current};
       let data;
       try { data = checkTimeline(old.data); } catch { return {status: 'invalid', reason: 'That revision is not a valid timeline.'}; }
-      return save(db, found.sessionId, current, data, {restoredFrom: revision}, undefined, next => replaceCurrent(db, found.sessionId, current, next));
+      const decision={...contextOf.getStore(),tool:'timeline_restore',restoredFrom:revision};
+      return contextOf.run(decision,()=>timeline(target=>save(target,found.sessionId,current,data,{restoredFrom:revision},undefined,
+        next=>replaceCurrent(target,found.sessionId,current,next))));
     });
   }
 
-  return {call, continuity, restoreTimeline, conversation, timeline, project, compactTimeline,
+  return {call, continuity, planning, restoreTimeline, conversation, timeline, project, compactTimeline,
     available: (name) => availableTools(services).some((t) => t.name === name)};
 }
 

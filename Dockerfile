@@ -33,6 +33,10 @@ COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk libstdc++6 libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/* && \
     dpkg --purge --force-depends $(dpkg-query -W -f '${Package}:${Architecture}\n' | grep -E '^(libllvm[0-9]+|libgl1-mesa-dri|mesa-[a-z-]+|libz3-4):') && \
     ! ldd /usr/bin/ffmpeg /usr/bin/ffprobe | grep 'not found' && ffmpeg -v error -f lavfi -i testsrc=d=0.1 -c:v libx264 -f null -
+# Public reference research uses a video-only stream and the bundled Node runtime.
+RUN printf '%s\n' 'yt-dlp==2026.11.23 --hash=sha256:e9188e0c559905f7ee05acc1ba0b6fb3f310e7565bf6dea5f62b5300e0775e35' \
+    'yt-dlp-ejs==0.8.0 --hash=sha256:79300e5fca7f937a1eeede11f0456862c1b41107ce1d726871e0207424f4bdb4' | \
+    python -m pip install --no-cache-dir --no-deps --require-hashes -r /dev/stdin && yt-dlp --version
 WORKDIR /app
 ENV VIMAX_PYTHON_CMD=/app/.venv/bin/python3 NEKO_ACCOUNT_HOME=/data NEKO_ACCOUNT_PORT=4174 NEKO_CONTAINER=1 IMAGEIO_FFMPEG_EXE=/usr/bin/ffmpeg PYTHONDONTWRITEBYTECODE=1 UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock ./

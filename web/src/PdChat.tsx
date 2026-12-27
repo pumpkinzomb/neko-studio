@@ -1,3 +1,4 @@
+import {PlanningSources,type PlanningSourcesData} from './PlanningSources';
 import {stable} from './editCompare';
 import {checkTimeline} from '../timeline.mjs';
 import {createContext, useEffect, useRef, useState} from 'react';
@@ -14,7 +15,7 @@ import {useRequestModels} from './connections';
 import {KnowledgeAdd, KnowledgeFiles, useProjectKnowledge} from './ProjectKnowledge';
 
 export type PdMessage = {id: number; role: 'user' | 'assistant' | 'note' | 'system'; author: string; text: string; createdAt: string;
-  meta?: {/** On a proposal: the revision of the sheet it points at. On the creator's own line: what they did to a row. */sheet?:number|{revision:number;beat:string;what:string};stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;trace?:Trace;reviews?:{role:string;revision?:number;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
+  meta?: {research?:PlanningSourcesData;/** On a proposal: the revision of the sheet it points at. On the creator's own line: what they did to a row. */sheet?:number|{revision:number;beat:string;what:string};stage?:'clarify'|'proposal'|'review'|'answer';baseRevision?:number;revisionBefore?: number; revisionAfter?: number; kind?: string; source?: string; restoredFrom?: number; reviewRevision?:number;trace?:Trace;reviews?:{role:string;revision?:number;reply?:string;unavailable?:boolean;basis?:string;degraded?:string;coverage?:{from_ms:number;to_ms:number;total_ms:number;frames:number;sound:string;uncovered_ms?:number[][];unshown_ms?:number[][];not_compared_ms?:number[][];focus?:Focus}}[]; references?:{id:string;source:string;scene:string;seconds:number}[]}};
 
 /** The AI PD conversation runs on the LLM alone. */
 const LLM: ModelKind[] = ['llm'];
@@ -199,6 +200,7 @@ export function PdChatStream({chat}: {chat: PdChat}) {
       if (m.role === 'user' || m.role === 'assistant') return <div key={m.id}>
         <article className={'message-row role-' + m.role}>
           <div className="message-body">
+            <PlanningSources data={m.meta?.research}/>
             {m.meta?.stage==='proposal'&&<small className="pd-brief-label">{ko?'구성 제안 · 대화로 수정하거나 진행해요':'Proposed cut · refine or proceed in chat'}</small>}
             {m.meta?.stage==='review'&&<small className="pd-brief-label">{ko?'편집 반영 · 재생하며 확인해요':'Edit applied · review in playback'}</small>}
             {m.meta?.kind==='consult'&&m.meta.reviews?.length?<details className="pd-consult">

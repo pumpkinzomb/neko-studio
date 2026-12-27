@@ -72,8 +72,8 @@ export async function getJsonArtifact(artifact: Artifact): Promise<JsonValue> {
 
 export type CreationMode = 'chat' | 'experimental';
 
-export async function startAgent(options: {sessionId?: string; newSession?: boolean; projectName?: string; mode?: CreationMode}) {
-  return request<{ok: boolean; sessionId: string}>('/api/agent/start', {method: 'POST', body: JSON.stringify(options)});
+export async function startAgent(options: {mode?:CreationMode} & ({newSession:true;videoType:string;workflowFrom?:string;projectName:string}|{sessionId:string;newSession?:false})) {
+  return request<{ok: boolean; sessionId: string;workflowWarning?:boolean}>('/api/agent/start', {method: 'POST', body: JSON.stringify(options)});
 }
 
 export async function sendMessage(sessionId: string, text: string, displayText: string, steerTurnId?: string, aspectRatio?: string, mode: CreationMode = 'chat', modelSelections?: ModelSelections) {
@@ -112,7 +112,7 @@ export function subscribeToEvents(sessionId: string, onEvent: (event: AgentEvent
   return () => source.close();
 }
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: {'Content-Type': 'application/json', ...(init.headers || {})},
@@ -199,7 +199,7 @@ export async function askDirector(body: {idea: string; preset: string; duration:
 }
 
 /** One billable whole-work call. Only the idea and its three settings are sent. */
-export async function askProduction(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal, projectId='') {
+export async function askProduction(body: {idea: string; preset: string; duration: number; language: string}, signal: AbortSignal, projectId='', onResearch?:(value?:import('./PlanningSources').PlanningSourcesData)=>void) {
   let response: Response;
   try {
     response = await fetch('/api/director', {
@@ -212,7 +212,7 @@ export async function askProduction(body: {idea: string; preset: string; duratio
     if (signal.aborted) throw new DirectorRequestError('cancelled', 'Cancelled');
     throw new DirectorRequestError('network', error instanceof Error ? error.message : String(error));
   }
-  let payload: {production?: unknown; error?: string; code?: string} | null = null;
+  let payload: {production?: unknown; research?:import('./PlanningSources').PlanningSourcesData; error?: string; code?: string} | null = null;
   try {
     payload = await response.json();
   } catch {
@@ -221,5 +221,6 @@ export async function askProduction(body: {idea: string; preset: string; duratio
   if (!response.ok || !payload || !('production' in payload)) {
     throw new DirectorRequestError(payload?.code || 'network', payload?.error || `HTTP ${response.status}`, response.status);
   }
+  onResearch?.(payload.research);
   return payload.production;
 }

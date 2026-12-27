@@ -436,3 +436,11 @@ a.publish-button { text-decoration:none; }
 .channel-chosen-name { font-size:15px; font-weight:680; line-height:1.45; }
 .channel-sandbox { display:flex; gap:6px; align-items:flex-start; margin:0; color:color-mix(in srgb,var(--amber) 75%,var(--ink)); font-size:12px; line-height:1.45; }
 .channel-sandbox svg { flex:none; margin-top:1px; }
+
+.social-view{flex:1;min-height:0;overflow:auto;padding:16px clamp(16px,4vw,56px) 48px;container-type:inline-size}
+.social-content{max-width:880px;margin:auto;color:var(--ink);font-size:13px}
+.social-tabs{display:flex;gap:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.social-tabs button{font:inherit;font-weight:550;cursor:pointer;color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;padding:10px 0}
+.social-tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--blue)}
+.social-project{display:grid;gap:8px;max-width:460px;font-weight:550}
+.social-content .channel-settings>p{color:var(--muted);line-height:1.65}

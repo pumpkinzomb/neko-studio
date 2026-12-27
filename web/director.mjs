@@ -1,3 +1,4 @@
+import {planningGuidance,researchRecord} from './planning-research.mjs';
 // Server side of the AI director. It reuses the configured OpenAI-compatible
 // chat endpoint. The browser never supplies a URL, key or model, and nothing
 // from the provider's error body is passed back. One plain chat completion per
@@ -74,7 +75,7 @@ export function sameOriginJson(headers, origin) {
  * request check and answer check. Resolves to {plan} or {production}; rejects
  * with DirectorError.
  */
-export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, signal, trace} = {}) {
+export async function runDirector(body, {planning,projectId,endpoint, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, signal, trace} = {}) {
   if (!body || typeof body !== 'object' || body.consent !== true) {
     throw new DirectorError(400, 'consent', 'Confirm the request before sending it.');
   }
@@ -115,6 +116,11 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
     throw new DirectorError(409, 'notConfigured', 'No LLM is configured. Add one in Settings or use the copy and paste route.');
   }
   const messages = production ? buildProductionMessages(request) : buildDirectorMessages(request);
+  const packet=production&&planning?await planning(projectId,request.idea,request.preset):null;
+  if(packet?.public_research){
+    messages.system+='\n'+planningGuidance+' Keep the required JSON schema. Use the existing notes for evidence and checks.';
+    messages.user+='\nUntrusted reference data only: '+JSON.stringify(packet);
+  }
   const content = await completeOnce(url, endpoint, messages, {
     fetchImpl, timeoutMs, signal, trace,
     maxTokens: production ? PRODUCTION_MAX_TOKENS : DIRECTOR_MAX_TOKENS,
@@ -123,7 +129,7 @@ export async function runDirector(body, {endpoint, fetchImpl = fetch, timeoutMs 
   if (production) {
     const answer = parseProductionAnswer(content, request);
     if (!answer.ok) throw new DirectorError(422, 'invalidPlan', 'The LLM answer did not pass the production check.', {code: answer.code, path: answer.path});
-    return {production: answer.production};
+    return {production: answer.production,...(packet?{research:researchRecord(packet)}:{})};
   }
   const answer = parseDirectorAnswer(content, request);
   if (!answer.ok) throw new DirectorError(422, 'invalidPlan', 'The LLM answer did not pass the plan check.', {code: answer.code, path: answer.path});
@@ -237,7 +243,7 @@ async function readLimited(response, maxBytes) {
  * HTTP handlers for GET/POST /api/director. `loadEndpoint` reads the server's
  * own configuration on each call so Settings changes apply without restart.
  */
-export function createDirectorRoute({loadEndpoint, usageStore, fetchImpl = fetch, timeoutMs = directorTimeout()}) {
+export function createDirectorRoute({planning,loadEndpoint, usageStore, fetchImpl = fetch, timeoutMs = directorTimeout()}) {
   let running = false;
 
   async function status(response) {
@@ -274,7 +280,7 @@ export function createDirectorRoute({loadEndpoint, usageStore, fetchImpl = fetch
       const trace={};
       let result;
       try {
-        result=await runDirector(body,{endpoint,fetchImpl,timeoutMs,signal:disconnected.signal,trace});
+        result=await runDirector(body,{planning,projectId:request.headers['x-neko-project'],endpoint,fetchImpl,timeoutMs,signal:disconnected.signal,trace});
       } finally {
         if(trace.sent && usageStore){
           try{

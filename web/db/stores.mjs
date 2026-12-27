@@ -1,10 +1,11 @@
+import {notifyWrites} from '../history-stream.mjs';
 // PostgreSQL implementations of the Studio stores. Each mirrors the
 // interface of the SQLite store it replaces (edit-store.mjs,
 // conversation-store.mjs, pd-usage.mjs, mcp-auth-store.mjs) with async
 // methods, and is always bound to one account.
 import {randomBytes} from 'node:crypto';
 import {CONVERSATION_MAX_SUMMARY, CONVERSATION_ROLES, checkMessage} from '../conversation-store.mjs';
-import {checkPart, EDIT_SCOPES, historyRow, historyWindow, revisionConflict, serializeEditData, validateProjectId} from '../edit-store.mjs';
+import {decisionText,checkPart, EDIT_SCOPES, historyRow, historyWindow, revisionConflict, serializeEditData, validateProjectId} from '../edit-store.mjs';
 import {measure, projectKey} from '../pd-usage.mjs';
 import {createSkills} from './pd-skills.mjs';
 import {createPdMemory} from './pd-memory.mjs';
@@ -50,7 +51,7 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline,
   if (!EDIT_SCOPES.includes(scope)) throw Error('Unknown edit scope');
   const key = [accountId, scope];
   /** hand: the creator saved this in the editor. Tools leave it out; their ledger line says who it was. */
-  async function append(projectId, parts, {hand = false, base} = {}) {
+  async function append(projectId, parts, {hand = false, base, decision} = {}) {
     validateProjectId(projectId);
     for (const part of parts) checkPart(part);
     const texts = parts.map((part) => serializeEditData(part.data));
@@ -63,8 +64,8 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline,
           WHERE account_id = $1 AND scope = $2 AND project_id = $3`, [accountId, part.scope, projectId])).rows[0];
         const currentRevision = row.revision ?? 0, at = new Date().toISOString();
         if (currentRevision !== part.expected) throw revisionConflict(currentRevision, i > 0);
-        await client.query('INSERT INTO edit_revisions (account_id, scope, project_id, revision, data, created_at, made, base) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-          [accountId, part.scope, projectId, currentRevision + 1, texts[i], at, hand && !i ? 'hand' : null, hand && !i && base < currentRevision ? base : null]);
+        await client.query('INSERT INTO edit_revisions (account_id, scope, project_id, revision, data, created_at, made, base, decision) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+          [accountId, part.scope, projectId, currentRevision + 1, texts[i], at, hand && !i ? 'hand' : null, hand && !i && base < currentRevision ? base : null,i?null:decisionText({hand,base,decision},currentRevision)]);
         // The record of this change is saved with it or not at all (edit-log.mjs).
         if (part.scope === 'timeline') await logSave(client, accountId, projectId, {revision: currentRevision + 1, base: hand && !i && base < currentRevision ? base : null, at, hand: hand && !i, alone: parts.length === 1});
         done.push({revision: currentRevision + 1, data: JSON.parse(texts[i])});
@@ -100,18 +101,33 @@ export function createPgEditStore(db, accountId, scope = 'snapshot', onTimeline,
         WHERE account_id = $1 AND scope = $2 AND project_id = $3 AND revision = $4`, [...key, projectId, revision])).rows[0];
       return row ? {revision: row.revision, data: JSON.parse(row.data), createdAt: row.created_at} : null;
     },
-    async list(projectId, {before = null, limit = 20} = {}) {
+    async list(projectId, {before = null, limit = 20, evidence = false} = {}) {
       validateProjectId(projectId);
       const [below, n] = historyWindow(before, limit);
-      const {rows} = await db.query(`SELECT revision, created_at, data->>'heading' AS heading,
+      const {rows} = await db.query(`SELECT revision, created_at, decision::text AS decision, data->>'heading' AS heading,
           CASE WHEN json_typeof(data->'clips') = 'array' THEN json_array_length(data->'clips') END AS clips
         FROM edit_revisions WHERE account_id = $1 AND scope = $2 AND project_id = $3 AND revision < $4
         ORDER BY revision DESC LIMIT $5`, [...key, projectId, below, n]);
-      return rows.map(historyRow);
+      // The durable edit log can identify a historical restore even after
+      // its short-lived trace has been compacted. Keep this out of normal
+      // timeline history and blind reads.
+      if(evidence===true&&scope==='timeline'&&rows.length){
+        const log=await db.query(`SELECT revision, restored_to, asked, why, operations, kind, maker
+          FROM pd_edit_log WHERE account_id=$1 AND project_id=$2 AND revision=ANY($3::int[]) AND NOT blind`,
+          [accountId,projectId,rows.map(r=>r.revision)]);
+        const steps=new Map(log.rows.map(step=>[step.revision,step]));
+        for(const row of rows){
+          const step=steps.get(row.revision);
+          if(!step)continue;
+          row.decision=JSON.stringify({actor:step.maker,request:step.asked,why:step.why,
+            operation:step.operations?.join(' · '),restoredFrom:step.restored_to,...JSON.parse(row.decision||'{}')});
+        }
+      }
+      return rows.map(row=>historyRow(row,evidence));
     },
     save: (projectId, expectedRevision, data, by) => append(projectId, [{scope, expected: expectedRevision, data}], by),
     /** This save and one in another scope of the same project, or neither. `also` is {scope, revision, data}. */
-    saveWith: (projectId, expectedRevision, data, also) => append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}]),
+    saveWith: (projectId, expectedRevision, data, also, by) => append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}],by),
     close() {},
   };
 }
@@ -388,7 +404,7 @@ export function createPgAuthStore(db, {now = Date.now} = {}) {
 /** A step is looked at a moment after each save, for what was closed by it, and once more when it has gone idle. */
 const MEASURE_AFTER_MS = 1500;
 /** All stores over one database. `forAccount(id)` is what tools and workers use. */
-export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources,onSheet} = {}) {
+export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources,onSheet,onHistory} = {}) {
   // What a step did is measured once it is over: closed by whoever came next, or idle. Comparing two cuts never
   // takes the turn of the reply to a save. The sweep measures whatever a stop leaves behind.
   const quiet = new Map();
@@ -422,10 +438,11 @@ export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources,onS
     db, accounts, auth, renders,
     forAccount(accountId) {
       checkAccount(accountId);
+      const tellHistory=onHistory&&((id)=>onHistory(accountId,id));
       return {
         accountId,
-        edits: (scope = 'snapshot') => createPgEditStore(db, accountId, scope,onTimeline,onSheet),
-        conversations: () => createPgConversationStore(db, accountId),
+        edits: (scope = 'snapshot') => notifyWrites(createPgEditStore(db, accountId, scope,onTimeline,onSheet),['save','saveWith'],tellHistory),
+        conversations: () => notifyWrites(createPgConversationStore(db, accountId),['append'],tellHistory),
         usage: () => createPgUsageStore(db, accountId),
         sources: {
           async list(projectId) {
@@ -444,7 +461,7 @@ export function createPgStores(db, {now = Date.now,onTimeline:tell,onSources,onS
           }
         },
         skills: () => createSkills(db,accountId),
-        pdMemory: () => createPdMemory(db, accountId),
+        pdMemory: () => notifyWrites(createPdMemory(db, accountId),['trace','rendered'],tellHistory),
         knowledge: () => createPgKnowledgeStore(db, accountId),
       };
     },

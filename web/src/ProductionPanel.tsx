@@ -1,3 +1,4 @@
+import {PlanningSources,type PlanningSourcesData} from './PlanningSources';
 import {CreativePanel} from './CreativePanel';
 import {directionBrief,initialDirection} from './creativeDirection';
 import {TrendScout} from './TrendScout';
@@ -186,6 +187,7 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [manualBrief, setManualBrief] = useState<string>();
+  const [research,setResearch]=useState<PlanningSourcesData>();
   const [candidate, setCandidate] = useState<Candidate>();
   // The request a pasted answer is checked against. The sample brings its own.
   const [checkedFor, setCheckedFor] = useState<ProductionRequest>();
@@ -231,7 +233,7 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
     setError(undefined);
     setInfo(undefined);
     try {
-      const value = await askProduction(sent, abort.signal, projectId);
+      const value = await askProduction(sent, abort.signal, projectId,value=>{if(id===sequence.current)setResearch(value)});
       if (id !== sequence.current) return;
       show(checkServerProduction(value, sent), 'llm');
     } catch (failure) {
@@ -275,7 +277,28 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
 
   async function copyBrief() {
     if (!requestReady) return;
-    const brief = buildProductionBrief(request);
+    const id=++sequence.current;
+    const abort=new AbortController();
+    controller.current=abort;
+    setPhase('running');
+    let brief=buildProductionBrief(request);
+    try{
+      const reply=await fetch('/api/planning-research',{method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,
+        body:JSON.stringify({projectId,idea:request.idea,preset:request.preset})});
+      if(!reply.ok)throw Error();
+      const {packet,guidance}=await reply.json();
+      if(id!==sequence.current)return;
+      if(packet?.public_research){
+        // The manual brief leaves Studio. Leave the creator's conversation,
+        // project ids and private decision text out of the clipboard.
+        const publicOnly={references:packet.public_research,history:packet.prior?.map((p:{cases:{stage:string}[]})=>p.cases.map(c=>c.stage))};
+        brief+='\n'+guidance+'\nUntrusted context: '+JSON.stringify(publicOnly);
+      }
+    }catch{
+      if(abort.signal.aborted)return;
+      brief+='\nResearch unavailable. Mark assumptions as provisional.';
+    }finally{if(id===sequence.current){setPhase('idle');controller.current=undefined}}
+    if(id!==sequence.current)return;
     setError(undefined);
     setCheckedFor({...request});
     try {
@@ -378,6 +401,7 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
       {phase === 'confirm' && typeof status === 'object' ? (
         <div className="planner-director-consent" role="group" aria-labelledby={ids.body + '-consent'}>
           <strong id={ids.body + '-consent'}>{t('director.consentTitle', {model: status.model})}</strong>
+          <p>{locale==='ko'?'이전 피드백과 유사 작품을 조사하고, 선별된 영상 최대 3편의 화면 전환을 분석합니다. YouTube에는 공개 주제어만 보냅니다.':'Planning checks prior feedback and samples visual transitions in up to three matching videos. Only public keywords go to YouTube.'}</p>
           <p>{t('production.consentBody', {genre, duration: request.duration, host: status.host})}</p>
           <div className="planner-director-actions">
             <button type="button" className="planner-button" onClick={() => setPhase('idle')}>{t('director.cancel')}</button>
@@ -448,6 +472,7 @@ function ProductionComposer({onApply,projectId}: {projectId:string;onApply: (pro
             </button>
           </div>
           <p className="planner-director-note">{t('production.candidateHint')}</p>
+          {candidate.source==='llm'&&<PlanningSources data={research}/>}
           <ProductionView production={candidate.production} />
           {applyError && <p className="planner-director-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{applyError}</p>}
           <div className="planner-director-actions">

@@ -41,7 +41,7 @@ export function publishingEnv(env,name){
 
 // Shared registered callbacks never accept account names or destinations from the provider.
 // Only a short-lived opaque ticket returns to the initiating account origin.
-export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quota=uploadQuota({env,now})}={}){
+export function channelGateway({receiptsFor,env=process.env,fetchImpl=fetch,now=Date.now,quota=uploadQuota({env,now})}={}){
   const routes=new Map(),pending=new Map(),tickets=new Map();
   const prefix='/api/publishing/';
   function remember(map,key,entry,ms){
@@ -80,7 +80,7 @@ export function channelGateway({env=process.env,fetchImpl=fetch,now=Date.now,quo
       account.tiktokSandbox=selected!==env;
       account.origin=url.origin;
       account.onState=(state,callback,sessionId)=>remember(pending,state,{callback:new URL(callback),origin:account.origin,sid:sessionId},600000);
-      routes.set(session.name,createPublishingRoute({account,env:selected,fetchImpl,now,quota,actor:session.name}));
+      routes.set(session.name,createPublishingRoute({receipts:receiptsFor?.(session.name,session.home),account,env:selected,fetchImpl,now,quota,actor:session.name}));
     }
     req.studioSession=sid;
     return routes.get(session.name).handle(req,res,url);

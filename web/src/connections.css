@@ -167,7 +167,7 @@ html[data-theme='dark'] .model-picker .model-picker-option:is(:hover,.is-active)
 .default-model .model-provider-line select{font-size:12px;min-height:28px;height:28px;border:0;background:transparent;padding:2px 24px 2px 3px;max-width:100%;color:var(--ink)}
 .default-model .settings-select{display:block;position:relative}
 .default-model .settings-select svg{pointer-events:none;position:absolute;right:8px;top:50%;transform:translateY(-50%)}
-.default-model .settings-select select{appearance:none;width:100%;text-overflow:ellipsis}
+.default-model .settings-select select{width:100%;text-overflow:ellipsis}
 .search-model-select select{height:36px;padding:0 28px 0 10px;font-size:12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}
 .search-disclosure,.default-note{border-top:1px solid var(--line);padding-top:12px;font-size:12px;line-height:1.55;color:var(--muted)}
 .default-note{border-top:0;padding-top:0}

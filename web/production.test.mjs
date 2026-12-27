@@ -166,3 +166,18 @@ describe('production through /api/director with a mock LLM', () => {
     });
   });
 });
+
+it('gathers prior feedback and public evidence before the single whole-production request',async()=>{
+ const steps=[];
+ const planning=async(id,idea,preset)=>{
+   steps.push('gather');
+   expect([id,idea,preset]).toEqual(['a',request.idea,'film']);
+   return {current_feedback:[{creator:'Let the audience hear the knocking'}],prior:[],public_research:{status:'metadata_only',query:'short film',items:[{url:'https://www.youtube.com/watch?v=abcdefghijk',title:'The lighthouse'}]}};
+ };
+ const model=mockFetch(()=>{steps.push('model');return completion(JSON.stringify(answer()))});
+ const r=await runDirector({...request,kind:'production',consent:true},{endpoint,projectId:'a',planning,fetchImpl:model.fetchImpl});
+ expect(steps).toEqual(['gather','model']);
+ expect(r.research.references[0].title).toBe('The lighthouse');
+ expect(JSON.stringify(model.calls[0].body)).toContain('Let the audience hear the knocking');
+ expect(r.production.title).toBe('The Knock');
+});

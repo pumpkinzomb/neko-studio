@@ -56,6 +56,7 @@ export function ChannelInsights({channel,binding,ko,analytics,onInvalid}:{onInva
         {report?.videoId===v.id&&<>
           <div>{report.startDate} – {report.endDate}</div>
           {report.status==='noData'?<p>{ko?'이 기간에 제공된 데이터가 없어요.':'No data for this period.'}</p>:<>
+            {report.cut&&<p>{report.cut.project} · v{report.cut.revision} · {ko?'구간별 수치에서 해당 컷을 확인하세요. 시청 비율만으로 편집의 효과를 판단할 수 없어요.':'See matching cuts in segment values. Watch ratios alone do not establish cause.'}</p>}
             <svg viewBox="0 0 400 88" role="img" aria-label={ko?'영상 진행률별 시청 비율':'Watch ratio by playback position'}>
               <line x1="0" x2="400" y1={82-76/max} y2={82-76/max} stroke="currentColor" strokeDasharray="4 4"/>
               {report.segments.map(s=><rect key={s.bin} x={(s.bin-1)*4} width="3" y={82-76*s.audienceWatchRatio/max}
@@ -64,7 +65,7 @@ export function ChannelInsights({channel,binding,ko,analytics,onInvalid}:{onInva
             </svg>
             <div>{ko?'시작 → 끝 · 점선 100% · 빈칸은 미제공':'Start → end · Dashed line 100% · Gaps unavailable'}</div>
             <details><summary>{ko?'구간별 수치':'Segment values'}</summary>
-              {report.segments.map(s=><div key={s.bin}>{s.bin-1}–{s.bin}% : {(s.audienceWatchRatio*100).toFixed(1)}%</div>)}
+              {report.segments.map((s,i)=><div key={s.bin}>{s.bin-1}–{s.bin}% : {(s.audienceWatchRatio*100).toFixed(1)}% {report.cut?.segments[i]?.map(n=><small key={n}> · {ko?'컷':'Cut'} {n}</small>)}</div>)}
             </details>
           </>}
         </>}

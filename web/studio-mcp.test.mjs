@@ -335,12 +335,12 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const connect = async () => (await call('/api/mcp-connections', {body: {name: 'x'}, headers: {origin: 'http://alice.localhost'}})).json.access_token;
     const use = (token, name, args) => call('/mcp', {token, body: rpc(1, 'tools/call', {name, arguments: args})});
     const token = await connect();
-    const made = (await use(token, 'project_create', {name: '--help $(x) "Trailer"'})).json.result;
+    const made = (await use(token, 'project_create', {video_type:'film',name: '--help $(x) "Trailer"'})).json.result;
     expect(made).toMatchObject({isError: false, structuredContent: {status: 'saved', name: '--help $(x) "Trailer"', revision: 0}});
     const {id} = made.structuredContent;
     expect(id).toMatch(/^\d{8}-\d{6}-help-x-trailer$/);
     expect(created).toEqual(['alice']);
-    const again = (await use(token, 'project_create', {name: '--help $(x) "Trailer"'})).json.result.structuredContent;
+    const again = (await use(token, 'project_create', {video_type:'film',name: '--help $(x) "Trailer"'})).json.result.structuredContent;
     expect(again.id).not.toBe(id);
     expect((await use(token, 'project_read', {project_id: id})).json.result.structuredContent).toMatchObject({status: 'ok', name: '--help $(x) "Trailer"', stage: 'created', revision: 0});
     const names = (await use(token, 'projects_list', {})).json.result.structuredContent.projects.map((p) => p.name);
@@ -379,16 +379,16 @@ const LAYERED = {version: 1, heading: 'Layered', clips: [
 const editor = {author: 'Editor', source: 'mcp'};
 const reader = {author: 'Reader', source: 'mcp'};
 
-it('creates a project by a valid name only', async () => {
+it('requires a valid name and video type before creating a project', async () => {
   const made = [];
-  const tools = createProjectTools({home: tmpdir(), stores: {}, readProjects: async () => ({sessions: []}),
+  const tools = createProjectTools({home: tmpdir(), stores: {edits:()=>({save:async()=>{}})}, readProjects: async () => ({sessions: []}),
     services: {createProject: async (name) => { made.push(name); return 'new-1'; }}});
-  for (const args of [{}, {name: ''}, {name: '   '}, {name: 'x'.repeat(65)}, {name: 7}, {name: 'a', id: 'mine'}])
+  for (const args of [{name:'film'}, {name:'film',video_type:'미분류'}, ...[{}, {name: ''}, {name: '   '}, {name: 'x'.repeat(65)}, {name: 7}, {name: 'a', id: 'mine'}].map(x=>({...x,video_type:'film'}))])
     expect((await tools.call('project_create', args, editor)).status, JSON.stringify(args)).toBe('invalid');
   expect(made).toEqual([]);
-  expect(await tools.call('project_create', {name: ' 새 영화 '}, editor)).toEqual({status: 'saved', id: 'new-1', name: '새 영화', revision: 0});
+  expect(await tools.call('project_create', {name: ' 새 영화 ',video_type:'film'}, editor)).toEqual({status: 'saved', id: 'new-1', name: '새 영화', revision: 0, workflow:{type:'film',steps:[]}});
   expect(made).toEqual(['새 영화']);
-  expect((await createProjectTools({home: tmpdir(), stores: {}}).call('project_create', {name: 'Film'}, editor)).status).toBe('unavailable');
+  expect((await createProjectTools({home: tmpdir(), stores: {}}).call('project_create', {name: 'Film',video_type:'film'}, editor)).status).toBe('unavailable');
 });
 
 it('annotates every tool for client-side approval (snapshot)', () => {

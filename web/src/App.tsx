@@ -1,4 +1,6 @@
-import {ChevronDown} from 'lucide-react';
+import {StudioSelect} from './StudioSelect';
+import {WorkHistory,WorkflowFields,type Seed} from './WorkHistory';
+import {ChevronDown,History} from 'lucide-react';
 import {AssetUse,type AssetRequest} from './assetUse';
 import {AccountEntry} from './AccountEntry';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
@@ -68,7 +70,7 @@ import type {AgentConfig, Artifact, ChatState, ConfigSection, Message, ModelKind
 const CONTEXT_TARGET = 160_000;
 const EMPTY_ARTIFACTS = {artifacts: [] as Artifact[], ratioLocked: false};
 
-type WorkspaceView = 'workspace' | 'settings';
+type WorkspaceView = 'workspace' | 'settings' | 'history' | 'channels';
 
 export default function App() {
   const {t} = useI18n();
@@ -106,6 +108,10 @@ export default function App() {
   const [workspaceUploads, setWorkspaceUploads] = useState<WorkspaceUpload[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const pendingPrompt=useRef(false);
+  const [seed,setSeed]=useState<Seed>({videoType:"",workflowFrom:""});
+  const socialTitle=useI18n().locale==='ko'?'소셜 채널':'Social channels';
+  const historyTitle=useI18n().locale==="ko"?"작업 히스토리":"Work history";
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectError, setNewProjectError] = useState('');
@@ -314,11 +320,16 @@ export default function App() {
   }, [selectedSessionId]);
 
   function openSession(sessionId: string) {
+    // Selecting the current project is still navigation out of Settings.
+    focusProvider(undefined);
+    setWorkspaceView('workspace');
     selectProject(sessionId);
     setMobileSidebarOpen(false);
   }
 
   function openNewProjectDialog() {
+    pendingPrompt.current=false;
+    setSeed({videoType:"",workflowFrom:""});
     setNewProjectName('');
     setNewProjectError('');
     setNewProjectOpen(true);
@@ -326,18 +337,23 @@ export default function App() {
 
   async function newProject() {
     const projectName = newProjectName.trim();
-    if (!projectName || creatingProject) return;
+    if (!projectName || !seed.videoType.trim() || creatingProject) return;
     setCreatingProject(true);
     setNewProjectError('');
     setLoadError('');
     setMobileSidebarOpen(false);
     try {
-      const {sessionId} = await startAgent({newSession: true, projectName, mode});
+      const {sessionId,workflowWarning} = await startAgent({newSession: true, projectName, mode,...seed});
+      if(workflowWarning)setLoadError("프로젝트는 생성됐지만 작업 순서를 저장하지 못했어. / Project created without workflow.");
       selectProject(sessionId);
       chooseMode(mode, sessionId);
-      await refreshSessions();
       setWorkspaceView('workspace');
       setNewProjectOpen(false);
+      await refreshSessions().catch(error=>setLoadError(String(error)));
+      if(pendingPrompt.current){
+        pendingPrompt.current=false;
+        await submit().catch(error=>setLoadError(String(error)));
+      }
       setNewProjectName('');
       const files = filesAwaitingProject.current;
       filesAwaitingProject.current = [];
@@ -356,24 +372,19 @@ export default function App() {
     // A turn already running keeps the models it started with.
     if (!chat.busy && requestModels.blocked(requestRoles)) return;
     const modelSelections = chat.busy ? undefined : requestModels.selections(requestRoles);
+    if(!selectedRef.current){openNewProjectDialog();pendingPrompt.current=true;return}
     submitting.current = true;
     setConnecting(true);
     const before = selectedRef.current;
     let target = before;
     setLoadError('');
     try {
-      const {sessionId} = chat.busy ? {sessionId: before} : await startAgent(before ? {sessionId: before, mode} : {newSession: true, mode});
+      const {sessionId} = chat.busy ? {sessionId: before} : await startAgent({sessionId:before,mode});
       if (selectedRef.current !== before) return;
       target = sessionId;
-      if (!before) {
-        selectProject(sessionId);
-        chooseMode(mode, sessionId);
-        await refreshSessions();
-      }
       const outbound = composeAgentPrompt(text, workspaceUploads.map((file) => file.path));
       await sendMessage(sessionId, outbound, text, chat.busy ? chat.turnId : undefined, chat.busy || ratioLocked ? undefined : draftRatio, mode, modelSelections);
       if (modelSelections) requestModels.clear();
-      if (!before && selectedRef.current === target) setDraftRatio(draftRatio);
       if (selectedRef.current === target) {
         setDraft((current) => current.trim() === text ? '' : current);
         setWorkspaceUploads([]);
@@ -544,22 +555,14 @@ export default function App() {
           else setSidebarOpen(v=>!v);
         }}
         onMobileClose={() => setMobileSidebarOpen(false)}
+        onHistory={()=>{setWorkspaceView("history");setMobileSidebarOpen(false)}}
         onNew={openNewProjectDialog}
         onSelect={(sessionId) => void openSession(sessionId)}
         onWorkspace={() => {
           setWorkspaceView('workspace');
           setMobileSidebarOpen(false);
         }}
-        onChannels={() => {
-          focusProvider(undefined);
-          setWorkspaceView('settings');
-          setMobileSidebarOpen(false);
-          requestAnimationFrame(() => {
-            const area = document.getElementById('studio-channels');
-            area?.focus({preventScroll:true});
-            area?.scrollIntoView({block:'start'});
-          });
-        }}
+        onChannels={()=>{setWorkspaceView('channels');setMobileSidebarOpen(false)}}
         onSettings={() => {
           focusProvider(undefined);
           setWorkspaceView('settings');
@@ -628,7 +631,7 @@ export default function App() {
                 </button>
               )}
               <div className="workspace-title-copy">
-                <strong>{t('settings.title')}</strong>
+                <strong>{workspaceView==='history'?historyTitle:workspaceView==='channels'?socialTitle:t('settings.title')}</strong>
 
               </div>
             </div>
@@ -680,6 +683,8 @@ export default function App() {
             )}
           </div>
         ) : (
+          workspaceView==='channels'?<ChannelSection initial={selectedSessionId||''} projects={sessions.map(s=>({id:s.sessionId,title:sessionTitle(s,t)}))}/>:
+          workspaceView==='history'?<WorkHistory initial={selectedSessionId||''} open={openSession} reuse={s=>{openNewProjectDialog();setSeed(s)}}/>:
           <SettingsView projectId={selectedSessionId} projectTitle={selectedTitle} providerFocus={providerFocus} theme={theme} onTheme={setTheme} />
         )}
 
@@ -808,7 +813,7 @@ export default function App() {
         onCancel={() => !deleting && setPendingDelete(undefined)}
         onConfirm={() => void confirmDelete()}
       />
-      <NewProjectDialog
+      <NewProjectDialog seed={seed} change={setSeed}
         open={newProjectOpen}
         name={newProjectName}
         error={newProjectError}
@@ -831,7 +836,7 @@ export default function App() {
   );
 }
 
-function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onChannels, onSettings, onDelete}: {
+function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onToggle, onMobileClose, onNew, onHistory, onSelect, onWorkspace, onChannels, onSettings, onDelete}: {
   open: boolean;
   mobileOpen: boolean;
   sessions: SessionSummary[];
@@ -839,6 +844,7 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
   activeView: WorkspaceView;
   onToggle: () => void;
   onMobileClose: () => void;
+  onHistory: () => void;
   onNew: () => void;
   onSelect: (sessionId: string) => void;
   onWorkspace: () => void;
@@ -847,7 +853,7 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
   onDelete: (session: SessionSummary) => void;
 }) {
   const {t,locale} = useI18n();
-  const channelsTitle = locale==='ko'?'채널 연결':'Connect channels';
+  const channelsTitle = locale==='ko'?'소셜 채널':'Social channels';
   return (
     <>
       {mobileOpen && <button className="sidebar-scrim" onClick={onMobileClose} aria-label={t('nav.close')} />}
@@ -862,7 +868,8 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
         <nav className="primary-nav" aria-label={t('nav.primary')}>
           <button onClick={onNew} title={t('nav.newProject')} aria-label={t('nav.newProject')}><FolderPlus size={17} /><span>{t('nav.newProject')}</span></button>
           <button className={activeView === 'workspace' ? 'is-active' : ''} aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={onWorkspace} title={t('nav.workspace')} aria-label={t('nav.workspace')}><Folder size={17} /><span>{t('nav.workspace')}</span></button>
-          <button onClick={onChannels} title={channelsTitle} aria-label={channelsTitle}><Link2 size={17} /><span>{channelsTitle}</span></button>
+          <button className={activeView==='history'?'is-active':''} aria-current={activeView==='history'?'page':undefined} onClick={onHistory} title={locale==='ko'?'작업 히스토리':'Work history'} aria-label={locale==='ko'?'작업 히스토리':'Work history'}><History size={17}/><span>{locale==='ko'?'작업 히스토리':'Work history'}</span></button>
+          <button className={activeView==='channels'?'is-active':''} aria-current={activeView==='channels'?'page':undefined} onClick={onChannels} title={channelsTitle} aria-label={channelsTitle}><Link2 size={17} /><span>{channelsTitle}</span></button>
           <button className={activeView === 'settings' ? 'is-active' : ''} aria-current={activeView === 'settings' ? 'page' : undefined} onClick={onSettings} title={t('nav.settings')} aria-label={t('nav.settings')}><Settings size={17} /><span>{t('nav.settings')}</span></button>
         </nav>
         <div className="session-section">
@@ -1088,7 +1095,6 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
       <div className="settings-sections">
         <AccountSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
-        <ChannelSection/>
         {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       </div>
       {signedIn&&<McpSettings/>}
@@ -1132,14 +1138,14 @@ function ConfigSectionEditor({definition, value, onChange}: {
       <header><h2>{t(definition.title)}</h2><p>{t(definition.description)}</p></header>
       <div className="config-fields">
         {['llm','image','video'].includes(kind)&&<label className="config-field-wide"><span>{ko?'기존 제공처':'Legacy provider'}</span>
-          <span className="settings-select"><select value={selected} onChange={e=>{
+          <StudioSelect value={selected} onChange={e=>{
             const preset=presets[e.target.value];
             onChange('base_url',preset?.[0]||'');onChange('model',preset?.[1]||'');onChange('api_key','');
             if(kind==='llm')onChange('model_provider','openai');
           }}>
             {Object.keys(presets).map(name=><option key={name}>{name}</option>)}
             <option value="">{ko?'직접 입력 (지원 형식만)':'Custom (compatible APIs only)'}</option>
-          </select><ChevronDown size={14} aria-hidden="true"/></span>
+          </StudioSelect>
           <small className="legacy-endpoint-note">{ko?'주소를 바꾸면 기존 키는 이전되지 않습니다. 새 키를 입력하고 저장하세요.':'Changing the address requires a new API key.'}</small>
         </label>}
         {value.model_provider !== undefined && (
@@ -1191,7 +1197,8 @@ function DeleteProjectDialog({session, deleting, onCancel, onConfirm}: {
   );
 }
 
-function NewProjectDialog({open, name, error, creating, onNameChange, onCancel, onConfirm}: {
+function NewProjectDialog({seed,change,open, name, error, creating, onNameChange, onCancel, onConfirm}: {
+  seed:Seed;change:(s:Seed)=>void;
   open: boolean;
   name: string;
   error: string;
@@ -1234,9 +1241,10 @@ function NewProjectDialog({open, name, error, creating, onNameChange, onCancel, 
           />
           {error && <small role="alert">{error}</small>}
         </label>
+        <WorkflowFields seed={seed} change={change} disabled={creating}/>
         <div className="dialog-actions">
           <button type="button" onClick={onCancel} disabled={creating}>{t('common.cancel')}</button>
-          <button type="submit" className="primary" disabled={creating || !name.trim()}>{t(creating ? 'common.creating' : 'common.create')}</button>
+          <button type="submit" className="primary" disabled={creating || !name.trim() || !seed.videoType.trim()}>{t(creating ? 'common.creating' : 'common.create')}</button>
         </div>
       </form>
     </div>

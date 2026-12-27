@@ -60,7 +60,7 @@ it.runIf(piAvailable).each(['source', 'installed'])('uses project tools and resu
     const post = (route, body) => fetch(url + '/api/' + route, {method: 'POST',
       headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
     const mode = 'experimental';
-    const {sessionId} = await (await post('agent/start', {mode, newSession: true})).json();
+    const {sessionId} = await (await post('agent/start', {mode, newSession: true, videoType:"animation"})).json();
     expect(sessionId).toBeTruthy();
     expect((await post('messages', {sessionId, text: 'wrong runtime'})).status).toBe(409);
     expect((await post('messages', {sessionId, mode, text: 'Write the script'})).status).toBe(202);

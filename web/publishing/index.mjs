@@ -41,7 +41,7 @@ export const DESTINATIONS = {youtube: 'youtube:private', tiktok: 'tiktok:inbox',
 const CLOSE_SCRIPT = 'window.opener&&window.opener.postMessage("vimax-publishing","*");setTimeout(function(){window.close()},400);';
 const CLOSE_SCRIPT_HASH = createHash('sha256').update(CLOSE_SCRIPT).digest('base64');
 
-export function createPublishingRoute({env = process.env, fetchImpl = fetch, now = Date.now, account, quota=uploadQuota({env,now}), actor=':local'} = {}) {
+export function createPublishingRoute({receipts,env = process.env, fetchImpl = fetch, now = Date.now, account, quota=uploadQuota({env,now}), actor=':local'} = {}) {
   const maxBytes = publishMaxBytes(env);
   const configs = {youtube: readYoutubeConfig(env), tiktok: readTiktokConfig(env), instagram:readInstagramConfig(env)};
   const adapters = {
@@ -51,6 +51,7 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
   };
   // Session tokens may be a legacy single grant or an explicit list. See destinations.mjs.
   const sessions = new Map();
+  const uploads=new WeakMap();
   let uploading = false;
 
   function sessionFor(request) {
@@ -278,6 +279,18 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
         throw error;
       }
       if (adapter.id === 'youtube' && v2) result.exportHash = createHash('sha256').update(video).digest('hex');
+      // A failed attribution never retries or changes the completed upload.
+      if(v2&&receipts&&result.videoId&&meta.projectId&&meta.exportName){
+        try{
+          const proof=await receipts.verify(meta.projectId,meta.exportName,video);
+          if(proof){
+            const links=uploads.get(session)??new Map();
+            links.set(result.videoId,{...proof,videoId:result.videoId,binding:token.binding});
+            if(links.size>80)links.delete(links.keys().next().value);
+            uploads.set(session,links);
+          }
+        }catch{/* optional metadata only */}
+      }
       sendJson(response, 201, {result: {...result, title}});
     } finally {
       uploading = false;
@@ -314,6 +327,15 @@ export function createPublishingRoute({env = process.env, fetchImpl = fetch, now
         }
         if (links.live(sessionFor(request),adapter.id,body.binding) !== token)
           throw new PublishError(409,'connectionChanged','Review the current channel again.');
+        if(route==='youtube/retention'&&receipts){
+          const receipt=uploads.get(session)?.get(report.videoId);
+          if(receipt&&receipt.binding===token.binding){
+            const cut=await receipts.observe(report,receipt).catch(()=>null);
+            if(cut)report={...report,cut};
+          }
+          if(links.live(sessionFor(request),adapter.id,body.binding)!==token)
+            throw new PublishError(409,'connectionChanged','Review the current channel again.');
+        }
         sendJson(response, 200, report);
       }
       else if (route === 'upload' && method === 'POST') await upload(request, response);

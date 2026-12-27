@@ -1,3 +1,4 @@
+import {StudioSelect} from './StudioSelect';
 import {useEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {Check, ChevronDown, Search, X} from 'lucide-react';
 import {connectionLabel, problemText, sameChoice, serviceOf, unusableReason, useCatalog} from './connections';
@@ -151,12 +152,10 @@ function Panel({initialScope,id, role, label, config, value, openRouterOnly, ko,
         aria-label={label + ' · ' + (ko ? '이름이나 ID 검색' : 'Search by name or ID')} placeholder={ko ? '이름이나 모델 ID' : 'Name or model ID'}
         autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={move}/>
     </div>
-    {groups.length > 1 && <span className="settings-select">
-      <select aria-label={label + ' · ' + (ko ? '연결' : 'Connection')} value={here ?? ''} onChange={(event) => setScope(event.target.value || undefined)}>
+    {groups.length > 1 && <StudioSelect aria-label={label + ' · ' + (ko ? '연결' : 'Connection')} value={here ?? ''} onChange={(event) => setScope(event.target.value || undefined)}>
         <option value="">{ko ? `전체 연결 ${groups.length}개` : `All ${groups.length} connections`}</option>
         {groups.map((g) => <option key={g.connection.id} value={g.connection.id}>{g.label}</option>)}
-      </select><ChevronDown size={14} aria-hidden="true"/>
-    </span>}
+      </StudioSelect>}
     <div className="model-picker-list" ref={list}>
       <div id={id + '-list'} role="listbox" aria-label={label}>
         {sections.map(({group, items: rows}) => group

@@ -164,7 +164,7 @@ it('refuses to create or save while a turn is running', async () => {
   const production = sample();
   const {sessionId} = await (await api.send('POST', {production})).json();
   expect((await post('/api/agent/start', {sessionId: 'other'})).status).toBe(200);
-  expect((await post('/api/messages', {sessionId: 'other', text: 'plan a film'})).status).toBe(202);
+  expect((await post('/api/messages', {sessionId: 'other', text: 'plan a film offline'})).status).toBe(202);
   expect((await api.send('POST', {production: sample('c')})).status).toBe(409);
   expect((await api.send('PUT', {sessionId, production})).status).toBe(409);
   expect(Object.keys(await sessions(project.root))).toHaveLength(2);

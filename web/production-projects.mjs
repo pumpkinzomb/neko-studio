@@ -155,7 +155,7 @@ export function createProductionProjectsRoute({repoRoot, pythonCommand, env, ses
     const {command, args} = pythonCommand();
     return new Promise((resolve, reject) => {
       const worker = spawn(command, [...args, '-m', 'agent_runtime.production_projects'], {
-        cwd: repoRoot, env, stdio: ['pipe', 'pipe', 'ignore'], timeout: 60_000,
+        cwd: repoRoot, env: {...env,NEKO_VIDEO_TYPE:production.preset}, stdio: ['pipe', 'pipe', 'ignore'], timeout: 60_000,
       });
       let output = '';
       worker.stdout.setEncoding('utf8').on('data', (chunk) => { output = (output + chunk).slice(-4096); });

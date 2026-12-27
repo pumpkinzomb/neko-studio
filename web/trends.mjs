@@ -63,13 +63,13 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const runTool=promisify(execFile);
 async function metadata(args){
-  const {stdout}=await runTool('yt-dlp',['--ignore-config','--no-plugin-dirs','--no-warnings','--skip-download','--flat-playlist','--socket-timeout','5','--retries','0','--print','%(.{id,title,view_count,description,channel})j',...args],
-    {timeout:22000,maxBuffer:1024*1024,env:{PATH:process.env.PATH,LANG:'en_US.UTF-8'}});
+  const {stdout}=await runTool('yt-dlp',['--ignore-config','--js-runtimes','node','--no-plugin-dirs','--no-warnings','--skip-download','--flat-playlist','--socket-timeout','5','--retries','0','--print','%(.{id,title,view_count,description,channel})j',...args],
+    {timeout:22000,maxBuffer:1024*1024,env:{PATH:process.platform==='darwin'?[process.env.PATH,'/opt/homebrew/bin','/usr/local/bin'].filter(Boolean).join(':'):process.env.PATH,LANG:'en_US.UTF-8'}});
   return stdout.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
 }
 export function createReleaseSearch(read=metadata){
   let busy=false;
-  return async ({topic,language})=>{
+  return async ({topic,language,planning=false,candidatePool=false})=>{
     if(typeof topic!=='string'||!topic.trim()||topic.length>100||/[\x00-\x1f]/.test(topic))return [400,{error:'topic'}];
     if(busy)return [429,{error:'busy'}];
     busy=true;
@@ -77,7 +77,11 @@ export function createReleaseSearch(read=metadata){
       const rows=await read(['--','ytsearch20:'+topic.trim()]);
       const unique=new Map();
       for(const r of rows)if(/^[\w-]{11}$/.test(r.id)&&r.title&&Number.isSafeInteger(r.view_count)&&r.view_count>0)unique.set(r.id,r);
-      const top=[...unique.values()].sort((a,b)=>b.view_count-a.view_count).slice(0,3);
+      const candidates=[...unique.values()];
+      // For planning, preserve search relevance, keep different creators and
+      // avoid treating the biggest view count as a creative recommendation.
+      const top=planning?candidates.filter((v,i)=>!v.channel||candidates.findIndex(x=>x.channel===v.channel)===i).slice(0,candidatePool?12:3)
+        :candidates.sort((a,b)=>b.view_count-a.view_count).slice(0,3);
       if(!top.length)return [404,{error:'empty'}];
       const localized=language==='ko'?await read(['--extractor-args','youtube:lang=ko','--',...top.map(r=>'https://www.youtube.com/watch?v='+r.id)]).catch(()=>[]):[];
       const items=top.map(r=>{

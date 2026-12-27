@@ -12,9 +12,9 @@ import {DatabaseSync} from 'node:sqlite';
 export const EDIT_STORE_MAX_BYTES = 8 * 1024 * 1024;
 // Same shape as production project (session) ids in production-projects.mjs.
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
-export const EDIT_SCOPES = ['timeline', 'snapshot', 'source', 'review', 'design', 'benchmark', 'alternative'];
+export const EDIT_SCOPES = ['timeline', 'snapshot', 'source', 'review', 'design', 'benchmark', 'alternative', 'workflow'];
 export function checkPart({scope, expected}) {
   if (!EDIT_SCOPES.includes(scope)) throw invalid('Unknown edit scope');
   if (!Number.isSafeInteger(expected) || expected < 0) throw invalid('The expected revision must be a non-negative integer.');
@@ -29,16 +29,16 @@ export function createEditStore(root,scope='snapshot') {
   const newest = db.prepare('SELECT revision FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const latest = db.prepare('SELECT revision, data FROM edit_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT 1');
   const exact = db.prepare('SELECT revision, data, created_at FROM edit_revisions WHERE project_id = ? AND revision = ?');
-  const history = db.prepare(`SELECT revision, created_at, json_extract(data, '$.heading') AS heading,
+  const history = db.prepare(`SELECT revision, created_at, decision, json_extract(data, '$.heading') AS heading,
     json_array_length(data, '$.clips') AS clips FROM edit_revisions WHERE project_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?`);
-  const insert = db.prepare('INSERT INTO edit_revisions (project_id, revision, data, created_at) VALUES (?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO edit_revisions (project_id, revision, data, created_at, decision) VALUES (?, ?, ?, ?, ?)');
   let closed = false;
 
   const ensureOpen = () => {
     if (closed) throw new Error('The edit store is closed.');
   };
 
-  function append(projectId, parts) {
+  function append(projectId, parts, by) {
     ensureOpen();
     validateProjectId(projectId);
     const rows = parts.map((part) => {
@@ -50,7 +50,7 @@ export function createEditStore(root,scope='snapshot') {
       const saved = rows.map(({key, expected, text}, i) => {
         const currentRevision = Number(newest.get(key)?.revision ?? 0);
         if (currentRevision !== expected) throw revisionConflict(currentRevision, i > 0);
-        insert.run(key, currentRevision + 1, text, new Date().toISOString());
+        insert.run(key, currentRevision + 1, text, new Date().toISOString(), i ? null : decisionText(by, currentRevision));
         return {revision: currentRevision + 1, data: JSON.parse(text)};
       });
       db.exec('COMMIT');
@@ -89,20 +89,20 @@ export function createEditStore(root,scope='snapshot') {
     },
 
     // Newest first: revision, time and a one-line label. Data stays in readRevision.
-    list(projectId, {before = null, limit = 20} = {}) {
+    list(projectId, {before = null, limit = 20, evidence = false} = {}) {
       ensureOpen();
       validateProjectId(projectId);
       if(scope!=='snapshot')projectId=scope+':'+projectId;
-      return history.all(projectId, ...historyWindow(before, limit)).map(historyRow);
+      return history.all(projectId, ...historyWindow(before, limit)).map(row=>historyRow(row,evidence));
     },
 
-    save(projectId, expectedRevision, data) {
-      return append(projectId, [{scope, expected: expectedRevision, data}])[0];
+    save(projectId, expectedRevision, data, by) {
+      return append(projectId, [{scope, expected: expectedRevision, data}],by)[0];
     },
 
     /** This save and one in another scope of the same project, or neither. `also` is {scope, revision, data}. */
-    saveWith(projectId, expectedRevision, data, also) {
-      return append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}])[0];
+    saveWith(projectId, expectedRevision, data, also, by) {
+      return append(projectId, [{scope, expected: expectedRevision, data}, {scope: also?.scope, expected: also?.revision, data: also?.data}],by)[0];
     },
 
     close() {
@@ -172,6 +172,8 @@ function migrate(db) {
         BEGIN SELECT RAISE(ABORT, 'edit history is append-only'); END;
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
+    if(!db.prepare('PRAGMA table_info(edit_revisions)').all().some(c=>c.name==='decision'))
+      db.exec('ALTER TABLE edit_revisions ADD COLUMN decision TEXT');
     db.exec('COMMIT');
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK');
@@ -185,7 +187,11 @@ export function historyWindow(before, limit) {
     Math.max(1, Math.min(100, Number.isSafeInteger(limit) ? limit : 20))];
 }
 
-export const historyRow = (row) => ({revision: Number(row.revision), createdAt: row.created_at,
+export function decisionText(by,current){
+  const d=by?.decision??(by?.hand&&Number.isSafeInteger(by.base)&&by.base>0&&by.base<current?{base:by.base}:null);
+  return d?JSON.stringify(d):null;
+}
+export const historyRow = (row,evidence=false) => ({...(evidence===true&&row.decision?{decision:JSON.parse(row.decision)}:{}),revision: Number(row.revision), createdAt: row.created_at,
   heading: typeof row.heading === 'string' ? row.heading : null, clips: row.clips == null ? null : Number(row.clips)});
 
 export function validateProjectId(projectId) {

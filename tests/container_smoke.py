@@ -110,7 +110,7 @@ def run(home, mode):
             return json.loads(http('/api/' + route, method, data, cookie)[0])
         if mode == 'first':
             api('config', 'PUT', {'sections': {'llm': {'model':'smoke-test','api_key':secrets.token_hex(24)}}})
-            project = api('agent/start','POST',{'newSession':True,'projectName':'Offline film'})['sessionId']
+            project = api('agent/start','POST',{'newSession':True,'videoType':'film','projectName':'Offline film'})['sessionId']
             fields = dict.fromkeys('captions transitions look links music offset review layout'.split())
             fields['captions'] = '복원 확인'
             api('studio-edits','PUT',{'session':project,'revision':0,'data':{'work':'scene','fields':fields}})

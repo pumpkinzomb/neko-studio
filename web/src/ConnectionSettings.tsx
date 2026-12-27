@@ -1,9 +1,10 @@
+import {StudioSelect} from './StudioSelect';
 import {ProviderField, SearchModelRow, searchRoles, searchLabel, type StartConnection} from './SearchModelRow';
 import type {SearchChoices} from './types';
 import {connectedShots, shotProviders, shotCompany, type ShotProvider} from './shotConnections';
 import {shotModel} from '../shot-models.mjs';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {ChevronDown, Plus} from 'lucide-react';
+import {Plus} from 'lucide-react';
 import {getAgentConfig, saveConnections} from './api';
 import {suggestedModels, canRun, cleanUrl, compatible, choiceProblem, connectionLabel, freeName, problemText, roleName, ROLES, sameChoice, serviceName, serviceOf, SERVICES, siblings, unusableReason, type Service} from './connections';
 import {ModelPicker} from './ModelPicker';
@@ -181,14 +182,11 @@ function ConnectionForm({initial='openai', motion, connection, connections, used
     if (failed) setError(failed); else close();
   }
   const selector = !connection && <label><span>{ko ? '서비스' : 'Service'}</span>
-      <span className="settings-select">
-        <select value={shot ?? service} disabled={busy} autoFocus onChange={(event) => pick(event.target.value as Service | ShotProvider)}>
+      <StudioSelect value={shot ?? service} disabled={busy} autoFocus onChange={(event) => pick(event.target.value as Service | ShotProvider)}>
           {Object.entries(SERVICES).map(([id, {name: title}]) => <option key={id} value={id}>{title}</option>)}
           {motion && shotProviders.map(p => <option key={p} value={p} disabled={motion[p].configured}>{shotCompany[p]} · {shotModel(p,motion.seedance.endpoint).name} · {motion[p].configured ? (ko?'연결됨':'Connected') : (ko?'샷 영상':'Shot video')}</option>)}
           <option value="custom">{ko ? '기타 제공처 · 직접 연결 (호환 API)' : 'Other provider · Compatible API'}</option>
-        </select>
-        <ChevronDown size={14} aria-hidden="true"/>
-      </span>
+        </StudioSelect>
       {!shot&&!custom&&<small>{[...supports.map(r=>roleName(r,ko)),...(['openrouter','openai','google'].includes(service)?[searchLabel('embedding',ko)]:[]),...(service==='openrouter'?[searchLabel('reranker',ko)]:[])].join(' · ')}</small>}
     </label>;
   if(shot && motion) return <ShotKey key={shot} provider={shot} entry={motion[shot]} busy={busy} ko={ko} save={save} close={close}>{selector}</ShotKey>;
@@ -285,10 +283,7 @@ function DefaultModels({start,config, busy, ko, save}: {start:StartConnection;co
           <label htmlFor={'default-' + role}>{role==='llm'?(ko?'텍스트':'Text'):roleName(role, ko)}</label>
           {locked ? <p>{(ko ? '환경 변수로 지정됨 · ' : 'Set by the environment · ') + current}</p>
             : !list.length ? <div>
-                <span className="settings-select search-model-select">
-                  <select id={'default-'+role} disabled><option>{kept?.model||older||(ko?'모델 선택':'Choose a model')}</option></select>
-                  <ChevronDown size={14}/>
-                </span>
+                <StudioSelect wrapperClassName="search-model-select" id={'default-'+role} disabled><option>{kept?.model||older||(ko?'모델 선택':'Choose a model')}</option></StudioSelect>
                 <ProviderField role={role} start={start} config={config} list={list} label={roleName(role,ko)} ko={ko} disabled={busy} choose={()=>{}}/>
                 {why}
               </div>
