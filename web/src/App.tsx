@@ -641,7 +641,7 @@ export default function App() {
         {workspaceView === 'workspace' ? (
           <div className={splitChat ? 'conversation split-chat' : 'conversation'}>
             <div className="conversation-review">
-            {selectedSessionId&&!experimental&&!directEdit&&!welcome&&<ProductionProgress key={selectedSessionId} id={selectedSessionId}/>}
+            {selectedSessionId&&!experimental&&!directEdit&&!welcome&&<ProductionProgress key={'progress:'+selectedSessionId} id={selectedSessionId}/>}
             {overview&&!directEdit&&<ManualEditor key={'overview:'+selectedSessionId} id={selectedSessionId} title={selectedTitle}
               files={artifacts} sessionFiles={projectFiles} active reviewOnly startAt={0} onPosition={()=>{}}
               overview={{brief,projectId:selectedSessionId,open:openLibrary,report:reportOverview}} onOpenEditor={()=>setDirectEdit(selectedSessionId)}
@@ -649,7 +649,7 @@ export default function App() {
             {directEdit&&directEdit===selectedSessionId&&!plan?.production&&<ManualEditor key={directEdit} id={directEdit} title={selectedTitle} files={artifacts} sessionFiles={projectFiles} active startAt={0} entry={directEntry} onPosition={()=>{}} onClose={()=>{setDirectPoint(undefined);setDirectEdit(undefined)}} refresh={()=>void refreshArtifacts(directEdit)}/>}
             {showPlan && plan && (
               <ProjectPlan
-                key={plan.sessionId}
+                key={'plan:'+plan.sessionId}
                 state={plan} files={artifacts} stage={renderStage?.id===plan.sessionId?renderStage.value??undefined:undefined}
                 refresh={()=>void refreshArtifacts(plan.sessionId)}
                 title={selectedTitle}

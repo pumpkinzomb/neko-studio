@@ -414,7 +414,10 @@ export function createForwarder({file = credentialsPath(), envUrl = process.env.
   async function post(creds, msg) {
     const url = envUrl ? normalizeMcpUrl(envUrl) : creds.url;
     if (url !== creds.resource) throw new ReauthError(`The credentials are for ${creds.resource} but the bridge is configured for ${url}. ` + LOGIN_HINT(file));
-    return http(url, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + creds.accessToken,
+    // Planning can include a metadata search followed by a bounded visual scan.
+    // Give that single call time to finish. Never replay a timed-out write.
+    const planning=msg.method==='tools/call'&&['project_read','skills_resolve','design_read','design_save','conversation_append'].includes(msg.params?.name);
+    return http(url, {method: 'POST', timeout:planning?90000:HTTP_TIMEOUT_MS, headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + creds.accessToken,
       ...(protocolVersion ? {'MCP-Protocol-Version': protocolVersion} : {})}, body: JSON.stringify(msg)});
   }
 
