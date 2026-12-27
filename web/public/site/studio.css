@@ -253,6 +253,12 @@ article>.videos{grid-column:1/-1;width:100%;max-width:none;margin:28px 0 40px}
 .landing .facts h2{font-size:24px;letter-spacing:-.03em;line-height:1.45}
 .facts dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px;font-size:15px;line-height:1.75}
 .facts dt{margin-bottom:3px;font-size:16px;font-weight:640}
+.login main.landing{padding-bottom:clamp(36px,5vw,64px)}
+.landing .publishing-channels{margin-top:clamp(40px,5vw,72px);padding-top:clamp(28px,4vw,48px);border-top:1px solid var(--line)}
+.publishing-channels dt{display:flex;align-items:center;min-height:44px;font-size:18px}
+.publishing-channels a{display:inline-flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);text-decoration:none}
+.publishing-channels a:hover{text-decoration:underline;text-underline-offset:4px}
+.publishing-channels a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .facts p{display:flex;flex-wrap:wrap;gap:8px 28px;margin:36px 0 0;font-size:15px}
 @media(min-width:1000px){
   .stage{display:grid;grid-template-columns:minmax(0,1fr) 410px;grid-template-rows:1fr auto;column-gap:var(--gap)}

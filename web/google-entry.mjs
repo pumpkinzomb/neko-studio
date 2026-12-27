@@ -314,7 +314,17 @@ ${error===null?'':`<div role="alert">${Object.hasOwn(t.error,error)?t.error[erro
 ${desk(lang)}</div>
 ${grow(lang)}
 ${explore(lang,t.explore)}
-${facts(lang)}</main>
+${facts(lang)}
+<section class="facts publishing-channels">
+<h2>${lang==='ko'?'게시 채널':'Publishing channels'}</h2>
+<dl>
+<div><dt><a href="https://www.youtube.com/" translate="no"><svg aria-hidden="true" width="29" height="20" viewBox="0 0 28.55 20"><path fill="#f03" d="M3.13,19.4c-1.23-.33-2.19-1.31-2.54-2.52-.58-2.23-.58-6.88-.58-6.88,0,0,0-4.65.58-6.86C.94,1.9,1.9.94,3.13.6c2.21-.6,11.14-.6,11.14-.6,0,0,8.95,0,11.16.6,1.25.33,2.19,1.29,2.52,2.52.6,2.21.6,6.86.6,6.86,0,0,0,4.65-.6,6.88-.33,1.21-1.27,2.19-2.52,2.52-2.21.6-11.16.6-11.16.6,0,0-8.93,0-11.14-.6ZM11.43,14.29l7.4-4.3-7.4-4.28v8.57Z"/>
+  <polygon fill="#fff" points="11.43 14.29 18.83 9.99 11.43 5.71 11.43 14.29"/>
+</svg>YouTube</a></dt>
+<dd>${lang==='ko'?'완성한 영상을 내 채널에 올리고 실적을 확인해요.':'Upload videos to your channel and check how they perform.'}</dd></div>
+<div><dt translate="no">TikTok</dt>
+<dd>${lang==='ko'?'샌드박스 테스트 계정만 초안을 받을 수 있어요. 게시는 TikTok 앱에서 마무리해요.':'Only sandbox testers can receive drafts. Finish posting in the TikTok app.'}</dd></div>
+</dl></section></main>
 <footer><nav aria-label="${lang==='ko'?'소개와 정책':'About and policies'}">${links(t.footer)}<a href="${lang==='ko'?'/en/':'/'}" hreflang="${lang==='ko'?'en':'ko'}">${lang==='ko'?'English':'Korean'}</a></nav><address><span translate="no">NekoChat Co., Ltd.</span><a href="mailto:zombcat@nekochat.xyz">zombcat@nekochat.xyz</a></address></footer>
 <script src="/site/site.js"></script><script src="/site/motion.js" defer></script>${client?`<script src="https://accounts.google.com/gsi/client?hl=${lang}" async defer></script>`:''}
 </body></html>`;

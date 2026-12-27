@@ -409,5 +409,5 @@ it('the home content and its sitemap date change together',async()=>{
  }
  // Failing here? The words, links or metadata of the home changed. After a significant change set `lastmod` of the home in
  // site-pages.mjs to the release date; for a cosmetic one keep it. Then copy the new values here.
- expect(seen).toEqual([['2026-12-25','1b086f0b92e7'],['2026-12-25','312c90348db4']]);
+ expect(seen).toEqual([['2026-12-28','c3b37dbdf221'],['2026-12-28','d8711c6e6582']]);
 });
