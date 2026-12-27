@@ -2,6 +2,35 @@
 // from a provider's error body is passed back to the browser: provider errors
 // can echo tokens or request details.
 
+// Only the encrypted account store (or memory in personal mode) sees these fields.
+export function renewalFields(data,now){
+  if(typeof data?.refresh_token!=='string'||!data.refresh_token.trim())return {};
+  const seconds=Number(data.refresh_expires_in??data.refresh_token_expires_in);
+  return {refreshToken:data.refresh_token,...(Number.isFinite(seconds)&&seconds>0?{refreshExpiresAt:now()+seconds*1000}:{})};
+}
+
+export async function renewGrant({fetchImpl,url,credentials,timeout,now,previous,required,analytics,tiktok=false}){
+  const response=await providerFetch(fetchImpl,url,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({...credentials,grant_type:'refresh_token',refresh_token:previous.refreshToken}).toString(),
+  },timeout,'tokenFailed');
+  const data=await readProviderJson(response);
+  const error=data?.error?.code??data?.error;
+  if([400,401].includes(response.status)&&['invalid_grant','invalid_refresh_token','refresh_token_invalid'].includes(error))
+    throw new PublishError(401,'expired','Reconnect this channel.');
+  const seconds=Number(data?.expires_in);
+  if(!response.ok||error||typeof data?.access_token!=='string'||!data.access_token.trim()||!Number.isFinite(seconds)||seconds<=0)
+    throw new PublishError(503,'tokenFailed','Could not renew the connection. Try again later.');
+  if(tiktok&&data.open_id!==previous.accountId)
+    throw new PublishError(409,'connectionChanged','Reconnect this account.');
+  const scopes=typeof data.scope==='string'?data.scope.split(/[,\s]+/):null;
+  if(scopes&&!required.every(scope=>scopes.includes(scope)))
+    throw new PublishError(401,'expired','Reconnect to grant the required permissions.');
+  return {...previous,...renewalFields(data,now),accessToken:data.access_token,
+    expiresAt:now()+(seconds-Math.min(seconds/10,60))*1000,
+    analytics:!!previous.analytics&&(!scopes||scopes.includes(analytics))};
+}
+
 export const CHANNELS = ['youtube', 'tiktok', 'instagram'];
 export const TITLE_MAX = 100;
 export const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;

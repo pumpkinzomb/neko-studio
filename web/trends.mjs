@@ -62,11 +62,59 @@ export function createTrendSearch(get=fetch){
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const runTool=promisify(execFile);
-async function metadata(args){
-  const {stdout}=await runTool('yt-dlp',['--ignore-config','--js-runtimes','node','--no-plugin-dirs','--no-warnings','--skip-download','--flat-playlist','--socket-timeout','5','--retries','0','--print','%(.{id,title,view_count,description,channel})j',...args],
-    {timeout:22000,maxBuffer:1024*1024,env:{PATH:process.platform==='darwin'?[process.env.PATH,'/opt/homebrew/bin','/usr/local/bin'].filter(Boolean).join(':'):process.env.PATH,LANG:'en_US.UTF-8'}});
-  return stdout.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+async function metadata(args,{probe=false,signal}={}){
+  const {stdout}=await runTool('yt-dlp',['--ignore-config','--js-runtimes','node','--no-plugin-dirs','--no-warnings','--skip-download',...(probe?['--no-playlist','-f','bv']:['--flat-playlist']),'--socket-timeout','5','--retries','0','--print',probe?'[%(.{id,title,channel,description,duration,width,height,fps,vcodec,dynamic_range})j,%(formats.:.{format_id,width,height,fps,vcodec,acodec,tbr})j]':'%(.{id,title,view_count,description,channel,duration})j',...args],
+    {signal,timeout:probe?15500:18000,maxBuffer:1024*1024,env:{PATH:process.platform==='darwin'?[process.env.PATH,'/opt/homebrew/bin','/usr/local/bin'].filter(Boolean).join(':'):process.env.PATH,LANG:'en_US.UTF-8'}});
+  return stdout.trim().split('\n').filter(Boolean).map(line=>{
+    const row=JSON.parse(line);
+    return probe?{...row[0],formats:row[1]}:row;
+  });
 }
+// Two passes: public listings first, optional video-only format probes second.
+// No media requests from the editor's timeline, no URLs or arbitrary flags from callers.
+const videoId=/^[\w-]{11}$/;
+const publicPhrase=/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '&(),.!?·-]{0,89}$/u;
+const snippet=(s,n)=>String(s??'').replace(/https?:\/\/\S+|\S+@\S+/g,'').replace(/\s+/g,' ').trim().slice(0,n);
+export function createFootageSearch(read=metadata){
+ let busy=false;
+ return async({queries,video_ids},signal)=>{
+   const probe=video_ids!==undefined;
+   const list=probe?video_ids:queries;
+   if((probe&&queries!==undefined)||!Array.isArray(list)||!list.length||list.length>3||
+      list.some(s=>typeof s!=='string'||!(probe?videoId:publicPhrase).test(s)))
+     return {status:'invalid',reason:'Send 1–3 public search phrases OR 1–3 YouTube IDs.'};
+   if(busy)return {status:'unavailable',reason:'busy'};
+   busy=true;
+   try{
+     const terms=[...new Set(list.map(s=>s.trim()))];
+     const results=await Promise.allSettled(terms.map(async q=>{
+       const rows=await read(['--',probe?'https://www.youtube.com/watch?v='+q:'ytsearch8:'+q],{probe,signal});
+       return rows.filter(r=>typeof r.id==='string'&&videoId.test(r.id)&&r.title&&(!probe||r.id===q)).slice(0,probe?1:8);
+     }));
+     const found=new Map(),failed=[];
+     for(const [i,r] of results.entries())if(r.status==='rejected'||(probe&&!r.value.length))failed.push(i);
+     for(let rank=0;rank<8;rank++)for(const [i,result] of results.entries()){
+       const row=result.value?.[rank];
+       if(!row)continue;
+       if(found.has(row.id)){found.get(row.id).matches.push(i);continue}
+       const item={id:row.id,url:'https://www.youtube.com/watch?v='+row.id,title:snippet(row.title,120),
+         channel:snippet(row.channel,70),description:snippet(row.description,150),matches:[i],
+         seconds:Number.isFinite(row.duration)?row.duration:null};
+       if(probe&&row.width>0&&row.height>0)item.format={width:row.width,height:row.height,
+         fps:row.fps,codec:row.vcodec,range:row.dynamic_range};
+       if(probe&&Array.isArray(row.formats))item.alternatives=row.formats
+         .filter(f=>f.acodec==='none'&&f.vcodec&&f.vcodec!=='none'&&f.height>0&&f.width>0)
+         .sort((a,b)=>b.height-a.height||(b.tbr||0)-(a.tbr||0)).slice(0,8)
+         .map(f=>({id:f.format_id,width:f.width,height:f.height,codec:f.vcodec,fps:f.fps,kbps:f.tbr??null}));
+       found.set(row.id,item);
+     }
+     return {status:found.size?'ok':failed.length?'unavailable':'empty',failed,
+       basis:probe?'listed_video_format':'listing',visual_check:'not_checked',
+       items:[...found.values()].slice(0,15)};
+   }finally{busy=false}
+ };
+}
+export const searchFootage=createFootageSearch();
 export function createReleaseSearch(read=metadata){
   let busy=false;
   return async ({topic,language,planning=false,candidatePool=false})=>{

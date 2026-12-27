@@ -227,7 +227,24 @@ PC의 원본과 렌더 결과, 게시한 영상, 서버 백업은 프로젝트 �
 | 렌더러 | `render` 하나. `read`·`edit`와 섞을 수 없다 | MCP 연결 화면에서 해제 |
 | 채널 | 플랫폼별 게시 권한 | 채널 연결에서 해제. Meta 권한은 Meta에서도 철회 |
 
-새 프로젝트는 `project_create`로 만든다.
+### 영상 소스 검색 · 화질 비교
+
+내장 스킬 `footage`는 공개 영상의 후보를 찾는다. 예를 들어 “유튜브에서 킹스맨 양복점 장면 고화질 소스를 찾아줘”라고 요청한다. AI PD는 먼저 등록된 미디어를 살핀다. 외부 검색을 요청받으면 아래 두 단계를 사용한다.
+
+1. `footage_search`에 프로젝트 ID와 공개 검색어 `queries`를 최대 세 개 보낸다. 작품의 원제와 현지 개봉명, 인물 이름과 동작을 조합한다. 영상 ID가 같으면 한 번만 보여준다. `matches`와 `failed`는 중복을 제거한 입력의 0부터 시작하는 순번이다.
+2. 같은 도구에 프로젝트 ID와 `video_ids`를 최대 세 개 보내서 해상도, 코덱, 프레임률과 대체 포맷을 확인한다. 장면이 같은지, 화면이 실제로 깨끗한지는 등록한 원본의 같은 시점에서 직접 대조한다.
+
+서버에 설치된 yt-dlp로 공개 메타데이터만 조회한다. 검색어와 영상 ID가 외부로 전송되므로 비공개 기록이나 대화 전문을 검색어로 쓰지 않는다. 블라인드 모드에서는 사용할 수 없다. 후보 영상의 자동 저장이나 편집 교체는 수행하지 않는다.
+
+[YouTube Search Skill](https://github.com/0cch1/youtube-search-skill)의 빠른 목록 검색과 상세 조회 구분, [Tube Bridge](https://github.com/TheWhiteWater/tube-bridge)의 메타데이터와 프레임 근거 구분을 참고해 Studio 도구로 구현했다.
+
+### 작업 착수 전 피드백 정리
+
+AI PD는 작업을 시작할 때 최근 사용자 발언과 기존 제안, 적용 결과, 보류 이유를 대조한다. 단순 열람이나 후보 검토만으로 전환을 확정하지 않는다.
+
+- 같은 작품을 계속 편집하면 최근 요청을 변경에 연결한다. MCP가 미처리 발언의 `feedback_id`를 반환하면 원문을 읽고 `work.feedback_id`, `why`, `next`를 함께 전달한다. 관련 없는 대화에만 `work.unrelated`를 쓴다.
+- 방향을 바꾸면 원래 프로젝트의 `work_trace(decisions=true)`에서 같은 결정이 있는지 확인한다. 없으면 `conversation_append(kind=decision)`으로 사용자 원문 또는 발언 ID, 판단 근거, 다음 방향과 관련 제안 ID를 한 번 기록한다. 보류한 영상은 유지한다.
+- 이어서 `project_create`에 `transition: {source, decision}`으로 원래 프로젝트 ID와 결정 메시지 번호를 전달한다. 새 프로젝트에는 참조만 저장한다. 이전 작품과 무관한 새 일은 `independent: true`를 사용한다. `workflow_from`은 작업 순서를 가져오는 별도 선택이다.
 
 MCP 도구는 Studio에서 다시 묻지 않고 실행된다. 실행 전 확인은 에이전트 앱의 승인 설정이 맡는다. 테스트: [studio-mcp](../web/studio-mcp.test.mjs), [oauth](../web/oauth.test.mjs)
 

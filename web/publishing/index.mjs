@@ -170,19 +170,33 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
     sendPage(response, 200, locale, true);
   }
 
+  // Only read operations are safe to repeat when a provider expires a token early.
+  async function authorizedRead(session,adapter,binding,read){
+    let token=await links.acquire(session,adapter,binding);
+    for(let attempt=0;token;attempt++){
+      try{
+        const result=await read(token);
+        if(links.live(session,adapter.id,token.binding)!==token)
+          throw new PublishError(409,'connectionChanged','Review this account again.');
+        return {token,result};
+      }catch(error){
+        if(!(error instanceof PublishError)||error.status!==401)throw error;
+        if(attempt||!token.refreshToken){
+          links.expire(session,adapter.id,token);
+          throw error;
+        }
+        links.invalidate(session,adapter.id,token);
+        token=await links.acquire(session,adapter,token.binding);
+      }
+    }
+    throw new PublishError(401,'notConnected','Connect first.');
+  }
+
   async function verify(request,response){
     const {adapter,body}=await readChannelRequest(request,true);
     const session=sessionFor(request);
-    const token=links.live(session,adapter.id,body.binding);
-    if(!token)throw new PublishError(401,'notConnected','Connect first.');
-    try {
-      if(!await adapter.verify(token)||links.live(session,adapter.id,token.binding)!==token)
-        throw new PublishError(409,'connectionChanged','Reconnect the account.');
-    } catch(error) {
-      if(error instanceof PublishError && error.code==='expired')
-        links.expire(session,adapter.id,token);
-      throw error;
-    }
+    const {token,result}=await authorizedRead(session,adapter,body.binding,t=>adapter.verify(t));
+    if(!result)throw new PublishError(409,'connectionChanged','Reconnect the account.');
     sendJson(response,200,{binding:token.binding,label:token.label});
   }
 
@@ -194,7 +208,7 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
       delete session.pending[adapter.id];
       if(session.exchanges)delete session.exchanges[adapter.id];
     }
-    const revoked=revoke?await adapter.revoke(token.accessToken):false;
+    const revoked=revoke?await adapter.revoke(adapter.id==='youtube'&&token.refreshToken||token.accessToken):false;
     sendJson(response, 200, {connected: false, revoked});
   }
 
@@ -243,7 +257,7 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
     }
     const session = sessionFor(request);
     let token;
-    try { token=links.live(session,adapter.id,meta.binding); }
+    try { token=await links.acquire(session,adapter,meta.binding); }
     catch(error){request.resume();throw error;}
     if (!token) {
       request.resume();
@@ -275,7 +289,7 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
         if(adapter.id==='youtube')quota.reserve(actor);
         result = await adapter.upload({accessToken: token.accessToken,accountId:token.accountId,title,video,release});
       } catch (error) {
-        if (error instanceof PublishError && error.code === 'expired'){links.expire(session,adapter.id,token)}
+        if (error instanceof PublishError && error.code === 'expired'){links.invalidate(session,adapter.id,token)}
         throw error;
       }
       if (adapter.id === 'youtube' && v2) result.exportHash = createHash('sha256').update(video).digest('hex');
@@ -309,18 +323,18 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
       else if (['youtube/retention','youtube/recent','instagram/recent','tiktok/recent'].includes(route) && method === 'POST') {
         const {adapter, body} = await readChannelRequest(request, true);
         const session = sessionFor(request);
-        const token = links.live(session,adapter.id,body.binding);
-        if (adapter.id !== route.split('/')[0] || !token?.binding || body.binding !== token.binding)
+        if (adapter.id !== route.split('/')[0] || !body.binding)
           throw new PublishError(409,'connectionChanged','Review the current channel again.');
-        let report;
+        let report,token;
         try {
-          report = route === 'youtube/retention' ? await readRetention(fetchImpl, token, body)
-            : adapter.id === 'youtube' ? await recentVideos(fetchImpl, token) : await adapter.recent(token);
+          ({token,result:report}=await authorizedRead(session,adapter,body.binding,t=>
+            route==='youtube/retention'?readRetention(fetchImpl,t,body)
+              :adapter.id==='youtube'?recentVideos(fetchImpl,t):adapter.recent(t)));
         } catch (error) {
-          if (error instanceof PublishError && error.status===401) {
-            links.expire(session,adapter.id,token);
+          if(error instanceof PublishError&&error.code==='notConnected')
+            throw new PublishError(409,'connectionChanged','Review the current channel again.');
+          if(error instanceof PublishError&&error.status===401)
             throw new PublishError(401,'expired','Reconnect your channel.');
-          }
           if (error instanceof PublishError && error.status===429)
             throw new PublishError(429,'rateLimited','Try again later.');
           throw error;

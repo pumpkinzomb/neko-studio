@@ -368,7 +368,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   const checkFailed=!!channelStatus?.binding&&failedChecks.includes(channelStatus.binding);
   const view=channelStatus&&channelView(channelStatus,checkFailed||lapsed.includes(channel));
   const storageNote=(location.hostname.endsWith('.localhost')||!!document.querySelector('meta[name=neko-account]'))
-    ?(ko?'로그인 정보는 이 계정에 암호화해 보관해요. 만료되면 다시 로그인하세요.':'Your sign-in is stored encrypted for this account. Sign in again after it expires.'):t('channel.memoryOnly');
+    ?(ko?'채널 인증 정보는 계정별로 암호화해 보관해요. 자동 갱신이 불가능할 때만 다시 로그인해 주세요.':'Channel credentials are encrypted per account. Sign in again only if the connection can no longer be renewed.'):t('channel.memoryOnly');
   const tabNote=(option:Channel,{channels}:PublishStatus)=>{
     const state=overallView(channels[option],lapsed.includes(option));
     const list=accountsOf(channels[option]);

@@ -13,7 +13,7 @@ const clean=x=>typeof x==='string'?x.trim().slice(0,600):'';
 const alternatives=t=>Array.isArray(t?.rejected)?t.rejected.slice(0,5).map(r=>[clean(r?.option),clean(r?.why)].filter(Boolean).join(' · ')):[];
 export async function profile(stores,id,fallback=''){
   const {revision,data}=await stores.edits('workflow').read(id);
-  return {revision,type:data.type||fallback,from:data.from,steps:data.steps??[]};
+  return {revision,type:data.type||fallback,from:data.from,...(data.transition?{transition:data.transition}:{}),steps:data.steps??[]};
 }
 function isDecisionMessage(m){
   return ['note','assistant'].includes(m.role)&&
@@ -195,6 +195,17 @@ export function sequence(events){
   }
   return steps;
 }
+// Resolve by ID on every read. Never copy a creator's words into another project.
+export async function transitionEvidence(stores,sessions,ref){
+  if(!ref||!sessions.some(s=>s.sessionId===ref.source))return;
+  if((await stores.pdMemory?.().read(ref.source))?.paused)return;
+  const events=await history(stores,ref.source);
+  const e=events.find(x=>x.messageId===ref.decision);
+  if(!e||!['decision','withdrawn','rejected'].includes(e.stage)||!(e.request||e.reportedRequest)||!e.why||!e.next)return;
+  return {source:ref.source,decision:e.messageId,creator:e.request,reported:e.reportedRequest,
+    reason:e.why,next:e.next,proposal:e.proposal,change:e.text};
+}
+
 export async function prepare(stores,sessions,type,from){
   type=videoType(type);
   if(!type)fail('영상 유형을 선택하거나 새 유형을 입력해 줘. / Video type required.');
@@ -211,7 +222,7 @@ export async function classify(stores,id,type,revision){
   if(!type)fail('영상 유형을 선택하거나 새 유형을 입력해 줘. / Video type required.');
   const current=await profile(stores,id);
   if(current.revision!==revision)fail('Refresh history',409);
-  await stores.edits('workflow').save(id,revision,{type,heading:type,steps:current.steps,from:current.from});
+  await stores.edits('workflow').save(id,revision,{type,heading:type,steps:current.steps,from:current.from,transition:current.transition});
   return profile(stores,id);
 }
 

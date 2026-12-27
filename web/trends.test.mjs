@@ -1,5 +1,32 @@
 import {it,expect,vi} from 'vitest';
 import {analyze,createTrendSearch} from './trends.mjs';
+import {createFootageSearch} from './trends.mjs';
+import {resolve} from './production-skills.mjs';
+import {createProjectTools} from './project-tools.mjs';
+it('finds public shots in multiple languages and keeps evidence distinct from resolution',async()=>{
+ const row={id:'abcdefghijk',title:'Tailor',channel:'Channel',duration:13,description:'Scene https://example.com private@example.com'};
+ const read=vi.fn(async ([dash,q],{probe})=>{
+  expect(dash).toBe('--');
+  if(q.includes('missing'))throw Error('offline');
+  if(probe)return [{...row,width:854,height:480,formats:[{format_id:'244',acodec:'none',vcodec:'vp9',width:854,height:480,tbr:350},{acodec:'aac',vcodec:'none'}]}];
+  return [row,{...row,id:'bad'}];
+ });
+ const search=createFootageSearch(read);
+ const tools=createProjectTools({home:'.',stores:{},readProjects:async()=>({sessions:[{sessionId:'mine'}]}),services:{footageSearch:search}});
+ const call=args=>tools.call('footage_search',{project_id:'mine',...args},{source:'mcp'});
+ expect(resolve({},{intent:'영화 소스 검색해줘'})[0].id).toBe('footage');
+ expect((await call({project_id:'other',queries:['public']})).status).toBe('not_found');
+ expect((await call({queries:['https://example.com']})).status).toBe('invalid');
+ expect((await call({queries:['secret'],blind_source:true})).status).toBe('forbidden');
+ expect((await call({video_ids:['bad']})).status).toBe('invalid');
+ expect((await call({video_ids:[row.id],queries:['movie']})).status).toBe('invalid');
+ expect(read).not.toHaveBeenCalled();
+ const result=await call({queries:['양복점','tailor','missing']});
+ expect(result).toMatchObject({status:'ok',failed:[2],items:[{matches:[0,1],description:'Scene'}],visual_check:'not_checked'});
+ const info=await call({video_ids:[row.id]});
+ expect(info.items[0]).toMatchObject({format:{height:480},alternatives:[{id:'244',codec:'vp9'}]});
+ expect((await call({queries:['missing']})).status).toBe('unavailable');
+});
 const now=Date.UTC(2026,11,18);
 const xml=(...items)=>'<rss><channel>'+items.join('')+'</channel></rss>';
 const item=(title,source,age=1,url='https://news.google.com/rss/articles/'+source)=>'<item><title>'+title+' - '+source+'</title><source url="x">'+source+'</source><link>'+url+'</link><pubDate>'+new Date(now-age*86400000).toUTCString()+'</pubDate></item>';

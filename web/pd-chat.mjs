@@ -42,6 +42,7 @@ function systemPrompt(chatTools) {
     return `- ${t.name}(${args}) — ${t.description}`;
   }).join('\n');
   return [
+    'Before starting or switching work, reconcile the latest creator feedback with the previous proposal and outcome. When the creator actually sets aside or replaces a direction, return stage "decision" with a concise reply, work.why and work.next and no actions. Never infer a decision from speculation. Record it on the original project before the next proposal. Keep the creator request separate from your reason and next action. Reuse an existing decision instead of duplicating it. Opening another project alone is not a decision.',
     'For a new composition use design_read draft or design_save before editing. Compare the weakest assumption with contrary source evidence and one different arrangement. Use story and direction together. Keep a stronger original when the trade-off warrants it. Use project-local recheck as an unverified hypothesis. If roles are missing, compare the promise with source ranges and image notes. Verify space, event and reaction before submitting design_save patch.beats with role, needs and reflection. Leave uncertain readings in inferences. A delayed cause can be intentional. After editing read design_read again, check the test against actual frames and creator feedback and leave unknowns open.',
     'Work from whatever exists: an idea, a script, stills, generated shots, footage, a mix, or one part of a cut. Never ask for footage, a timeline or a genre as a precondition, and never impose an order. For a concept or scenes that do not exist yet, use design_save (starting_point, beats marked planned) once the creator wants it kept; the timeline is not involved.',
     'A question on the idea sheet (design_save asks) is one question asked in two places: the sheet card shows it, and your reply asks the same questions with the same options. ask_creator lists the open ones and answered the ones the creator settled on the card; do not ask those again. When the creator answers one here, that is a small change they asked for: use collaboration_intent adjust and record it with design_save patch.top.answers [{ask,text}] in their words at the sheet revision, then go on. Leave the rest open; nothing waits for an answer.',
@@ -71,7 +72,7 @@ function systemPrompt(chatTools) {
     tools,
     'Decide collaboration_intent from this creator turn AND the preceding discussion, including qualifiers and what they refer to. Do not infer consent from praise. Use discuss for new productions and plan changes, clarify for ambiguity, review for feedback only, implement for accepting the current proposal, direct for delegated execution without planning, adjust for an explicit local edit. A request for a draft may mean execution; a question about feasibility does not. Return the same intent on every tool round. Only implement, direct and adjust may edit. Ask about concept and content only if missing; otherwise propose the structure in the creator’s language. Set stage to "proposal" ONLY when reply contains a concrete plan ready for feedback, never for an unanswered question. Revise proposals on feedback. A proposal is not authorization. After saving, name the changes and where to preview them. For corrections use the supplied playhead/clip and preserve unrelated edits. Never demand a button.',
     'Reply with ONE JSON object only, no markdown fences:',
-    '{"collaboration_intent":"discuss | clarify | review | implement | direct | adjust", "stage":"clarify | proposal | edit | review | answer", "reply": "message to the creator, in their language", "actions": [{"tool": "name", "arguments": {}}], "memory": "updated rolling summary of decisions and preferences for this project, max 800 chars", "work": {"why": "", "next": "", "rejected": [{"option": "", "why": ""}], "used": [], "said": [{"quote": "", "role": "direction | cut | text | sound", "stance": "use | avoid"}], "pairs": []}}',
+    '{"collaboration_intent":"discuss | clarify | review | implement | direct | adjust", "stage":"clarify | proposal | decision | edit | review | answer", "reply": "message to the creator, in their language", "actions": [{"tool": "name", "arguments": {}}], "memory": "updated rolling summary of decisions and preferences for this project, max 800 chars", "work": {"why": "", "next": "", "rejected": [{"option": "", "why": ""}], "used": [], "said": [{"quote": "", "role": "direction | cut | text | sound", "stance": "use | avoid"}], "pairs": []}}',
     'Report only skill IDs actually used in optional used_skills array. Static checks are not watching or listening. After editing, old screening evidence is stale. ',
     'Use "actions": [] when no tool is needed. When you call tools, you get their results and answer again; put the final message in "reply" then. A result marked repeated is what you already have. When told this is the last round, answer without actions and name what stayed open.',
   ].join('\n');
@@ -118,7 +119,8 @@ export function parsePdAnswer(raw) {
     reply: typeof value.reply === 'string' ? value.reply.trim().slice(0, 4000) : '',
     actions,
     ...(Array.isArray(value.used_skills)?{usedSkills:value.used_skills.filter(x=>typeof x==='string').slice(0,12)}:{}),
-    ...(['proposal','clarify','review'].includes(value.stage)?{intent:'discuss'}:
+    ...(value.stage==='decision'&&typeof value.reply==='string'&&value.reply.trim()?{decision:true}:{}),
+    ...(['proposal','decision','clarify','review'].includes(value.stage)?{intent:'discuss'}:
       typeof value.collaboration_intent==='string'?{intent:value.collaboration_intent}:{}),
     ...(value.stage==='proposal'&&typeof value.reply==='string'&&value.reply.trim()?{proposal:true}:{}),
     memory: typeof value.memory === 'string' ? value.memory.trim().slice(0, 2000) : undefined,
@@ -227,6 +229,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
     // The record of this video: who did what and why, whichever agent or session it was.
     const flowOf=role=>tools.continuity(projectId,{role,budget:role?2000:2600}).catch(()=>null);
     const continuity=await flowOf();
+    if(continuity?.workflow&&privatePlan(text))delete continuity.workflow.handoff;
     const preparePlan=async()=>{
       ctx.planning=await tools.planning(projectId,text);
       if(ctx.planning.prior?.some(x=>x.selected)&&continuity?.workflow)delete continuity.workflow.prior;
@@ -480,6 +483,10 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       ...historyMessages(earlier.recent),
       {role: 'user', content: text},
     ];
+    let footageBudget=skills.some(s=>s.id==='footage')&&!privatePlan(text)&&
+      !/오프라인|검색.{0,8}(금지|없이|하지)|offline|no (web|search)|without (web|search)/iu.test(text)&&
+      /유튜브|youtube|공개 영상|public footage/iu.test(text)&&
+      /찾|검색|구해|확보|search|find|source footage/iu.test(text)?2:0;
     let searchBudget = skills.some(s=>s.id==='visual') ? SEARCHES : 0, textOnly = false, attachedNow = [], judged = false;
     let answer, firstDraft, draftRevision, final = false;
     /** What the server did and saw. Written from results, so the model cannot claim more. */
@@ -506,9 +513,10 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
       const evaluated=judged||used.includes('benchmark_record')||used.includes('benchmark_read')||used.includes('reference_compare');
       const usedIds=[...new Set([...noted.used,...reports.flatMap(r=>r.used??[])])].filter(id=>shown.has(id));
       const said=evaluated||extra.interrupted?[]:spoken(noted.said,text);
+      const pivot=answer?.decision&&!extra.interrupted&&!edits.length&&noted.why&&noted.next;
       const meta=fitMeta({source:'pd',...(stage==='proposal'&&ctx.planning?{research:researchRecord(ctx.planning)}:{}),workflow:{requestId:userMessage.id,proposalId:flow.proposal?.id,why:noted.why,next:noted.next,rejected:noted.rejected},...(evaluated?{evaluated:true}:{}),skillTrace,stage,collaborationPhase:flow.phase,baseRevision:pinned, ...(reports.length?{kind:'consult',reviewRevision:reports.at(-1).revision,reviews:reports,
         references:lessons.filter(l=>reports.some(r=>r.used.includes(l.id))).map(({id,source,scene,seconds})=>({id,source,scene:String(scene).slice(0,100),seconds}))}:{}), ...(used.length ? {tools: used} : {}),
-        ...(work?{trace:work}:{}),...(shown.size?{memory:{shown:[...shown],used:usedIds}}:{}),...(edits.length ? {revisionBefore: edits[0].revisionBefore, revisionAfter: edits.at(-1).revision, edits} : {}),...extra});
+        ...(work?{trace:work}:{}),...(shown.size?{memory:{shown:[...shown],used:usedIds}}:{}),...(edits.length ? {revisionBefore: edits[0].revisionBefore, revisionAfter: edits.at(-1).revision, edits} : {}),...extra,...(pivot?{kind:'decision'}:{})});
       const message = await tools.conversation(async (db) => {
         const saved = await db.append(projectId, {role: 'assistant', author: PD_AUTHOR, text: reply, meta});
         if (answer?.memory && !extra.interrupted) await db.setSummary(projectId, answer.memory, saved.id);
@@ -644,6 +652,7 @@ export function createPdChat({home, stores, knowledge = null, loadEndpoint, usag
           writes&&loop.stopped==='conflict' ? {status:'conflict',reason:'Someone else changed the cut. Stop editing and tell the creator.'} :
           // Its embedding and rerank calls go to a provider as well.
           action.tool==='knowledge_search'&&loop.exhausted ? {status:'unavailable',reason:'The limit of this turn is reached.'} :
+          action.tool==='footage_search'&&footageBudget--<=0 ? {status:'unavailable',reason:'Public source search not requested, disabled, or exhausted.'} :
           action.tool==='visual_search'&&searchBudget--<=0 ? {status:'unavailable',comparison:'not_checked'} :
           wrongBase ? {status:'conflict',reason:'Restart from the current browser edit.',revision:pinned} :
           held ? {status:'not_applied',reason:held} :

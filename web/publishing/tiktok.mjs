@@ -6,7 +6,7 @@
 // http://127.0.0.1 cannot receive that callback, so this channel stays
 // unavailable unless the Studio itself is opened at the registered HTTPS
 // origin. There is no callback relay.
-import {discardBody, PublishError, providerFetch, readProviderJson} from './shared.mjs';
+import {renewGrant, renewalFields, discardBody, PublishError, providerFetch, readProviderJson} from './shared.mjs';
 
 export const TIKTOK_AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
 export const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
@@ -54,6 +54,10 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
   }
   return {
     id: 'tiktok',
+    renew(previous){
+      return renewGrant({fetchImpl,now,previous,timeout:TOKEN_TIMEOUT_MS,url:TIKTOK_TOKEN_URL,credentials:{client_key:config.clientKey,client_secret:config.clientSecret},
+        required:TIKTOK_SCOPE.split(','),analytics:'video.list',tiktok:true});
+    },
     async verify(token){return (await profile(token.accessToken)).open_id===token.accountId},
     origin: config.origin,
     callbackPath: TIKTOK_CALLBACK_PATH,
@@ -100,6 +104,7 @@ export function createTiktokAdapter(config, {fetchImpl = fetch, now = Date.now} 
       const seconds = Number(token.expires_in);
       return {
         analytics:scopes.includes('video.list'),
+        ...renewalFields(token,now),
         accessToken: token.access_token,accountId:user.open_id,label:user.display_name,
         expiresAt: now() + (Number.isFinite(seconds) && seconds > 60 ? seconds - 60 : 60) * 1000,
       };

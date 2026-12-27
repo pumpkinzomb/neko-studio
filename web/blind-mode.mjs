@@ -30,7 +30,7 @@ const TOOLS={
 };
 export const BLIND_TOOLS=new Set(Object.keys(TOOLS));
 /** Every other tool, by name: closed on purpose. A new tool belongs in one of the two lists; until then it is closed. */
-export const BLIND_CLOSED=new Set(['project_create','settings_read','publish_status','usage_summary','render_jobs_list',
+export const BLIND_CLOSED=new Set(['footage_search','project_create','settings_read','publish_status','usage_summary','render_jobs_list',
  'conversation_read','conversation_append','work_trace','knowledge_list','knowledge_search','skills_list','skills_history','skills_update','skill_proposals',
  'source_record','design_read','design_save','production_read','production_save','storyboard_status','visual_board_read','visual_board_update',
  'thumbnail_read','thumbnail_asset','thumbnail_save','timeline_history','timeline_read_revision','timeline_restore',

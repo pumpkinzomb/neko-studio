@@ -44,11 +44,44 @@ export function destinations({account,now}) {
     return list[0];
   }
 
+  const pending=new WeakMap();
+  const renewable=t=>!!t.refreshToken&&(!t.refreshExpiresAt||t.refreshExpiresAt>now());
+  function invalidate(session,key,entry){
+    if(!renewable(entry))return expire(session,key,entry);
+    const list=all(session,key);
+    if(list.includes(entry))commit(session,key,list.map(t=>t===entry?{...t,expiresAt:0}:t));
+  }
+  async function acquire(session,adapter,binding){
+    const key=adapter.id;
+    const current=live(session,key,binding);
+    if(current)return current;
+    const old=find(session,key,binding);
+    if(!old||old.reconnect||!renewable(old)||!adapter.renew)return null;
+    if(pending.has(old))return pending.get(old);
+    const request=(async()=>{
+      try{
+        const next=await adapter.renew(old);
+        if(next.binding!==old.binding||next.accountId!==old.accountId)throw changed();
+        if(key==='youtube'&&!await adapter.verify(next))throw changed();
+        const list=all(session,key);
+        if(!list.includes(old))throw changed();
+        commit(session,key,list.map(t=>t===old?next:t));
+        return next;
+      }catch(error){
+        if(error instanceof PublishError&&['expired','connectionChanged'].includes(error.code))expire(session,key,old);
+        throw error;
+      }
+    })();
+    pending.set(old,request);
+    try{return await request}finally{pending.delete(old)}
+  }
+
+  const pageGrant=(key,t)=>key==='instagram'&&!!t.pageId&&!!t.accessToken;
   function live(session,key,binding) {
     const entry=find(session,key,binding);
     if(!entry||entry.reconnect)return null;
-    if(!Number.isFinite(entry.expiresAt)||entry.expiresAt<=now()){
-      expire(session,key,entry);
+    if(!pageGrant(key,entry)&&(!Number.isFinite(entry.expiresAt)||entry.expiresAt<=now())){
+      if(!renewable(entry))expire(session,key,entry);
       return null;
     }
     return entry;
@@ -56,13 +89,13 @@ export function destinations({account,now}) {
 
   function status(session,key) {
     for(const row of all(session,key)){
-      if(!row.reconnect&&(!Number.isFinite(row.expiresAt)||row.expiresAt<=now()))expire(session,key,row);
+      if(!row.reconnect&&!pageGrant(key,row)&&!renewable(row)&&(!Number.isFinite(row.expiresAt)||row.expiresAt<=now()))expire(session,key,row);
     }
     const list=all(session,key);
     const accounts=list.filter(t=>t.binding).map(t=>({
       binding:t.binding,label:t.label||'',connected:!t.reconnect,
       ...(t.analytics?{analytics:true}:{}),
-      ...(t.reconnect?{reconnect:true}:{expiresAt:t.expiresAt}),
+      ...(t.reconnect?{reconnect:true}:renewable(t)?{}:{expiresAt:t.expiresAt}),
     }));
     const single=list.length===1?accounts[0]:null;
     return {accounts,...(key==='tiktok'&&account?.tiktokSandbox?{sandbox:true}:{}),...(single?.connected?single:
@@ -105,5 +138,5 @@ export function destinations({account,now}) {
     // A provider revoke may cover sibling grants. Do not revoke them with this one.
     return {token,revoke:!!token?.accessToken&&!others.length};
   }
-  return {live,status,prepare,attach,detach,expire};
+  return {live,status,prepare,attach,detach,expire,acquire,invalidate};
 }

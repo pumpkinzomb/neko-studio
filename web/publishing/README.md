@@ -158,8 +158,7 @@ The server uploads the MP4 to Meta directly, waits for FINISHED and then issues
 media_publish once. No automatic retry or background publication. Check the app
 before retrying ambiguous results. Disconnecting Instagram only removes local access.
 
-Tokens are encrypted per account in work/.vimax/channels.enc. Reconnect after expiry.
-No automatic refresh, scheduling or multi-destination batch posting. Account logout
+Tokens are encrypted per account in work/.vimax/channels.enc. YouTube offline and TikTok grants renew on use. The server stores rotated refresh tokens and retries a rejected read at most once. Uploads are never replayed. Meta exchanges the short user grant for a long-lived grant and keeps only the selected Page token. Reconnect after revocation, refresh expiry or a legacy grant without renewal credentials. No scheduling or multi-destination batch posting. Account logout
 ends the Studio session, not the saved channel connection. Never use real credentials
 or real uploads for the offline test suite.
 

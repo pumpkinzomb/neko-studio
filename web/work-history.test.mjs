@@ -16,6 +16,40 @@ function fixture(){
  return {stores,sessions,tools};
 }
 const ctx={source:'mcp',author:'Editor'};
+it('gives imported soundtracks a seekable source origin and preserves explicit offsets',async()=>{
+ const {tools,stores}=fixture();
+ const timeline={clips:[{contentId:'local/'+'a'.repeat(64)+'.mp4',durationMs:9000}],
+  tracks:[{id:2,type:'audio',role:'overlay'}],
+  overlays:[0,4000].map(at=>({lane:2,contentId:'local/'+'b'.repeat(64)+'.m4a',at,duration:4000,...(at?{sourceMs:550}:{} )}))};
+ const result=await tools.call('timeline_import',{project_id:'a',revision:0,timeline},ctx);
+ expect(result.status,JSON.stringify(result).slice(0,300)).toBe('saved');
+ expect(stores.edits('timeline').read('a').data.overlays.map(x=>x.sourceMs)).toEqual([0,550]);
+});
+it('settles feedback once before switching and reads it by reference in the next plan',async()=>{
+ const {tools,stores,sessions}=fixture();
+ const create=args=>tools.call('project_create',{name:'Second',video_type:'film',...args},ctx);
+ const proposal=await tools.call('conversation_append',{project_id:'a',revision:0,kind:'proposal',text:'Dance'},ctx);
+ const m=await stores.conversations().append('a',{role:'user',author:'Creator',text:'The singer needs a different lead'});
+ const decide=work=>tools.call('conversation_append',{project_id:'a',kind:'decision',text:'Hold this version',work},ctx);
+ expect(await decide({})).toMatchObject({status:'invalid',feedback_id:m.id});
+ expect((await create({})).status).toBe('invalid');
+ expect((await create({transition:{source:'a',decision:proposal.id}})).status).toBe('invalid');
+ const decision=await decide({feedback_id:m.id,proposal_id:proposal.id,why:'Wrong mood',next:'Try Harry'});
+ const transition={source:'a',decision:decision.id};
+ expect((await create({transition:{...transition,source:'missing'}})).status).toBe('invalid');
+ expect((await create({transition})).handoff).toMatchObject({creator:m.text,reason:'Wrong mood'});
+ expect((await history(stores,'a')).filter(e=>e.stage==='decision')).toHaveLength(1);
+ const workflow=await profile(stores,'b');
+ expect(workflow.transition).toEqual(transition);
+ expect((await tools.continuity('b')).workflow.handoff.creator).toBe(m.text);
+ stores.conversations().append('a',{role:'user',author:'Creator',text:'Actually keep the original'});
+ expect((await create({transition})).status).toBe('invalid');
+ expect(JSON.stringify(workflow)).not.toContain(m.text);
+ const {gatherPlanning}=await import('./planning-research.mjs');
+ const read=list=>gatherPlanning(stores,list,'b',workflow,'plan');
+ expect((await read(sessions)).handoff.creator).toBe(m.text);
+ expect((await read(sessions.slice(1))).handoff).toBeUndefined();
+});
 it('classifies existing work, rejects stale updates and ignores inaccessible sources',async()=>{
  const {stores,sessions}=fixture();
  expect(await catalog(stores,sessions)).toEqual({projects:[],types:[]});
@@ -35,7 +69,7 @@ it('records proposals, reasoning, preserved cuts and a frozen sequence without c
  const events=await history(stores,'a');
  expect(events.find(e=>e.stage==='plan')).toMatchObject({why:'movement',rejected:['other · slow']});
  expect(events.find(e=>e.stage==='timeline')).toMatchObject({clips:1,cuts:['A']});
- const result=await tools.call('project_create',{name:'Second',video_type:'film-mv',workflow_from:'a'},ctx);
+ const result=await tools.call('project_create',{name:'Second',video_type:'film-mv',workflow_from:'a',independent:true},ctx);
  expect(result.workflow.steps).toEqual(['plan','timeline','review']);
  stores.edits('timeline').save('a',1,{clips:[]});
  expect((await profile(stores,'b')).steps).toEqual(result.workflow.steps);
@@ -60,7 +94,7 @@ it('requires specific formats before MCP creates anything and lists a new custom
    expect((await tools.call('project_create',args,ctx)).status).toBe('invalid');
  }
  expect((await profile(stores,'b')).revision).toBe(0);
- expect((await tools.call('project_create',{name:'Second',video_type:' 공연  실황 '},ctx)).workflow.type).toBe('공연 실황');
+ expect((await tools.call('project_create',{name:'Second',video_type:' 공연  실황 ',independent:true},ctx)).workflow.type).toBe('공연 실황');
  expect((await tools.call('projects_list',{},ctx)).projects.find(p=>p.id==='b').video_type).toBe('공연 실황');
 });
 

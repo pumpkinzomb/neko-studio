@@ -21,21 +21,22 @@ const fetchImpl=async(url,opts)=>{
   if(u.pathname==='/v2/user/info/')return Response.json({data:{user:{open_id:'test',display_name:'Test TikTok'}}});
   if(u.host==='open.tiktokapis.com')return Response.json({access_token:'mock-tiktok',expires_in:3600,scope:'video.upload,user.info.basic',open_id:'test'});
   if(u.pathname.endsWith('oauth/access_token'))return Response.json({access_token:'mock-token',expires_in:3600});
-  if(u.pathname.endsWith('me/accounts'))return Response.json({data:[{instagram_business_account:{id:'333',username:'cat'}}]});
+  if(u.pathname.endsWith('me/accounts'))return Response.json({data:[{id:'222',access_token:'mock-page',instagram_business_account:{id:'333',username:'cat'}}]});
+  if(u.pathname.endsWith('/me'))return Response.json({id:'222',instagram_business_account:{id:'333'}});
   if(u.pathname.endsWith('/333/media'))return Response.json({id:'444'});
   if(u.host==='rupload.facebook.com')return Response.json({success:true});
   if(u.pathname.endsWith('/444'))return Response.json({status_code:'FINISHED'});
   if(u.pathname.endsWith('/333/media_publish'))return Response.json({id:'555'});
   throw Error('unexpected provider');
 };
-async function fixture(provider=fetchImpl,config=env){
+async function fixture(provider=fetchImpl,config=env,now=Date.now){
   root=await mkdtemp(path.join(tmpdir(),'studio-social-test-'));
   const accounts={};
   for(const name of ['alice','bob']){
     const home=path.join(root,name);await mkdir(path.join(home,'.vimax'),{recursive:true});
     accounts[name]={home,name,key:(name==='alice'?'af':'be').repeat(32)};
   }
-  const gateway=channelGateway({env:config,fetchImpl:provider});
+  const gateway=channelGateway({env:config,fetchImpl:provider,now});
   async function call(name,route,body,meta){
     const origin='http://'+name+'.localhost:4174';
     const url=new URL(route.includes('://')?route:origin+'/api/publishing/'+route);
@@ -82,6 +83,60 @@ for(const channel of ['instagram','youtube','tiktok'])it(channel+' binds callbac
   gateway.clear('alice','alice',true);
   expect((await status('alice')).connected).toBe(false);
 });
+for(const channel of ['youtube','tiktok','instagram'])it(channel+' retains renewable authorization across restarts and transient failures',async()=>{
+  let time=Date.now(),mode='ok',refreshes=0,exchanged=false;
+  const received=[];
+  const provider=async(url,opts)=>{
+    const u=new URL(url),form=new URLSearchParams(opts.body);
+    if(u.pathname.endsWith('oauth/access_token')){
+      if(form.get('grant_type')==='fb_exchange_token'){
+        expect(form.get('fb_exchange_token')).toBe('mock-token');
+        exchanged=true;return Response.json({access_token:'mock-long',expires_in:5184000});
+      }
+    }
+    if(u.pathname.endsWith('/me/accounts'))expect(opts.headers.Authorization).toBe('Bearer mock-long');
+    if(u.pathname.endsWith('/me'))expect(opts.headers.Authorization).toBe('Bearer mock-page');
+    if(u.host==='oauth2.googleapis.com'||u.pathname==='/v2/oauth/token/'){
+      if(form.get('grant_type')==='refresh_token'){
+        received.push(form.get('refresh_token'));
+        if(mode==='down')return Response.json({error:'unavailable'},{status:503});
+        if(mode==='revoked')return Response.json({error:'invalid_grant'},{status:400});
+        refreshes++;
+        return Response.json({access_token:'mock-new'+refreshes,expires_in:3600,
+          ...(channel==='tiktok'?{open_id:'test',refresh_token:'mock-next'+refreshes,refresh_expires_in:86400}:{})});
+      }
+      return Response.json({...await (await fetchImpl(url,opts)).json(),refresh_token:'mock-renew',refresh_expires_in:86400});
+    }
+    return fetchImpl(url,opts);
+  };
+  const {call,gateway}=await fixture(provider,env,()=>time);
+  const auth=new URL((await call('alice','connect',{channel})).json().authorizeUrl);
+  if(channel==='youtube')expect(auth.searchParams.get('access_type')).toBe('offline');
+  const redirect=new URL(auth.searchParams.get('redirect_uri'));
+  redirect.searchParams.set('state',auth.searchParams.get('state'));redirect.searchParams.set('code','test');
+  expect((await call('alice',(await call('public',redirect.href)).headers.Location)).status).toBe(200);
+  const status=async()=>(await call('alice','status')).json().channels[channel];
+  const {binding}=await status();
+  const verify=async()=>call('alice','verify',{channel,binding});
+  time+=channel==='instagram'?90*86400000:3600000;
+  gateway.clear('alice','alice',true);
+  expect(await status()).toMatchObject({connected:true,binding});
+  expect(JSON.stringify(await status())).not.toContain('mock-');
+  if(channel==='instagram'){
+    expect(exchanged).toBe(true);expect((await verify()).status).toBe(200);return;
+  }
+  mode='down';expect((await verify()).status).toBe(503);
+  expect((await status()).connected).toBe(true);
+  mode='ok';expect((await verify()).status).toBe(200);
+  gateway.clear('alice','alice',true);
+  time+=3600000;
+  expect((await verify()).status).toBe(200);
+  expect(received.at(-1)).toBe(channel==='tiktok'?'mock-next1':'mock-renew');
+  mode='revoked';time+=3600000;
+  expect((await verify()).status).toBe(401);
+  expect(await status()).toMatchObject({connected:false,reconnect:true});
+});
+
 it('does not publish when processing fails',async()=>{
   const count=calls.length;
   const ig=createInstagramAdapter(readInstagramConfig(env),{fetchImpl:(url,opts)=>url.includes('status_code')?Response.json({status_code:'ERROR'}):fetchImpl(url,opts)});
@@ -185,7 +240,8 @@ function describeMulti(){
           scope:channel==='youtube'?'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly':'user.info.basic,video.upload,video.list'});
       if(!id)throw Error('unexpected unauthenticated request');
       if(expired===id)return Response.json({error:{code:190}},{status:401});
-      if(u.pathname.endsWith('/me/accounts'))return Response.json({data:[{instagram_business_account:{id,username:'same'}}]});
+      if(u.pathname.endsWith('/me/accounts'))return Response.json({data:[{id,access_token:'grant-'+id,instagram_business_account:{id,username:'same'}}]});
+      if(u.pathname.endsWith('/me'))return Response.json({id,instagram_business_account:{id}});
       if(u.pathname==='/v2/user/info/')return Response.json({data:{user:{open_id:id,display_name:'same'}}});
       if(u.pathname==='/youtube/v3/channels')return Response.json({items:[{id,snippet:{title:'same',customUrl:'@same'},contentDetails:{relatedPlaylists:{uploads:'p'+id}}}]});
       if(u.pathname==='/youtube/v3/playlistItems')return Response.json({items:[{contentDetails:{videoId:'1234567890'+id}}]});

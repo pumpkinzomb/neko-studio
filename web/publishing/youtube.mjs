@@ -1,7 +1,7 @@
 import {ANALYTICS_SCOPE} from './retention.mjs';
 // YouTube Data API v3 adapter: OAuth 2.0 web server flow with PKCE, then one
 // resumable upload. Private by default; the release route checks explicit visibility. Endpoints are fixed constants.
-import {discardBody, isLoopbackHost, PublishError, providerFetch, readProviderJson} from './shared.mjs';
+import {renewGrant, renewalFields, discardBody, isLoopbackHost, PublishError, providerFetch, readProviderJson} from './shared.mjs';
 
 export const YOUTUBE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const YOUTUBE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -47,6 +47,10 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
       return channel;
   }
   return {
+    renew(previous){
+      return renewGrant({fetchImpl,now,previous,timeout:TOKEN_TIMEOUT_MS,url:YOUTUBE_TOKEN_URL,credentials:{client_id:config.clientId,client_secret:config.clientSecret},
+        required:YOUTUBE_SCOPE.split(' '),analytics:ANALYTICS_SCOPE});
+    },
     async verify(token){return (await identify(token.accessToken)).id===token.accountId},
     id: 'youtube',
     origin: config.origin,
@@ -59,7 +63,7 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
         redirect_uri: config.redirectUri,
         response_type: 'code',
         scope: analytics ? YOUTUBE_SCOPE+' '+ANALYTICS_SCOPE : YOUTUBE_SCOPE,
-        access_type: 'online', prompt: 'select_account',
+        access_type: 'offline', prompt: 'select_account consent',
         state,
         code_challenge: codeChallenge,
         code_challenge_method: 'S256',
@@ -95,6 +99,7 @@ export function createYoutubeAdapter(config, {fetchImpl = fetch, now = Date.now}
       return {
         accountId:channel.id,label:channel.snippet.title+' · '+(channel.snippet.customUrl||channel.id),
         analytics: scopes.includes(ANALYTICS_SCOPE),
+        ...renewalFields(token,now),
         accessToken: token.access_token,
         expiresAt: now() + (Number.isFinite(seconds) && seconds > 60 ? seconds - 60 : 60) * 1000,
       };

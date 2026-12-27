@@ -2,6 +2,23 @@ import {it,expect} from 'vitest';
 import {destinations} from './destinations.mjs';
 const grant=(accountId,binding)=>({binding,accountId,label:'same',accessToken:'private-'+binding,expiresAt:100});
 
+it('shares one refresh per binding and cannot resurrect a detached or replaced grant',async()=>{
+ const old={...grant('one','old'),refreshToken:'private'};
+ const user={tokens:{tiktok:[old]},save(){}};
+ const links=destinations({account:user,now:()=>101});
+ const gate=Promise.withResolvers();let calls=0;
+ const adapter={id:'tiktok',renew:async t=>{calls++;await gate.promise;return {...t,expiresAt:500}}};
+ const first=links.acquire(user,adapter,'old'),second=links.acquire(user,adapter,'old');
+ expect(calls).toBe(1);
+ links.detach(user,'tiktok','old');
+ gate.resolve();
+ expect((await Promise.allSettled([first,second])).map(r=>r.reason.code)).toEqual(['connectionChanged','connectionChanged']);
+ expect(links.status(user,'tiktok').accounts).toHaveLength(0);
+ links.attach(user,'tiktok',{mode:'add'},old);
+ await expect(links.acquire(user,{...adapter,renew:async t=>({...t,accountId:'another'})},'old')).rejects.toMatchObject({code:'connectionChanged'});
+ expect(links.status(user,'tiktok').accounts[0].reconnect).toBe(true);
+});
+
 it('stores sandbox and production grants independently even when provider identities match',()=>{
   const user={save(){},tokens:{tiktok:grant('one','prod')}};
   const prod=destinations({account:user,now:()=>0});

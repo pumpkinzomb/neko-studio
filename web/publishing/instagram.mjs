@@ -35,17 +35,27 @@ export function createInstagramAdapter(cfg,{fetchImpl=fetch,now=Date.now,sleep=w
       const token=await call(graph+'oauth/access_token',{method:'POST',body:new URLSearchParams({
         client_id:cfg.app,client_secret:cfg.secret,redirect_uri:cfg.redirectUri,code})},'tokenFailed');
       if(typeof token.access_token!=='string'||!token.access_token)throw fail('tokenFailed');
-      const pages=await call(graph+'me/accounts?fields=instagram_business_account%7Bid%2Cusername%7D&limit=100',
-        {headers:auth(token.access_token)},'tokenFailed');
-      const eligible=pages.data?.map(p=>p.instagram_business_account).filter(p=>id(p?.id))||[];
+      // Exchange server-side. Only the Page credential is kept, never the user grant.
+      const extended=await call(graph+'oauth/access_token',{method:'POST',body:new URLSearchParams({
+        client_id:cfg.app,client_secret:cfg.secret,grant_type:'fb_exchange_token',fb_exchange_token:token.access_token})},'tokenFailed');
+      if(typeof extended.access_token!=='string'||!extended.access_token)throw fail('tokenFailed');
+      const pages=await call(graph+'me/accounts?fields=id%2Caccess_token%2Cinstagram_business_account%7Bid%2Cusername%7D&limit=100',
+        {headers:auth(extended.access_token)},'tokenFailed');
+      const eligible=pages.data?.filter(p=>id(p?.instagram_business_account?.id))||[];
       // Never silently pick the first Page when the consent grants multiple profiles.
       if(eligible.length!==1||pages.paging?.next)throw fail('chooseProfile');
-      const profile=eligible[0];
-      return {accessToken:token.access_token,accountId:profile.id,label:profile.username?'@'+profile.username:profile.id,
-        expiresAt:now()+Math.min(5184000,Number(token.expires_in)||3600)*1000};
+      const page=eligible[0],profile=page.instagram_business_account;
+      if(!id(page.id)||typeof page.access_token!=='string'||!page.access_token)throw fail('tokenFailed');
+      return {accessToken:page.access_token,pageId:page.id,accountId:profile.id,label:profile.username?'@'+profile.username:profile.id};
     },
     async revoke(){return false}, // disconnect locally, not all Meta app permissions
     async verify(token){
+      if(token.pageId){
+        const page=await call(graph+'me?fields=id%2Cinstagram_business_account%7Bid%7D',
+          {headers:auth(token.accessToken)},'tokenFailed');
+        return page.id===token.pageId&&page.instagram_business_account?.id===token.accountId;
+      }
+      // Existing limited user grants remain valid until they expire.
       const pages=await call(graph+'me/accounts?fields=instagram_business_account%7Bid%2Cusername%7D&limit=100',
         {headers:auth(token.accessToken)},'tokenFailed');
       const profiles=pages.data?.map(p=>p.instagram_business_account).filter(p=>id(p?.id))||[];

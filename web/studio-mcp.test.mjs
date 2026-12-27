@@ -335,12 +335,12 @@ describe.skipIf(!testDatabaseUrl)('MCP endpoint', () => {
     const connect = async () => (await call('/api/mcp-connections', {body: {name: 'x'}, headers: {origin: 'http://alice.localhost'}})).json.access_token;
     const use = (token, name, args) => call('/mcp', {token, body: rpc(1, 'tools/call', {name, arguments: args})});
     const token = await connect();
-    const made = (await use(token, 'project_create', {video_type:'film',name: '--help $(x) "Trailer"'})).json.result;
+    const made = (await use(token, 'project_create', {independent:true,video_type:'film',name: '--help $(x) "Trailer"'})).json.result;
     expect(made).toMatchObject({isError: false, structuredContent: {status: 'saved', name: '--help $(x) "Trailer"', revision: 0}});
     const {id} = made.structuredContent;
     expect(id).toMatch(/^\d{8}-\d{6}-help-x-trailer$/);
     expect(created).toEqual(['alice']);
-    const again = (await use(token, 'project_create', {video_type:'film',name: '--help $(x) "Trailer"'})).json.result.structuredContent;
+    const again = (await use(token, 'project_create', {independent:true,video_type:'film',name: '--help $(x) "Trailer"'})).json.result.structuredContent;
     expect(again.id).not.toBe(id);
     expect((await use(token, 'project_read', {project_id: id})).json.result.structuredContent).toMatchObject({status: 'ok', name: '--help $(x) "Trailer"', stage: 'created', revision: 0});
     const names = (await use(token, 'projects_list', {})).json.result.structuredContent.projects.map((p) => p.name);
@@ -398,7 +398,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
     projects_list: 'readOnly - idempotent -', project_read: 'readOnly - idempotent -', timeline_read: 'readOnly - idempotent -',
     knowledge_list: 'readOnly - idempotent -', knowledge_search: 'readOnly - idempotent -', conversation_read: 'readOnly - idempotent -',
     timeline_history: 'readOnly - idempotent -', timeline_read_revision: 'readOnly - idempotent -', captions_export: 'readOnly - idempotent -',
-    visual_search:'readOnly - idempotent openWorld',
+    footage_search:'readOnly - idempotent openWorld',visual_search:'readOnly - idempotent openWorld',
     source_read:'readOnly - idempotent -',source_record:'- - - -',
     work_trace:'readOnly - idempotent -',edit_compare:'readOnly - idempotent -',edit_review:'- - - -',
     media_evidence:'readOnly - idempotent -',viewer_packet:'readOnly - idempotent -',design_read:'readOnly - idempotent -',design_save:'- - - -',
@@ -415,7 +415,7 @@ it('annotates every tool for client-side approval (snapshot)', () => {
   });
   for (const tool of TOOL_DEFINITIONS) {
     expect(tool.annotations.title).toBe(tool.title);
-    expect(tool.annotations.openWorldHint).toBe(tool.name==='visual_search');
+    expect(tool.annotations.openWorldHint).toBe(['visual_search','footage_search'].includes(tool.name));
     expect(tool.annotations.destructiveHint).toBe(tool.name==='production_save');
   }
   // Existing tools gained no required arguments.

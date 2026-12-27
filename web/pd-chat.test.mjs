@@ -11,6 +11,30 @@ import {createPdChat, parsePdAnswer} from './pd-chat.mjs';
 import {createLocalStores} from './local-stores.mjs';
 import {createProjectTools,mediaIdFor} from './project-tools.mjs';
 const cleanup = [];
+it('only runs public footage lookup on an explicit public search request',async()=>{
+ for(const [text,count] of [['유튜브에서 킹스맨 양복점 영상 소스 찾아줘',1],['오프라인으로 킹스맨 영상 소스 찾아줘',0],['내 영상 소스 찾아줘',0]]){
+   const home=await project(),stores=createLocalStores(home);
+   cleanup.push(()=>stores.close());
+   const calls=[];
+   const model=scriptedModel([{reply:'',actions:[{tool:'footage_search',arguments:{queries:['Kingsman tailor shop']}}]},{reply:'확인',actions:[]}]);
+   const chat=createPdChat({home,stores,services:{footageSearch:async args=>{calls.push(args);return {status:'ok',items:[]}}},loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+   await chat.runTurn('p1',text);
+   expect(calls.length,text).toBe(count);
+ }
+});
+it('records the creator message and decision on a direction change without copying the chat',async()=>{
+ const home=await project(),stores=createLocalStores(home);
+ cleanup.push(()=>stores.close());
+ const model=scriptedModel([{stage:'decision',reply:'Hold this version',work:{why:'Wrong mood',next:'Try Harry'},actions:[]}]);
+ const chat=createPdChat({home,stores,loadEndpoint:async()=>endpoint,fetchImpl:model.fetchImpl});
+ const text='이 곡이랑 맞지 않으니 이 버전은 보류하고 다른 배우로 가자';
+ await chat.runTurn('p1',text);
+ const {history}=await import('./work-history.mjs');
+ const decisions=(await history(stores,'p1')).filter(e=>e.stage==='decision');
+ expect(decisions).toHaveLength(1);
+ expect(decisions[0]).toMatchObject({request:text,why:'Wrong mood',next:'Try Harry'});
+ expect(stores.edits('timeline').read('p1').revision).toBe(1);
+});
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
 const TIMELINE = {version: 1, heading: 'First cut', clips: [

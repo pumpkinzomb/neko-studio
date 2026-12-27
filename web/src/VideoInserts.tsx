@@ -68,7 +68,7 @@ export function InsertPreview({item:base,src,time:cursor,total,playing,track,pau
  if(!visible&&!(warm&&cover&&src&&base.at-time<=1500))return null;
  const picture=track.type==='visual'&&(cropping||!!v.crop||!!v.frame);
  const look=picture?cropStyle(cropping?undefined:v.crop):undefined;
- const media=src&&<TimedMedia key={src} onLate={visible&&cover?()=>onLate?.(base.at):undefined} level={level} mask={v.mask} look={look} measure={measure} src={src} rate={v.rate} at={((Math.max(0,time-v.at))*(v.rate??1)+v.sourceMs)/1000} playing={playing&&visible&&cursor<total} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
+ const media=src&&<TimedMedia key={src} onLate={visible&&cover?()=>onLate?.(base.at):undefined} level={level} mask={v.mask} look={look} measure={measure} src={src} rate={v.rate} at={((Math.max(0,time-v.at))*(v.rate??1)+(v.sourceMs??0))/1000} playing={playing&&visible&&cursor<total} audio={track.type==='audio'} linked={track.type==='visual'&&v.sourceAudio===true} gain={v.gain??100}/>;
  if(track.type==='audio')return media;
  const text=track.type==='text';
  const free=100-v.size;
