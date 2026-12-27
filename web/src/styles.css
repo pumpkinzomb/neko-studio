@@ -645,7 +645,11 @@ html[data-theme='dark'] .creation-mode {
 .split-chat > .conversation-review { flex: 0 1 auto; max-height: 64%; }
 .split-chat > .conversation-history { flex: 1 1 110px; overflow-anchor: auto; }
 .split-chat .conversation-review > :is(.project-plan,.local-plan-notice):last-child { padding-bottom: 12px; }
-.split-chat .message-stream { padding-block: 14px 4px; }
+.split-chat .message-stream {
+  max-width: 780px;
+  padding-block: 14px 4px;
+}
+.split-chat .message-stream > .idea-sheet { max-width: none; }
 .split-chat .message-row:last-child { margin-bottom: 8px; }
 .workspace-main > .split-chat + .composer-zone {
   position: relative;
