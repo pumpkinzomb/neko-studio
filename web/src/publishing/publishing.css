@@ -416,7 +416,7 @@ a.publish-button { text-decoration:none; }
 .account-hint { margin:0; color:var(--ink); font-size:12px; line-height:1.45; }
 .account-picker .account-row { display:flex; gap:10px; align-items:flex-start; min-height:52px; padding:8px 10px; background:var(--surface); border:1px solid var(--line-strong); border-radius:7px; cursor:pointer; }
 .account-row:hover { border-color:var(--muted); }
-.account-row:has(:checked) { background:color-mix(in srgb,var(--blue) 10%,var(--surface)); border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); }
+.account-picker:has(.account-row ~ .account-row) .account-row:has(:checked) { background:color-mix(in srgb,var(--blue) 6%,var(--surface)); }
 .account-row:has(:focus-visible) { outline:2px solid var(--blue); outline-offset:2px; }
 .account-picker .account-row input[type=radio] { flex:none; width:16px; height:16px; margin:2px 0 0; accent-color:var(--blue); outline:none; }
 .account-row > span { display:grid; gap:2px; min-width:0; }
