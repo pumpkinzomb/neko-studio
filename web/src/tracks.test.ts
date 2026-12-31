@@ -1,5 +1,6 @@
 import {expect,it} from 'vitest';
-import {tracks,timelineRows,addRow,patchRow,orderRow,removeRow,outputItems,lockedChange} from './tracks';
+import {tracks,timelineRows,addRow,patchRow,orderRow,removeRow,outputItems,lockedChange,trackLabel,layerName} from './tracks';
+import {checkTimeline} from '../timeline.mjs';
 import {place} from './laneEdit';
 import type {Draft} from './manualModel';
 const base:Draft={version:1,heading:'',clips:[{id:'a',name:'a',startMs:0,durationMs:8000,path:'uploads/a.mp4',fit:true,focusX:.5,cues:[]}]};
@@ -47,8 +48,7 @@ it('keeps linked media singular until explicitly detached',async()=>{
  expect(base.clips[0].muted).toBeUndefined();
 });
 
-it('labels old visual and music tracks by type without changing saved names',async()=>{
- const {trackLabel}=await import('./tracks');
+it('labels old visual and music tracks by type without changing saved names',()=>{
  const rows=tracks(addRow(addRow(base,'audio',false),'visual',false));
  rows[0].name='Visual 1';rows[1].name='Music';
  expect(trackLabel(rows[0],rows,false)).toBe('Video 2');
@@ -57,6 +57,26 @@ it('labels old visual and music tracks by type without changing saved names',asy
  const renamed=tracks(patchRow({...base,tracks:rows},rows[1].id,{name:'Audio 7'}));
  expect(trackLabel(renamed[1],renamed,true)).toBe('Audio 7');
  expect(rows[1].name).toBe('Music');
+});
+
+it('displays generated names for unnamed tracks accepted in saved timelines',()=>{
+ const unnamed={id:9,type:'visual',role:'overlay'};
+ const saved=checkTimeline({...base,tracks:[{...unnamed,id:8,name:'Video 2'},unnamed]});
+ const rows=tracks(saved);
+ expect(trackLabel(rows[1],rows,false)).toBe('Video 3');
+ expect(trackLabel(rows[1],rows,true)).toBe('비디오 3');
+ expect(rows[1]).not.toHaveProperty('name');
+});
+
+it('labels a saved text overlay without a label or source path',()=>{
+ const text={lane:9,at:0,duration:1000,sourceMs:0,x:50,y:50,size:30,opacity:100};
+ const saved=checkTimeline({...base,tracks:[{id:9,type:'text',name:'Text',role:'overlay'}],overlays:[text]});
+ const [layer]=saved.overlays!;
+ expect(layerName(layer,false)).toBe('Layer');
+ expect(layerName({...layer,label:'Lower third'},false)).toBe('Lower third');
+ expect(layerName({...layer,path:'uploads/cut.mp4'},false)).toBe('cut.mp4');
+ expect(layer).not.toHaveProperty('label');
+ expect(layer).not.toHaveProperty('path');
 });
 
 it('links sound on new video inserts and detaches once without shifting source timing',async()=>{

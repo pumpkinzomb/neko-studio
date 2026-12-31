@@ -4,8 +4,11 @@ export type Kind='visual'|'text'|'audio';
 export type Track={id:number;name:string;customName?:boolean;type:Kind;role:'overlay'|'main'|'captions'|'source'|'effects';locked?:boolean;hidden?:boolean;collapsed?:boolean};
 export const isStill=(path:string)=>/\.(png|jpe?g|webp|gif)$/i.test(path);
 export const isSound=(path:string)=>/\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(path);
-/** What a layer is called on the timeline. A shape has no file. */
-export const layerName=(v:Insert,ko:boolean)=>v.shape?(ko?{arrow:'화살표',ring:'원',box:'상자'}:{arrow:'Arrow',ring:'Ring',box:'Box'})[v.shape.kind]:v.label||v.path.split('/').pop();
+/** Saved text layers and shapes can have no source path. */
+export function layerName(v:Insert,ko:boolean){
+ if(v.shape)return (ko?{arrow:'화살표',ring:'원',box:'상자'}:{arrow:'Arrow',ring:'Ring',box:'Box'})[v.shape.kind];
+ return v.label||v.path?.split('/').pop()||(ko?'레이어':'Layer');
+}
 export function tracks(d:Draft):Track[]{
  if(d.tracks)return d.tracks;
  const used=new Set([...d.clips.flatMap(c=>c.inserts??[]),...(d.overlays??[])].map(v=>v.lane));
@@ -89,7 +92,8 @@ export function trackLabel(row:Track,rows:Track[],ko:boolean){
  if(ko&&row.name==='Direction')return '연출'; // devices.mjs names its tracks so
  const name=roleName(row.type,ko)+' '+n;
  const generated=/^(?:Visual|Video|비주얼|비디오|Audio|오디오|Text|텍스트) [0-9]+$|^V[23]$/i.test(row.name);
- return (!generated||row.customName)&&row.name.trim()?row.name.trim():name;
+ const savedName=row.name?.trim();
+ return savedName&&(!generated||row.customName)?savedName:name;
 }
 
 
