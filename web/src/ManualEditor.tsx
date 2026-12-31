@@ -1125,7 +1125,7 @@ export function ManualEditor({id,title,production,onClose,files,refresh,active,s
    <span>{choice.showServer?reviewStatus+' · '+t('내 초안 보존됨','Local draft kept'):t('내 초안 · 서버 따라보기 일시 정지','My draft · server follow paused')}</span>
    <button type="button" className="studio-btn" onClick={switchReview}>{choice.showServer?t('내 초안 보기','Show my draft'):t('서버 최신본 따라보기','Follow server')}</button>
   </div>:reviewStatus&&<small role="status">{reviewStatus}</small>}
-  <div ref={monitor} className="m-monitor" {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
+  <div ref={monitor} className="m-monitor" style={stage ? {aspectRatio:String(aspect)} : undefined} {...{inert:''}}>{stage??<small>{err||(!ready?t('불러오는 중…','Loading…'):t('편집 화면에서 타임라인을 불러오세요','Load the timeline in Editor'))}</small>}</div>
   {transport}
   {!overview&&rail}
   {unresolved.length>0&&<div className="review-relink" role="status">
