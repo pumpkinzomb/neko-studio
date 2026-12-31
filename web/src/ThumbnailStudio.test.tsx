@@ -22,4 +22,8 @@ it('offers local capture but no download before a frame exists',()=>{
  const html=renderToStaticMarkup(<ThumbnailStudio projectId="one"/>);
  expect(html).toContain('1280 × 720');
  expect(html).not.toContain('Save JPG');
+ // Layer controls come first; nothing is selected, so no properties and no outline are drawn.
+ expect(html.indexOf('Layers')).toBeLessThan(html.indexOf('Concept'));
+ expect(html).not.toContain('Selected layer');
+ expect(html).not.toContain('thumb-pick');
 });

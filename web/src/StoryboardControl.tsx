@@ -4,8 +4,12 @@ import {buildProductionStoryboard, getProductionStoryboard} from './api';
 import {useI18n} from './LocaleContext';
 import type {Production} from './production';
 import {boardView, type BoardPhase, type BoardState} from './studioBoard';
+import {useKeepFocus} from './publishing/AccountPicker';
 
 export type BoardTab = 'storyboard' | 'graph';
+
+/** A reason up to this length sits under the headline; a longer one is opened on request. */
+const LONG_REASON = 90;
 
 function shown(current: BoardPhase): BoardState | undefined {
   if (current.phase === 'ready') return current.board;
@@ -27,7 +31,7 @@ export function StoryboardControl({sessionId, production, onOpen, onBuilt}: {
   onOpen: (tab: BoardTab) => void;
   onBuilt: () => void;
 }) {
-  const {t} = useI18n();
+  const {t, locale} = useI18n();
   const [current, setCurrent] = useState<BoardPhase>({phase: 'loading'});
   const request = useRef(0);
   const building = useRef(false);
@@ -73,23 +77,40 @@ export function StoryboardControl({sessionId, production, onOpen, onBuilt}: {
     }
   }
 
+  // The run button leaves while a build is running; keyboard focus stays on the card instead of the page top.
+  const card = useRef<HTMLElement>(null);
+  useKeepFocus(card, current.phase);
   const view = boardView(current);
   const run = () => {
     const kind = view.action?.kind;
     if (kind === 'build' || (kind === 'retry' && current.phase === 'error' && current.failed === 'build')) void build();
     else void check();
   };
+  // A failure reads as a short sentence. A short reason follows as is; a long one (a path, a stack)
+  // opens from a native disclosure, so keyboard and touch reach all of it.
+  const message = t(view.message, view.params);
+  const detail = current.phase === 'error' ? current.error.trim() : '';
+  const cut = detail ? message.lastIndexOf(detail) : -1;
+  const headline = cut > 0 ? message.slice(0, cut).replace(/[\s:：]+$/, '') : message;
+  const long = cut > 0 && (detail.length > LONG_REASON || detail.includes('\n'));
   const ActionIcon = view.action?.kind === 'build' ? (current.phase === 'ready' && current.board.state === 'stale' ? RefreshCw : Clapperboard) : RotateCcw;
   return (
-    <section className={'board-flow tone-' + view.tone} aria-label={t('board.title')} aria-busy={view.busy}>
+    <section ref={card} tabIndex={-1} className={'board-flow tone-' + view.tone + (cut > 0 ? ' has-detail' : '')} aria-label={t('board.title')} aria-busy={view.busy}>
       <div className="board-flow-main">
         <span className="board-flow-icon" aria-hidden="true"><Clapperboard size={16} /></span>
         <div className="board-flow-copy">
           <strong>{t('board.title')}</strong>
-          <span role={view.tone === 'danger' ? 'alert' : 'status'} aria-label={t('board.status')} title={t(view.message, view.params)}>
+          <span role={view.tone === 'danger' ? 'alert' : 'status'} aria-label={t('board.status')} title={long ? headline : message}>
             {view.busy && <span className="thinking-mark" aria-hidden="true"><i /><i /><i /></span>}
-            {t(view.message, view.params)}
+            {headline}
+            {cut > 0 && !long && <span className="board-flow-detail">{detail}</span>}
           </span>
+          {long && (
+            <details className="board-flow-more">
+              <summary>{locale === 'ko' ? '오류 상세' : 'Error details'}</summary>
+              <p tabIndex={0}>{detail}</p>
+            </details>
+          )}
         </div>
         <div className="board-flow-actions">
           {view.canOpen && (['storyboard', 'graph'] as const).map((tab) => {

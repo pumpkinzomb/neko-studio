@@ -404,7 +404,12 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
   </div>;
 
   return (
-    <div className="planner-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
+    <div className="planner-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.target !== event.currentTarget) return;
+      // An open question is answered first: outside it means "keep editing", like its own backdrop.
+      if (confirm) setConfirm(undefined);
+      else requestClose();
+    }}>
       <section ref={dialogRef} className="shot-planner" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={subtitleId} onKeyDown={onKeyDown}>
         <header className="planner-header">
           <span className="planner-header-icon" aria-hidden="true"><Clapperboard size={18} /></span>
@@ -501,6 +506,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
                       <strong>{presetName(preset)}</strong>
                       <small>{t(`planner.preset.${preset}.hint` as MessageKey)}</small>
                     </span>
+                    <span className="planner-preset-check" aria-hidden="true"><Check size={11} strokeWidth={3} /></span>
                   </label>
                 ))}
               </div>
@@ -512,7 +518,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
             <PlannerSection title={t('planner.section.shot')}>
               <TextField label={t('planner.field.scene')} value={plan.scene} rows={2} invalid={fieldError('scene')} required
                 onChange={(scene) => update({scene})} />
-              <div className="planner-row">
+              <div className="planner-row is-meta">
                 <NumberField label={t('planner.field.duration')} value={plan.duration} min={MIN_DURATION} max={MAX_DURATION} step={1}
                   invalid={durationError} hint={t('planner.field.durationHint', {min: MIN_DURATION, max: MAX_DURATION})}
                   onChange={(duration) => update({duration})} />
@@ -648,6 +654,7 @@ export function ShotPlanner({projectId, projectName, initialTab = 'shot', initia
               : confirm.kind === 'preset' ? t('planner.confirm.presetBody') : t('planner.confirm.revertBody')}
             onCancel={() => setConfirm(undefined)}
             cancelLabel={t('planner.confirm.keep')}
+            busy={saving}
             actions={confirm.kind === 'close' ? [
               {label: t('planner.confirm.discardClose'), tone: 'danger', run: () => closeNow(true)},
               {label: t('planner.confirm.saveClose'), tone: 'primary', run: () => { void save().then((ok) => { if (ok) closeNow(false); else setConfirm(undefined); }); }},
@@ -761,10 +768,12 @@ function NumberField({label, hint, value, min, max, step, invalid, compact, desc
   );
 }
 
-function PlannerConfirm({title, body, actions, cancelLabel, onCancel}: {
+function PlannerConfirm({title, body, actions, cancelLabel, busy, onCancel}: {
   title: string;
   body: string;
   cancelLabel: string;
+  /** A save started from here is still running: its buttons wait for the answer. */
+  busy?: boolean;
   actions: Array<{label: string; tone: 'primary' | 'danger'; run: () => void}>;
   onCancel: () => void;
 }) {
@@ -784,7 +793,7 @@ function PlannerConfirm({title, body, actions, cancelLabel, onCancel}: {
         <div className="dialog-actions">
           <button type="button" ref={cancelRef} onClick={onCancel}>{cancelLabel}</button>
           {actions.map((action) => (
-            <button type="button" key={action.label} className={action.tone} onClick={action.run}>{action.label}</button>
+            <button type="button" key={action.label} className={action.tone} onClick={action.run} disabled={busy}>{action.label}</button>
           ))}
         </div>
       </div>

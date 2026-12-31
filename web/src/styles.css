@@ -51,6 +51,25 @@ button {
   color: inherit;
 }
 
+/* The browser's own file button, drawn as a quiet Studio button wherever a file input is shown as is. */
+input[type='file']::file-selector-button {
+  height: 26px;
+  margin-right: 8px;
+  padding: 0 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+input[type='file']:hover:not(:disabled)::file-selector-button {
+  border-color: var(--muted);
+}
+
 button:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
@@ -2335,48 +2354,66 @@ html[data-theme='dark'] .settings-segmented legend { color: #9aa2ac; }
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
+  /* Text on a filled accent or danger control; the dark theme fills are light. */
+  --dialog-on-accent: #ffffff;
+  --dialog-danger-hover: color-mix(in srgb, var(--red) 86%, black);
 }
 
+html[data-theme='dark'] .dialog-actions {
+  --dialog-on-accent: #111318;
+  --dialog-danger-hover: color-mix(in srgb, var(--red) 82%, white);
+}
+
+/* Every state is on theme tokens, so no theme needs its own button rules: a separate dark rule once
+   outranked the danger fill and left the hovered primary with dark text on a dark button. */
 .dialog-actions button {
   min-width: 72px;
   height: 32px;
   padding: 0 12px;
+  color: var(--ink);
   font-size: 11px;
   font-weight: 650;
-  background: #f2f4f7;
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   cursor: pointer;
 }
 
 .dialog-actions button:hover:not(:disabled) {
-  background: #e7ebef;
+  background: color-mix(in srgb, var(--ink) 11%, var(--surface));
 }
 
-.dialog-actions button.danger {
-  color: white;
-  background: var(--red);
-  border-color: var(--red);
+.dialog-actions button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 .dialog-actions button.primary {
-  color: white;
-  background: #2b323a;
-  border-color: #2b323a;
+  color: var(--canvas);
+  background: var(--ink);
+  border-color: var(--ink);
 }
 
 .dialog-actions button.primary:hover:not(:disabled) {
+  color: var(--dialog-on-accent);
   background: var(--blue);
   border-color: var(--blue);
 }
 
+.dialog-actions button.danger {
+  color: var(--dialog-on-accent);
+  background: var(--red);
+  border-color: var(--red);
+}
+
 .dialog-actions button.danger:hover:not(:disabled) {
-  background: #aa3333;
+  background: var(--dialog-danger-hover);
+  border-color: var(--dialog-danger-hover);
 }
 
 .dialog-actions button:disabled {
-  cursor: wait;
-  opacity: 0.64;
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .send-button {
@@ -2979,8 +3016,7 @@ html[data-theme='dark'] .send-button.stop {
 }
 
 html[data-theme='dark'] button.studio-primary,
-html[data-theme='dark'] .send-button:not(.stop):not(:disabled),
-html[data-theme='dark'] .dialog-actions button.primary {
+html[data-theme='dark'] .send-button:not(.stop):not(:disabled) {
   color: #111318;
   background: #eef1f4;
   border-color: #eef1f4;
@@ -3084,15 +3120,6 @@ html[data-theme='dark'] .dialog-icon {
 
 html[data-theme='dark'] .dialog-icon.is-create {
   background: #1c2a3a;
-}
-
-html[data-theme='dark'] .dialog-actions button {
-  background: #24282e;
-  border-color: #3a4048;
-}
-
-html[data-theme='dark'] .dialog-actions button:hover:not(:disabled) {
-  background: #30353c;
 }
 
 html[data-theme='dark'] .artifact-panel,
@@ -3700,6 +3727,11 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   box-shadow: 0 28px 80px rgba(27, 34, 42, 0.24);
   animation: dialog-in 160ms ease both;
   container: planner / inline-size;
+  /* Text on a filled accent or danger control; the dark theme fills are light. */
+  --planner-on-accent: #ffffff;
+  /* Korean breaks between words; a run that still cannot fit may break anywhere. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .planner-header {
@@ -3778,6 +3810,11 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   border-color: var(--muted);
 }
 
+.planner-button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
 .planner-button.is-primary {
   color: var(--canvas);
   background: var(--ink);
@@ -3785,7 +3822,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 }
 
 .planner-button.is-primary:hover:not(:disabled) {
-  color: white;
+  color: var(--planner-on-accent);
   background: var(--blue);
   border-color: var(--blue);
 }
@@ -3813,7 +3850,9 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 }
 
 .planner-banner button {
+  flex: none;
   margin-left: auto;
+  white-space: nowrap;
   padding: 3px 8px;
   color: var(--ink);
   font-size: 12px;
@@ -3837,6 +3876,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .planner-editor {
@@ -3884,11 +3924,17 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   position: relative;
   display: flex;
   min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   cursor: pointer;
+}
+
+.planner-preset:hover {
+  border-color: var(--muted);
 }
 
 .planner-preset input {
@@ -3900,6 +3946,7 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 .planner-preset-copy {
   display: flex;
   min-width: 0;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
 }
@@ -3913,10 +3960,28 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   font-size: 11px;
 }
 
+/* Every card keeps the room for the mark, so choosing one moves and rewraps nothing. */
+.planner-preset-check {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+  place-items: center;
+  color: var(--canvas);
+  background: var(--ink);
+  border-radius: 50%;
+  visibility: hidden;
+}
+
+/* Chosen: a quiet neutral surface and the mark. The blue outline is left to keyboard focus alone. */
 .planner-preset:has(:checked) {
-  background: color-mix(in srgb, var(--blue) 8%, var(--surface));
-  border-color: var(--blue);
-  box-shadow: inset 0 0 0 1px var(--blue);
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--ink) 34%, var(--line-strong));
+}
+
+.planner-preset:has(:checked) .planner-preset-check {
+  visibility: visible;
 }
 
 .planner-preset:has(:focus-visible),
@@ -3929,6 +3994,12 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* A hairline opens each group so its heading reads above the field labels. */
+.planner-editor > .planner-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 
 .planner-section-head {
@@ -3955,6 +4026,16 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
 
 .planner-row > .planner-field.is-number {
   align-self: start;
+}
+
+/* A short number beside free text: the number keeps a fixed rail, the text takes the rest and matches its height. */
+.planner-row.is-meta {
+  grid-template-columns: clamp(132px, 30%, 200px) minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.planner-row.is-meta > .planner-field:not(.is-number) textarea {
+  flex: 1 0 auto;
 }
 
 .planner-field {
@@ -4239,11 +4320,12 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   width: 100%;
   min-height: 260px;
   flex: 1;
-  padding: 12px;
+  padding: 12px 14px;
   color: var(--ink);
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.6;
+  /* The interface face: a monospace stack has no Hangul and spaces Korean unevenly. */
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
   white-space: pre-wrap;
   background: var(--surface);
   border: 1px solid var(--line-strong);
@@ -4330,27 +4412,40 @@ html[data-theme='dark'] .storyboard-panel > footer button:hover:not(:disabled) {
   margin: 0 0 6px;
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.4;
+  text-wrap: balance;
 }
 
 .planner-confirm p {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .planner-confirm .dialog-actions {
   flex-wrap: wrap;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .planner-confirm .dialog-actions button {
-  color: var(--ink);
+  padding: 0 14px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.planner-confirm .dialog-actions button.primary,
-.planner-confirm .dialog-actions button.danger {
-  color: white;
+/* A destructive choice offered beside a safer primary stays an outline until pointed at;
+   as the only way forward in its dialog it keeps the shared filled danger. */
+.planner-confirm .dialog-actions button.danger:not(:last-child) {
+  color: var(--red);
+  background: transparent;
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line-strong));
+}
+
+.planner-confirm .dialog-actions button.danger:not(:last-child):hover:not(:disabled) {
+  color: var(--dialog-on-accent);
+  background: var(--dialog-danger-hover);
+  border-color: var(--dialog-danger-hover);
 }
 
 html[data-theme='dark'] .planner-backdrop,
@@ -4363,18 +4458,8 @@ html[data-theme='dark'] .planner-confirm {
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6);
 }
 
-html[data-theme='dark'] .planner-confirm .dialog-actions button:not(.primary):not(.danger) {
-  background: #22262c;
-  border-color: #343a42;
-}
-
-html[data-theme='dark'] .planner-confirm .dialog-actions button.primary,
-html[data-theme='dark'] .planner-confirm .dialog-actions button.danger {
-  color: #111318;
-}
-
-html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
-  color: #111318;
+html[data-theme='dark'] .shot-planner {
+  --planner-on-accent: #111318;
 }
 
 @container planner (max-width: 860px) {
@@ -4430,12 +4515,32 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
   }
 
   .planner-preset-options,
-  .planner-row {
+  .planner-row,
+  .planner-row.is-meta {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .planner-confirm-backdrop {
+    padding: 12px;
+  }
+
+  .planner-confirm .dialog-actions button {
+    flex: 1 1 auto;
   }
 
   .planner-beat-tools {
     margin-left: 0;
+  }
+}
+
+/* A short window: give the editor the rows the margin was using. */
+@media (max-height: 720px) {
+  .planner-backdrop {
+    padding: 12px;
+  }
+
+  .planner-header {
+    padding-block: 10px;
   }
 }
 
@@ -4456,6 +4561,19 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
   .planner-preset:has(:checked),
   .planner-targets label:has(:checked) {
     outline: 2px solid Highlight;
+  }
+
+  /* The mark is a system-coloured disc here; focus gets its own outline outside the chosen one. */
+  .planner-preset-check {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .planner-preset:has(:focus-visible),
+  .planner-targets label:has(:focus-visible) {
+    outline: 3px solid CanvasText;
+    outline-offset: 3px;
   }
 }
 
@@ -4636,7 +4754,37 @@ html[data-theme='dark'] .planner-button.is-primary:hover:not(:disabled) {
 
 .planner-director-preview.planner-prompt {
   min-height: 160px;
+  /* The whole candidate is readable without scrolling a small box; very long ones scroll. */
+  max-height: min(34vh, 320px);
+  field-sizing: content;
   flex: none;
+}
+
+.planner-director-candidate {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--line-strong));
+}
+
+.planner-director-candidate.is-applied {
+  border-color: var(--line-strong);
+}
+
+.planner-director-candidate-head small {
+  line-height: 1.45;
+}
+
+/* Failures in the director are boxed so they are not mistaken for helper text. */
+.planner-director-body > .planner-director-error,
+.planner-director-paste > .planner-director-error {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line-strong));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--red) 7%, var(--surface));
+}
+
+.planner-director-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -5259,6 +5407,47 @@ html[data-theme='dark'] .board-flow-actions .board-flow-run { color: var(--canva
   font-size: 11px;
 }
 .board-flow-note svg { flex: none; }
+.board-flow.has-detail .board-flow-main { align-items: flex-start; }
+.board-flow.has-detail .board-flow-copy > span { flex-wrap: wrap; font-weight: 600; }
+.board-flow-copy .board-flow-detail {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.board-flow:focus { outline: none; }
+.board-flow:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.board-flow-more {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.board-flow-more summary {
+  width: fit-content;
+  min-height: 24px;
+  padding: 3px 6px 3px 2px;
+  color: var(--ink);
+  font-weight: 600;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.board-flow-more :is(summary, p):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.board-flow-more p {
+  max-height: 9em;
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
 @container planner (max-width: 520px) {
   .board-flow-actions { width: 100%; margin-left: 0; }
   .board-flow-actions button { flex: 1 1 auto; justify-content: center; }

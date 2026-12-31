@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import {ENGLISH, LOCALES, type MessageKey} from './i18n';
 import {
@@ -340,5 +341,31 @@ describe('shot provider choice', () => {
     expect(shotModel('seedance')).toEqual({name: 'Seedance 2.5', model: 'dreamina-seedance-2-5-260628', max: 30});
     expect(shotModel('seedance', 'ep-mine')).toEqual({name: 'Seedance', model: 'ep-mine', max: 15});
     expect(shotModel('magi', 'ep-mine')).toEqual({name: 'MAGI-2', model: 'magi-2', max: 30});
+  });
+});
+
+describe('how a choice, keyboard focus and a dialog action look', () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const css = read('./styles.css');
+  const rule = (selector: string) => css.slice(css.indexOf('\n' + selector + ' {'), css.indexOf('}', css.indexOf('\n' + selector + ' {')));
+
+  it('marks the chosen starting template with a quiet surface and a check, and leaves the blue outline to focus', () => {
+    const planner = read('./ShotPlanner.tsx');
+    expect(planner).toMatch(/<input type="radio" name="planner-preset"/);
+    expect(planner).toMatch(/<span className="planner-preset-check" aria-hidden="true"><Check /);
+    const chosen = rule('.planner-preset:has(:checked)');
+    expect(chosen).toContain('background:');
+    expect(chosen).not.toMatch(/--blue|box-shadow/);
+    // The mark's room is always kept, so choosing a template moves nothing.
+    expect(rule('.planner-preset-check')).toContain('visibility: hidden');
+    expect(css).toMatch(/\.planner-preset:has\(:focus-visible\),\n\.planner-targets label:has\(:focus-visible\) \{\n  outline: 2px solid var\(--blue\);/);
+    expect(css.slice(css.lastIndexOf('@media (forced-colors: active)'))).toMatch(/\.planner-preset:has\(:checked\),[^}]*outline: 2px solid Highlight;/);
+  });
+
+  it('keeps shared dialog buttons on theme tokens, with no theme rule that can outrank a state', () => {
+    expect(css).not.toMatch(/html\[data-theme='dark'\] \.dialog-actions button/);
+    expect(rule('.dialog-actions button.danger')).toMatch(/color: var\(--dialog-on-accent\);\s+background: var\(--red\);/);
+    expect(rule('.dialog-actions button.primary:hover:not(:disabled)')).toMatch(/color: var\(--dialog-on-accent\);\s+background: var\(--blue\);/);
+    expect(rule('.dialog-actions button:focus-visible')).toContain('outline: 2px solid var(--blue)');
   });
 });

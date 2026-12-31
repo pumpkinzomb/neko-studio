@@ -40,6 +40,8 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
   const [status, setStatus] = useState<DirectorStatus | 'loading' | 'error'>('loading');
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
+  // A rejected pasted answer is reported beside the box it came from.
+  const [errorAt, setErrorAt] = useState<'ask' | 'paste'>('ask');
   const [info, setInfo] = useState<string>();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -81,6 +83,7 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
     const abort = new AbortController();
     controller.current = abort;
     const sent: DirectorRequest = {...request};
+    setErrorAt('ask');
     setPhase('running');
     setError(undefined);
     setInfo(undefined);
@@ -113,6 +116,7 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
 
   async function copyBrief() {
     if (!requestReady) return;
+    setErrorAt('ask');
     const brief = buildDirectorBrief(request);
     setError(undefined);
     try {
@@ -129,6 +133,7 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
 
   function checkPaste() {
     setInfo(undefined);
+    setErrorAt('paste');
     show(checkAnswer(pasteText, request), 'paste');
   }
 
@@ -137,6 +142,8 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
   }
 
   const running = phase === 'running';
+  const pasteVisible = pasteOpen && !running;
+  const errorLine = error && <p className="planner-director-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>;
   // Kept after applying (or a cancelled confirmation) so nothing is lost.
   const applied = candidate ? samePlan(candidate.plan, plan) : false;
 
@@ -183,7 +190,8 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
                 </>
               ) : (
                 <>
-                  <button type="button" className="planner-button is-primary" disabled={!requestReady || !configured}
+                  {/* One primary at a time: with a candidate waiting, applying it is the next step. */}
+                  <button type="button" className={'planner-button' + (candidate && !applied ? '' : ' is-primary')} disabled={!requestReady || !configured}
                     onClick={() => { setError(undefined); setPhase('confirm'); }}>
                     <Sparkles size={14} aria-hidden="true" /><span>{t('director.ask')}</span>
                   </button>
@@ -201,7 +209,7 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
           {status === 'error' && <p className="planner-director-note">{t('director.statusError')}</p>}
           {typeof status === 'object' && !status.configured && <p className="planner-director-note">{t('director.notConfigured')}</p>}
           {info && <p className="planner-director-note" role="status">{info}</p>}
-          {error && <p className="planner-director-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
+          {!(errorAt === 'paste' && pasteVisible) && errorLine}
 
           {manualBrief && (
             <label className="planner-field">
@@ -210,7 +218,7 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
             </label>
           )}
 
-          {pasteOpen && !running && (
+          {pasteVisible && (
             <div className="planner-director-paste">
               <label className="planner-field" htmlFor={pasteId}>
                 <span className="planner-label">{t('director.pasteLabel')}</span>
@@ -221,11 +229,12 @@ export function ShotDirector({plan, target, onApply, projectId}: {projectId:stri
               <div className="planner-director-actions">
                 <button type="button" className="planner-button" disabled={!pasteText.trim()} onClick={checkPaste}>{t('director.check')}</button>
               </div>
+              {errorAt === 'paste' && errorLine}
             </div>
           )}
 
           {candidate && (
-            <div className="planner-director-candidate" role="region" aria-labelledby={bodyId + '-candidate'}>
+            <div className={'planner-director-candidate' + (applied ? ' is-applied' : '')} role="region" aria-labelledby={bodyId + '-candidate'}>
               <div className="planner-director-candidate-head">
                 <strong id={bodyId + '-candidate'}>{t('director.candidate')}</strong>
                 <small>

@@ -1,6 +1,6 @@
 import {initPreviewVolume} from '../previewVolume';
 import {cutStorageKey,readSavedTransitions,transitionKey,clampTransition} from '../cut/cutModel';
-import {useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent} from 'react';
+import {useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent} from 'react';
 import {AlertCircle, ArrowLeftToLine, ArrowRightToLine, Download, Film, Plus, Trash2, X} from 'lucide-react';
 import {useI18n} from '../LocaleContext';
 import {
@@ -42,6 +42,9 @@ export type CaptionEditorProps = {
 
 const PERSIST_DELAY = 300;
 const LENGTH_TOLERANCE_MS = 500;
+/** The preview follows the list only when the panel that scrolls it is at least this tall. A portrait picture needs more. */
+const PIN_MIN_PORT = {wide: 700, portrait: 860};
+type Pin = {port: number; height: number; backdrop: string};
 
 function browserStorage(): CaptionStorage | undefined {
   try {
@@ -141,7 +144,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   const orphans = ordered.filter((cue) => !cue.shot);
 
   // --- video preview -----------------------------------------------------
-  const [portraitRatio, setPortraitRatio] = useState<number>();
+  const [aspect, setAspect] = useState<number>();
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [video, setVideo] = useState<{url: string; name: string}>();
@@ -158,7 +161,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
     if (!file) return;
     setVideo({url: URL.createObjectURL(file), name: file.name});
     setVideoError(false);
-    setPortraitRatio(undefined);
+    setAspect(undefined);
     setVideoMs(undefined);
     setPlayheadMs(0);
   };
@@ -166,7 +169,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   const closeVideo = () => {
     setVideo(undefined);
     setVideoError(false);
-    setPortraitRatio(undefined);
+    setAspect(undefined);
     setVideoMs(undefined);
   };
 
@@ -188,6 +191,59 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   useEffect(() => () => {
     if (frame.current !== undefined) window.cancelAnimationFrame(frame.current);
   }, []);
+
+  // The preview stays in view while a long list scrolls, but only inside a panel tall enough to still show
+  // cues under it. Layout only: the panel that scrolls, its height and the colour behind the editor are read here.
+  const rootRef = useRef<HTMLElement>(null);
+  const pinRef = useRef<HTMLDivElement>(null);
+  const portRef = useRef<HTMLElement | null>(null);
+  const [pin, setPin] = useState<Pin>();
+  const hasVideo = !!video, portrait = !!aspect && aspect < 1;
+  useEffect(() => {
+    const root = rootRef.current, bar = pinRef.current;
+    if (!hasVideo || !root || !bar || typeof ResizeObserver === 'undefined') {
+      setPin(undefined);
+      return;
+    }
+    let scroller = root.parentElement;
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const port = scroller;
+    portRef.current = port;
+    if (!port) {
+      setPin(undefined);
+      return;
+    }
+    const measure = () => {
+      let backdrop = '';
+      for (let element: HTMLElement | null = root; element && !backdrop; element = element.parentElement) {
+        const color = getComputedStyle(element).backgroundColor;
+        if (color && color !== 'transparent' && !/,\s*0\)$/.test(color)) backdrop = color;
+      }
+      const next = port.clientHeight >= PIN_MIN_PORT[portrait ? 'portrait' : 'wide'] ? {port: port.clientHeight, height: Math.ceil(bar.getBoundingClientRect().height), backdrop} : undefined;
+      setPin((previous) => (previous?.port === next?.port && previous?.height === next?.height && previous?.backdrop === next?.backdrop ? previous : next));
+    };
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(port);
+    sizes.observe(bar);
+    const theme = new MutationObserver(measure);
+    theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+    measure();
+    return () => {
+      sizes.disconnect();
+      theme.disconnect();
+    };
+  }, [hasVideo, portrait]);
+  // A field reached by keyboard must not end up under the pinned preview. Browsers scroll a focused field
+  // into the panel but do not reliably leave room for what is pinned over it, so the rest is done here.
+  const keepClear = (event: FocusEvent<HTMLElement>) => {
+    const bar = pinRef.current, port = portRef.current, target = event.target;
+    if (!pin || !bar || !port || !(bar.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) || bar.contains(target)) return;
+    window.requestAnimationFrame(() => {
+      const hidden = bar.getBoundingClientRect().bottom + 8 - target.getBoundingClientRect().top;
+      if (hidden > 0) port.scrollTop -= hidden;
+    });
+  };
+  const pinStyle = pin ? ({'--cap-port': `${pin.port}px`, '--cap-pin-h': `${pin.height}px`, ...(pin.backdrop ? {'--cap-backdrop': pin.backdrop} : {})} as CSSProperties) : undefined;
 
   const showing = useMemo(() => (video ? activeCues(cues, shotList, playheadMs) : []), [video, cues, shotList, playheadMs]);
   const showingIds = useMemo(() => new Set(showing.map((cue) => cue.id)), [showing]);
@@ -303,7 +359,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
   };
 
   return (
-    <section className="cap-editor" aria-labelledby={headingId}>
+    <section className="cap-editor" aria-labelledby={headingId} ref={rootRef} data-pin={pin ? '' : undefined} style={pinStyle} onFocus={keepClear}>
       <header className="cap-header">
         <div className="cap-title">
           <h3 id={headingId}>{t('heading')}</h3>
@@ -333,7 +389,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
       )}
 
       <CaptionLooks key={appearance} storageKey={appearance} sample={cues[0]?.text} onChange={setLook}/>
-      <div className="cap-preview">
+      <div className="cap-preview" ref={pinRef}>
         <input
           ref={fileRef}
           type="file"
@@ -346,7 +402,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
         />
         {video ? (
           <>
-            <div className={portraitRatio ? "cap-stage cap-portrait" : "cap-stage"} style={portraitRatio ? {width: `min(100%, ${portraitRatio * 460}px)`} : undefined}>
+            <div className={portrait ? "cap-stage cap-portrait" : "cap-stage"} style={aspect ? ({'--cap-aspect': aspect} as CSSProperties) : undefined}>
               <video onLoadStart={initPreviewVolume}
                 ref={videoRef}
                 src={video.url}
@@ -356,7 +412,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
                 aria-label={t('videoLabel', {name: video.name})}
                 onLoadedMetadata={(event) => {
                   const {videoWidth,videoHeight} = event.currentTarget;
-                  setPortraitRatio(videoWidth && videoHeight > videoWidth ? videoWidth/videoHeight : undefined);
+                  setAspect(videoWidth && videoHeight ? videoWidth / videoHeight : undefined);
                   const seconds = event.currentTarget.duration;
                   setVideoMs(Number.isFinite(seconds) ? Math.round(seconds * 1000) : undefined);
                 }}
@@ -420,9 +476,11 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
           return (
             <li key={span.id} className="cap-shot">
               <div className="cap-shot-head">
-                <span className="cap-shot-label" title={span.label}>{span.label}</span>
-                <span className="cap-shot-range">
-                  {t('shotRange', {start: formatClock(span.offsetMs), end: formatClock(span.offsetMs + span.durationMs)})}
+                <span className="cap-shot-name">
+                  <span className="cap-shot-label" title={span.label}>{span.label}</span>
+                  <span className="cap-shot-range">
+                    {t('shotRange', {start: formatClock(span.offsetMs), end: formatClock(span.offsetMs + span.durationMs)})}
+                  </span>
                 </span>
                 <button type="button" className="cap-add" onClick={() => addCue(span)} aria-label={t('addCueTo', {shot: span.label})}>
                   <Plus size={14} aria-hidden /> {t('addCue')}
@@ -435,7 +493,7 @@ export function CaptionEditor({projectId, productionId, shots, title}: CaptionEd
         {orphans.length > 0 && (
           <li className="cap-shot is-orphan">
             <div className="cap-shot-head">
-              <span className="cap-shot-label">{t('orphanHeading')}</span>
+              <span className="cap-shot-name"><span className="cap-shot-label">{t('orphanHeading')}</span></span>
             </div>
             <p className="cap-hint">{t('orphanHint')}</p>
             <div className="cap-cues">{orphans.map((cue) => renderCue(cue, undefined))}</div>
@@ -483,6 +541,9 @@ function CueRow({cue, number, span, shots, issues, selected, showing, playheadMs
         <TimeField valueMs={cue.startMs} label={t('startLabel', {number})} placeholder={t('start')} invalidText={t('timeInvalid')} onCommit={(startMs) => onPatch({startMs})} />
         <span className="cap-dash" aria-hidden>–</span>
         <TimeField valueMs={cue.endMs} label={t('endLabel', {number})} placeholder={t('end')} invalidText={t('timeInvalid')} onCommit={(endMs) => onPatch({endMs})} />
+        {cue.endMs > cue.startMs && (
+          <span className="cap-dur" title={t('cueLength', {seconds: formatTime(cue.endMs - cue.startMs)})}>{t('seconds', {seconds: formatTime(cue.endMs - cue.startMs)})}</span>
+        )}
         <span className="cap-actions">
           {playheadMs !== undefined && (
             <>

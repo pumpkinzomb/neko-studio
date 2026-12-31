@@ -107,6 +107,20 @@
 
 .cap-link:hover { text-decoration: underline; }
 
+/* One focus ring for every control in the editor, inside the control so a clipped row never hides it. */
+.cap-editor :is(button, select):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.cap-video-bar .cap-link,
+.cap-notice .cap-link {
+  flex: none;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
 .cap-notice {
   display: flex;
   align-items: center;
@@ -152,8 +166,14 @@
 .cap-choose strong { font-size: 13px; font-weight: 500; }
 .cap-choose small { color: var(--muted); font-size: 12px; }
 
+/* The picture keeps its own shape at the top of the player. Under it is a band the height of the browser's
+   own controls, so those sit below the picture and a two-line caption never lands on them. The band is part
+   of this preview only: nothing about where captions are placed in the picture changes. */
 .cap-stage {
+  --cap-band: 76px;
   position: relative;
+  width: min(100%, calc(var(--cap-aspect, 1.7778) * var(--cap-stage-max, 360px)));
+  margin-inline: auto;
   overflow: hidden;
   border-radius: var(--cap-radius);
   background: #000;
@@ -162,14 +182,18 @@
 .cap-stage video {
   display: block;
   width: 100%;
-  max-height: 360px;
+  height: calc(100cqi / var(--cap-aspect, 1.7778) + var(--cap-band));
+  object-fit: contain;
+  object-position: top;
   background: #000;
 }
 
-/* Kept above the native control bar, readable on any frame. */
+.cap-stage video:fullscreen { object-position: center; }
+
+/* Measured from the bottom of the picture, not of the player. */
 .cap-overlay {
   position: absolute;
-  inset: auto 6% 48px;
+  inset: auto 6% calc(var(--cap-band) + 48px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -240,10 +264,16 @@
 .cap-shots {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A rule between shots, so a long list reads as shots rather than one run of cards. */
+.cap-shot + .cap-shot {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 .cap-shot-head {
@@ -251,6 +281,14 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
+}
+
+.cap-shot-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
 }
 
 .cap-shot-label {
@@ -263,12 +301,14 @@
 }
 
 .cap-shot-range {
-  flex: 1;
+  flex: none;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.cap-shot-head .cap-add { flex: none; }
 
 .cap-add {
   height: 26px;
@@ -302,10 +342,19 @@
   background: var(--surface);
 }
 
-.cap-cue.is-selected { border-color: var(--line-strong); border-left-color: var(--blue); }
+/* The left bar says what state the cue is in; the ring says which cue is being edited. A flagged cue keeps
+   its bar when selected, so the two never fight over one edge. */
 .cap-cue.is-showing { border-left-color: var(--cyan); background: color-mix(in srgb, var(--cyan) 7%, var(--surface)); }
 .cap-cue.is-warning { border-left-color: var(--amber); }
 .cap-cue.is-error { border-left-color: var(--red); }
+.cap-cue.is-selected {
+  border-top-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+  border-right-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+  border-bottom-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+}
+.cap-cue.is-selected:not(.is-showing) { background: color-mix(in srgb, var(--blue) 5%, var(--surface)); }
+.cap-cue.is-selected:not(.is-showing, .is-warning, .is-error) { border-left-color: var(--blue); }
 
 .cap-cue-head {
   display: flex;
@@ -316,12 +365,12 @@
 
 .cap-jump {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   flex: none;
-  min-width: 0;
+  min-width: 28px;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 6px 0 4px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -352,6 +401,15 @@
 .cap-time-input[aria-invalid='true'] { border-color: var(--red); color: var(--red); }
 
 .cap-dash { color: var(--faint); }
+
+.cap-dur {
+  flex: none;
+  padding-left: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .cap-actions {
   display: flex;
@@ -421,9 +479,50 @@
   .cap-time-input { width: 56px; }
 }
 
-/* Use the portrait image, not the width of the surrounding inspector. */
-.cap-stage.cap-portrait { margin-inline: auto; }
-.cap-stage.cap-portrait video { max-height: 460px; }
-.cap-portrait .cap-overlay { inset: auto 8% 22.5%; }
+/* Narrow panel: a long shot name wraps instead of being cut, and its time range follows the text. */
+@container cap-editor (max-width: 460px) {
+  .cap-shot-name { display: block; line-height: 1.35; }
+  .cap-shot-label { white-space: normal; overflow-wrap: anywhere; }
+  .cap-shot-label { margin-right: 6px; }
+}
+
+/* Wide panel: one cue is one line. Timing, text and actions share a row, so more cues fit a screen. */
+@container cap-editor (min-width: 600px) {
+  .cap-cue {
+    display: grid;
+    grid-template-columns: repeat(5, auto) minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px;
+  }
+  .cap-cue-head { display: contents; }
+  .cap-cue-head > * { margin-top: 2px; }
+  .cap-cue-head > .cap-dur { margin-top: 0; line-height: 30px; min-width: 34px; }
+  .cap-cue-head > .cap-dash { line-height: 26px; }
+  .cap-text { order: 1; grid-column: 6; margin-left: 4px; width: auto; }
+  .cap-actions { order: 2; grid-column: 7; margin-left: 0; }
+  .cap-move, .cap-issues { order: 3; grid-column: 1 / -1; }
+}
+
+/* Use the portrait image, not the width of the surrounding inspector. 22.5% of the picture's height. */
+.cap-stage.cap-portrait { --cap-stage-max: 460px; }
+.cap-portrait .cap-overlay { inset: auto 8% calc(var(--cap-band) + 22.5cqi / var(--cap-aspect, .5625)); }
+
+/* Pinned preview (CaptionEditor sets data-pin only in a panel tall enough). The player takes a bounded
+   share of the panel, and anything focused scrolls to below it rather than under it. */
+.cap-editor[data-pin] .cap-preview {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  /* A little wider than the list, so the ring and the status bar of a cue passing under it do not show at the sides. */
+  margin-inline: -4px;
+  padding: 0 4px 6px;
+  background: var(--cap-backdrop, var(--canvas));
+  box-shadow: 0 1px 0 var(--line);
+}
+.cap-editor[data-pin] .cap-stage { --cap-stage-max: min(360px, calc(var(--cap-port) * .3)); }
+.cap-editor[data-pin] .cap-stage.cap-portrait { --cap-stage-max: min(460px, calc(var(--cap-port) * .34)); }
+.cap-editor[data-pin] :is(.cap-shots, .cap-notice) :is(button, input, textarea, select) {
+  scroll-margin-top: calc(var(--cap-pin-h, 0px) + 10px);
+}
 .cap-portrait .cap-overlay span { font-size: 6.94cqi; font-weight: 700; line-height: 1.2; text-wrap: balance; word-break: keep-all; padding: 0; background: transparent; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
 .cap-portrait .cap-overlay span.look-lyric { font-size: 5.21cqi; }

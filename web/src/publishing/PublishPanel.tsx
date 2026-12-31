@@ -511,8 +511,8 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
              <span className="publish-note" role="status">{!custom&&projectCover.loading?(ko?'불러오는 중…':'Loading…'):
                !custom&&projectCover.file?(ko?'프로젝트 썸네일':'Project thumbnail'):
                release.cover?release.cover.name:(ko?'YouTube에서 자동 선택':'YouTube auto-selects a frame')}</span>
-             {!custom&&projectCover.stale&&<span className="publish-note">{ko?'편집본이 변경됐어요. 썸네일을 확인하세요.':'The edit changed. Check the thumbnail.'}</span>}
-             {projectCover.error&&<span role="alert">{ko?'프로젝트 썸네일을 불러오지 못했어요.':'Could not load the project thumbnail.'}</span>}
+             {!custom&&projectCover.stale&&<span className="publish-note is-warn">{ko?'편집본이 변경됐어요. 썸네일을 확인하세요.':'The edit changed. Check the thumbnail.'}</span>}
+             {projectCover.error&&<span className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true"/>{ko?'프로젝트 썸네일을 불러오지 못했어요.':'Could not load the project thumbnail.'}</span>}
              <div className="publish-row">
                {release.cover&&<button type="button" className="publish-button" onClick={()=>{setPhase('idle');setCustom(true);setRelease(r=>({...r,cover:null}))}}>{ko?'이번 업로드에서 제외':'Remove for this upload'}</button>}
                {custom&&projectCover.file&&<button type="button" className="publish-button" onClick={()=>{setPhase('idle');setCustom(false)}}>{ko?'프로젝트 썸네일 사용':'Use project thumbnail'}</button>}
@@ -528,8 +528,11 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             headline={headline} setHeadline={setHeadline} video={player} title={videoTitle||title} brief={brief}
             useCopy={p=>{setPhase('idle');setTitleEdited(true);setVideoTitle(p.title);setHeadline(p.headline);setRelease(r=>({...r,description:p.description}))}}/>
            <ManualYoutube ko={ko} file={file} title={videoTitle} description={release.description} cover={release.cover} blocked={quota?.remaining===0}/>
-           {releaseIssue&&<p role="alert">{releaseIssue}</p>}
+           {releaseIssue&&<p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true"/>{releaseIssue}</p>}
           </>}
+          {/* Messages sit above the action they explain: why it failed, then review again. */}
+          {notice && <p className="publish-note is-block" role="status">{notice}</p>}
+          {error && <p className="publish-error is-block" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
           {confirmed && file ? (
             <div className="publish-confirm" role="group" aria-labelledby={bodyId + '-confirm'}>
               <strong id={bodyId + '-confirm'}>{t('confirm.title')}</strong>
@@ -540,7 +543,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                 <dd><strong>{targetName}</strong></dd>
                 <dt>{t('confirm.videoTitle')}</dt>
                 <dd>{videoTitle.trim()}</dd>
-                {channel==='youtube'&&<><dt>{ko?'설명':'Description'}</dt><dd>{release.description||'—'}</dd>
+                {channel==='youtube'&&<><dt>{ko?'설명':'Description'}</dt><dd className="publish-long">{release.description||'—'}</dd>
                  <dt>{ko?'썸네일':'Thumbnail'}</dt><dd>{release.cover?<CoverImage file={release.cover} ko={ko}/>:(ko?'자동':'Auto')}</dd></>}
                 <dt>{t('confirm.file')}</dt>
                 <dd>{`${file.name} · ${formatBytes(file.size)}`}</dd>
@@ -555,7 +558,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             </div>
           ) : uploading && file ? (
             <p className="publish-running" role="status"><Loader2 size={14} aria-hidden="true" className="publish-spin" />
-              {t('uploading', {size: formatBytes(file.size)})}</p>
+              <span>{t('uploading', {size: formatBytes(file.size)})}{sentTo&&<small>{sentTo}</small>}</span></p>
           ) : !result && (
             <div className="publish-actions">
               <button type="button" className="publish-button is-primary" disabled={!ready} onClick={() => { setError(''); setReviewed({channel,binding:channelStatus!.binding!,name:targetName}); setPhase('confirm'); }}>
@@ -564,8 +567,6 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             </div>
           )}
 
-          {notice && <p className="publish-note" role="status">{notice}</p>}
-          {error && <p className="publish-error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>}
           {result && <PublishOutcome result={result} account={sentTo} t={t} onAgain={() => chooseFile(null)} />}
         </div>
       )}
@@ -574,27 +575,39 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
 }
 
 function PublishOutcome({result, account, t, onAgain}: {result: PublishResult; account: string; t: PublishTranslate; onAgain: () => void}) {
-  const {locale}=useI18n();
-  if(result.channel==='instagram')return <div role="status">{t('result.instagram',{id:result.mediaId})}{account&&` · ${account}`} <button type="button" onClick={onAgain}>{t('result.again')}</button></div>;
-  const studio = result.channel === 'youtube' ? youtubeStudioUrl(result.videoId) : '';
+  const ko=useI18n().locale==='ko';
+  const again=<button type="button" className="publish-button" onClick={onAgain}>{t('result.again')}</button>;
+  const sentTo=account&&<><dt>{ko?'계정':'Account'}</dt><dd>{account}</dd></>;
+  if(result.channel==='instagram')return <div className="publish-result" role="status">
+    <strong><CheckCircle2 size={14} aria-hidden="true" />{t('result.instagram',{id:result.mediaId})}</strong>
+    {sentTo&&<dl>{sentTo}</dl>}
+    <div className="publish-actions">{again}</div>
+  </div>;
+  if(result.channel==='tiktok')return <div className="publish-result" role="status">
+    <strong><CheckCircle2 size={14} aria-hidden="true" />{t('result.tiktok')}</strong>
+    <p>{t('result.tiktokNext', {id: result.publishId})}</p>
+    {sentTo&&<dl>{sentTo}</dl>}
+    <div className="publish-actions">{again}</div>
+  </div>;
+  const studio = youtubeStudioUrl(result.videoId);
+  const mismatch=result.privacy !== (result.requested??'private');
+  const coverFailed=result.cover==='failed';
+  const known=(['private','unlisted','public'] as const).find(v=>v===result.privacy);
+  // What needs the user's attention comes first; the receipt follows.
   return (
-    <div className="publish-result" role="status">
-      <strong><CheckCircle2 size={14} aria-hidden="true" />{result.channel === 'youtube' ? t('result.youtube') : t('result.tiktok')}</strong>
-      {account&&<p>{locale==='ko'?'계정':'Account'} · {account}</p>}
-      {result.channel === 'youtube' ? (
-        <>
-          <p>{t('result.youtubeId', {id: result.videoId})}</p>
-          <p>{locale==='ko'?'유튜브 응답':'YouTube status'} · {result.privacy} · {result.uploadStatus}</p>
-          {result.cover==='saved'&&<p>{locale==='ko'?'썸네일 적용됨':'Thumbnail saved'}</p>}
-          {result.cover==='failed'&&<p role="alert">{locale==='ko'?'영상은 접수됐지만 썸네일은 미확인입니다. 재업로드하지 말고 YouTube Studio에서 설정하세요.':'Check the thumbnail in YouTube Studio. Do not upload the video again.'}</p>}
-          {result.privacy !== (result.requested??'private') && <p className="publish-error">{t('result.privacyWarning', {privacy: result.privacy})}</p>}
-          {studio && <a href={studio} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden="true" />{t('result.youtubeOpen')}</a>}
-        </>
-      ) : (
-        <p>{t('result.tiktokNext', {id: result.publishId})}</p>
-      )}
+    <div className={'publish-result'+(mismatch||coverFailed?' is-warn':'')} role="status">
+      <strong><CheckCircle2 size={14} aria-hidden="true" />{t('result.youtube')}</strong>
+      {mismatch && <p className="publish-error is-block"><AlertCircle size={13} aria-hidden="true" />{t('result.privacyWarning', {privacy: result.privacy})}</p>}
+      {coverFailed&&<p className="publish-note is-block is-warn" role="alert"><AlertCircle size={13} aria-hidden="true" />{ko?'영상은 접수됐지만 썸네일은 미확인입니다. 재업로드하지 말고 YouTube Studio에서 설정하세요.':'Check the thumbnail in YouTube Studio. Do not upload the video again.'}</p>}
+      <p>{t('result.youtubeId', {id: result.videoId})}</p>
+      <dl>
+        {sentTo}
+        <dt>{ko?'유튜브 응답':'YouTube status'}</dt><dd>{known?visibilityName(known,ko):result.privacy} · {result.uploadStatus}</dd>
+        {result.cover==='saved'&&<><dt>{ko?'썸네일':'Thumbnail'}</dt><dd>{ko?'썸네일 적용됨':'Thumbnail saved'}</dd></>}
+      </dl>
       <div className="publish-actions">
-        <button type="button" className="publish-button" onClick={onAgain}>{t('result.again')}</button>
+        {again}
+        {studio && <a className={'publish-button'+(mismatch||coverFailed?' is-primary':'')} href={studio} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden="true" />{t('result.youtubeOpen')}</a>}
       </div>
     </div>
   );

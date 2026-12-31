@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {visibilityName} from './ReleaseFields';
 import {
   cleanTitle,
   DESTINATIONS,
@@ -55,5 +56,12 @@ describe('publish core', () => {
     expect(reasonMessage(ko, {available: false, connected: false, maxBytes: 1, reason: 'originMismatch', openAt: 'http://127.0.0.1:4173'}))
       .toContain('http://127.0.0.1:4173');
     expect(reasonMessage(en, {available: false, connected: false, maxBytes: 1, reason: 'other'})).toBe(en('reason.notConfigured'));
+  });
+});
+
+describe('visibility names', () => {
+  it('names every visibility in both languages instead of showing the API value', () => {
+    expect((['private','unlisted','public'] as const).map(v=>visibilityName(v,false))).toEqual(['Private','Unlisted','Public']);
+    expect((['private','unlisted','public'] as const).map(v=>visibilityName(v,true))).toEqual(['비공개','일부 공개','전체 공개']);
   });
 });

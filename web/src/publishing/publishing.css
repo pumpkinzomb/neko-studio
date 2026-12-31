@@ -184,6 +184,28 @@
   background: var(--surface-soft);
 }
 
+/* A lone button in a stacked field keeps its own width: stretched, it read as a text input. */
+.publish-field > .publish-button {
+  align-self: flex-start;
+}
+
+/* A file input shown as is (its button comes from styles.css) sits in the row like the text beside it. */
+.publish-row input[type='file'] {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.publish-row input[type='file']::file-selector-button {
+  height: 28px;
+}
+
+.publish-row input[type='file']:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
 .publish-button.is-primary {
   color: #fff;
   background: var(--blue);
@@ -197,6 +219,14 @@
 .publish-button:disabled {
   opacity: .5;
   cursor: default;
+}
+
+/* Half-opaque blue left its label hard to read; an unavailable primary is a plain quiet button. */
+.publish-button.is-primary:disabled {
+  color: var(--muted);
+  background: var(--surface-soft);
+  border-color: var(--line-strong);
+  opacity: 1;
 }
 
 .publish-actions {
@@ -314,7 +344,7 @@
   .publish-spin { animation: none; }
   .publish-chevron { transition: none; }
 }
-.release-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border:1px solid #8885;border-radius:10px;min-width:0;padding:12px;margin:0}
+.release-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border:1px solid var(--line-strong);border-radius:7px;min-width:0;padding:12px;margin:0}
 .release-fields label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:13px}
 .release-fields img,.publish-confirm .publish-cover-image{display:block;max-width:100%;width:300px;height:auto;border-radius:8px;margin:6px 0}
 .release-fields input,.release-fields textarea,.release-fields select{max-width:100%;min-width:0;box-sizing:border-box}
@@ -346,7 +376,7 @@
 .channel-settings .channel-option input { flex:none; margin:0; }
 
 /* Connected channels in Settings: tabs, then one state, its next action, and quieter upkeep. */
-html[data-theme='dark'] .publish-button.is-primary { color:#0d1420; }
+html[data-theme='dark'] .publish-button.is-primary:not(:disabled) { color:#0d1420; }
 a.publish-button { text-decoration:none; }
 .channel-settings { --quiet:color-mix(in srgb,var(--muted) 72%,var(--ink)); }
 .channel-settings > header, .channel-manager { --muted:var(--quiet); }
@@ -386,7 +416,6 @@ a.publish-button { text-decoration:none; }
 .channel-manager input[type=checkbox] { flex:none; width:16px; height:16px; margin:2px 0 0; accent-color:var(--blue); }
 .channel-manager .publish-button { min-height:36px; }
 .channel-manager .publish-button.is-primary { min-height:40px; padding-inline:14px; font-size:13px; }
-.channel-manager .publish-button.is-primary:disabled { color:var(--muted); background:var(--surface-soft); border-color:var(--line-strong); opacity:1; }
 .channel-manual { display:grid; gap:6px; }
 .channel-manual ol { display:grid; gap:4px; padding-left:20px; color:var(--muted); }
 .channel-manual strong { font-weight:620; }
@@ -444,3 +473,41 @@ a.publish-button { text-decoration:none; }
 .social-tabs button[aria-pressed=true]{color:var(--ink);border-color:var(--blue)}
 .social-project{display:grid;gap:8px;max-width:460px;font-weight:550}
 .social-content .channel-settings>p{color:var(--muted);line-height:1.65}
+
+/* Upload panel states: one label scale, and review, progress, result and error as distinct blocks. */
+.publish-panel { word-break:keep-all; overflow-wrap:anywhere; }
+.release-fields legend { padding:0 6px; color:var(--ink); font-size:12px; font-weight:650; }
+.release-fields label { color:var(--ink); font-size:12px; font-weight:600; }
+.release-fields label > :is(input,textarea,select) { font-weight:400; }
+.release-fields > small.publish-note { margin-top:-4px; }
+.release-fields img { width:240px; margin:0; }
+.release-fields details { margin-top:4px; }
+.release-fields details a { color:var(--blue); }
+.release-proposal { display:grid; gap:6px; justify-items:start; padding:10px 12px; font-size:12px; line-height:1.5; background:var(--surface); border:1px solid color-mix(in srgb,var(--blue) 35%,var(--line-strong)); border-radius:7px; }
+.release-proposal strong { font-size:13px; }
+.release-proposal p { margin:0; color:var(--muted); }
+.publish-note.is-warn { color:color-mix(in srgb,var(--amber) 75%,var(--ink)); }
+:is(.publish-note,.publish-error).is-block { display:flex; gap:6px; align-items:flex-start; padding:8px 10px; border:1px solid var(--line-strong); border-radius:7px; background:var(--surface); }
+.publish-note.is-block { color:var(--ink); }
+.publish-note.is-block svg { flex:none; margin-top:2px; }
+.publish-note.is-block.is-warn { border-color:color-mix(in srgb,var(--amber) 45%,var(--line-strong)); background:color-mix(in srgb,var(--amber) 8%,var(--surface)); }
+.publish-note.is-block.is-warn svg { color:var(--amber); }
+.publish-error.is-block { border-color:color-mix(in srgb,var(--red) 45%,var(--line-strong)); background:color-mix(in srgb,var(--red) 7%,var(--surface)); }
+.publish-confirm { gap:10px; padding:12px; }
+.publish-confirm dl, .publish-result dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 12px; margin:0; line-height:1.5; }
+.publish-result dt { color:var(--muted); }
+.publish-result dd { min-width:0; margin:0; }
+.publish-confirm .publish-long { max-height:7.5em; overflow:auto; }
+.publish-confirm .publish-cover-image { width:160px; margin:0; border-radius:6px; }
+.publish-confirm > .publish-note { padding-top:8px; border-top:1px solid var(--line); }
+.publish-result { gap:10px; padding:12px; }
+.publish-result.is-warn { border-color:color-mix(in srgb,var(--amber) 55%,var(--line-strong)); }
+.publish-result strong { align-items:flex-start; line-height:1.45; }
+.publish-result strong svg { flex:none; margin-top:3px; color:var(--green); }
+.publish-result > p:not([class]) { color:var(--muted); }
+.publish-result a.publish-button:not(.is-primary) { color:var(--ink); }
+.publish-running { display:flex; gap:8px; align-items:flex-start; padding:10px 12px; color:var(--ink); line-height:1.45; background:var(--surface); border:1px solid var(--line-strong); border-radius:7px; }
+.publish-running svg { flex:none; margin-top:2px; color:var(--blue); }
+.publish-running small { display:block; color:var(--muted); font-size:11px; }
+.release-fields textarea.publish-input { padding:6px 8px; line-height:1.45; }
+.publish-confirm dd strong { font-size:12px; }

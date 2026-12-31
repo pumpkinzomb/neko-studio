@@ -3,7 +3,7 @@ import type {Release,Visibility} from './publishApi';
 type Reference={id:string;title:string;views:number;excerpt:string;channel:string};
 type Research={sample:number;items:Reference[]};
 export type Copy={title:string;description:string;headline:string};
-export const visibilityName=(v:Visibility,ko:boolean)=>ko?({private:'비공개',unlisted:'일부 공개',public:'전체 공개'})[v]:v;
+export const visibilityName=(v:Visibility,ko:boolean)=>({private:['비공개','Private'],unlisted:['일부 공개','Unlisted'],public:['전체 공개','Public']})[v][ko?0:1];
 export function validCopy(v:unknown):v is Copy{
  const c=v as Copy;
  return !!c&&typeof c.title==='string'&&!!c.title.trim()&&[...c.title].length<=100&&
@@ -70,7 +70,7 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
    <input className="publish-input" value={topic} maxLength={100} disabled={asking||searching}
     placeholder={t('예: 팝송 영화 가사 해석 때잉','e.g. cinematic pop lyric edits')}
     onChange={e=>{setTopic(e.target.value);setReport(undefined);suggest(undefined);fail('')}}/></label>
-  <small>{t('검색어만 YouTube로 전송해 검색 결과 최대 20개를 조회수순으로 비교해요.','Only keywords go to YouTube. Rank up to 20 results by views.')}</small>
+  <small className="publish-note">{t('검색어만 YouTube로 전송해 검색 결과 최대 20개를 조회수순으로 비교해요.','Only keywords go to YouTube. Rank up to 20 results by views.')}</small>
   <div className="publish-row">
    <button type="button" className="publish-button" disabled={asking||searching||!topic.trim()} onClick={research}>
     {searching?t('비교 중…','Comparing…'):t('인기 영상 찾기','Find examples')}</button>
@@ -82,8 +82,8 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
    {report.items.map(r=><details key={r.id}><summary>{r.title} · {r.views.toLocaleString()}</summary>
     <a href={'https://www.youtube.com/watch?v='+r.id} target="_blank" rel="noreferrer">{r.channel||'YouTube'} ↗</a>
     <p>{r.excerpt}</p></details>)}</div>}
-  {proposal&&<div><strong>{proposal.title}</strong><p>{proposal.description}</p><p>{proposal.headline}</p>
-   <button type="button" onClick={()=>{useCopy(proposal);suggest(undefined)}}>{t('문안 적용','Use copy')}</button></div>}
+  {proposal&&<div className="release-proposal"><strong>{proposal.title}</strong><p>{proposal.description}</p><p>{proposal.headline}</p>
+   <button type="button" className="publish-button" onClick={()=>{useCopy(proposal);suggest(undefined)}}>{t('문안 적용','Use copy')}</button></div>}
   <label>{t('설명','Description')} · {new TextEncoder().encode(release.description).length}/5000 B
    <textarea className="publish-input" rows={5} value={release.description} onChange={e=>change({...release,description:e.target.value})}/></label>
   <label>{t('썸네일 문구 · 프레임 저장 시 반영','Cover text · applied on capture')}
@@ -93,6 +93,6 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
   <label>{t('공개 범위','Visibility')}
    <select className="publish-input" value={release.visibility} onChange={e=>change({...release,visibility:e.target.value as Visibility})}>
    {(['private','unlisted','public'] as const).map(v=><option key={v} value={v}>{visibilityName(v,ko)}</option>)}</select></label>
-  {error&&<small role="alert">{error}</small>}
+  {error&&<small className="publish-error" role="alert">{error}</small>}
  </fieldset>
 }

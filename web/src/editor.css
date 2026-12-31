@@ -280,6 +280,15 @@ html.nle-open,html.nle-open body{overflow:hidden}
  .manual.nle .nle-sync[data-state=conflict] .nle-sync-status{display:none}
  .manual.nle .nle-sync[data-state=conflict] .nle-sync-action{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
 }
+@media (max-width:760px){
+ /* The shortcut list is for a keyboard. The rule above that hides it lost to the one that lays its button out. */
+ .manual.nle .nle-top .nle-top-tools>span:has(>.tl-keys-button){display:none}
+ /* The title column ends where the tools begin: a long save status is cut there, never drawn under undo and redo. */
+ .manual.nle .nle-title>strong,.manual.nle .nle-sync{max-width:100%}
+ .manual.nle .nle-sync-status{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+ .manual.nle .nle-sync-status i{display:inline-block;margin-right:5px}
+ .manual.nle .nle-top-tools{gap:4px}
+}
 .manual.nle .nle-timeline>.nle-tl-bar{flex-wrap:nowrap}
 .manual.nle .nle-timeline .mx-tools{z-index:6;background:var(--surface);padding:4px 0}
 
