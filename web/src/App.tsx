@@ -3,6 +3,7 @@ import {WorkHistory,WorkflowFields,type Seed} from './WorkHistory';
 import {ChevronDown,History} from 'lucide-react';
 import {AssetUse,type AssetRequest} from './assetUse';
 import {AccountEntry} from './AccountEntry';
+import {YouTubeSettings} from './publishing/YouTubeSettings';
 import {AccountSettings, isAccountMode, SidebarAccount} from './AccountSettings';
 import {ChannelSection} from './publishing/ChannelSection';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
@@ -92,6 +93,11 @@ export default function App() {
   const experimental = mode === 'experimental';
   const requestRoles = experimental ? ROLES.filter((role) => role !== 'video') : ROLES;
   const openConnections = (role?: string) => { focusProvider(role); setWorkspaceView('settings'); };
+  useEffect(()=>{
+    const openTerms=()=>{focusProvider('youtube-terms');setWorkspaceView('settings');};
+    window.addEventListener('studio:youtube-terms',openTerms);
+    return ()=>window.removeEventListener('studio:youtube-terms',openTerms);
+  },[]);
   const [connecting, setConnecting] = useState(false);
   const selectedRef = useRef('');
   const submitting = useRef(false);
@@ -1048,6 +1054,10 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
 
   useEffect(()=>{
     if(loading||!providerFocus)return;
+    if(providerFocus==='youtube-terms'){
+      const section=document.getElementById('youtube-terms');
+      section?.focus({preventScroll:true});section?.scrollIntoView({block:'center'});return;
+    }
     const id=!config?.connections?'provider-key-'+providerFocus:config.connections.some(c=>c.roles.some(role=>role===providerFocus))?'default-'+providerFocus:'connection-add';
     document.getElementById(id)?.focus({preventScroll:true});
     document.getElementById(config?.connections?'ai-connections':id)?.scrollIntoView({block:'start'});
@@ -1094,6 +1104,7 @@ function SettingsView({theme, onTheme,providerFocus,projectId,projectTitle}: {pr
           sections:Object.fromEntries(Object.entries(next.sections).map(([key,value])=>[key,hasForm(current,key)?current.sections[key as keyof AgentConfig['sections']]:value])) as AgentConfig['sections']}:next)}/></div>}
       <div className="settings-sections">
         <AccountSettings/>
+        <YouTubeSettings/>
         <GeneralSettings theme={theme} onTheme={onTheme} />
         {signedIn&&<SkillSettings key={projectId} id={projectId} title={projectTitle} ko={ko}/>}
       </div>

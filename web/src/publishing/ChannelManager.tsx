@@ -30,6 +30,12 @@ const SERVER_FIELDS:Record<Channel,string>={
   instagram:'NEKO_META_APP_ID · NEKO_META_APP_SECRET · NEKO_META_CONFIG_ID · NEKO_INSTAGRAM_REDIRECT_URI',
 };
 
+export function TermsLink({ko}:{ko:boolean}){
+  return <button type="button" className="publish-button" onClick={()=>window.dispatchEvent(new Event('studio:youtube-terms'))}>
+    {ko?'설정에서 YouTube 약관 확인':'Review YouTube terms in Settings'}
+  </button>;
+}
+
 export function YoutubeConsent({ko,agreed,disabled,onChange}:{ko:boolean;agreed:boolean;disabled:boolean;onChange:(agreed:boolean)=>void}){
   return <div className="studio-info">
     <a href="/site/privacy.html" target="_blank" rel="noreferrer">{ko?'개인정보처리방침':'Privacy policy'}</a>
@@ -74,7 +80,6 @@ export type ChannelManagerProps={
   checked:boolean;
   busy:boolean;
   agreed:boolean;
-  onAgree:(agreed:boolean)=>void;
   analytics:boolean;
   onAnalytics:(analytics:boolean)=>void;
   onConnect:(mode:'add'|'reconnect')=>void;
@@ -150,11 +155,11 @@ function Recheck({ko,busy,onRefresh,primary}:Pick<ChannelManagerProps,'ko'|'busy
 }
 
 /** Required consent, optional access and the sign-in button, always in that order. */
-function SignIn({ko,channel,busy,agreed,onAgree,analytics,onAnalytics,onConnect,mode,label,primary,children}:Omit<ChannelManagerProps,'status'>&{mode:'add'|'reconnect';label:string;primary:boolean;children?:ReactNode}){
+function SignIn({ko,channel,busy,agreed,analytics,onAnalytics,onConnect,mode,label,primary,children}:Omit<ChannelManagerProps,'status'>&{mode:'add'|'reconnect';label:string;primary:boolean;children?:ReactNode}){
   const hint=useId();
   const blocked=channel==='youtube'&&!agreed;
   return <div className="channel-signin">
-    {channel==='youtube'&&<YoutubeConsent ko={ko} agreed={agreed} disabled={busy} onChange={onAgree}/>}
+    {blocked&&<TermsLink ko={ko}/>}
     {channel!=='instagram'&&<label className="channel-option"><input type="checkbox" checked={analytics} disabled={busy} onChange={e=>onAnalytics(e.target.checked)}/>
       <span>{channel==='youtube'?(ko?'시청 유지율도 조회하기 (선택 · 읽기 전용)':'Include retention (optional, read-only)')
         :(ko?'공개 영상 실적도 조회하기 (선택 · 읽기 전용)':'Include public video stats (optional, read-only)')}</span></label>}
@@ -246,7 +251,7 @@ function ChannelPanel(p:Omit<ChannelManagerProps,'status'>&{current:ChannelStatu
       {channel==='instagram'&&<p className="publish-note">{ko?'Facebook 페이지에 연결된 프로페셔널 계정이 필요해요.':'Requires a professional account linked to a Facebook Page.'}</p>}
       {channel==='tiktok'&&<p className="publish-note">{ko?'초안을 보내고 틱톡 앱에서 게시를 마무리해요.':'Send drafts and finish posting in TikTok.'}</p>}
       <div className="publish-row"><button type="button" className="publish-button is-primary" disabled={busy}
-        onClick={()=>{if(channel==='instagram')p.onConnect(mode);else {p.onAgree(false);p.onAnalytics(false);setOpening(channel);}}}>
+        onClick={()=>{if(channel==='instagram')p.onConnect(mode);else {p.onAnalytics(false);setOpening(channel);}}}>
         <Link2 size={14} aria-hidden="true"/><span>{ko?name+' 연결':'Connect '+name}</span>
       </button></div>
       {p.feedback}
@@ -261,7 +266,7 @@ function ChannelPanel(p:Omit<ChannelManagerProps,'status'>&{current:ChannelStatu
         :null}
       {mode==='reconnect'&&<p className="publish-note">{sameAccount}</p>}
       <SignIn {...p} mode={mode} label={SIGN_IN[channel][lang]} primary>
-        {!again&&<button type="button" className="publish-button" disabled={busy} onClick={()=>{p.onAgree(false);p.onAnalytics(false);setOpening(undefined)}}>{ko?'취소':'Cancel'}</button>}
+        {!again&&<button type="button" className="publish-button" disabled={busy} onClick={()=>{p.onAnalytics(false);setOpening(undefined)}}>{ko?'취소':'Cancel'}</button>}
         {again&&p.checkFailed&&<button type="button" className="publish-button" disabled={busy} onClick={p.onVerify}><RefreshCw size={14} aria-hidden="true"/><span>{ko?'다시 확인':'Check again'}</span></button>}
         {(current.connected||mode==='reconnect')&&<button type="button" className="publish-button" disabled={busy} onClick={p.onDisconnect}><Link2Off size={14} aria-hidden="true"/><span>{ko?'연결 해제':'Disconnect'}</span></button>}
       </SignIn>

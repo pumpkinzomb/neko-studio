@@ -49,6 +49,22 @@ async function fixture(provider=fetchImpl,config=env,now=Date.now){
   }
   return {call,gateway};
 }
+it('stores explicit YouTube consent per Studio account across sessions and permits withdrawal',async()=>{
+  const {call,gateway}=await fixture();
+  const route='youtube/terms';
+  const state=(await call('alice',route)).json();
+  expect(state.accepted).toBe(false);
+  const yes={channel:'youtube',version:state.version,accepted:true};
+  expect((await call('alice',route,{...yes,version:'old'})).status).toBe(400);
+  expect((await call('alice',route,{...yes,accepted:'false'})).status).toBe(400);
+  expect((await call('alice',route,yes)).json().accepted).toBe(true);
+  gateway.clear('alice','alice',true);
+  expect((await call('alice',route)).json().accepted).toBe(true);
+  expect((await call('bob',route)).json().accepted).toBe(false);
+  expect((await call('alice',route,{...yes,accepted:false})).json().accepted).toBe(false);
+  gateway.clear('alice','alice',true);
+  expect((await call('alice',route)).json().accepted).toBe(false);
+});
 for(const channel of ['instagram','youtube','tiktok'])it(channel+' binds callbacks, restores encrypted credentials and isolates logout',async()=>{
   const {call,gateway}=await fixture();
   const auth=new URL((await call('alice','connect',{channel})).json().authorizeUrl);

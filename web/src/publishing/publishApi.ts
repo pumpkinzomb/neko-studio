@@ -33,6 +33,12 @@ async function send<T>(input: string, init?: RequestInit): Promise<T> {
   return readJson<T>(response);
 }
 
+type TermsState={version:string;accepted:boolean};
+export function youtubeTerms(change?:TermsState){
+  const path='/api/publishing/youtube/terms';
+  return change?postJson<TermsState>(path,{channel:'youtube',...change}):send<TermsState>(path);
+}
+
 export function getPublishStatus(): Promise<PublishStatus> {
   return send<PublishStatus>('/api/publishing/status');
 }

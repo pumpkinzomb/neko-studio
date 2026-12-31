@@ -12,7 +12,7 @@ const none=()=>undefined;
 function html(youtube:ChannelStatus|'loading'|'error',props:Partial<ChannelManagerProps>={}){
   const status=typeof youtube==='string'?youtube:{channels:{youtube,instagram:ready,tiktok:props.channel==='tiktok'?youtube:off('notConfigured')}};
   return renderToStaticMarkup(<ChannelManager ko status={status} channel="youtube" onChannel={none} onSelect={none} failed={[]} lapsed={[]} checkFailed={false} checked={false}
-    busy={false} agreed={false} onAgree={none} analytics={false} onAnalytics={none} onConnect={none} onVerify={none} onDisconnect={none}
+    busy={false} agreed={false} analytics={false} onAnalytics={none} onConnect={none} onVerify={none} onDisconnect={none}
     onRefresh={none} onInvalid={none} storageNote="" local={false} {...props}/>);
 }
 const signIn=(markup:string)=>markup.match(/<button[^>]*>(?:(?!<\/button>).)*로 로그인<\/span><\/button>/)?.[0]??'';
@@ -59,6 +59,9 @@ describe('channel settings',()=>{
     expect(page).not.toContain('영상 업로드');
     expect(signIn(page)).toBe('');
     const expired={...ready,reconnect:true};
+    expect(html(expired)).toContain('설정에서 YouTube 약관 확인');
+    expect(html(expired)).not.toContain('위 약관에 동의합니다');
+    expect(html(expired,{agreed:true})).not.toContain('설정에서 YouTube 약관 확인');
     expect(signIn(html(expired))).toContain('disabled=""');
     expect(signIn(html(expired,{agreed:true}))).not.toContain('disabled');
     expect(html(ready,{channel:'instagram'})).toContain('인스타그램 연결');

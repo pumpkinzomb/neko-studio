@@ -317,6 +317,26 @@ export function createPublishingRoute({receipts,env = process.env, fetchImpl = f
     const method = request.method;
     try {
       if (route === 'status' && method === 'GET') await status(request, response, url);
+      else if (route === 'youtube/terms' && (method === 'GET' || method === 'POST')) {
+        // Scope to the signed-in Studio account, never an individual project or OAuth grant.
+        const version = 'youtube-terms-v1';
+        if (!account) throw new PublishError(404,'accountRequired','Account required.');
+        if (method === 'POST') {
+          const {body} = await readChannelRequest(request, true);
+          if (body.channel !== 'youtube' || body.version !== version || typeof body.accepted !== 'boolean')
+            throw new PublishError(400, 'request', 'Invalid consent.');
+          const previous = account.tokens.youtubeTerms;
+          if (body.accepted) account.tokens.youtubeTerms = {version, at:now()};
+          else delete account.tokens.youtubeTerms;
+          try { account.save(); }
+          catch (error) {
+            if (previous) account.tokens.youtubeTerms = previous;
+            else delete account.tokens.youtubeTerms;
+            throw error;
+          }
+        }
+        sendJson(response, 200, {version, accepted:account.tokens.youtubeTerms?.version === version});
+      }
       else if (route === 'connect' && method === 'POST') await connect(request, response);
       else if (route === 'verify' && method === 'POST') await verify(request,response);
       else if (route === 'disconnect' && method === 'POST') await disconnect(request, response);

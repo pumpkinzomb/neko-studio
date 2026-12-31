@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
 import type {Release,Visibility} from './publishApi';
 type Reference={id:string;title:string;views:number;excerpt:string;channel:string};
 type Research={sample:number;items:Reference[]};
@@ -13,13 +13,9 @@ export function validCopy(v:unknown):v is Copy{
 export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,video:player,disabled,title,brief,useCopy}:{
  projectId?:string;ko:boolean;release:Release;change:(r:Release)=>void;headline:string;setHeadline:(s:string)=>void;
  video:{readonly current:HTMLVideoElement|null};disabled:boolean;title:string;brief:string;useCopy:(c:Copy)=>void}){
- const [cover,url]=useState(''),[error,fail]=useState(''),[asking,wait]=useState(false);
+ const [error,fail]=useState(''),[asking,wait]=useState(false);
  const [proposal,suggest]=useState<Copy>();
  const t=(a:string,b:string)=>ko?a:b;
- useEffect(()=>{
-  const s=release.cover?URL.createObjectURL(release.cover):'';
-  url(s);return ()=>{if(s)URL.revokeObjectURL(s)};
- },[release.cover]);
  const [topic,setTopic]=useState('');
  const [report,setReport]=useState<Research>();
  const [searching,setSearching]=useState(false);
@@ -94,7 +90,6 @@ export function ReleaseFields({projectId,ko,release,change,headline,setHeadline,
    <input className="publish-input" value={headline} maxLength={40} onChange={e=>setHeadline(e.target.value)}/></label>
   <div className="publish-row"><button type="button" className="publish-button" onClick={capture}>{t('현재 장면으로 썸네일 만들기','Capture frame')}</button>
    <input type="file" aria-label={t('썸네일','Thumbnail')} accept="image/jpeg,image/png" onChange={e=>{const f=e.target.files?.[0];if(f){change({...release,cover:f});fail('')}e.target.value=''}}/></div>
-  {cover&&<div><img src={cover} alt={t('선택한 썸네일','Selected thumbnail')}/><button type="button" onClick={()=>change({...release,cover:null})}>{t('제거','Remove')}</button></div>}
   <label>{t('공개 범위','Visibility')}
    <select className="publish-input" value={release.visibility} onChange={e=>change({...release,visibility:e.target.value as Visibility})}>
    {(['private','unlisted','public'] as const).map(v=><option key={v} value={v}>{visibilityName(v,ko)}</option>)}</select></label>

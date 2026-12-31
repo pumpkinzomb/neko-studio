@@ -316,7 +316,7 @@
 }
 .release-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border:1px solid #8885;border-radius:10px;min-width:0;padding:12px;margin:0}
 .release-fields label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:13px}
-.release-fields img{display:block;max-width:100%;width:300px;height:auto;border-radius:8px;margin:6px 0}
+.release-fields img,.publish-confirm .publish-cover-image{display:block;max-width:100%;width:300px;height:auto;border-radius:8px;margin:6px 0}
 .release-fields input,.release-fields textarea,.release-fields select{max-width:100%;min-width:0;box-sizing:border-box}
 .release-fields textarea.publish-input{height:auto;resize:vertical}
 .publish-confirm dd,.release-fields p{white-space:pre-wrap;overflow-wrap:anywhere}

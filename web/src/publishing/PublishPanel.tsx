@@ -1,10 +1,12 @@
-import {AdminSetup,ChannelManager,YoutubeConsent} from './ChannelManager';
+import {AdminSetup,ChannelManager,TermsLink} from './ChannelManager';
+import {useYoutubeTerms} from './YouTubeSettings';
 import {AccountPicker,SandboxNote,useKeepFocus} from './AccountPicker';
 import {accountName,accountsOf,expireStatus,listsAccounts,nextExpiry,overallView,reconcileTargets,signedIn,targetStatus,type Targets} from './channelAccounts';
 import {ManualYoutube,UploadAllowance} from './UploadAllowance';
 import {getArtifacts} from '../api';
 import type {Artifact} from '../types';
 import {releaseYoutube,verifyChannel,type Release} from './publishApi';
+import {CoverImage,useProjectCover} from './ProjectCover';
 import {ReleaseFields,visibilityName,validCopy} from './ReleaseFields';
 import {initPreviewVolume} from '../previewVolume';
 import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
@@ -54,7 +56,10 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   const fileInput = useRef<HTMLInputElement>(null);
 
   const ko=locale==='ko';
-  const [release,setRelease]=useState<Release>({visibility:'private',description:'',cover:null});
+  const [draft,setRelease]=useState<Release>({visibility:'private',description:'',cover:null});
+  const projectCover=useProjectCover(settings?undefined:projectId);
+  const [custom,setCustom]=useState(false);
+  const release:Release={...draft,cover:custom?draft.cover:projectCover.file??draft.cover};
   const [headline,setHeadline]=useState('');
   const [files,setFiles]=useState<Artifact[]>([]);
   const [checked,verified]=useState('');
@@ -68,7 +73,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   },[projectId,ko]);
   const [open, setOpen] = useState(true);
   const [status, setStatus] = useState<PublishStatus | 'loading' | 'error'>('loading');
-  const [agreed,agree]=useState(false);
+  const {agreed,sync:checkTerms}=useYoutubeTerms();
   const [channel, setChannel] = useState<Channel>('youtube');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -211,14 +216,14 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   const visible=visibilityName(release.visibility,ko);
   const [failedChecks,setFailedChecks]=useState<string[]>([]);
   const quota=channel==='youtube'?channelStatus?.quota:undefined;
-  const ready = Boolean(quota?.remaining!==0&&(channel!=='youtube'||agreed)&&!failedChecks.includes(channelStatus?.binding??"")&&!releaseIssue&&channelStatus?.binding&&channelStatus.label&&file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
+  const ready = Boolean(quota?.remaining!==0&&(channel!=='youtube'||(agreed&&(custom||!projectCover.loading)))&&!failedChecks.includes(channelStatus?.binding??"")&&!releaseIssue&&channelStatus?.binding&&channelStatus.label&&file && channelStatus?.available && channelStatus.connected && !problem && !badTitle && !busy);
   const uploading = phase === 'uploading';
 
   function chooseFile(next: File | null) {
     if (!next && fileInput.current) fileInput.current.value = '';
     origin.current=undefined;
     setFile(next);
-    setRelease(r=>({...r,cover:null,visibility:'private'}));
+    setRelease(r=>({...r,cover:custom?r.cover:null,visibility:'private'}));
     setResult(null);
     setError('');
     setPhase('idle');
@@ -236,7 +241,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
       chooseFile(new File([blob],cut.name,{type:'video/mp4'}));
       if(projectId)origin.current={projectId,exportName:cut.name};
       setHeadline('');setTitleEdited(false);setVideoTitle(cleanTitle(title));
-      setRelease({visibility:'private',description:'',cover:null});
+      setRelease(r=>({visibility:'private',description:'',cover:custom?r.cover:null}));
       const pack=files.find(f=>f.path===path.replace(/\.mp4$/,'.youtube.json')&&f.size<15000);
       if(pack&&channel==='youtube'){
         const copy=await (await fetch(pack.url)).json();
@@ -248,7 +253,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
             const photo=await fetch(pic.url);
             if(photo.ok)cover=new File([await photo.blob()],pic.name,{type:'image/jpeg'});
           }
-          setRelease({visibility:'private',description:copy.description,cover});
+          setRelease(r=>({visibility:'private',description:copy.description,cover:custom?r.cover:cover}));
         }
       }
     }catch{setError(ko?'영상 또는 게시 문안을 확인하세요.':'Check the export or release notes.')}finally{setBusy(false)}
@@ -304,6 +309,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     const popup = window.open('about:blank', '_blank', 'popup,width=520,height=720');
     if(!popup){setNotice(t('channel.popupBlocked'));setBusy(false);return}
     try {
+      if(channel==='youtube'&&!await checkTerms()){popup.close();return}
       // Outside Settings nothing asks for more access, but renewing an account keeps what it already allowed.
       const withAnalytics=channel!=='instagram'&&(settings?analytics:!!replaces&&!!channelStatus?.analytics);
       const {authorizeUrl} = await startConnect(channel,!listed?{}:replaces?{mode:'reconnect',binding:replaces}:{mode:'add'},withAnalytics);
@@ -354,6 +360,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
     setError('');
     setNotice('');
     try {
+      if(channel==='youtube'&&!await checkTerms()){setPhase('idle');return}
       setResult(channel==='youtube'?await releaseYoutube(file,videoTitle,reviewed.binding,release,origin.current):await uploadVideo(channel, videoTitle, file,reviewed.binding));
       setPhase('idle');
     } catch (failure) {
@@ -377,7 +384,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
   };
 
   if(settings)return <ChannelManager ko={ko} status={status} channel={channel} onChannel={chooseChannel} current={channelStatus} onSelect={chooseAccount} failed={failedChecks} lapsed={lapsed} checkFailed={checkFailed}
-    checked={!!checked&&checked===channelStatus?.binding} busy={busy} agreed={agreed} onAgree={agree} analytics={analytics} onAnalytics={enableAnalytics}
+    checked={!!checked&&checked===channelStatus?.binding} busy={busy} agreed={agreed} analytics={analytics} onAnalytics={enableAnalytics}
     onConnect={mode=>void connect(mode)} onVerify={()=>void verify()} onDisconnect={()=>void disconnect()}
     onRefresh={()=>{setBusy(true);setError('');setNotice('');void refresh().finally(()=>setBusy(false))}}
     onInvalid={()=>{setNotice(ko?'채널을 다시 확인하고 연결해 주세요.':'Check your channel and reconnect.');void refresh()}}
@@ -429,7 +436,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                 </button>
               ))}
             </div>
-          {channel==='youtube'&&<YoutubeConsent ko={ko} agreed={agreed} disabled={busy||uploading} onChange={next=>{agree(next);setPhase('idle')}}/>}
+          {channel==='youtube'&&!agreed&&<TermsLink ko={ko}/>}
             {quota&&<UploadAllowance quota={quota} ko={ko} refresh={refresh}/>}
             {status === 'loading' && <p className="publish-note" role="status">{t('channel.loading')}</p>}
             {status === 'error' && <p className="publish-note">{t('channel.statusError')}</p>}
@@ -498,7 +505,26 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
           </div>
 
           {channel==='youtube'&&<>
-           <ReleaseFields projectId={projectId} key={file?.name} ko={ko} release={release} change={r=>{setPhase('idle');setRelease(r)}} disabled={busy||uploading}
+           <fieldset className="release-fields" disabled={busy||uploading}>
+             <legend>{ko?'썸네일':'Thumbnail'}</legend>
+             {release.cover&&<CoverImage ko={ko} file={release.cover}/>}
+             <span className="publish-note" role="status">{!custom&&projectCover.loading?(ko?'불러오는 중…':'Loading…'):
+               !custom&&projectCover.file?(ko?'프로젝트 썸네일':'Project thumbnail'):
+               release.cover?release.cover.name:(ko?'YouTube에서 자동 선택':'YouTube auto-selects a frame')}</span>
+             {!custom&&projectCover.stale&&<span className="publish-note">{ko?'편집본이 변경됐어요. 썸네일을 확인하세요.':'The edit changed. Check the thumbnail.'}</span>}
+             {projectCover.error&&<span role="alert">{ko?'프로젝트 썸네일을 불러오지 못했어요.':'Could not load the project thumbnail.'}</span>}
+             <div className="publish-row">
+               {release.cover&&<button type="button" className="publish-button" onClick={()=>{setPhase('idle');setCustom(true);setRelease(r=>({...r,cover:null}))}}>{ko?'이번 업로드에서 제외':'Remove for this upload'}</button>}
+               {custom&&projectCover.file&&<button type="button" className="publish-button" onClick={()=>{setPhase('idle');setCustom(false)}}>{ko?'프로젝트 썸네일 사용':'Use project thumbnail'}</button>}
+               {projectId&&<button type="button" className="publish-button" disabled={projectCover.loading} onClick={()=>{setPhase('idle');projectCover.reload()}}>{ko?'다시 불러오기':'Reload thumbnail'}</button>}
+             </div>
+           </fieldset>
+           <ReleaseFields projectId={projectId} key={file?.name} ko={ko} release={release} change={r=>{
+             setPhase('idle');
+             const replace=r.cover!==release.cover;
+             if(replace)setCustom(true);
+             setRelease({...r,cover:replace?r.cover:draft.cover});
+           }} disabled={busy||uploading}
             headline={headline} setHeadline={setHeadline} video={player} title={videoTitle||title} brief={brief}
             useCopy={p=>{setPhase('idle');setTitleEdited(true);setVideoTitle(p.title);setHeadline(p.headline);setRelease(r=>({...r,description:p.description}))}}/>
            <ManualYoutube ko={ko} file={file} title={videoTitle} description={release.description} cover={release.cover} blocked={quota?.remaining===0}/>
@@ -515,7 +541,7 @@ export function PublishPanel({title,settings=false,projectId,brief=''}: {title:s
                 <dt>{t('confirm.videoTitle')}</dt>
                 <dd>{videoTitle.trim()}</dd>
                 {channel==='youtube'&&<><dt>{ko?'설명':'Description'}</dt><dd>{release.description||'—'}</dd>
-                 <dt>{ko?'썸네일':'Thumbnail'}</dt><dd>{release.cover?.name??(ko?'자동':'Auto')}</dd></>}
+                 <dt>{ko?'썸네일':'Thumbnail'}</dt><dd>{release.cover?<CoverImage file={release.cover} ko={ko}/>:(ko?'자동':'Auto')}</dd></>}
                 <dt>{t('confirm.file')}</dt>
                 <dd>{`${file.name} · ${formatBytes(file.size)}`}</dd>
               </dl>
